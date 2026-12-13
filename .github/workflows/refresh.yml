@@ -8,8 +8,9 @@ name: Refresh and autopilot
 
 on:
   schedule:
-    - cron: "30 0 * * *" # 06:00 IST: full refresh (every source), then the autopilot
-    - cron: "15 * * * *" # every hour at :15: quick refresh (new posts, a slice of the board directory), then the autopilot
+    # off-peak minutes: GitHub delays (and under load drops) scheduled runs at the top and quarters of the hour
+    - cron: "37 0 * * *" # 06:07 IST: full refresh (every source), then the autopilot
+    - cron: "41 * * * *" # every hour at :41 UTC (:11 IST): quick refresh (new posts, a slice of the board directory), then the autopilot
   workflow_dispatch:
     inputs:
       mode:
@@ -54,7 +55,7 @@ jobs:
           FOUNDERLINE_CATALOG_DB_URL: ${{ secrets.FOUNDERLINE_CATALOG_DB_URL }}
           FOUNDERLINE_GROUP_TOKEN: ${{ secrets.FOUNDERLINE_GROUP_TOKEN }}
           FOUNDERLINE_DIRECTORY_BOARDS: "1500" # ~4,500 boards a day: the 56,000-board first pass in about 12 days
-          MODE: ${{ github.event_name == 'workflow_dispatch' && inputs.mode || (github.event.schedule == '30 0 * * *' && 'full' || 'quick') }}
+          MODE: ${{ github.event_name == 'workflow_dispatch' && inputs.mode || (github.event.schedule == '37 0 * * *' && 'full' || 'quick') }}
         run: |
           mkdir -p data
           if [ "$ACCOUNTS" = "1" ]; then
@@ -79,7 +80,7 @@ jobs:
     # GitHub switches scheduled workflows off in public repositories after 60 days without
     # activity. Once a day this checks the last commit and, after 45 quiet days, adds an empty
     # one, so the hourly refresh never stops. Its own job, so only it can write to the repository.
-    if: github.event_name == 'schedule' && github.event.schedule == '30 0 * * *'
+    if: github.event_name == 'schedule' && github.event.schedule == '37 0 * * *'
     runs-on: ubuntu-latest
     permissions:
       contents: write
