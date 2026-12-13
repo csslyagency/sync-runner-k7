@@ -1,0 +1,28 @@
+import type { Metadata } from "next";
+import { Geist, Geist_Mono } from "next/font/google";
+import "./globals.css";
+
+const geist = Geist({ subsets: ["latin"], display: "swap", variable: "--font-geist" });
+const geistMono = Geist_Mono({ subsets: ["latin"], display: "swap", variable: "--font-geist-mono" });
+
+export const metadata: Metadata = {
+  title: { default: "ColdDoor · startups hiring now, and the founder to write to", template: "%s · ColdDoor" },
+  description: "Your profile, matched to startups that are hiring, with the founder's contact and a short email to send.",
+  robots: { index: false, follow: false },
+};
+
+// No `viewport` export: Next already sends width=device-width, initial-scale=1, and an explicit
+// export made the dev server reload the page in a loop on this Next version.
+
+export const dynamic = "force-dynamic";
+// Background jobs (drafting, scoring, scheduling) may use up to Vercel's 5-minute limit.
+export const maxDuration = 300;
+
+/** The page frame only; the signed-in app (sidebar, data) is app/(app)/layout.tsx. */
+export default function RootLayout({ children }: { children: React.ReactNode }) {
+  return (
+    <html lang="en">
+      <body className={`${geist.variable} ${geistMono.variable} min-h-screen font-sans`}>{children}</body>
+    </html>
+  );
+}

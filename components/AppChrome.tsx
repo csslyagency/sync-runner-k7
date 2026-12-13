@@ -1,0 +1,251 @@
+"use client";
+
+import Link, { useLinkStatus } from "next/link";
+import { AutopilotSwitch, type AutopilotState } from "./AutopilotSwitch";
+import { usePathname } from "next/navigation";
+import { useEffect, useState, type ReactNode } from "react";
+import { Logo } from "./Logo";
+import { PendingButton } from "./PendingButton";
+import { Avatar, Icon, Spinner, type IconName } from "./ui";
+
+const NAV: { href: string; label: string; short: string; icon: IconName }[] = [
+  { href: "/dashboard", label: "Dashboard", short: "Home", icon: "chart" as const },
+  { href: "/", label: "Matches", short: "Matches", icon: "target" as const },
+  { href: "/jobs", label: "Jobs", short: "Jobs", icon: "file" as const },
+  { href: "/startups", label: "All startups", short: "Startups", icon: "list" as const },
+  { href: "/outbox", label: "Outbox", short: "Outbox", icon: "send" as const },
+  { href: "/fit", label: "Best fit", short: "Best fit", icon: "sparkles" as const },
+  { href: "/daily", label: "Daily searches", short: "Daily", icon: "search" as const },
+  { href: "/profile", label: "Profile", short: "Profile", icon: "user" as const },
+  { href: "/guides", label: "Guides", short: "Guides", icon: "book" as const },
+  { href: "/settings", label: "Settings", short: "Settings", icon: "settings" as const },
+];
+// sidebar section labels, shown above the first item of each group
+const SECTION_START: Record<string, string> = { "/dashboard": "Workspace", "/fit": "You", "/guides": "Help" };
+// the phone tab bar has room for five; the rest are under the top bar's menu
+const TABS = ["/dashboard", "/", "/jobs", "/outbox", "/settings"];
+
+function active(path: string, href: string) {
+  return href === "/" ? path === "/" : path === href || path.startsWith(`${href}/`);
+}
+
+/**
+ * Instant feedback on a nav click: a small wheel appears beside the item while its page is on the
+ * way (the page's skeleton shows as soon as it arrives). A fixed-size slot, so nothing shifts.
+ */
+function NavPending({ className = "" }: { className?: string }) {
+  const { pending } = useLinkStatus();
+  return <span className={`grid h-3.5 w-3.5 shrink-0 place-items-center ${className}`}>{pending && <Spinner className="h-3.5 w-3.5" />}</span>;
+}
+
+export function AppChrome({
+  children,
+  ai,
+  mail,
+  mailLabel = "Brevo",
+  toReview,
+  signOut,
+  autopilot,
+  account,
+}: {
+  children: ReactNode;
+  ai: boolean;
+  mail: boolean;
+  mailLabel?: string;
+  toReview: number;
+  signOut: boolean;
+  /** accounts mode: who is signed in (owners also get the Admin page) */
+  account?: { name: string; email: string; admin: boolean };
+  autopilot: AutopilotState;
+}) {
+  const path = usePathname() ?? "/";
+  const [menu, setMenu] = useState(false);
+  useEffect(() => setMenu(false), [path]);
+  useEffect(() => {
+    if (!menu) return;
+    const close = (e: KeyboardEvent) => e.key === "Escape" && setMenu(false);
+    window.addEventListener("keydown", close);
+    return () => window.removeEventListener("keydown", close);
+  }, [menu]);
+  if (path === "/login") return <main className="min-h-screen">{children}</main>;
+  const more = [
+    ...NAV.filter((n) => !TABS.includes(n.href)),
+    ...(account ? [{ href: "/account", label: "Account", short: "Account", icon: "user" as const }] : []),
+    ...(account?.admin ? [{ href: "/admin", label: "Admin", short: "Admin", icon: "shield" as const }] : []),
+  ];
+
+  return (
+    <div className="lg:flex">
+      {/* desktop sidebar */}
+      <aside className="aurora-night sticky top-0 hidden h-screen w-[280px] shrink-0 flex-col overflow-hidden px-4 py-6 text-white lg:flex">
+        <Link href="/dashboard" className="relative flex items-center gap-3 px-2">
+          <Logo dark size={36} />
+        </Link>
+        <nav className="scroll-thin relative mt-7 flex min-h-0 flex-1 flex-col gap-0.5 overflow-y-auto pb-4 pr-1" aria-label="Main">
+          {[...NAV, ...(account?.admin ? [{ href: "/admin", label: "Admin", short: "Admin", icon: "shield" as const }] : [])].map((n) => {
+            const on = active(path, n.href);
+            const section = SECTION_START[n.href];
+            return (
+              <div key={n.href} className="contents">
+                {section && <p className={`mb-1.5 px-3 text-[11.5px] font-semibold uppercase tracking-[0.14em] text-white/35 ${n.href === "/dashboard" ? "" : "mt-5"}`}>{section}</p>}
+              <Link
+                href={n.href}
+                className={`group relative flex h-10 items-center gap-3 rounded-xl px-3 text-[15.5px] font-medium transition-all duration-200 ${
+                  on
+                    ? "bg-gradient-to-r from-white/[0.14] to-white/[0.03] text-white shadow-[inset_0_1px_0_rgba(255,255,255,0.08)]"
+                    : "text-white/60 hover:translate-x-[3px] hover:bg-gradient-to-r hover:from-white/[0.09] hover:to-white/[0.02] hover:text-white"
+                }`}
+              >
+                {on && <span className="absolute left-0 top-1/2 h-5 w-[3px] -translate-y-1/2 rounded-r-full bg-gradient-to-b from-[#a594ff] to-[#22d3ee]" />}
+                <Icon
+                  name={n.icon}
+                  className={`h-[19px] w-[19px] transition duration-200 ${on ? "text-[#a5f3fc]" : "group-hover:scale-110 group-hover:text-[#a5f3fc]"}`}
+                />
+                <span className="flex-1">{n.label}</span>
+                <NavPending className="text-[#a5f3fc]" />
+                {n.href === "/outbox" && toReview > 0 && (
+                  <span className="rounded-full bg-gradient-to-r from-brand-500 to-[#4f46e5] px-2 py-0.5 text-[12px] font-semibold leading-4 text-white shadow-[0_0_14px_rgba(114,89,255,0.6)]">
+                    {toReview}
+                  </span>
+                )}
+              </Link>
+              </div>
+            );
+          })}
+        </nav>
+        <div className="relative shrink-0 rounded-2xl border border-white/10 bg-white/[0.05] p-3 backdrop-blur-sm">
+          <AutopilotSwitch state={autopilot} dark compact />
+          <Link
+            href="/settings#connections"
+            title="Connections in Settings"
+            className="group/conn mt-2 flex items-center gap-3 rounded-lg px-1.5 py-1 text-[12.5px] text-white/55 transition hover:bg-white/[0.07] hover:text-white/85"
+          >
+            {[
+              [ai, "Gemini"],
+              [mail, mailLabel],
+            ].map(([ok, name]) => (
+              <span key={String(name)} className="inline-flex items-center gap-1.5">
+                <span className={`h-1.5 w-1.5 rounded-full ${ok ? "bg-emerald-400 shadow-[0_0_0_3px_rgba(52,211,153,0.18)]" : "bg-white/25"}`} />
+                {name}
+              </span>
+            ))}
+            <Icon name="chevron" className="ml-auto h-3 w-3 opacity-0 transition group-hover/conn:translate-x-0.5 group-hover/conn:opacity-60" />
+          </Link>
+          {signOut && (
+            <form action="/api/logout" method="post" className="mt-2 flex items-center gap-1.5 border-t border-white/10 pt-2">
+              {account ? (
+                <Link href="/account" title={account.email} className="flex min-w-0 flex-1 items-center gap-2.5 rounded-lg p-1 transition hover:bg-white/[0.07]">
+                  <Avatar name={account.name} size={30} />
+                  <span className="min-w-0">
+                    <span className="block truncate text-[13.5px] font-semibold text-white/90">{account.name}</span>
+                    <span className="block truncate text-[11.5px] text-white/40">{account.email}</span>
+                  </span>
+                </Link>
+              ) : (
+                <span className="flex-1" />
+              )}
+              <PendingButton
+                title="Sign out"
+                aria-label="Sign out"
+                className="grid h-8 w-8 shrink-0 place-items-center rounded-lg text-white/45 transition hover:bg-white/10 hover:text-white"
+                pendingText={<span className="sr-only">Signing out</span>}
+              >
+                <Icon name="logout" className="h-4 w-4" />
+              </PendingButton>
+            </form>
+          )}
+        </div>
+      </aside>
+
+      <div className="min-w-0 flex-1">
+        {/* phone top bar */}
+        <header className="glass sticky top-0 z-30 flex h-14 items-center justify-between border-b border-line/80 px-4 lg:hidden">
+          <Link href="/" className="flex items-center gap-2.5">
+            <Logo size={32} />
+          </Link>
+          <div className="-mr-1.5 flex items-center">
+            {[
+              { href: "/fit", icon: "sparkles" as const, label: "Best fit" },
+              { href: "/profile", icon: "user" as const, label: "Profile" },
+            ].map((l) => (
+              <Link
+                key={l.href}
+                href={l.href}
+                aria-label={l.label}
+                className={`grid h-10 w-10 place-items-center rounded-xl transition ${active(path, l.href) ? "bg-brand-50 text-brand-600" : "text-muted hover:bg-black/[0.04]"}`}
+              >
+                <Icon name={l.icon} className="h-5 w-5" />
+              </Link>
+            ))}
+            <button
+              type="button"
+              aria-label="More"
+              aria-expanded={menu}
+              onClick={() => setMenu((m) => !m)}
+              className={`grid h-10 w-10 place-items-center rounded-xl transition ${menu ? "bg-brand-50 text-brand-600" : "text-muted hover:bg-black/[0.04]"}`}
+            >
+              <Icon name={menu ? "x" : "menu"} className="h-5 w-5" />
+            </button>
+          </div>
+        </header>
+        {menu && (
+          <div className="fixed inset-0 z-50 lg:hidden" role="dialog" aria-label="More">
+            <button type="button" aria-label="Close" className="absolute inset-0 bg-black/20" onClick={() => setMenu(false)} />
+            <div className="absolute inset-x-3 top-16 rounded-2xl border border-line bg-white p-2 shadow-[0_24px_60px_-20px_rgba(18,17,26,0.45)]">
+              {account && (
+                <div className="border-b border-line px-3 pb-2.5 pt-1.5">
+                  <p className="truncate text-sm font-semibold">{account.name}</p>
+                  <p className="truncate text-xs text-muted">{account.email}</p>
+                </div>
+              )}
+              <div className="grid grid-cols-2 gap-1 p-1">
+                {more.map((n) => (
+                  <Link
+                    key={n.href}
+                    href={n.href}
+                    className={`flex items-center gap-2.5 rounded-xl px-3 py-2.5 text-sm font-medium transition ${active(path, n.href) ? "bg-brand-50 text-brand-700" : "text-ink hover:bg-canvas"}`}
+                  >
+                    <Icon name={n.icon} className="h-[18px] w-[18px] text-muted" />
+                    <span className="flex-1">{n.label}</span>
+                    <NavPending className="text-brand-600" />
+                  </Link>
+                ))}
+              </div>
+              {signOut && (
+                <form action="/api/logout" method="post" className="border-t border-line p-1 pt-2">
+                  <PendingButton className="flex w-full items-center gap-2.5 rounded-xl px-3 py-2.5 text-sm font-medium text-muted transition hover:bg-canvas hover:text-ink" pendingText="Signing out…">
+                    <Icon name="logout" className="h-[18px] w-[18px]" /> Sign out
+                  </PendingButton>
+                </form>
+              )}
+            </div>
+          </div>
+        )}
+        <main className="safe-bottom mx-auto w-full max-w-6xl px-4 py-6 sm:px-6 sm:py-8 lg:px-10 lg:py-10">{children}</main>
+      </div>
+
+      {/* phone tab bar: floating */}
+      <nav className="fixed inset-x-3 bottom-[calc(env(safe-area-inset-bottom)+0.75rem)] z-40 lg:hidden" aria-label="Main">
+        <div className="mx-auto grid max-w-md grid-cols-5 rounded-2xl border border-line/80 bg-white/[0.97] p-1.5 shadow-[0_16px_40px_-12px_rgba(18,17,26,0.3)] backdrop-blur-xl">
+          {NAV.filter((n) => TABS.includes(n.href)).map((n) => {
+            const on = active(path, n.href);
+            return (
+              <Link
+                key={n.href}
+                href={n.href}
+                className={`relative flex flex-col items-center gap-1 rounded-xl py-2 text-[11.5px] font-semibold transition ${on ? "bg-brand-50 text-brand-700" : "text-faint"}`}
+              >
+                <Icon name={n.icon} className="h-[21px] w-[21px]" />
+                {n.short}
+                <NavPending className="absolute left-1.5 top-1.5 text-brand-600" />
+                {n.href === "/outbox" && toReview > 0 && (
+                  <span className="absolute right-[18%] top-1 rounded-full bg-brand-600 px-1.5 text-[11px] font-semibold leading-4 text-white">{toReview}</span>
+                )}
+              </Link>
+            );
+          })}
+        </div>
+      </nav>
+    </div>
+  );
+}

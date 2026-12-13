@@ -1,0 +1,376 @@
+import { ImapFlow } from "imapflow";
+import { cancelScheduled } from "./mailer";
+import { db, now } from "./db";
+import { gmailAddress, gmailPassword, gmailReady } from "./gmail-account";
+import { bounceGuard, rememberBounce } from "./delivery";
+import { getSettings, putSetting, saveSettings, setting } from "./settings";
+import type { DraftRow } from "./types";
+
+/**
+ * Replies, read from your Gmail so follow-ups stop by themselves.
+ *
+ * Brevo sends from its own address with Reply-To set to your Gmail, so answers land there.
+ * With a Google app password (Settings → Gmail replies), ColdDoor signs in to Gmail over
+ * IMAP, opens All Mail READ-ONLY (nothing is marked read, moved or deleted) and looks only at
+ * messages from the people you emailed: sender, subject, date and the reply headers. It never
+ * downloads a message body.
+ *
+ * A message counts as their reply when it comes after your email and either answers it
+ * (In-Reply-To/References name your email's Message-ID), comes from the exact address you
+ * wrote to, or comes from someone else at that company (not Gmail/Outlook-type domains) with
+ * your subject. Out-of-office and other automatic answers are noted but don't count.
+ */
+
+const EVERY_MS = 10 * 60_000;
+const WINDOW_DAYS = 60;
+const FREEMAIL =
+  /^(gmail|googlemail|yahoo|ymail|outlook|hotmail|live|msn|icloud|me|mac|aol|proton|protonmail|pm|zoho|zohomail|yandex|gmx|mail|rediffmail|qq|163|126|fastmail|hey|tutanota)\.[a-z.]+$/;
+
+export class GmailError extends Error {}
+
+export { gmailAddress, gmailReady };
+
+/** Google's answers, in words that say what to do. */
+export function explainGmailError(err: unknown): string {
+  const e = err as { message?: string; responseText?: string; code?: string; authenticationFailed?: boolean };
+  const said = `${e?.responseText ?? ""} ${e?.message ?? ""}`.replace(/\s+/g, " ").trim();
+  if (/application-specific password required/i.test(said))
+    return "Gmail wants an app password here, not your Google password. Create one at myaccount.google.com/apppasswords and paste that.";
+  if (e?.authenticationFailed || /AUTHENTICATIONFAILED|invalid credentials|username and password not accepted/i.test(said))
+    return "Gmail didn't accept that address and app password. Check the address, then create a new app password at myaccount.google.com/apppasswords (it's 16 letters; spaces don't matter).";
+  if (/web login required|log ?in via your web browser|WEBALERT/i.test(said))
+    return "Google wants you to confirm this sign-in once: open Gmail in your browser, check for a security alert and confirm it's you, then try again.";
+  if (/ENOTFOUND|ETIMEDOUT|ECONNREFUSED|ECONNRESET|EAI_AGAIN|timed? ?out/i.test(said)) return "Couldn't reach Gmail (network). Try again in a minute.";
+  return `Gmail said: ${said.slice(0, 180) || "unknown error"}`;
+}
+
+async function withGmail<T>(fn: (c: ImapFlow) => Promise<T>, creds?: { address: string; password: string }): Promise<T> {
+  const user = creds?.address ?? gmailAddress();
+  const pass = (creds?.password ?? gmailPassword() ?? "").replace(/\s+/g, "");
+  if (!user || !pass) throw new GmailError("Connect Gmail in Settings first.");
+  const client = new ImapFlow({
+    host: "imap.gmail.com",
+    port: 993,
+    secure: true,
+    auth: { user, pass },
+    logger: false,
+    disableAutoIdle: true,
+    connectionTimeout: 20_000,
+    greetingTimeout: 15_000,
+    socketTimeout: 60_000,
+  });
+  client.on("error", () => undefined); // a dropped socket surfaces through the awaited call instead
+  try {
+    await client.connect();
+  } catch (err) {
+    throw new GmailError(explainGmailError(err));
+  }
+  try {
+    return await fn(client);
+  } finally {
+    await client.logout().catch(() => client.close());
+  }
+}
+
+/** All Mail (its name depends on Gmail's language), so archived replies are found too. */
+async function allMail(c: ImapFlow): Promise<string> {
+  const boxes = await c.list();
+  return boxes.find((b) => b.specialUse === "\\All")?.path ?? "[Gmail]/All Mail";
+}
+
+/** Signs in once with what you pasted, so Settings can say straight away whether it works. */
+export async function checkGmail(address: string, password: string): Promise<string> {
+  return withGmail(async (c) => allMail(c), { address, password });
+}
+
+// ---------------------------------------------------------------- reading replies
+
+/** "Re: Fwd:  Quick question " → "quick question" */
+export function bareSubject(s: string): string {
+  return s
+    .replace(/^(\s*(re|fwd?|aw|sv|antw|wg|tr|rif)\s*(\[\d+\])?\s*:\s*)+/i, "")
+    .replace(/\s+/g, " ")
+    .trim()
+    .toLowerCase();
+}
+
+export function parseHeaders(buf: Buffer | undefined): Record<string, string> {
+  const out: Record<string, string> = {};
+  if (!buf) return out;
+  const unfolded = buf.toString("utf8").replace(/\r?\n[ \t]+/g, " ");
+  for (const line of unfolded.split(/\r?\n/)) {
+    const i = line.indexOf(":");
+    if (i > 0) out[line.slice(0, i).trim().toLowerCase()] = line.slice(i + 1).trim();
+  }
+  return out;
+}
+
+/** Out-of-office notes, ATS acknowledgements and other machine answers. */
+export function isAutomatic(h: Record<string, string>, subject: string): boolean {
+  const auto = (h["auto-submitted"] ?? "").toLowerCase();
+  if (auto && auto !== "no") return true;
+  if (h["x-autoreply"] || h["x-autorespond"] || h["x-autoresponse"]) return true;
+  if (/^(auto_reply|bulk|junk|list)$/i.test(h["precedence"] ?? "")) return true;
+  return /^(auto(matic)?[\s-]*(reply|response|antwort)|out of (the )?office|ooo\b|away from|on (annual )?leave|on vacation|réponse automatique|automatische antwort|abwesend|abwesenheit|risposta automatica|respuesta automática)/i.test(
+    subject.trim(),
+  );
+}
+
+const ids = (s: string | undefined) => (s ?? "").match(/<[^<>\s]+>/g)?.map((x) => x.toLowerCase()) ?? [];
+
+export interface Sent {
+  id: number;
+  provider?: string | null;
+  kind: string;
+  parent_id: number | null;
+  company_id: number;
+  to_email: string;
+  subject: string;
+  message_id: string | null;
+  sent_at: string;
+  reply_note: string | null;
+}
+
+export interface MailMsg {
+  from: string;
+  at: string;
+  subject: string;
+  headers: Record<string, string>;
+}
+
+/**
+ * Which of our sent emails each message answers. The earliest answer per thread wins; an
+ * automatic answer (out of office) is only noted. Pure, so it can be tested without Gmail.
+ */
+export function matchReplies(
+  rows: Sent[],
+  messages: MailMsg[],
+  self: string[] = [],
+): { replies: { target: Sent; msg: MailMsg }[]; automatic: { target: Sent; note: string }[] } {
+  const mine = new Set(self.map((x) => x.trim().toLowerCase()).filter(Boolean));
+  const byAddress = new Map<string, Sent[]>();
+  const byDomain = new Map<string, Sent[]>();
+  const byMessageId = new Map<string, Sent>();
+  for (const r of rows) {
+    byAddress.set(r.to_email, [...(byAddress.get(r.to_email) ?? []), r]);
+    const domain = r.to_email.split("@")[1] ?? "";
+    if (domain && !FREEMAIL.test(domain)) byDomain.set(domain, [...(byDomain.get(domain) ?? []), r]);
+    if (r.message_id) byMessageId.set(r.message_id.trim().toLowerCase(), r);
+  }
+  const replies: { target: Sent; msg: MailMsg }[] = [];
+  const automatic: { target: Sent; note: string }[] = [];
+  const seen = new Set<number>();
+  for (const m of [...messages].sort((a, b) => a.at.localeCompare(b.at))) {
+    if (mine.has(m.from)) continue; // your own messages in the thread (a nudge you sent by hand) aren't their reply
+    if (/^(mailer-daemon|postmaster)@/i.test(m.from)) continue; // bounce notices are handled apart
+    const refs = [...ids(m.headers["in-reply-to"]), ...ids(m.headers["references"])];
+    const domain = m.from.split("@")[1] ?? "";
+    const candidates = new Map<number, Sent>();
+    for (const ref of refs) {
+      const r = byMessageId.get(ref);
+      if (r) candidates.set(r.id, r);
+    }
+    for (const r of byAddress.get(m.from) ?? []) candidates.set(r.id, r);
+    for (const r of byDomain.get(domain) ?? []) {
+      const ours = bareSubject(r.subject);
+      const theirs = bareSubject(m.subject);
+      if (ours.length >= 6 && theirs.length >= 6 && (theirs.includes(ours) || ours.includes(theirs))) candidates.set(r.id, r);
+    }
+    // the latest of our emails that came before this message
+    const target = [...candidates.values()].filter((r) => r.sent_at < m.at).sort((a, b) => b.sent_at.localeCompare(a.sent_at))[0];
+    if (!target) continue;
+    const root = target.kind === "followup" && target.parent_id ? target.parent_id : target.id;
+    if (seen.has(root)) continue;
+    if (isAutomatic(m.headers, m.subject)) {
+      automatic.push({ target, note: `Automatic answer ${m.at.slice(0, 10)}: “${m.subject.slice(0, 120)}”` });
+      continue;
+    }
+    seen.add(root);
+    replies.push({ target, msg: m });
+  }
+  return { replies, automatic };
+}
+
+export interface ReplyFound {
+  draftId: number;
+  company: string;
+  from: string;
+  at: string;
+  subject: string;
+}
+
+export interface ReplySync {
+  checked: number;
+  replies: ReplyFound[];
+  automatic: number;
+  cancelled: number;
+  bounced: string[];
+}
+
+/** Reads replies once (at most every 10 minutes unless forced) and records them. */
+export async function syncReplies({ force = false }: { force?: boolean } = {}): Promise<ReplySync> {
+  const none: ReplySync = { checked: 0, replies: [], automatic: 0, cancelled: 0, bounced: [] };
+  if (!gmailReady()) return none;
+  if (!force && Date.now() - Number(setting("reply_synced_at") ?? 0) < EVERY_MS) return none;
+  const conn = db();
+  const rows = conn
+    .prepare(
+      `SELECT id, kind, parent_id, company_id, lower(trim(to_email)) AS to_email, subject, message_id, sent_at, reply_note, provider FROM drafts
+        WHERE status = 'sent' AND to_email IS NOT NULL AND sent_at IS NOT NULL
+          AND julianday(sent_at) <= julianday('now') AND julianday(sent_at) > julianday('now', ?)`,
+    )
+    .all(`-${WINDOW_DAYS} days`) as Sent[];
+  // emails you sent yourself (tests) can't be told apart from your own messages
+  const self = new Set([gmailAddress(), getSettings().sender_email.toLowerCase()].filter(Boolean));
+  for (let i = rows.length - 1; i >= 0; i--) if (self.has(rows[i].to_email)) rows.splice(i, 1);
+  putSetting("reply_synced_at", String(Date.now()));
+  if (!rows.length) {
+    putSetting("reply_ok_at", now());
+    putSetting("reply_error", "");
+    return none;
+  }
+
+  const addresses = [...new Set(rows.map((r) => r.to_email))];
+  const domains = [...new Set(rows.map((r) => r.to_email.split("@")[1] ?? "").filter((d) => d && !FREEMAIL.test(d)))];
+  const oldest = new Date(Math.min(...rows.map((r) => Date.parse(r.sent_at))) - 86_400_000);
+  const after = `${oldest.getUTCFullYear()}/${oldest.getUTCMonth() + 1}/${oldest.getUTCDate()}`;
+  const terms = [...addresses, ...domains];
+
+  let messages: MailMsg[];
+  const bounces: { at: string; failed: string[] }[] = [];
+  try {
+    messages = await withGmail(async (c) => {
+      const lock = await c.getMailboxLock(await allMail(c), { readOnly: true });
+      try {
+        const uids = new Set<number>();
+        for (let i = 0; i < terms.length; i += 25) {
+          const found = await c.search({ gmraw: `from:(${terms.slice(i, i + 25).join(" OR ")}) after:${after}` }, { uid: true });
+          for (const u of found || []) uids.add(u);
+        }
+        // emails sent from your Gmail bounce back as notices from mailer-daemon
+        if (rows.some((r) => r.provider === "gmail")) {
+          const dsn = await c.search({ gmraw: `from:(mailer-daemon OR postmaster) after:${after}` }, { uid: true });
+          const dsnList = [...(dsn || [])].sort((a, b) => b - a).slice(0, 200);
+          if (dsnList.length)
+            for await (const m of c.fetch(dsnList, { uid: true, envelope: true, internalDate: true, headers: ["x-failed-recipients"] }, { uid: true })) {
+              const failed = (parseHeaders(m.headers)["x-failed-recipients"] ?? "")
+                .split(",")
+                .map((x) => x.trim().toLowerCase())
+                .filter((x) => x.includes("@"));
+              const when = m.internalDate ?? m.envelope?.date;
+              if (failed.length && when) bounces.push({ at: new Date(when).toISOString(), failed });
+            }
+        }
+        if (!uids.size) return [];
+        const list = [...uids].sort((a, b) => b - a).slice(0, 800); // newest first; plenty for a few hundred threads
+        const out: MailMsg[] = [];
+        const want = ["in-reply-to", "references", "auto-submitted", "x-autoreply", "x-autorespond", "x-autoresponse", "precedence"];
+        for await (const m of c.fetch(list, { uid: true, envelope: true, internalDate: true, headers: want }, { uid: true })) {
+          const from = m.envelope?.from?.[0]?.address?.toLowerCase();
+          const when = m.internalDate ?? m.envelope?.date;
+          if (!from || !when) continue;
+          out.push({ from, at: new Date(when).toISOString(), subject: m.envelope?.subject ?? "", headers: parseHeaders(m.headers) });
+        }
+        return out;
+      } finally {
+        lock.release();
+      }
+    });
+  } catch (err) {
+    const why = err instanceof GmailError ? err.message : explainGmailError(err);
+    putSetting("reply_error", why);
+    throw new GmailError(why);
+  }
+
+  const result: ReplySync = { checked: rows.length, replies: [], automatic: 0, cancelled: 0, bounced: [] };
+  result.bounced = applyBounces(rows, bounces);
+  if (result.bounced.length) {
+    const why = bounceGuard();
+    if (why && !getSettings().automation_paused) saveSettings({ automation_paused: true, automation_note: why });
+  }
+  const found = matchReplies(rows, messages, [gmailAddress(), getSettings().sender_email]);
+  for (const a of found.automatic) {
+    if (a.target.reply_note === a.note) continue;
+    conn.prepare("UPDATE drafts SET reply_note = ?, updated_at = ? WHERE id = ?").run(a.note, now(), a.target.id);
+    result.automatic++;
+  }
+  for (const { target, msg } of found.replies) {
+    result.cancelled += await recordReply(target, msg.from, msg.at, msg.subject);
+    const company = (conn.prepare("SELECT name FROM companies WHERE id = ?").get(target.company_id) as { name: string } | undefined)?.name ?? "?";
+    result.replies.push({ draftId: target.id, company, from: msg.from, at: msg.at, subject: msg.subject });
+  }
+  putSetting("reply_ok_at", now());
+  putSetting("reply_error", "");
+  return result;
+}
+
+/** Gmail's bounce notices for emails sent from your Gmail: each one marks that email Bounced, like Brevo's reports do. */
+export function applyBounces(rows: Sent[], bounces: { at: string; failed: string[] }[]): string[] {
+  const conn = db();
+  const out: string[] = [];
+  for (const b of bounces) {
+    for (const addr of b.failed) {
+      for (const r of rows.filter((x) => x.provider === "gmail" && x.to_email === addr && x.sent_at < b.at)) {
+        const changed = conn
+          .prepare("UPDATE drafts SET status = 'failed', delivery = 'bounced', delivery_at = ?, delivery_note = ?, error = ?, updated_at = ? WHERE id = ? AND status = 'sent'")
+          .run(b.at, "Gmail: the address doesn't exist or won't accept mail", "Bounced (Gmail's notice): change the address before sending again.", now(), r.id).changes;
+        if (!changed) continue;
+        rememberBounce(addr, b.at, "Gmail bounce notice");
+        out.push(addr);
+      }
+    }
+  }
+  return out;
+}
+
+/** Marks the whole thread replied and calls off its follow-ups (and any other pending follow-up to that company). */
+export async function recordReply(r: Sent, from: string, at: string, subject: string): Promise<number> {
+  const conn = db();
+  const root = r.kind === "followup" && r.parent_id ? r.parent_id : r.id;
+  conn
+    .prepare(
+      `UPDATE drafts SET status = 'replied', reply_at = ?, reply_from = ?, reply_subject = ?, updated_at = ?
+        WHERE (id = ? OR parent_id = ?) AND status = 'sent'`,
+    )
+    .run(at, from, subject.slice(0, 300), now(), root, root);
+  // follow-ups not sent yet, in this thread or to anyone else at the company
+  const pending = conn
+    .prepare(
+      `SELECT * FROM drafts WHERE kind = 'followup' AND status IN ('draft','approved','scheduled','failed')
+        AND (parent_id = ? OR company_id = ?)`,
+    )
+    .all(root, r.company_id) as DraftRow[];
+  let cancelled = 0;
+  for (const f of pending) {
+    if (f.status === "scheduled") {
+      try {
+        await cancelScheduled(f.id);
+      } catch {
+        continue; // already on its way out (or Brevo refused): leave it as it is
+      }
+    }
+    conn
+      .prepare("UPDATE drafts SET status = 'skipped', error = ?, updated_at = ? WHERE id = ?")
+      .run(`Not sent: ${from} replied on ${at.slice(0, 10)}`, now(), f.id);
+    cancelled++;
+  }
+  return cancelled;
+}
+
+/** What Settings and the Outbox show about the reply check. */
+export function replyStatus(): { connected: boolean; address: string; okAt: string | null; error: string | null; replied: number } {
+  const replied = (db().prepare("SELECT COUNT(*) AS n FROM drafts WHERE reply_at IS NOT NULL").get() as { n: number }).n;
+  return {
+    connected: gmailReady(),
+    address: gmailAddress(),
+    okAt: setting("reply_ok_at") || null,
+    error: setting("reply_error") || null,
+    replied,
+  };
+}
+
+/** True when Gmail was read successfully within the last `hours` (follow-ups need a fresh look). */
+export function repliesFresh(hours = 2): boolean {
+  const ok = setting("reply_ok_at");
+  return gmailReady() && !!ok && Date.now() - Date.parse(ok) < hours * 3_600_000;
+}

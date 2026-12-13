@@ -1,0 +1,9 @@
+# never upload personal data or local secrets
+data/
+.env
+.env.*
+!.env.example
+.tmp/
+*.db
+*.db-*
+*.log

@@ -1,0 +1,406 @@
+import Database from "libsql";
+import fs from "node:fs";
+import path from "node:path";
+import { currentTenant, multiUser, NoTenantError } from "./tenant";
+
+// Turso rewrites unquoted keyword-like column names in CREATE TABLE to capitals (key → KEY),
+// and results then come back as row.KEY; the quotes around "key" below keep it lowercase.
+/**
+ * One SQLite database holds everything: your profile, the startups and founders
+ * pulled from public sources, match scores, drafts, files and what was sent.
+ *
+ * - Locally (no database address): a plain file, data/founderline.db.
+ * - With an address (Vercel, or your Mac once you share one database): an
+ *   embedded replica. Reads come from a local copy; writes go to the Turso database
+ *   and every copy catches up on its next sync. Same synchronous API either way.
+ */
+const DB_PATH = process.env.FOUNDERLINE_DB || path.join(process.cwd(), "data", "founderline.db");
+// FOUNDERLINE_DB_URL/_TOKEN win over Vercel's Turso integration values (TURSO_DATABASE_URL/_AUTH_TOKEN):
+// on 11 Dec saves made through the integration's address were lost while reads worked, so the website
+// uses the same address and pass as the Mac. Always taken as a pair, never mixed.
+const OWN_DB = Boolean(process.env.FOUNDERLINE_DB_URL?.trim());
+const TURSO_URL = (OWN_DB ? process.env.FOUNDERLINE_DB_URL : process.env.TURSO_DATABASE_URL)?.trim() || "";
+const TURSO_TOKEN = (OWN_DB ? process.env.FOUNDERLINE_DB_TOKEN : process.env.TURSO_AUTH_TOKEN)?.trim() || "";
+const REPLICA_PATH =
+  process.env.FOUNDERLINE_REPLICA || (process.env.VERCEL ? "/tmp/founderline-replica.db" : path.join(process.cwd(), "data", "founderline-replica.db"));
+const SYNC_EVERY_MS = 10_000;
+// "remote" queries Turso directly (default on Vercel); "replica" keeps a synced local copy (default on the Mac).
+const REMOTE = (process.env.FOUNDERLINE_TURSO_MODE || (process.env.VERCEL ? "remote" : "replica")) === "remote";
+
+export const usingTurso = () => multiUser() || Boolean(TURSO_URL);
+
+const SCHEMA = `
+CREATE TABLE IF NOT EXISTS profile (
+  id INTEGER PRIMARY KEY CHECK (id = 1),
+  name TEXT, email TEXT, location TEXT,
+  linkedin_url TEXT, github TEXT, website TEXT,
+  headline TEXT,
+  raw_text TEXT,
+  analysis_json TEXT,
+  proof_points TEXT,
+  preferences_json TEXT,
+  updated_at TEXT
+);
+
+CREATE TABLE IF NOT EXISTS companies (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  "key" TEXT NOT NULL UNIQUE,
+  name TEXT NOT NULL,
+  website TEXT, domain TEXT,
+  one_liner TEXT, description TEXT,
+  location TEXT, country TEXT,
+  team_size INTEGER,
+  batch TEXT, tags TEXT,
+  yc_slug TEXT,
+  status TEXT NOT NULL DEFAULT 'new',          -- new | shortlisted | skipped
+  best_score INTEGER, ai_score INTEGER, ai_reason TEXT, ai_angle TEXT,
+  created_at TEXT NOT NULL, updated_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS people (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  company_id INTEGER NOT NULL REFERENCES companies(id) ON DELETE CASCADE,
+  full_name TEXT NOT NULL,
+  title TEXT, bio TEXT,
+  linkedin_url TEXT, twitter_url TEXT, hn_user TEXT,
+  email TEXT,
+  email_status TEXT NOT NULL DEFAULT 'none',   -- public | site | verified | guess | none
+  email_source TEXT,
+  is_founder INTEGER NOT NULL DEFAULT 0,
+  UNIQUE(company_id, full_name)
+);
+
+CREATE TABLE IF NOT EXISTS jobs (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  source TEXT NOT NULL,                        -- hn | yc
+  source_id TEXT NOT NULL,
+  company_id INTEGER NOT NULL REFERENCES companies(id) ON DELETE CASCADE,
+  title TEXT, location TEXT, remote TEXT, visa TEXT, salary TEXT, experience TEXT,
+  url TEXT, apply_url TEXT,
+  text TEXT,
+  posted_at TEXT,
+  contact_emails TEXT,                         -- JSON array of emails written in the post
+  poster TEXT,
+  rule_score INTEGER, rule_reasons TEXT,
+  created_at TEXT NOT NULL,
+  UNIQUE(source, source_id)
+);
+
+CREATE TABLE IF NOT EXISTS drafts (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  company_id INTEGER NOT NULL REFERENCES companies(id) ON DELETE CASCADE,
+  job_id INTEGER REFERENCES jobs(id) ON DELETE SET NULL,
+  person_id INTEGER REFERENCES people(id) ON DELETE SET NULL,
+  to_email TEXT, to_name TEXT,
+  subject TEXT NOT NULL, body TEXT NOT NULL,
+  kind TEXT NOT NULL DEFAULT 'first',          -- first | followup
+  parent_id INTEGER REFERENCES drafts(id) ON DELETE SET NULL,
+  status TEXT NOT NULL DEFAULT 'draft',        -- draft | approved | sending | sent | failed | skipped | replied | interview | closed
+  generated_by TEXT,
+  message_id TEXT, error TEXT,
+  sent_at TEXT,
+  created_at TEXT NOT NULL, updated_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS settings ("key" TEXT PRIMARY KEY, value TEXT);
+
+CREATE TABLE IF NOT EXISTS runs (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  kind TEXT NOT NULL,
+  status TEXT NOT NULL DEFAULT 'running',      -- running | done | failed
+  message TEXT,
+  log TEXT NOT NULL DEFAULT '',
+  started_at TEXT NOT NULL, finished_at TEXT
+);
+
+CREATE INDEX IF NOT EXISTS idx_jobs_company ON jobs(company_id);
+CREATE INDEX IF NOT EXISTS idx_people_company ON people(company_id);
+CREATE INDEX IF NOT EXISTS idx_drafts_company ON drafts(company_id);
+CREATE INDEX IF NOT EXISTS idx_drafts_status ON drafts(status);
+`;
+
+type Conn = InstanceType<typeof Database>;
+
+// Bump when migrate() gains a step: hosted databases run it once, then skip the checks.
+const SCHEMA_VERSION = "9";
+type GlobalWithDb = typeof globalThis & {
+  __founderlineDb?: Conn;
+  __founderlineSyncedAt?: number;
+  __founderlineUsedAt?: number;
+  /** accounts mode: one connection per person's database (or local working copy) */
+  __flTenantDbs?: Map<string, { conn: Conn; usedAt: number }>;
+};
+
+/** Additive column changes for databases created by an earlier version. */
+function migrate(conn: Conn) {
+  const cols = (table: string) => new Set((conn.prepare(`PRAGMA table_info(${table})`).all() as { name: string }[]).map((c) => c.name));
+  const company = cols("companies");
+  if (!company.has("regions")) conn.exec("ALTER TABLE companies ADD COLUMN regions TEXT");
+  if (!company.has("enriched_at")) conn.exec("ALTER TABLE companies ADD COLUMN enriched_at TEXT");
+  if (!company.has("funded_at")) conn.exec("ALTER TABLE companies ADD COLUMN funded_at TEXT"); // when news reported a round
+  if (!company.has("funding")) conn.exec("ALTER TABLE companies ADD COLUMN funding TEXT"); // e.g. "$5M Seed"
+  if (!company.has("funding_url")) conn.exec("ALTER TABLE companies ADD COLUMN funding_url TEXT"); // the article
+  const job = cols("jobs");
+  if (!job.has("board")) conn.exec("ALTER TABLE jobs ADD COLUMN board TEXT"); // e.g. hn:<thread>, yc:<slug>, greenhouse:<slug>
+  if (!job.has("last_seen_at")) conn.exec("ALTER TABLE jobs ADD COLUMN last_seen_at TEXT");
+  if (!job.has("closed_at")) conn.exec("ALTER TABLE jobs ADD COLUMN closed_at TEXT");
+  const draft = cols("drafts");
+  if (!draft.has("resume_path")) conn.exec("ALTER TABLE drafts ADD COLUMN resume_path TEXT"); // tailored resume for this application
+  if (!draft.has("sender_email")) conn.exec("ALTER TABLE drafts ADD COLUMN sender_email TEXT"); // which of your senders it goes from
+  if (!draft.has("sender_name")) conn.exec("ALTER TABLE drafts ADD COLUMN sender_name TEXT");
+  if (!draft.has("provider")) conn.exec("ALTER TABLE drafts ADD COLUMN provider TEXT"); // brevo | smtp | gmail
+  if (!draft.has("provider_ref")) conn.exec("ALTER TABLE drafts ADD COLUMN provider_ref TEXT"); // Brevo batch id (cancel a scheduled email)
+  if (!draft.has("resume_variant")) conn.exec("ALTER TABLE drafts ADD COLUMN resume_variant TEXT"); // resume choice for this email (null = fits the role)
+  if (!draft.has("delivery")) conn.exec("ALTER TABLE drafts ADD COLUMN delivery TEXT"); // what Brevo reports for it
+  if (!draft.has("delivery_at")) conn.exec("ALTER TABLE drafts ADD COLUMN delivery_at TEXT");
+  if (!draft.has("delivery_note")) conn.exec("ALTER TABLE drafts ADD COLUMN delivery_note TEXT");
+  if (!draft.has("reply_at")) conn.exec("ALTER TABLE drafts ADD COLUMN reply_at TEXT"); // their reply, found in Gmail
+  if (!draft.has("reply_from")) conn.exec("ALTER TABLE drafts ADD COLUMN reply_from TEXT");
+  if (!draft.has("reply_subject")) conn.exec("ALTER TABLE drafts ADD COLUMN reply_subject TEXT");
+  if (!draft.has("reply_note")) conn.exec("ALTER TABLE drafts ADD COLUMN reply_note TEXT"); // an automatic answer (out of office)
+  const profile = cols("profile");
+  if (!profile.has("linkedin_text")) conn.exec("ALTER TABLE profile ADD COLUMN linkedin_text TEXT");
+  if (!profile.has("resume_text")) conn.exec("ALTER TABLE profile ADD COLUMN resume_text TEXT");
+  conn.exec(`CREATE TABLE IF NOT EXISTS source_checks (
+    source TEXT NOT NULL, "key" TEXT NOT NULL, checked_at TEXT NOT NULL, ok INTEGER NOT NULL DEFAULT 1, note TEXT,
+    PRIMARY KEY (source, "key"))`);
+  conn.exec("CREATE TABLE IF NOT EXISTS files (name TEXT PRIMARY KEY, mime TEXT NOT NULL, bytes BLOB NOT NULL, updated_at TEXT NOT NULL)");
+  conn.exec("CREATE INDEX IF NOT EXISTS idx_jobs_board ON jobs(board)");
+  conn.exec("CREATE INDEX IF NOT EXISTS idx_jobs_open ON jobs(closed_at)");
+  conn.exec("CREATE INDEX IF NOT EXISTS idx_jobs_company_open ON jobs(company_id, closed_at, rule_score)");
+  conn.exec("CREATE INDEX IF NOT EXISTS idx_drafts_sent ON drafts(sent_at)");
+  // Jobs page: your marks (saved, applied, hidden…) and Gemini write-ups per job
+  conn.exec(`CREATE TABLE IF NOT EXISTS job_marks (
+    job_id INTEGER PRIMARY KEY, status TEXT NOT NULL, note TEXT, applied_at TEXT, updated_at TEXT NOT NULL)`);
+  conn.exec("CREATE INDEX IF NOT EXISTS idx_job_marks_status ON job_marks(status)");
+  conn.exec(`CREATE TABLE IF NOT EXISTS job_ai (
+    job_id INTEGER NOT NULL, kind TEXT NOT NULL, content TEXT NOT NULL, model TEXT, created_at TEXT NOT NULL,
+    PRIMARY KEY (job_id, kind))`);
+  conn.exec("CREATE INDEX IF NOT EXISTS idx_jobs_open_score ON jobs(closed_at, rule_score)");
+  conn.exec(`INSERT INTO settings ("key", value) VALUES ('schema_version', '${SCHEMA_VERSION}') ON CONFLICT("key") DO UPDATE SET value = excluded.value`);
+}
+
+/** True when this database already has the current schema (one cheap query). */
+function schemaCurrent(conn: Conn): boolean {
+  try {
+    const row = conn.prepare(`SELECT value FROM settings WHERE "key" = 'schema_version'`).get() as { value: string } | undefined;
+    return row?.value === SCHEMA_VERSION;
+  } catch {
+    return false; // brand-new database: no settings table yet
+  }
+}
+
+// ---------------------------------------------------------------- named placeholders
+// libsql sends named placeholders (@name, :name, $name) to Turso as blanks: on 11 Dec one Profile
+// save stored NULL in every column. Statements that use them are rewritten to plain ? placeholders,
+// with the values passed in the same order, so every caller can keep writing @name.
+
+type Positional = { sql: string; names: string[] };
+const positionalCache = new Map<string, Positional | null>();
+
+/** "… VALUES (@a, @b)" → "… VALUES (?, ?)" + ["a", "b"]; quoted text and -- comments are left alone. */
+export function toPositional(sql: string): Positional | null {
+  const cached = positionalCache.get(sql);
+  if (cached !== undefined) return cached;
+  let out = "";
+  const names: string[] = [];
+  let plain = false;
+  for (let i = 0; i < sql.length; ) {
+    const ch = sql[i];
+    if (ch === "'" || ch === '"' || ch === "`") {
+      let j = i + 1;
+      while (j < sql.length && !(sql[j] === ch && sql[j + 1] !== ch)) j += sql[j] === ch ? 2 : 1;
+      out += sql.slice(i, j + 1);
+      i = j + 1;
+    } else if (ch === "-" && sql[i + 1] === "-") {
+      const end = sql.indexOf("\n", i) === -1 ? sql.length : sql.indexOf("\n", i);
+      out += sql.slice(i, end);
+      i = end;
+    } else if ((ch === "@" || ch === ":" || ch === "$") && /[A-Za-z_]/.test(sql[i + 1] ?? "") && !/\w/.test(sql[i - 1] ?? "")) {
+      let j = i + 1;
+      while (j < sql.length && /\w/.test(sql[j])) j++;
+      names.push(sql.slice(i + 1, j));
+      out += "?";
+      i = j;
+    } else {
+      if (ch === "?") plain = true;
+      out += ch;
+      i++;
+    }
+  }
+  const result = names.length && !plain ? { sql: out, names } : null;
+  positionalCache.set(sql, result);
+  return result;
+}
+
+// Turso can drop a remote session ("stream not found") between requests on a warm Vercel server; on
+// 11 Dec that failed a Schedule click halfway. A connection idle for a while is replaced, and a statement
+// that hits a dropped session is prepared again on a fresh connection and run once more (never inside
+// a transaction, where the earlier statements would be lost).
+const REMOTE_IDLE_MS = 30_000;
+const STALE = /stream not found|stream expired|invalid baton|baton.*(expired|invalid)/i;
+
+const inTransaction = (conn: Conn) => {
+  try {
+    return Boolean((conn as unknown as { inTransaction: boolean }).inTransaction);
+  } catch {
+    return false;
+  }
+};
+
+function freshConnection(): Conn {
+  if (multiUser()) {
+    const t = currentTenant();
+    if (t) (globalThis as GlobalWithDb).__flTenantDbs?.delete(t.localPath ? `file:${t.localPath}` : t.dbUrl);
+  } else (globalThis as GlobalWithDb).__founderlineDb = undefined;
+  return db();
+}
+
+/** Exported for tests. */
+export function wrapConnection(conn: Conn, remote: boolean = Boolean(TURSO_URL && REMOTE)): Conn {
+  const prepare = conn.prepare.bind(conn) as (sql: string) => unknown;
+  const canRetry = (err: unknown) => Boolean(remote && STALE.test(String(err)) && !inTransaction(conn));
+  (conn as unknown as { prepare: (sql: string) => unknown }).prepare = (sql: string) => {
+    const p = toPositional(sql);
+    let stmt: Record<string, (...args: unknown[]) => unknown>;
+    try {
+      stmt = prepare(p ? p.sql : sql) as typeof stmt;
+    } catch (err) {
+      if (canRetry(err)) return freshConnection().prepare(sql);
+      throw err;
+    }
+    const order = (args: unknown[]) => {
+      const one = args[0];
+      if (!p || args.length !== 1 || !one || typeof one !== "object" || Array.isArray(one) || one instanceof Uint8Array) return args;
+      return p.names.map((n) => (one as Record<string, unknown>)[n] ?? null);
+    };
+    for (const m of ["run", "get", "all", "iterate"]) {
+      const f = stmt[m]?.bind(stmt);
+      if (!f) continue;
+      stmt[m] = (...args: unknown[]) => {
+        try {
+          return f(...order(args));
+        } catch (err) {
+          if (m !== "iterate" && canRetry(err)) return (freshConnection().prepare(sql) as unknown as typeof stmt)[m](...args);
+          throw err;
+        }
+      };
+    }
+    return stmt;
+  };
+  return conn;
+}
+
+function openLocal(file: string): Conn {
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  const conn = new Database(file);
+  conn.pragma("journal_mode = WAL");
+  conn.pragma("foreign_keys = ON");
+  conn.pragma("busy_timeout = 5000");
+  conn.exec(SCHEMA);
+  migrate(conn);
+  return conn;
+}
+
+/**
+ * Accounts mode: the signed-in person's own database (or, in a refresh, a local working copy of
+ * it). With nobody signed in it refuses, so a request can never fall back to someone else's data.
+ */
+function tenantDb(): Conn {
+  const t = currentTenant();
+  if (!t) throw new NoTenantError();
+  const g = globalThis as GlobalWithDb;
+  const conns = (g.__flTenantDbs ??= new Map());
+  const key = t.localPath ? `file:${t.localPath}` : t.dbUrl;
+  let e = conns.get(key);
+  if (e && !t.localPath && Date.now() - e.usedAt > REMOTE_IDLE_MS && !inTransaction(e.conn)) {
+    conns.delete(key); // idle a while: Turso may have dropped the session
+    e = undefined;
+  }
+  if (!e) {
+    let conn: Conn;
+    if (t.localPath) conn = openLocal(t.localPath);
+    else {
+      conn = new Database(t.dbUrl, { authToken: process.env.FOUNDERLINE_GROUP_TOKEN?.trim() ?? "" } as never);
+      if (!schemaCurrent(conn)) {
+        conn.exec(SCHEMA);
+        migrate(conn);
+      }
+    }
+    e = { conn: wrapConnection(conn, !t.localPath), usedAt: Date.now() };
+    conns.set(key, e);
+  }
+  e.usedAt = Date.now();
+  return e.conn;
+}
+
+export function db(): Conn {
+  if (multiUser()) return tenantDb();
+  const g = globalThis as GlobalWithDb;
+  if (g.__founderlineDb && TURSO_URL && REMOTE && Date.now() - (g.__founderlineUsedAt ?? 0) > REMOTE_IDLE_MS && !inTransaction(g.__founderlineDb)) {
+    g.__founderlineDb = undefined; // idle a while on a warm server: start a fresh session
+  }
+  g.__founderlineUsedAt = Date.now();
+  if (!g.__founderlineDb) {
+    let conn: Conn;
+    if (TURSO_URL && REMOTE) {
+      // Vercel: query Turso directly. A local copy would be re-downloaded on every cold start
+      // (each new server starts empty), which eats Turso's monthly sync allowance.
+      conn = new Database(TURSO_URL, { authToken: TURSO_TOKEN } as never);
+      if (!schemaCurrent(conn)) {
+        conn.exec(SCHEMA);
+        migrate(conn);
+      }
+    } else if (TURSO_URL) {
+      fs.mkdirSync(path.dirname(REPLICA_PATH), { recursive: true });
+      conn = new Database(REPLICA_PATH, { syncUrl: TURSO_URL, authToken: TURSO_TOKEN } as never);
+      (conn as unknown as { sync(): unknown }).sync();
+      g.__founderlineSyncedAt = Date.now();
+      // Schema changes are idempotent; skip the round trips once the remote has them.
+      if (!schemaCurrent(conn)) {
+        conn.exec(SCHEMA);
+        migrate(conn);
+        (conn as unknown as { sync(): unknown }).sync();
+      }
+    } else {
+      fs.mkdirSync(path.dirname(DB_PATH), { recursive: true });
+      conn = new Database(DB_PATH);
+      conn.pragma("journal_mode = WAL");
+      conn.pragma("foreign_keys = ON");
+      conn.pragma("busy_timeout = 5000");
+      conn.exec(SCHEMA);
+      migrate(conn);
+    }
+    g.__founderlineDb = wrapConnection(conn);
+  } else if (TURSO_URL && !REMOTE && Date.now() - (g.__founderlineSyncedAt ?? 0) > SYNC_EVERY_MS) {
+    // pick up what other copies (your Mac, the daily refresh) wrote since the last look
+    try {
+      (g.__founderlineDb as unknown as { sync(): unknown }).sync();
+    } catch {
+      // offline for a moment: keep serving the local copy
+    }
+    g.__founderlineSyncedAt = Date.now();
+  }
+  return g.__founderlineDb;
+}
+
+/** Push pending writes and pull others' (no-op for a plain local file). */
+export function syncNow(): void {
+  if (multiUser()) return; // every person's database is queried directly
+  const g = globalThis as GlobalWithDb;
+  if (TURSO_URL && !REMOTE && g.__founderlineDb) {
+    (g.__founderlineDb as unknown as { sync(): unknown }).sync();
+    g.__founderlineSyncedAt = Date.now();
+  }
+}
+
+export const now = () => new Date().toISOString();
+
+export function parseJson<T>(value: string | null | undefined, fallback: T): T {
+  if (!value) return fallback;
+  try {
+    return JSON.parse(value) as T;
+  } catch {
+    return fallback;
+  }
+}

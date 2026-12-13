@@ -1,0 +1,222 @@
+export type EmailStatus = "public" | "site" | "verified" | "guess" | "none";
+
+export type DraftStatus =
+  | "draft"
+  | "approved"
+  | "sending"
+  | "scheduled" // accepted by Brevo, goes out at sent_at
+  | "sent"
+  | "failed"
+  | "skipped"
+  | "replied"
+  | "interview"
+  | "closed";
+
+export interface ProfileAnalysis {
+  strengths: string[]; // "What you do well"
+  found_online: string[]; // "Your work we found online"
+  summary: string; // "In short"
+  skills: string[];
+  target_roles: string[];
+  years_experience: number | null;
+  seniority: string;
+  sources: string[];
+}
+
+export interface Preferences {
+  roles: string[]; // role words to look for
+  skills: string[]; // stack words that should raise a match
+  locations: string[]; // places you would live and work in
+  remote_ok: boolean;
+  relocate_ok: boolean; // open to moving country if the company sponsors a visa
+  avoid: string[]; // words that should sink a match (e.g. "clearance")
+  max_years_required: number; // drop roles asking for more years than this
+}
+
+export interface Profile {
+  name: string;
+  email: string;
+  location: string;
+  linkedin_url: string;
+  github: string;
+  website: string;
+  headline: string;
+  raw_text: string;
+  linkedin_text: string; // text of your LinkedIn "Save to PDF" export
+  resume_text: string; // text of your uploaded resume PDF
+  analysis: ProfileAnalysis | null;
+  proof_points: string;
+  preferences: Preferences;
+  updated_at: string | null;
+}
+
+export interface CompanyRow {
+  id: number;
+  key: string;
+  name: string;
+  website: string | null;
+  domain: string | null;
+  one_liner: string | null;
+  description: string | null;
+  location: string | null;
+  country: string | null;
+  team_size: number | null;
+  batch: string | null;
+  tags: string | null;
+  yc_slug: string | null;
+  regions: string | null;
+  status: "new" | "shortlisted" | "skipped";
+  best_score: number | null;
+  ai_score: number | null;
+  ai_reason: string | null;
+  ai_angle: string | null;
+  funded_at: string | null; // when news reported its latest round
+  funding: string | null; // e.g. "$5M Seed"
+  funding_url: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface PersonRow {
+  id: number;
+  company_id: number;
+  full_name: string;
+  title: string | null;
+  bio: string | null;
+  linkedin_url: string | null;
+  twitter_url: string | null;
+  hn_user: string | null;
+  email: string | null;
+  email_status: EmailStatus;
+  email_source: string | null;
+  is_founder: number;
+}
+
+export type JobSource =
+  | "hn"
+  | "yc"
+  | "himalayas"
+  | "remoteok"
+  | "remotive"
+  | "wwr"
+  | "jobicy"
+  | "workingnomads"
+  | "workablejobs" // jobs.workable.com search (kept apart from Workable boards read directly)
+  | "arbeitnow"
+  | "fourdayweek"
+  | "greenhouse"
+  | "lever"
+  | "ashby"
+  | "workable"
+  | "recruitee"
+  | "smartrecruiters"
+  | "breezy"
+  | "keka"
+  | "zohorecruit"
+  | "personio"
+  | "workday"
+  | "teamtailor"
+  | "bamboohr"
+  | "rippling"
+  | "gem"
+  | "jobvite"
+  | "pinpoint"
+  | "comeet"
+  | "join"
+  | "manatal"
+  | "jazzhr"
+  | "vcboard" // a VC firm's portfolio job board (Getro), for roles on the company's own page
+  | "adzuna"
+  | "jooble"
+  | "careers"; // schema.org JobPosting on the company's own careers page
+
+export interface JobRow {
+  id: number;
+  source: JobSource;
+  source_id: string;
+  company_id: number;
+  title: string | null;
+  location: string | null;
+  remote: string | null;
+  visa: string | null;
+  salary: string | null;
+  experience: string | null;
+  url: string | null;
+  apply_url: string | null;
+  text: string | null;
+  posted_at: string | null;
+  contact_emails: string | null;
+  poster: string | null;
+  rule_score: number | null;
+  rule_reasons: string | null;
+  created_at: string; // first time we saw it
+  board: string | null;
+  last_seen_at: string | null;
+  closed_at: string | null; // set when the posting disappears from its source
+}
+
+export interface DraftRow {
+  id: number;
+  company_id: number;
+  job_id: number | null;
+  person_id: number | null;
+  to_email: string | null;
+  to_name: string | null;
+  subject: string;
+  body: string;
+  kind: "first" | "followup";
+  parent_id: number | null;
+  status: DraftStatus;
+  generated_by: string | null;
+  message_id: string | null;
+  error: string | null;
+  sent_at: string | null;
+  resume_path: string | null;
+  sender_email: string | null; // which of your senders it goes out from (null = default)
+  sender_name: string | null;
+  provider: string | null; // brevo | gmail (your Gmail, through its app password) | smtp | hand (you sent it yourself)
+  provider_ref: string | null; // Brevo batch id of a scheduled email (to cancel it)
+  resume_variant: string | null; // which resume this email attaches (null = the one that fits the role)
+  delivery: string | null; // what Brevo reports: sent | delayed | delivered | opened | clicked | spam | blocked | bounced
+  delivery_at: string | null;
+  delivery_note: string | null; // Brevo's reason for a bounce, block or delay
+  reply_at: string | null; // when their reply reached your Gmail (found automatically)
+  reply_from: string | null;
+  reply_subject: string | null;
+  reply_note: string | null; // an automatic answer (out of office, "thanks for applying")
+  created_at: string;
+  updated_at: string;
+}
+
+export interface Settings {
+  sender_name: string;
+  sender_email: string;
+  signature: string;
+  daily_cap: number;
+  delay_min_s: number;
+  delay_max_s: number;
+  allow_guessed: boolean;
+  followup_days: number;
+  auto_followups: boolean; // the autopilot writes and sends follow-ups (only while Gmail replies are checked)
+  send_via: "brevo" | "gmail"; // which service sends your emails
+  min_score: number;
+  hn_threads: number; // how many monthly "Who is hiring?" threads to read
+  yc_max_age_days: number;
+  yc_max_companies: number; // how many of YC's hiring companies to read (all by default)
+  board_max_age_days: number; // remote job boards: ignore posts older than this
+  resume_path: string; // PDF attached to first emails sent from the app
+  attach_resume: boolean;
+  bcc_me: boolean; // Brevo also sends a hidden copy of each email to your own address
+  automation_paused: boolean; // the Pause switch: the autopilot writes, approves and schedules nothing new
+  automation_note: string; // why it's paused (by you, or automatically after bounces)
+  tailor_resume: boolean; // make a tailored one-page resume for each application
+  resume_mode: "versions" | "tailored" | "default"; // what first emails attach: your version for the role type, a generated one-pager, or your main resume
+  gemini_model: string; // main model for drafts and research
+  gemini_fallback_model: string; // used when the main model's free daily quota runs out
+  warmup: boolean; // ramp a new sender up to the daily cap over about ten days
+  send_mode: "review" | "auto"; // auto: new drafts to trusted addresses are approved and scheduled
+  auto_drafts_per_day: number; // how many new emails the daily run writes
+  send_window_start: number; // hour, recipient's local time
+  send_window_end: number;
+  weekdays_only: boolean;
+}

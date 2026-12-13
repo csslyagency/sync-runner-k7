@@ -1,0 +1,850 @@
+/**
+ * The server actions' code. app/actions.ts wraps every one so it runs as the signed-in person
+ * (lib/session.ts withUser); this file is never called from the browser directly.
+ */
+
+import { revalidatePath } from "next/cache";
+import { aiReady, analyzeProfile, applyKit, FREE_MODELS, interviewPrep, listModelsFor, rewriteLinkedIn, type ApplyKit, type InterviewPrep, type LinkedInRewrite, explainKeyError } from "@/lib/ai";
+import { ANSWER_LABELS, cachedAi, jobDetail, saveAi, saveAnswers, setJobMark, type ApplyAnswers, type JobMark } from "@/lib/jobs";
+import { cachedSenders, checkKey, clearBrevoCache, createSender, refreshBrevo, validateSender } from "@/lib/brevo";
+import { getSecret, setSecret } from "@/lib/secrets";
+import { removeResumeVersion, saveResumeVersion, VERSION_LABELS, type ResumeChoice } from "@/lib/resume-versions";
+import type { Variant } from "@/lib/resume";
+import { testAdzuna, testJooble } from "@/lib/ingest/apis";
+import { putFile } from "@/lib/files";
+import { keywordDemand } from "@/lib/fit";
+import { pdfText } from "@/lib/pdftext";
+import { buildTailoredPdf, loadResume, saveResume } from "@/lib/resume";
+import { enrichCompanies } from "@/lib/contacts";
+import { spawn } from "node:child_process";
+import fs from "node:fs";
+import path from "node:path";
+import { db, now, syncNow, usingTurso } from "@/lib/db";
+import { syncDeliveries } from "@/lib/delivery";
+import { checkGmail, syncReplies } from "@/lib/gmail";
+import { connectGas, disconnectGas, gasToken, syncGoogle } from "@/lib/gas";
+import { appsScriptSource } from "@/lib/gas-script";
+import { aiScoreTop, createDrafts, createFollowup, nextCompaniesToDraft, tailorDrafts, tailorResumeForDraft, rewriteDraft, rewriteTemplateDrafts } from "@/lib/drafts";
+import { refreshStartups, type Source } from "@/lib/ingest";
+import { cancelScheduled, startSendQueue, stopSending } from "@/lib/mailer";
+import { DEFAULT_PREFERENCES, getProfile, saveProfile } from "@/lib/profile";
+import { startRun } from "@/lib/runner";
+import { rescoreAll } from "@/lib/score";
+import { runScheduledNow, setHourly, setSchedule } from "@/lib/schedule";
+import { isHosted } from "@/lib/hosted";
+import { DEFAULT_SETTINGS, deleteSetting, getSettings, isWorkAddress, putSetting, saveSettings } from "@/lib/settings";
+import type { DraftStatus, EmailStatus, Preferences, Settings } from "@/lib/types";
+import { cookies } from "next/headers";
+import { AccountError, changePassword, deleteAccount, getUser, resetPassword, setAppSetting, setUserRole, setUserStatus } from "@/lib/accounts";
+import { AUTH_COOKIE, SESSION_DAYS, signSession } from "@/lib/auth";
+import { currentTenant, multiUser } from "@/lib/tenant";
+
+const refreshAll = () => {
+  revalidatePath("/", "layout");
+};
+
+// ---------------------------------------------------------------- background runs
+
+/** What a run button gets back: the run to watch, or why it couldn't start. */
+export type RunStart = number | { error: string };
+
+/**
+ * In production Next.js hides a thrown error's message (the page only sees "Minified React error #441"),
+ * so actions behind run buttons hand the reason back as data.
+ */
+async function asRun(start: () => number | Promise<number>): Promise<RunStart> {
+  try {
+    return await start();
+  } catch (err) {
+    return { error: err instanceof Error ? err.message : String(err) };
+  }
+}
+
+export async function refreshStartupsAction(sources: Source[] = ["hn", "yc", "boards", "ats", "apis"]): Promise<RunStart> {
+  return asRun(async () => {
+    if (multiUser())
+      throw new Error("Jobs are refreshed for every account every hour, and new matches arrive on their own.");
+    if (isHosted())
+      throw new Error("The full refresh takes about 20 minutes, longer than Vercel allows. It runs on GitHub every hour and fills this same database.");
+    if (usingTurso()) {
+      // Shared database: run the batched refresh script in the background (same as the daily schedule).
+      const conn = db();
+      const busy = conn.prepare("SELECT id FROM runs WHERE kind = 'ingest' AND status = 'running' AND julianday(started_at) > julianday('now', '-3 hours')").get();
+      if (busy) throw new Error("A refresh is already running.");
+      const id = Number((conn.prepare("INSERT INTO runs (kind, status, message, started_at) VALUES ('ingest', 'running', 'Running on this Mac (about 20 min)', ?) RETURNING id").get(now()) as { id: number }).id);
+      syncNow();
+      const logDir = path.join(process.cwd(), "data", "logs");
+      fs.mkdirSync(logDir, { recursive: true });
+      const out = fs.openSync(path.join(logDir, "manual-refresh.log"), "a");
+      const child = spawn(path.join(process.cwd(), "node_modules", ".bin", "tsx"), ["scripts/ingest.ts", ...sources], {
+        cwd: process.cwd(),
+        detached: true,
+        stdio: ["ignore", out, out],
+        env: { ...process.env, FOUNDERLINE_RUN_ID: String(id) },
+      });
+      child.unref();
+      return id;
+    }
+    return startRun("ingest", (log) => refreshStartups(log, sources));
+  });
+}
+
+export async function findEmailsAction(companyIds?: number[]): Promise<RunStart> {
+  return asRun(async () => {
+    return startRun("enrich", async (log) => {
+      const n = await enrichCompanies(log, companyIds, isHosted() ? 40 : 400);
+      rescoreAll();
+      return `${n} founder emails found or guessed`;
+    });
+  });
+}
+
+export async function aiScoreAction(limit = 60): Promise<RunStart> {
+  return asRun(async () => {
+    return startRun("score", (log) => aiScoreTop(log, limit));
+  });
+}
+
+function startDrafts(companyIds: number[], useAi = true): number {
+  if (!companyIds.length) throw new Error("Pick at least one company");
+  // On Vercel one run must finish within 5 minutes: about 12 emails with their resumes.
+  const ids = isHosted() ? companyIds.slice(0, 12) : companyIds;
+  return startRun("draft", async (log) => {
+    const msg = await createDrafts(log, ids, { useAi });
+    return ids.length < companyIds.length ? `${msg}. Did the first ${ids.length} of ${companyIds.length}; run it again for the rest.` : msg;
+  });
+}
+
+export async function draftAction(companyIds: number[], useAi = true): Promise<RunStart> {
+  return asRun(() => startDrafts(companyIds, useAi));
+}
+
+export async function draftTopAction(count = 20): Promise<RunStart> {
+  return asRun(async () => {
+    if (isHosted()) count = Math.min(count, 12);
+    const ids = nextCompaniesToDraft(count);
+    if (!ids.length) throw new Error("Every startup with a known email already has a draft. New ones arrive with the morning refresh.");
+    return startDrafts(ids);
+  });
+}
+
+export async function analyzeProfileAction(): Promise<RunStart> {
+  return asRun(async () => {
+    if (!aiReady()) throw new Error("Connect Gemini in Settings first.");
+    return startRun("analyze", async (log) => {
+      const p = getProfile();
+      log("Researching your public work…");
+      const analysis = await analyzeProfile(p, log);
+      saveProfile({ ...p, analysis });
+      return "Profile read-out updated";
+    });
+  });
+}
+
+export async function startSendingAction(): Promise<RunStart> {
+  return asRun(async () => {
+    return startSendQueue();
+  });
+}
+
+/**
+ * The Pause switch. Paused: the autopilot writes, approves and schedules nothing new (your own clicks
+ * still work). cancelQueued also takes back every email Brevo is holding for later.
+ */
+export async function setAutomationAction(paused: boolean, cancelQueued = false): Promise<string> {
+  saveSettings({ automation_paused: paused, automation_note: paused ? "paused by you" : "" });
+  let cancelled = 0;
+  let failed = 0;
+  if (paused && cancelQueued) {
+    const ids = (db().prepare("SELECT id FROM drafts WHERE status = 'scheduled' AND julianday(sent_at) > julianday('now')").all() as { id: number }[]).map((r) => r.id);
+    for (const id of ids) {
+      try {
+        await cancelScheduled(id);
+        cancelled++;
+      } catch {
+        failed++;
+      }
+    }
+  }
+  refreshAll();
+  if (!paused) return "Autopilot is on";
+  return `Autopilot paused${cancelled ? `; ${cancelled} scheduled email${cancelled === 1 ? "" : "s"} cancelled (back in Approved)` : ""}${failed ? `; ${failed} couldn't be cancelled` : ""}`;
+}
+
+/** Automatic mode on, not paused: new matches are written, approved and scheduled without you. */
+export async function enableAutopilotAction(): Promise<string> {
+  saveSettings({ send_mode: "auto", automation_paused: false, automation_note: "" });
+  refreshAll();
+  return "Autopilot is on";
+}
+
+/** Asks Brevo now what happened to the emails it sent (bounces go back to review). */
+export async function checkDeliveryAction(): Promise<string> {
+  try {
+    const r = await syncDeliveries({ force: true });
+    refreshAll();
+    if (!r.checked) return "Nothing due through Brevo in the last 30 days to check.";
+    return `Checked ${r.checked} email${r.checked === 1 ? "" : "s"} with Brevo: ${r.changed ? `${r.changed} updated` : "no changes"}${r.bounced.length ? `. Bounced: ${r.bounced.join(", ")} (back in To review)` : ""}.`;
+  } catch (err) {
+    return err instanceof Error ? err.message : String(err);
+  }
+}
+
+const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
+
+/** Gmail replies: signs in once with the address and app password you pasted, then saves them (the password encrypted). */
+export async function connectGmailAction(_prev: string | null, form: FormData): Promise<string> {
+  const address = String(form.get("address") ?? "").trim().toLowerCase();
+  const password = String(form.get("password") ?? "").replace(/\s+/g, "");
+  if (!/^[^@\s]+@[^@\s]+\.[a-z]{2,}$/i.test(address)) return "Enter the Gmail address your replies go to.";
+  if (!/^[a-z]{16}$/i.test(password))
+    return "Paste the 16-letter app password Google showed you (spaces don't matter). Your normal Google password won't work here.";
+  try {
+    await checkGmail(address, password);
+  } catch (err) {
+    return err instanceof Error ? err.message : String(err);
+  }
+  putSetting("gmail_address", address);
+  setSecret("gmail_app_password", password);
+  putSetting("reply_error", "");
+  let first = "";
+  try {
+    const r = await syncReplies({ force: true });
+    first = r.replies.length
+      ? ` Found ${plural(r.replies.length, "reply", "replies")} already: ${r.replies.map((x) => x.company).join(", ")}.`
+      : ` No replies yet to your ${plural(r.checked, "sent email", "sent emails")}.`;
+  } catch (err) {
+    first = ` (The first check didn't finish: ${err instanceof Error ? err.message : err})`;
+  }
+  refreshAll();
+  return `Connected to ${address}.${first}`;
+}
+
+/** The Apps Script to paste into script.google.com, with your token in it (shown only to you, signed in). */
+export async function gasScriptAction(): Promise<string> {
+  return appsScriptSource(gasToken());
+}
+
+export async function connectGasAction(_prev: string | null, form: FormData): Promise<string> {
+  try {
+    const account = await connectGas(String(form.get("url") ?? ""));
+    const g = await syncGoogle();
+    refreshAll();
+    return `Connected: Google sends as ${account} at each email's planned time.${g.uploaded ? ` ${g.uploaded} planned email${g.uploaded === 1 ? "" : "s"} uploaded.` : ""}`;
+  } catch (err) {
+    return err instanceof Error ? err.message : String(err);
+  }
+}
+
+export async function disconnectGasAction(): Promise<void> {
+  disconnectGas();
+  refreshAll();
+}
+
+export async function syncGasAction(): Promise<string> {
+  try {
+    const g = await syncGoogle();
+    refreshAll();
+    return g.note ? `${g.note}. ${g.waiting} waiting at Google.` : `In step: ${g.waiting} waiting at Google.`;
+  } catch (err) {
+    return err instanceof Error ? err.message : String(err);
+  }
+}
+
+export async function disconnectGmailAction(): Promise<void> {
+  setSecret("gmail_app_password", null);
+  for (const k of ["gmail_address", "reply_ok_at", "reply_error", "reply_synced_at"]) deleteSetting(k);
+  refreshAll();
+}
+
+export async function checkRepliesAction(): Promise<string> {
+  try {
+    const r = await syncReplies({ force: true });
+    refreshAll();
+    if (!r.checked) return "No sent emails from the last 60 days to check.";
+    const found = r.replies.length ? `${plural(r.replies.length, "new reply", "new replies")}: ${r.replies.map((x) => x.company).join(", ")}` : "no new replies";
+    return `Checked ${plural(r.checked, "sent email", "sent emails")}: ${found}${r.cancelled ? `; ${plural(r.cancelled, "follow-up", "follow-ups")} called off` : ""}${r.automatic ? `; ${plural(r.automatic, "automatic answer", "automatic answers")} noted` : ""}.`;
+  } catch (err) {
+    return err instanceof Error ? err.message : String(err);
+  }
+}
+
+export async function cancelScheduledAction(draftId: number): Promise<void> {
+  await cancelScheduled(draftId);
+  refreshAll();
+}
+
+export async function stopSendingAction(): Promise<void> {
+  stopSending();
+}
+
+// ---------------------------------------------------------------- quick mutations
+
+export async function rescoreAction(): Promise<void> {
+  rescoreAll();
+  refreshAll();
+}
+
+export async function setCompanyStatusAction(id: number, status: "new" | "shortlisted" | "skipped"): Promise<void> {
+  db().prepare("UPDATE companies SET status = ?, updated_at = ? WHERE id = ?").run(status, now(), id);
+  refreshAll();
+}
+
+export async function setPersonEmailAction(personId: number, email: string, status: EmailStatus = "verified"): Promise<void> {
+  const clean = email.trim().toLowerCase();
+  db()
+    .prepare("UPDATE people SET email = ?, email_status = ?, email_source = ? WHERE id = ?")
+    .run(clean || null, clean ? status : "none", clean ? "Entered by you" : null, personId);
+  // keep unsent drafts for this person in step
+  db().prepare("UPDATE drafts SET to_email = ?, updated_at = ? WHERE person_id = ? AND status IN ('draft','approved','failed')").run(clean || null, now(), personId);
+  refreshAll();
+}
+
+export async function updateDraftAction(
+  id: number,
+  patch: { subject?: string; body?: string; to_email?: string; to_name?: string },
+): Promise<void> {
+  const conn = db();
+  const cur = conn.prepare("SELECT status FROM drafts WHERE id = ?").get(id) as { status: DraftStatus } | undefined;
+  if (!cur) throw new Error("Draft not found");
+  if (!["draft", "approved", "failed", "skipped"].includes(cur.status)) throw new Error("Sent emails can't be edited");
+  conn
+    .prepare(
+      `UPDATE drafts SET subject = COALESCE(?, subject), body = COALESCE(?, body), to_email = COALESCE(?, to_email),
+       to_name = COALESCE(?, to_name), error = NULL, updated_at = ? WHERE id = ?`,
+    )
+    .run(patch.subject ?? null, patch.body ?? null, patch.to_email?.trim().toLowerCase() ?? null, patch.to_name ?? null, now(), id);
+  refreshAll();
+}
+
+const TRANSITIONS: Record<string, DraftStatus[]> = {
+  approve: ["draft", "failed", "skipped"],
+  unapprove: ["approved"],
+  skip: ["draft", "approved", "failed"],
+  restore: ["skipped"],
+};
+
+export async function bulkDraftAction(ids: number[], action: "approve" | "unapprove" | "skip" | "restore" | "delete"): Promise<number> {
+  if (!ids.length) return 0;
+  const conn = db();
+  const marks = ids.map(() => "?").join(",");
+  let changed = 0;
+  if (action === "delete") {
+    changed = conn.prepare(`DELETE FROM drafts WHERE id IN (${marks}) AND status IN ('draft','skipped','failed')`).run(...ids).changes;
+  } else {
+    const to: DraftStatus = action === "approve" ? "approved" : action === "skip" ? "skipped" : "draft";
+    const from = TRANSITIONS[action];
+    changed = conn
+      .prepare(`UPDATE drafts SET status = ?, updated_at = ? WHERE id IN (${marks}) AND status IN (${from.map(() => "?").join(",")})`)
+      .run(to, now(), ...ids, ...from).changes;
+  }
+  refreshAll();
+  return changed;
+}
+
+/** For emails you sent yourself from Gmail. */
+export async function markSentAction(id: number): Promise<void> {
+  db()
+    .prepare("UPDATE drafts SET status = 'sent', sent_at = ?, provider = 'hand', error = NULL, updated_at = ? WHERE id = ? AND status IN ('draft','approved','failed')")
+    .run(now(), now(), id);
+  refreshAll();
+}
+
+export async function setOutcomeAction(id: number, status: "replied" | "interview" | "closed" | "sent"): Promise<void> {
+  db().prepare("UPDATE drafts SET status = ?, updated_at = ? WHERE id = ? AND status IN ('sent','replied','interview','closed')").run(status, now(), id);
+  refreshAll();
+}
+
+export async function tailorDraftAction(draftId: number): Promise<string> {
+  const out = await tailorResumeForDraft(draftId);
+  refreshAll();
+  return `${out.variant} version, ${out.pages} page${out.pages === 1 ? "" : "s"}`;
+}
+
+/** One waiting draft, written again with Gemini; returns the new text for the card. */
+export async function rewriteDraftAction(draftId: number): Promise<{ subject: string; body: string; generated_by: string }> {
+  const { subject, body, generated_by } = await rewriteDraft(draftId);
+  refreshAll();
+  return { subject, body, generated_by };
+}
+
+export async function rewriteTemplateDraftsAction(): Promise<RunStart> {
+  return asRun(async () => {
+    return startRun("rewrite", (log) => rewriteTemplateDrafts(log));
+  });
+}
+
+export async function tailorAllAction(): Promise<RunStart> {
+  return asRun(async () => {
+    return startRun("tailor", (log) => tailorDrafts(log));
+  });
+}
+
+export async function followupAction(parentId: number): Promise<number> {
+  const id = await createFollowup(parentId);
+  refreshAll();
+  return id;
+}
+
+// ---------------------------------------------------------------- profile + settings
+
+function lines(v: FormDataEntryValue | null): string[] {
+  return String(v ?? "")
+    .split(/[\n,]/)
+    .map((x) => x.trim())
+    .filter(Boolean);
+}
+
+export async function saveProfileAction(form: FormData): Promise<void> {
+  const p = getProfile();
+  const prefs: Preferences = {
+    roles: lines(form.get("roles")),
+    skills: lines(form.get("skills")),
+    locations: lines(form.get("locations")),
+    remote_ok: form.get("remote_ok") === "on",
+    relocate_ok: form.get("relocate_ok") === "on",
+    avoid: lines(form.get("avoid")),
+    max_years_required: Number(form.get("max_years_required") || DEFAULT_PREFERENCES.max_years_required),
+  };
+  saveProfile({
+    ...p,
+    name: String(form.get("name") ?? "").trim(),
+    email: String(form.get("email") ?? "").trim(),
+    location: String(form.get("location") ?? "").trim(),
+    linkedin_url: String(form.get("linkedin_url") ?? "").trim(),
+    github: String(form.get("github") ?? "").trim(),
+    website: String(form.get("website") ?? "").trim(),
+    headline: String(form.get("headline") ?? "").trim(),
+    raw_text: String(form.get("raw_text") ?? ""),
+    proof_points: String(form.get("proof_points") ?? ""),
+    preferences: {
+      ...prefs,
+      roles: prefs.roles.length ? prefs.roles : DEFAULT_PREFERENCES.roles,
+      skills: prefs.skills.length ? prefs.skills : DEFAULT_PREFERENCES.skills,
+    },
+  });
+  rescoreAll();
+  refreshAll();
+}
+
+/** Saves the settings a form lists in its hidden "_fields" input (unchecked checkboxes become false). */
+export async function saveSettingsAction(form: FormData): Promise<void> {
+  const fields = String(form.get("_fields") ?? "")
+    .split(",")
+    .map((f) => f.trim())
+    .filter((f) => f in DEFAULT_SETTINGS) as (keyof Settings)[];
+  const patch: Record<string, unknown> = {};
+  for (const key of fields) {
+    const def = DEFAULT_SETTINGS[key];
+    const raw = form.get(key);
+    if (typeof def === "boolean") patch[key] = raw === "on" || raw === "true";
+    else if (typeof def === "number") {
+      if (raw === null || raw === "") continue;
+      const n = Number(raw);
+      if (Number.isFinite(n)) patch[key] = n;
+    } else if (raw !== null) patch[key] = String(raw).trim();
+  }
+  if (typeof patch.daily_cap === "number") patch.daily_cap = Math.max(1, Math.min(300, Math.round(patch.daily_cap)));
+  if (typeof patch.auto_drafts_per_day === "number") patch.auto_drafts_per_day = Math.max(0, Math.min(300, Math.round(patch.auto_drafts_per_day)));
+  for (const k of ["send_window_start", "send_window_end"] as const) if (typeof patch[k] === "number") patch[k] = Math.max(0, Math.min(24, patch[k] as number));
+  if (patch.send_mode !== undefined && patch.send_mode !== "auto") patch.send_mode = "review";
+  if (patch.send_via !== undefined && patch.send_via !== "gmail") patch.send_via = "brevo";
+  if (patch.resume_mode !== undefined && !["versions", "tailored", "default"].includes(String(patch.resume_mode))) patch.resume_mode = "versions";
+  if (typeof patch.sender_email === "string") {
+    patch.sender_email = (patch.sender_email as string).toLowerCase();
+    if (patch.sender_email && isWorkAddress(patch.sender_email as string)) throw new Error("That's a blocked (work) address. Use a personal one.");
+  }
+  saveSettings(patch as Partial<Settings>);
+  refreshAll();
+}
+
+// ---------------------------------------------------------------- connections (Gemini, Brevo, senders)
+
+export async function connectGeminiAction(_prev: string | null, form: FormData): Promise<string> {
+  const key = String(form.get("key") ?? "").trim();
+  if (key.length < 20) return "Paste the whole key from Google AI Studio.";
+  let models: string[];
+  try {
+    models = await listModelsFor(key);
+  } catch (err) {
+    return explainKeyError(err);
+  }
+  setSecret("gemini_api_key", key);
+  putSetting("gemini_models", JSON.stringify(models));
+  // Use the best free models this key can see.
+  const s = getSettings();
+  const has = (m: string) => models.includes(m);
+  const patch: Partial<Settings> = {};
+  if (!has(s.gemini_model)) {
+    const best = FREE_MODELS.find((m) => !/lite/.test(m.id) && has(m.id)) ?? FREE_MODELS.find((m) => has(m.id));
+    if (best) patch.gemini_model = best.id;
+  }
+  if (!has(s.gemini_fallback_model)) {
+    const lite = FREE_MODELS.find((m) => /lite/.test(m.id) && has(m.id));
+    if (lite) patch.gemini_fallback_model = lite.id;
+  }
+  if (Object.keys(patch).length) saveSettings(patch);
+  refreshAll();
+  return `Connected. ${models.length} Gemini models available to this key.`;
+}
+
+export async function disconnectGeminiAction(): Promise<void> {
+  setSecret("gemini_api_key", null);
+  refreshAll();
+}
+
+export async function connectBrevoAction(_prev: string | null, form: FormData): Promise<string> {
+  const key = String(form.get("key") ?? "").trim();
+  if (/^xsmtpsib-/.test(key)) return "That's Brevo's SMTP key. Paste an API key instead: SMTP & API → API keys → Generate a new API key (it starts with xkeysib-).";
+  if (!/^xkeysib-/.test(key) && key.length < 30) return "Paste the whole API key (it starts with xkeysib-).";
+  try {
+    const acct = await checkKey(key);
+    setSecret("brevo_api_key", key);
+    const { senders } = await refreshBrevo();
+    const s = getSettings();
+    const active = senders.filter((x) => x.active && !isWorkAddress(x.email));
+    if (active.length && !active.some((x) => x.email === s.sender_email)) saveSettings({ sender_email: active[0].email, sender_name: s.sender_name || active[0].name });
+    refreshAll();
+    return `Connected to ${acct.email} (${acct.plan} plan). ${active.length ? `${active.length} verified sender${active.length === 1 ? "" : "s"}.` : "Add a sender below."}`;
+  } catch (err) {
+    return err instanceof Error ? err.message : String(err);
+  }
+}
+
+export async function disconnectBrevoAction(): Promise<void> {
+  setSecret("brevo_api_key", null);
+  clearBrevoCache();
+  refreshAll();
+}
+
+export async function refreshBrevoAction(): Promise<string> {
+  try {
+    const { account, senders } = await refreshBrevo();
+    refreshAll();
+    return `Updated: ${account.plan} plan, ${senders.filter((x) => x.active).length} verified senders.`;
+  } catch (err) {
+    return err instanceof Error ? err.message : String(err);
+  }
+}
+
+export async function addSenderAction(_prev: string | null, form: FormData): Promise<string> {
+  const name = String(form.get("name") ?? "").trim();
+  const email = String(form.get("email") ?? "").trim().toLowerCase();
+  if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) return "Enter a valid email address.";
+  if (isWorkAddress(email)) return "That's a blocked (work) address. Use a personal one.";
+  if (!getSecret("brevo_api_key")) return "Connect Brevo first.";
+  try {
+    if (!cachedSenders().some((x) => x.email === email)) await createSender(name || getSettings().sender_name || email, email);
+    await refreshBrevo();
+    refreshAll();
+    return `Brevo sent a 6-digit code to ${email}. Enter it next to that address below.`;
+  } catch (err) {
+    return err instanceof Error ? err.message : String(err);
+  }
+}
+
+export async function verifySenderAction(_prev: string | null, form: FormData): Promise<string> {
+  const id = Number(form.get("id"));
+  const otp = Number(String(form.get("otp") ?? "").replace(/\D/g, ""));
+  if (!id || !otp) return "Enter the 6-digit code from the email Brevo sent.";
+  try {
+    await validateSender(id, otp);
+    const { senders } = await refreshBrevo();
+    const s = getSettings();
+    const verified = senders.find((x) => x.id === id);
+    if (verified?.active && !s.sender_email) saveSettings({ sender_email: verified.email });
+    refreshAll();
+    return verified?.active ? `${verified.email} is verified.` : "Code accepted. Brevo may take a minute to mark it verified.";
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : String(err);
+    return /400|invalid|expired/i.test(msg) ? "That code didn't work (wrong or expired). Add the sender again for a new code." : msg;
+  }
+}
+
+export async function setDefaultSenderAction(email: string): Promise<void> {
+  if (isWorkAddress(email)) throw new Error("That's a blocked (work) address.");
+  const known = cachedSenders().find((x) => x.email === email.toLowerCase());
+  saveSettings({ sender_email: email.toLowerCase(), ...(known?.name ? { sender_name: known.name } : {}) });
+  refreshAll();
+}
+
+export async function setDraftSenderAction(draftId: number, email: string): Promise<void> {
+  if (email && isWorkAddress(email)) throw new Error("That's a blocked (work) address.");
+  const known = cachedSenders().find((x) => x.email === email.toLowerCase());
+  db()
+    .prepare("UPDATE drafts SET sender_email = ?, sender_name = ?, updated_at = ? WHERE id = ? AND status IN ('draft','approved','failed','skipped')")
+    .run(email ? email.toLowerCase() : null, email ? known?.name ?? null : null, now(), draftId);
+  refreshAll();
+}
+
+// ---------------------------------------------------------------- profile kit
+
+export async function uploadPdfAction(_prev: string | null, form: FormData): Promise<string> {
+  const rawKind = String(form.get("kind") ?? "");
+  // A resume version: "version-fullstack", "version-frontend", "version-ai" or "version-backend"
+  const version = /^version-(fullstack|frontend|ai|backend)$/.exec(rawKind)?.[1] as Variant | undefined;
+  if (version) {
+    const file = form.get("file");
+    if (!(file instanceof File) || file.size === 0) return "Choose a PDF first.";
+    if (file.size > 10 * 1024 * 1024) return "That PDF is over 10 MB.";
+    const bytes = new Uint8Array(await file.arrayBuffer());
+    if (String.fromCharCode(...bytes.slice(0, 4)) !== "%PDF") return "That file isn't a PDF.";
+    const { text, pages } = await pdfText(bytes);
+    if (text.length < 200) return "Couldn't read text from that PDF (is it a scanned image?).";
+    saveResumeVersion(version, bytes, (file.name || `${version}.pdf`).replace(/[^A-Za-z0-9._-]+/g, "_"), pages);
+    refreshAll();
+    return `${VERSION_LABELS[version]} version saved (${pages} page${pages === 1 ? "" : "s"}). ${VERSION_LABELS[version]} roles now get this file.`;
+  }
+  const kind = rawKind === "linkedin" ? "linkedin" : "resume";
+  const file = form.get("file");
+  if (!(file instanceof File) || file.size === 0) return "Choose a PDF first.";
+  if (file.size > 10 * 1024 * 1024) return "That PDF is over 10 MB.";
+  const bytes = new Uint8Array(await file.arrayBuffer());
+  if (String.fromCharCode(...bytes.slice(0, 4)) !== "%PDF") return "That file isn't a PDF.";
+  const { text, pages } = await pdfText(bytes);
+  if (text.length < 200) return "Couldn't read text from that PDF (is it a scanned image?).";
+  // Keep the original filename: it's what a founder sees on the attachment.
+  const original = (file.name || `${kind}.pdf`).replace(/[^A-Za-z0-9._-]+/g, "_").replace(/(\.pdf)?$/i, ".pdf");
+  const ref = putFile(`${kind}/${original}`, bytes);
+  const p = getProfile();
+  if (kind === "linkedin") saveProfile({ ...p, linkedin_text: text });
+  else {
+    saveProfile({ ...p, resume_text: text });
+    saveSettings({ resume_path: ref });
+    putSetting("resume_filename", original);
+  }
+  refreshAll();
+  return kind === "linkedin"
+    ? `LinkedIn PDF read: ${pages} page${pages === 1 ? "" : "s"}, ${text.length.toLocaleString()} characters. The fit report now compares it with your resume.`
+    : `Resume read: ${pages} page${pages === 1 ? "" : "s"}. It's now the default attachment. Tailored versions still use your resume data below; update that if your experience changed.`;
+}
+
+export async function saveResumeJsonAction(_prev: string | null, form: FormData): Promise<string> {
+  try {
+    saveResume(String(form.get("json") ?? ""));
+    refreshAll();
+    return "Saved. New tailored resumes use this.";
+  } catch (err) {
+    return `Not saved: ${err instanceof Error ? err.message : err}`;
+  }
+}
+
+/** Builds a tailored resume for one live opening (default: your best match) so you can see what changes. */
+export async function previewTailoredAction(jobId?: number): Promise<{ name: string; variant: string; company: string; title: string }> {
+  const conn = db();
+  const job = (
+    jobId
+      ? conn.prepare("SELECT j.*, c.name AS company, c.one_liner FROM jobs j JOIN companies c ON c.id = j.company_id WHERE j.id = ?").get(jobId)
+      : conn
+          .prepare(
+            "SELECT j.*, c.name AS company, c.one_liner FROM jobs j JOIN companies c ON c.id = j.company_id WHERE j.closed_at IS NULL AND c.status != 'skipped' ORDER BY COALESCE(c.ai_score, c.best_score) DESC, j.rule_score DESC LIMIT 1",
+          )
+          .get()
+  ) as { id: number; title: string; text: string; company: string; one_liner: string | null } | undefined;
+  if (!job) throw new Error("No live openings yet");
+  const name = `preview-job-${job.id}`;
+  const out = await buildTailoredPdf({ title: job.title ?? "", text: job.text ?? "", about: job.one_liner ?? "" }, name);
+  return { name, variant: out.variant, company: job.company, title: job.title ?? "" };
+}
+
+export async function rewriteLinkedInAction(): Promise<LinkedInRewrite> {
+  if (!aiReady()) throw new Error("Connect Gemini in Settings first.");
+  const demand = keywordDemand().rows.filter((r) => r.onResume).slice(0, 15).map((r) => r.keyword);
+  return rewriteLinkedIn(getProfile(), loadResume(), demand);
+}
+
+export async function setScheduleAction(form: FormData): Promise<void> {
+  if (isHosted()) throw new Error("The daily schedule lives on your Mac (Settings there).");
+  const on = form.get("on") === "1";
+  await setSchedule(on, String(form.get("time") || "07:30"));
+  refreshAll();
+}
+
+export async function setHourlyAction(form: FormData): Promise<void> {
+  if (isHosted()) throw new Error("The hourly refresh lives on your Mac (Settings there).");
+  await setHourly(form.get("on") === "1");
+  refreshAll();
+}
+
+export async function runScheduledNowAction(): Promise<void> {
+  if (isHosted()) throw new Error("Start the refresh from your Mac.");
+  await runScheduledNow();
+  refreshAll();
+}
+
+// ---------------------------------------------------------------- Jobs page
+
+export async function setJobMarkAction(jobId: number, status: JobMark | null): Promise<void> {
+  setJobMark(jobId, status);
+  refreshAll();
+}
+
+export async function applyKitAction(jobId: number, fresh = false): Promise<{ kit: ApplyKit; model: string | null }> {
+  const cached = fresh ? null : cachedAi(jobId, "kit");
+  if (cached) return { kit: JSON.parse(cached.content) as ApplyKit, model: cached.model };
+  if (!aiReady()) throw new Error("Connect Gemini in Settings first (free key from Google AI Studio).");
+  const j = jobDetail(jobId);
+  if (!j) throw new Error("Job not found");
+  const { kit, model } = await applyKit(getProfile(), getSettings(), j);
+  saveAi(jobId, "kit", JSON.stringify(kit), model);
+  return { kit, model };
+}
+
+export async function interviewPrepAction(jobId: number, fresh = false): Promise<{ prep: InterviewPrep; model: string | null }> {
+  const cached = fresh ? null : cachedAi(jobId, "prep");
+  if (cached) return { prep: JSON.parse(cached.content) as InterviewPrep, model: cached.model };
+  if (!aiReady()) throw new Error("Connect Gemini in Settings first (free key from Google AI Studio).");
+  const j = jobDetail(jobId);
+  if (!j) throw new Error("Job not found");
+  const { prep, model } = await interviewPrep(getProfile(), j);
+  saveAi(jobId, "prep", JSON.stringify(prep), model);
+  return { prep, model };
+}
+
+export async function saveAnswersAction(_prev: string | null, form: FormData): Promise<string> {
+  const a = Object.fromEntries(Object.keys(ANSWER_LABELS).map((k) => [k, String(form.get(k) ?? "").trim().slice(0, 600)])) as unknown as ApplyAnswers;
+  saveAnswers(a);
+  refreshAll();
+  return "Saved. Every job's apply kit now shows these, ready to copy.";
+}
+
+// ---------------------------------------------------------------- more job sources (optional free keys)
+
+export async function saveSourceKeysAction(_prev: string | null, form: FormData): Promise<string> {
+  const which = String(form.get("which") ?? "");
+  if (which === "adzuna") {
+    const id = String(form.get("app_id") ?? "").trim();
+    const key = String(form.get("app_key") ?? "").trim();
+    if (!id || !key) return "Paste both the Application ID and the Application Key.";
+    if (!(await testAdzuna(id, key))) return "Adzuna didn't accept those. Copy them again from developer.adzuna.com.";
+    setSecret("adzuna_app_id", id);
+    setSecret("adzuna_app_key", key);
+    refreshAll();
+    return "Adzuna connected. New India roles arrive with the next morning refresh.";
+  }
+  if (which === "jooble") {
+    const key = String(form.get("api_key") ?? "").trim();
+    if (key.length < 10) return "Paste the whole key from Jooble's email.";
+    if (!(await testJooble(key))) return "Jooble didn't accept that key.";
+    setSecret("jooble_api_key", key);
+    refreshAll();
+    return "Jooble connected. New India roles arrive with the next morning refresh.";
+  }
+  return "Unknown source";
+}
+
+export async function removeSourceKeyAction(which: "adzuna" | "jooble"): Promise<void> {
+  const conn = db();
+  if (which === "adzuna") {
+    setSecret("adzuna_app_id", null);
+    setSecret("adzuna_app_key", null);
+    // Adzuna's terms: remove its data when access ends.
+    conn.prepare("UPDATE drafts SET job_id = NULL WHERE job_id IN (SELECT id FROM jobs WHERE source = 'adzuna')").run();
+    conn.prepare("DELETE FROM job_marks WHERE job_id IN (SELECT id FROM jobs WHERE source = 'adzuna')").run();
+    conn.prepare("DELETE FROM job_ai WHERE job_id IN (SELECT id FROM jobs WHERE source = 'adzuna')").run();
+    conn.prepare("DELETE FROM jobs WHERE source = 'adzuna'").run();
+  } else {
+    setSecret("jooble_api_key", null);
+    conn.prepare("UPDATE jobs SET closed_at = ? WHERE source = 'jooble' AND closed_at IS NULL").run(now());
+  }
+  refreshAll();
+}
+
+// ---------------------------------------------------------------- resume versions
+
+export async function setDraftResumeAction(draftId: number, choice: ResumeChoice): Promise<void> {
+  const ok = ["auto", "fullstack", "frontend", "ai", "backend", "tailored", "default", "none"];
+  if (!ok.includes(choice)) throw new Error("Unknown resume choice");
+  db()
+    .prepare("UPDATE drafts SET resume_variant = ?, updated_at = ? WHERE id = ? AND status IN ('draft','approved','failed','skipped')")
+    .run(choice === "auto" ? null : choice, now(), draftId);
+  refreshAll();
+}
+
+export async function removeResumeVersionAction(v: Variant): Promise<void> {
+  removeResumeVersion(v);
+  refreshAll();
+}
+
+
+// ---------------------------------------------------------------- accounts (owner's tools, your password)
+
+function assertAdmin() {
+  const t = currentTenant();
+  if (!t || t.role !== "admin") throw new Error("Only the owner can do that.");
+  return t;
+}
+
+export async function setSeatLimitAction(_prev: string | null, form: FormData): Promise<string> {
+  assertAdmin();
+  const n = Math.round(Number(form.get("seats")));
+  if (!(n >= 1 && n <= 100)) return "Pick a number from 1 to 100.";
+  setAppSetting("seat_limit", String(n));
+  refreshAll();
+  return `Seat limit is now ${n}.`;
+}
+
+export async function setSignupsAction(open: boolean): Promise<string> {
+  assertAdmin();
+  setAppSetting("signups", open ? "open" : "closed");
+  refreshAll();
+  return open ? "Sign-ups are open." : "Sign-ups are closed.";
+}
+
+export async function resetPasswordAction(userId: number): Promise<string> {
+  const me = assertAdmin();
+  if (userId === me.userId) return "Change your own password on the Account page.";
+  const temp = resetPassword(userId);
+  refreshAll();
+  return `Temporary password: ${temp} (pass it on privately; they can change it under Account after signing in).`;
+}
+
+export async function setUserStatusAction(userId: number, status: "active" | "disabled"): Promise<string> {
+  const me = assertAdmin();
+  if (userId === me.userId) return "You can't switch off your own account.";
+  setUserStatus(userId, status);
+  refreshAll();
+  return status === "active" ? "Account switched on." : "Account switched off; they're signed out everywhere.";
+}
+
+export async function setUserRoleAction(userId: number, role: "admin" | "member"): Promise<string> {
+  const me = assertAdmin();
+  if (userId === me.userId) return "You can't change your own role.";
+  setUserRole(userId, role);
+  refreshAll();
+  return role === "admin" ? "Now an owner too." : "Now a member.";
+}
+
+export async function deleteUserAction(userId: number): Promise<string> {
+  const me = assertAdmin();
+  if (userId === me.userId) return "You can't delete your own account here.";
+  try {
+    await deleteAccount(userId);
+  } catch (err) {
+    return err instanceof Error ? err.message : String(err);
+  }
+  refreshAll();
+  return "Account and its database deleted.";
+}
+
+export async function changeMyPasswordAction(_prev: string | null, form: FormData): Promise<string> {
+  const me = currentTenant();
+  if (!me) return "Sign in first.";
+  try {
+    changePassword(me.userId, String(form.get("current") ?? ""), String(form.get("next") ?? ""));
+  } catch (err) {
+    return err instanceof AccountError ? err.message : String(err);
+  }
+  // every other session ended with the change; this browser gets a fresh one
+  const u = getUser(me.userId);
+  if (u) {
+    (await cookies()).set(AUTH_COOKIE, await signSession(u.id, u.session_version), {
+      httpOnly: true,
+      secure: Boolean(process.env.VERCEL),
+      sameSite: "lax",
+      path: "/",
+      maxAge: 60 * 60 * 24 * SESSION_DAYS,
+    });
+  }
+  return "Password changed. Your other devices are signed out.";
+}

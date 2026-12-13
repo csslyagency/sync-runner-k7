@@ -1,0 +1,197 @@
+import Link from "next/link";
+import { notFound } from "next/navigation";
+import { JobActions, OutcomeButtons } from "@/components/JobActions";
+import { ApplyKitPanel, CopyLine, PrepPanel } from "@/components/JobAi";
+import { MatchPill } from "@/components/JobCard";
+import { SourceCredit } from "@/components/SourceCredit";
+import { TailorPreview } from "@/components/TailorPreview";
+import { Avatar, Card, Icon } from "@/components/ui";
+import { aiReady, type ApplyKit, type InterviewPrep } from "@/lib/ai";
+import { db } from "@/lib/db";
+import { ANSWER_LABELS, cachedAi, getAnswers, jobDetail, otherRoles, whyAndSkills, workMode } from "@/lib/jobs";
+import { getProfile } from "@/lib/profile";
+import { versionForRole, VERSION_LABELS } from "@/lib/resume-versions";
+import { daysAgo, truncate } from "@/lib/text";
+import { requireUser } from "@/lib/session";
+
+export const metadata = { title: "Job" };
+
+export default async function JobPage({ params }: { params: Promise<{ id: string }> }) {
+  await requireUser(); // this person's own data only
+  const { id } = await params;
+  const j = jobDetail(Number(id));
+  if (!j) notFound();
+  const { why, watch, skills } = whyAndSkills(j.rule_reasons);
+  const ready = aiReady();
+  const kit = cachedAi(j.id, "kit");
+  const prep = cachedAi(j.id, "prep");
+  const answers = getAnswers();
+  const p = getProfile();
+  const others = otherRoles(j.company_id, j.id);
+  const fit = versionForRole(j.title ?? "", j.text ?? "");
+  const contact = db()
+    .prepare("SELECT full_name, email, email_status FROM people WHERE company_id = ? AND email IS NOT NULL ORDER BY is_founder DESC LIMIT 1")
+    .get(j.company_id) as { full_name: string; email: string; email_status: string } | undefined;
+  const apply = j.apply_url || j.url;
+  const posted = daysAgo(j.posted_at ?? j.created_at);
+  const linkedinPeople = `https://www.linkedin.com/search/results/people/?keywords=${encodeURIComponent(`${j.company} engineering`)}`;
+
+  return (
+    <div className="mx-auto max-w-4xl space-y-6">
+      <Link href="/jobs" className="inline-flex items-center gap-1 text-sm text-muted hover:text-ink">
+        <Icon name="chevron" className="h-4 w-4 rotate-180" /> Jobs
+      </Link>
+
+      <Card className="p-5 sm:p-6">
+        <div className="flex flex-wrap items-start justify-between gap-3">
+          <div className="flex min-w-0 flex-1 items-start gap-4">
+          <Avatar name={j.company} size={56} />
+          <div className="min-w-0">
+            <p className="text-sm font-medium text-muted">
+              <Link href={`/startups/${j.company_id}`} className="text-ink hover:text-brand-700">
+                {j.company}
+              </Link>
+              {j.batch && <span className="ml-1.5 text-xs text-orange-700">YC {j.batch}</span>}
+              {posted !== null && <span className="text-faint"> · posted {posted < 1 ? "today" : `${Math.round(posted)} days ago`}</span>}
+            </p>
+            <h1 className="mt-1 text-2xl font-semibold leading-tight tracking-tight">{j.title}</h1>
+            {j.one_liner && <p className="mt-1 text-sm text-muted">{j.one_liner}</p>}
+          </div>
+          </div>
+          <MatchPill score={j.rule_score} />
+        </div>
+        <div className="mt-3 flex flex-wrap gap-1.5">
+          {(j.remote || j.location) && <span className="chip">{truncate(j.remote ?? j.location ?? "", 60)}</span>}
+          <span className="chip">{workMode(j)}</span>
+          {j.experience && <span className="chip">{j.experience}</span>}
+          {j.salary && <span className="chip border-emerald-200 bg-emerald-50 text-emerald-700">{j.salary}</span>}
+          {j.visa && <span className="chip">{j.visa}</span>}
+          <SourceCredit source={j.source} />
+          {j.closed_at && <span className="chip border-red-200 bg-red-50 text-red-700">No longer listed</span>}
+        </div>
+        <div className="mt-4 flex flex-wrap items-center gap-2">
+          {apply && (
+            <a className="btn btn-primary" href={apply} target="_blank" rel="noreferrer">
+              Apply on their site <Icon name="external" className="h-3.5 w-3.5" />
+            </a>
+          )}
+          <JobActions jobId={j.id} mark={j.mark} />
+        </div>
+        <div className="mt-3">
+          <OutcomeButtons jobId={j.id} mark={j.mark} />
+        </div>
+      </Card>
+
+      {(why.length > 0 || skills.length > 0 || watch.length > 0) && (
+        <Card className="p-5 sm:p-6">
+          <h2 className="font-semibold">Why it matches</h2>
+          <ul className="mt-3 grid grid-cols-1 gap-1.5 text-sm sm:grid-cols-2">
+            {why.map((r) => (
+              <li key={r} className="flex gap-2">
+                <Icon name="check" className="mt-0.5 h-4 w-4 shrink-0 text-emerald-500" />
+                {r}
+              </li>
+            ))}
+            {watch.map((r) => (
+              <li key={r} className="flex gap-2 text-muted">
+                <Icon name="x" className="mt-0.5 h-4 w-4 shrink-0 text-faint" />
+                {r}
+              </li>
+            ))}
+          </ul>
+          {skills.length > 0 && (
+            <div className="mt-3 flex flex-wrap items-center gap-1.5">
+              <span className="text-xs font-medium text-muted">Skills you match</span>
+              {skills.map((s) => (
+                <span key={s} className="chip border-brand-200 bg-brand-50 text-brand-700">
+                  {s}
+                </span>
+              ))}
+            </div>
+          )}
+        </Card>
+      )}
+
+      <div className="grid grid-cols-1 gap-5 lg:grid-cols-2">
+        <Card className="p-5 sm:p-6">
+          <h2 className="font-semibold">Apply kit</h2>
+          <p className="mt-1 text-sm text-muted">Copy these into the application form. Fill in your standard answers once on the Profile page.</p>
+          <div className="mt-3 divide-y divide-line">
+            <CopyLine label="Name" value={p.name} />
+            <CopyLine label="Email" value={p.email} />
+            <CopyLine label="LinkedIn" value={p.linkedin_url} />
+            <CopyLine label="GitHub" value={p.github} />
+            <CopyLine label="Portfolio" value={p.website} />
+            {(Object.keys(ANSWER_LABELS) as (keyof typeof ANSWER_LABELS)[]).map((k) => (
+              <CopyLine key={k} label={ANSWER_LABELS[k]} value={answers[k]} />
+            ))}
+          </div>
+          <div className="mt-4 flex flex-wrap items-center gap-2">
+            {fit ? (
+              <a className="btn" href={`/api/resume-file?version=${fit.variant}`} target="_blank" rel="noreferrer">
+                <Icon name="file" className="h-4 w-4" /> Your {VERSION_LABELS[fit.variant]} resume
+              </a>
+            ) : (
+              <TailorPreview jobId={j.id} label="Resume tailored for this role" />
+            )}
+            <Link href="/profile#answers" className="btn btn-ghost">
+              Edit answers
+            </Link>
+          </div>
+        </Card>
+
+        <Card className="p-5 sm:p-6">
+          <h2 className="font-semibold">Cover letter and answers</h2>
+          <p className="mt-1 mb-3 text-sm text-muted">Gemini writes them from your profile and this post. Nothing is invented.</p>
+          <ApplyKitPanel jobId={j.id} ready={ready} initial={kit ? { kit: JSON.parse(kit.content) as ApplyKit, model: kit.model } : null} />
+        </Card>
+      </div>
+
+      <Card className="p-5 sm:p-6">
+        <h2 className="font-semibold">Interview prep</h2>
+        <p className="mt-1 mb-3 text-sm text-muted">Likely questions with answers from your real experience, questions to ask them, and honest gaps.</p>
+        <PrepPanel jobId={j.id} ready={ready} initial={prep ? { prep: JSON.parse(prep.content) as InterviewPrep, model: prep.model } : null} />
+      </Card>
+
+      <Card className="p-5 sm:p-6">
+        <h2 className="font-semibold">Get a referral or reach the founder</h2>
+        <div className="mt-3 flex flex-wrap gap-2">
+          {contact ? (
+            <Link className="btn btn-primary" href={`/startups/${j.company_id}#draft`}>
+              <Icon name="mail" /> Email {contact.full_name.replace(/\s*\(HN\)$/, "")}
+            </Link>
+          ) : (
+            <Link className="btn" href={`/startups/${j.company_id}`}>
+              Find someone to email
+            </Link>
+          )}
+          <a className="btn" href={linkedinPeople} target="_blank" rel="noreferrer">
+            People at {truncate(j.company, 24)} on LinkedIn <Icon name="external" className="h-3.5 w-3.5" />
+          </a>
+        </div>
+        <p className="mt-2 text-xs text-faint">LinkedIn opens in your browser; ColdDoor never signs in to it or reads it.</p>
+      </Card>
+
+      <Card className="p-5 sm:p-6">
+        <h2 className="font-semibold">The post</h2>
+        <pre className="mt-3 max-h-[32rem] overflow-auto whitespace-pre-wrap font-sans text-sm leading-relaxed text-ink/85">{j.text || "No description was published with this role. Open it on their site."}</pre>
+      </Card>
+
+      {others.length > 0 && (
+        <Card className="p-5 sm:p-6">
+          <h2 className="font-semibold">More roles at {j.company}</h2>
+          <ul className="mt-2 divide-y divide-line">
+            {others.map((o) => (
+              <li key={o.id}>
+                <Link href={`/jobs/${o.id}`} className="flex items-center justify-between gap-3 py-2.5 text-sm hover:text-brand-700">
+                  <span className="min-w-0 truncate font-medium">{o.title}</span>
+                  <span className="shrink-0 text-xs text-faint">{truncate(o.remote ?? o.location ?? "", 30)}</span>
+                </Link>
+              </li>
+            ))}
+          </ul>
+        </Card>
+      )}
+    </div>
+  );
+}

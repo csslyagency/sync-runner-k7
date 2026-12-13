@@ -1,0 +1,399 @@
+import crypto from "node:crypto";
+import Database from "libsql";
+import type { Tenant } from "./tenant";
+
+/**
+ * Accounts, when several people use one ColdDoor (FOUNDERLINE_MULTI_USER=1).
+ *
+ * The accounts database (FOUNDERLINE_HOME_DB_URL) holds only who has signed up: email, name, a
+ * scrypt hash of the password, their role and the name of their own database. Everything else a
+ * person has (profile, resume, emails, replies, settings, encrypted keys) lives in that database
+ * and nowhere else. Every database is in one Turso group and opened with its group key
+ * (FOUNDERLINE_GROUP_TOKEN); new ones are made through Turso's API (TURSO_PLATFORM_TOKEN) as a
+ * copy of the job catalogue (FOUNDERLINE_CATALOG_DB), so a new account starts with every job.
+ */
+
+type Conn = InstanceType<typeof Database>;
+
+export interface UserRow {
+  id: number;
+  email: string;
+  name: string;
+  password_hash: string;
+  role: "admin" | "member";
+  db_name: string;
+  db_url: string;
+  secret_material: string | null;
+  status: "active" | "disabled";
+  session_version: number;
+  created_at: string;
+  last_login_at: string | null;
+  failed_logins: number;
+  locked_until: string | null;
+}
+
+const HOME_SCHEMA = `
+CREATE TABLE IF NOT EXISTS users (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  email TEXT NOT NULL UNIQUE COLLATE NOCASE,
+  name TEXT NOT NULL DEFAULT '',
+  password_hash TEXT NOT NULL,
+  role TEXT NOT NULL DEFAULT 'member',
+  db_name TEXT NOT NULL UNIQUE,
+  db_url TEXT NOT NULL,
+  secret_material TEXT,
+  status TEXT NOT NULL DEFAULT 'active',
+  session_version INTEGER NOT NULL DEFAULT 1,
+  created_at TEXT NOT NULL,
+  last_login_at TEXT,
+  failed_logins INTEGER NOT NULL DEFAULT 0,
+  locked_until TEXT
+);
+CREATE TABLE IF NOT EXISTS app_settings ("key" TEXT PRIMARY KEY, value TEXT NOT NULL);
+`;
+
+/** What a sign-up can be told (the sign-up page shows these by code, never text from the address bar). */
+export const SIGNUP_MESSAGES = {
+  email: "Enter a valid email address.",
+  name: "Enter your name.",
+  password: "Use at least 10 characters that aren't easy to guess.",
+  taken: "There's already an account with that email. Sign in instead.",
+  not_open: "ColdDoor isn't open yet: the owner sets it up first.",
+  closed: "New sign-ups are closed. Ask the owner to let you in.",
+  full: "ColdDoor is full right now. Ask the owner to raise the seat limit.",
+  code: "That setup code isn't right.",
+} as const;
+export type SignupCode = keyof typeof SIGNUP_MESSAGES;
+
+export class AccountError extends Error {
+  constructor(
+    message: string,
+    readonly code?: SignupCode,
+  ) {
+    super(message);
+  }
+}
+const signupError = (code: SignupCode, message: string = SIGNUP_MESSAGES[code]) => new AccountError(message, code);
+
+type GlobalWithHome = typeof globalThis & { __flHome?: { conn: Conn; at: number }; __flUsers?: Map<number, { at: number; user: UserRow }> };
+const g = globalThis as GlobalWithHome;
+
+export function homeDb(): Conn {
+  const url = process.env.FOUNDERLINE_HOME_DB_URL?.trim();
+  const token = process.env.FOUNDERLINE_GROUP_TOKEN?.trim();
+  if (!url || !token) throw new AccountError("Accounts aren't set up (FOUNDERLINE_HOME_DB_URL / FOUNDERLINE_GROUP_TOKEN).");
+  // a remote session idle for a while may have been dropped by Turso: start a fresh one
+  if (g.__flHome && Date.now() - g.__flHome.at > 30_000) g.__flHome = undefined;
+  if (!g.__flHome) {
+    const conn = new Database(url, { authToken: token } as never);
+    conn.exec(HOME_SCHEMA);
+    const cols = new Set((conn.prepare("PRAGMA table_info(users)").all() as { name: string }[]).map((c) => c.name));
+    if (!cols.has("failed_logins")) conn.exec("ALTER TABLE users ADD COLUMN failed_logins INTEGER NOT NULL DEFAULT 0");
+    if (!cols.has("locked_until")) conn.exec("ALTER TABLE users ADD COLUMN locked_until TEXT");
+    g.__flHome = { conn, at: Date.now() };
+  }
+  g.__flHome.at = Date.now();
+  return g.__flHome.conn;
+}
+
+const now = () => new Date().toISOString();
+
+// ---------------------------------------------------------------- passwords
+
+const SCRYPT = { N: 16384, r: 8, p: 1, keylen: 32 };
+
+export function hashPassword(password: string): string {
+  const salt = crypto.randomBytes(16);
+  const hash = crypto.scryptSync(password, salt, SCRYPT.keylen, { N: SCRYPT.N, r: SCRYPT.r, p: SCRYPT.p });
+  return `scrypt$${SCRYPT.N}$${SCRYPT.r}$${SCRYPT.p}$${salt.toString("base64")}$${hash.toString("base64")}`;
+}
+
+export function verifyPassword(password: string, stored: string): boolean {
+  const [kind, n, r, p, salt, hash] = stored.split("$");
+  if (kind !== "scrypt" || !salt || !hash) return false;
+  const expected = Buffer.from(hash, "base64");
+  const got = crypto.scryptSync(password, Buffer.from(salt, "base64"), expected.length, { N: Number(n), r: Number(r), p: Number(p) });
+  return got.length === expected.length && crypto.timingSafeEqual(got, expected);
+}
+
+export function passwordProblem(password: string): string | null {
+  if (password.length < 10) return "Use at least 10 characters.";
+  if (password.length > 200) return "That password is too long.";
+  if (/^(.)\1+$/.test(password) || /^(password|1234567890|qwertyuiop)/i.test(password)) return "Pick a less guessable password.";
+  return null;
+}
+
+// ---------------------------------------------------------------- settings of the whole app
+
+export function appSetting(key: string, fallback: string): string {
+  const r = homeDb().prepare(`SELECT value FROM app_settings WHERE "key" = ?`).get(key) as { value: string } | undefined;
+  return r?.value ?? fallback;
+}
+
+export function setAppSetting(key: string, value: string): void {
+  homeDb().prepare(`INSERT INTO app_settings ("key", value) VALUES (?, ?) ON CONFLICT("key") DO UPDATE SET value = excluded.value`).run(key, value);
+}
+
+export const seatLimit = () => Math.max(1, Number(appSetting("seat_limit", "10")) || 10);
+export const signupsOpen = () => appSetting("signups", "open") === "open";
+
+// ---------------------------------------------------------------- users
+
+export function userCount(): number {
+  return (homeDb().prepare("SELECT COUNT(*) AS n FROM users").get() as { n: number }).n;
+}
+
+export function listUsers(): UserRow[] {
+  return homeDb().prepare("SELECT * FROM users ORDER BY id").all() as UserRow[];
+}
+
+export function findUserByEmail(email: string): UserRow | undefined {
+  return homeDb().prepare("SELECT * FROM users WHERE email = ?").get(email.trim().toLowerCase()) as UserRow | undefined;
+}
+
+/** The account behind a session (cached 30 s per server, so pages don't ask on every render). */
+export function getUser(id: number): UserRow | undefined {
+  const cache = (g.__flUsers ??= new Map());
+  const hit = cache.get(id);
+  if (hit && Date.now() - hit.at < 30_000) return hit.user;
+  const user = homeDb().prepare("SELECT * FROM users WHERE id = ?").get(id) as UserRow | undefined;
+  if (user) cache.set(id, { at: Date.now(), user });
+  else cache.delete(id);
+  return user;
+}
+
+export function forgetUser(id: number): void {
+  g.__flUsers?.delete(id);
+}
+
+export function tenantOf(u: UserRow): Tenant {
+  return {
+    userId: u.id,
+    email: u.email,
+    name: u.name,
+    role: u.role,
+    dbUrl: u.db_url,
+    secretMaterial: u.secret_material || u.db_name,
+  };
+}
+
+export function recordLogin(id: number): void {
+  homeDb().prepare("UPDATE users SET last_login_at = ?, failed_logins = 0, locked_until = NULL WHERE id = ?").run(now(), id);
+  forgetUser(id);
+}
+
+const LOCK_AFTER = 8; // wrong passwords in a row
+const LOCK_MINUTES = 15;
+const DUMMY_HASH = hashPassword(crypto.randomBytes(12).toString("hex")); // same work for unknown emails
+
+/** Checks a sign-in. Eight wrong passwords in a row lock the account for 15 minutes. */
+export function checkLogin(email: string, password: string): { user: UserRow } | { error: "invalid" | "disabled" | "locked" } {
+  const user = findUserByEmail(email);
+  if (!user) {
+    verifyPassword(password, DUMMY_HASH);
+    return { error: "invalid" };
+  }
+  if (user.locked_until && Date.parse(user.locked_until) > Date.now()) return { error: "locked" };
+  if (!verifyPassword(password, user.password_hash)) {
+    const fails = (user.failed_logins ?? 0) + 1;
+    const lock = fails >= LOCK_AFTER;
+    homeDb()
+      .prepare("UPDATE users SET failed_logins = ?, locked_until = ? WHERE id = ?")
+      .run(lock ? 0 : fails, lock ? new Date(Date.now() + LOCK_MINUTES * 60_000).toISOString() : null, user.id);
+    forgetUser(user.id);
+    return { error: lock ? "locked" : "invalid" };
+  }
+  if (user.status !== "active") return { error: "disabled" };
+  return { user };
+}
+
+// ---------------------------------------------------------------- databases (Turso Platform API)
+
+const TURSO_API = "https://api.turso.tech/v1";
+
+/** libsql://fl-u-1a2b3c-my-org.aws-ap-south-1.turso.io → fl-u-1a2b3c */
+export function dbNameFromUrl(url: string): string {
+  const label = url.replace(/^[a-z]+:\/\//i, "").split(".")[0];
+  const org = process.env.TURSO_ORG?.trim();
+  return org && label.endsWith(`-${org}`) ? label.slice(0, -(org.length + 1)) : label;
+}
+
+async function turso<T>(path: string, init: { method?: string; body?: unknown } = {}): Promise<T> {
+  const token = process.env.TURSO_PLATFORM_TOKEN?.trim();
+  const org = process.env.TURSO_ORG?.trim();
+  if (!token || !org) throw new AccountError("New accounts can't get a database yet (TURSO_PLATFORM_TOKEN / TURSO_ORG missing).");
+  const r = await fetch(`${TURSO_API}/organizations/${org}${path}`, {
+    method: init.method ?? "GET",
+    headers: { Authorization: `Bearer ${token}`, ...(init.body ? { "Content-Type": "application/json" } : {}) },
+    body: init.body ? JSON.stringify(init.body) : undefined,
+    signal: AbortSignal.timeout(60_000),
+  });
+  const text = await r.text();
+  let json: Record<string, unknown> = {};
+  try {
+    json = JSON.parse(text);
+  } catch {
+    // an empty or HTML answer
+  }
+  if (!r.ok) throw new AccountError(`Turso said ${r.status}: ${String(json.error ?? text).slice(0, 200)}`);
+  return json as T;
+}
+
+/** A new database for a new account: a copy of the job catalogue, so it starts with every job. */
+export async function createPersonalDatabase(): Promise<{ name: string; url: string }> {
+  const name = `fl-u-${crypto.randomBytes(5).toString("hex")}`;
+  const catalog = process.env.FOUNDERLINE_CATALOG_DB?.trim();
+  const res = await turso<{ database?: { Hostname?: string; Name?: string } }>("/databases", {
+    method: "POST",
+    body: { name, group: process.env.TURSO_GROUP?.trim() || "default", ...(catalog ? { seed: { type: "database", name: catalog } } : {}) },
+  });
+  const host = res.database?.Hostname;
+  if (!host) throw new AccountError("Turso didn't return the new database's address.");
+  const url = `libsql://${host}`;
+  // a copied database can take a few seconds before it answers
+  const token = process.env.FOUNDERLINE_GROUP_TOKEN?.trim();
+  for (let i = 0; i < 20; i++) {
+    try {
+      const c = new Database(url, { authToken: token } as never);
+      c.prepare("SELECT 1").get();
+      // the catalogue's own run history and crawl notes aren't this person's
+      if (catalog) c.exec("DELETE FROM runs; DELETE FROM source_checks;");
+      c.close();
+      break;
+    } catch {
+      await new Promise((r) => setTimeout(r, 1500));
+    }
+  }
+  return { name, url };
+}
+
+export async function dropPersonalDatabase(name: string): Promise<void> {
+  if (!/^fl-u-[a-f0-9]+$/.test(name)) throw new AccountError("Only account databases can be deleted here.");
+  await turso(`/databases/${name}`, { method: "DELETE" });
+}
+
+/** Rows read and written this month across every database (Turso's free plan blocks all of them past its limits). */
+export async function tursoUsage(): Promise<{ rowsRead: number; rowsWritten: number; storageBytes: number; databases: number } | null> {
+  try {
+    const u = await turso<{ organization?: { usage?: { rows_read?: number; rows_written?: number; storage_bytes?: number; databases?: number } } }>("/usage");
+    const x = u.organization?.usage ?? {};
+    return { rowsRead: x.rows_read ?? 0, rowsWritten: x.rows_written ?? 0, storageBytes: x.storage_bytes ?? 0, databases: x.databases ?? 0 };
+  } catch {
+    return null;
+  }
+}
+
+// ---------------------------------------------------------------- sign-up
+
+/**
+ * The owner's account can be made ahead of time, with no password, when the original single-user
+ * data moves to accounts (scripts/multiuser-migrate.ts create-owner): automation keeps running for
+ * it, and the owner claims it by signing up with the one-time setup code (FOUNDERLINE_OWNER_CLAIM_CODE).
+ */
+export function unclaimedOwner(): UserRow | undefined {
+  return homeDb().prepare("SELECT * FROM users WHERE role = 'admin' AND password_hash = '' ORDER BY id LIMIT 1").get() as UserRow | undefined;
+}
+
+/** Whether the sign-up page should ask for the setup code. */
+export function setupCodeNeeded(): boolean {
+  return Boolean(process.env.FOUNDERLINE_OWNER_CLAIM_CODE?.trim()) && (Boolean(unclaimedOwner()) || userCount() === 0);
+}
+
+function codeMatches(given: string | undefined): boolean {
+  const expected = process.env.FOUNDERLINE_OWNER_CLAIM_CODE?.trim() ?? "";
+  const a = Buffer.from((given ?? "").trim());
+  const b = Buffer.from(expected);
+  return expected.length >= 8 && a.length === b.length && crypto.timingSafeEqual(a, b);
+}
+
+export async function createAccount(input: { email: string; name: string; password: string; code?: string }): Promise<UserRow> {
+  const email = input.email.trim().toLowerCase();
+  const name = input.name.trim().slice(0, 80);
+  if (!/^[^@\s]+@[^@\s]+\.[a-z]{2,}$/i.test(email)) throw signupError("email");
+  if (!name) throw signupError("name");
+  const weak = passwordProblem(input.password);
+  if (weak) throw signupError("password", weak);
+  const taken = findUserByEmail(email);
+
+  // the owner claiming the account made for them: their data, their keys, their automation
+  const waiting = unclaimedOwner();
+  if (input.code?.trim()) {
+    if (!codeMatches(input.code)) throw signupError("code");
+    if (waiting) {
+      if (taken && taken.id !== waiting.id) throw signupError("taken");
+      const r = homeDb()
+        .prepare("UPDATE users SET email = ?, name = ?, password_hash = ?, session_version = session_version + 1, last_login_at = ? WHERE id = ? RETURNING *")
+        .get(email, name, hashPassword(input.password), now(), waiting.id) as UserRow;
+      forgetUser(r.id);
+      return r;
+    }
+  }
+  if (taken) throw signupError("taken");
+
+  const first = userCount() === 0;
+  // Who becomes the owner: with a setup code, whoever has it; with FOUNDERLINE_OWNER_EMAIL_SHA256,
+  // that email; otherwise the first account.
+  const ownerHash = process.env.FOUNDERLINE_OWNER_EMAIL_SHA256?.trim().toLowerCase();
+  const claimCode = Boolean(process.env.FOUNDERLINE_OWNER_CLAIM_CODE?.trim());
+  const ownerExists = listUsers().some((u) => u.role === "admin");
+  const isOwner = ownerExists
+    ? false
+    : claimCode
+      ? codeMatches(input.code)
+      : ownerHash
+        ? crypto.createHash("sha256").update(email).digest("hex") === ownerHash
+        : first;
+  if (!isOwner && !ownerExists) throw signupError("not_open");
+  if (!isOwner && !signupsOpen()) throw signupError("closed");
+  if (userCount() >= seatLimit()) throw signupError("full");
+  // the owner takes over the original single-user data, if it was moved for them (once)
+  const ownerUrl = isOwner ? process.env.FOUNDERLINE_OWNER_DB_URL?.trim() : "";
+  const claimed = ownerUrl ? Boolean(homeDb().prepare("SELECT 1 FROM users WHERE db_url = ?").get(ownerUrl)) : true;
+  const useOwnerDb = Boolean(ownerUrl) && !claimed;
+  const db = useOwnerDb ? { name: dbNameFromUrl(ownerUrl!), url: ownerUrl! } : await createPersonalDatabase();
+  const r = homeDb()
+    .prepare(
+      `INSERT INTO users (email, name, password_hash, role, db_name, db_url, secret_material, created_at, last_login_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING *`,
+    )
+    .get(email, name, hashPassword(input.password), isOwner ? "admin" : "member", db.name, db.url, useOwnerDb ? process.env.FOUNDERLINE_OWNER_SECRET_MATERIAL?.trim() || null : null, now(), now()) as UserRow;
+  return r;
+}
+
+// ---------------------------------------------------------------- the owner's tools
+
+export function setUserStatus(id: number, status: "active" | "disabled"): void {
+  homeDb().prepare("UPDATE users SET status = ?, session_version = session_version + 1 WHERE id = ?").run(status, id);
+  forgetUser(id);
+}
+
+export function setUserRole(id: number, role: "admin" | "member"): void {
+  homeDb().prepare("UPDATE users SET role = ? WHERE id = ?").run(role, id);
+  forgetUser(id);
+}
+
+/** A temporary password the owner passes on; every session of that account ends. */
+export function resetPassword(id: number): string {
+  const temp = crypto.randomBytes(9).toString("base64url");
+  homeDb().prepare("UPDATE users SET password_hash = ?, session_version = session_version + 1 WHERE id = ?").run(hashPassword(temp), id);
+  forgetUser(id);
+  return temp;
+}
+
+export function changePassword(id: number, current: string, next: string): void {
+  const u = getUser(id);
+  if (!u || !verifyPassword(current, u.password_hash)) throw new AccountError("Your current password isn't right.");
+  const weak = passwordProblem(next);
+  if (weak) throw new AccountError(weak);
+  homeDb().prepare("UPDATE users SET password_hash = ?, session_version = session_version + 1 WHERE id = ?").run(hashPassword(next), id);
+  forgetUser(id);
+}
+
+export async function deleteAccount(id: number): Promise<void> {
+  const u = getUser(id);
+  if (!u) return;
+  if (u.role === "admin" && listUsers().filter((x) => x.role === "admin" && x.status === "active").length <= 1) throw new AccountError("You can't delete the last owner.");
+  if (/^fl-u-[a-f0-9]+$/.test(u.db_name)) await dropPersonalDatabase(u.db_name);
+  homeDb().prepare("DELETE FROM users WHERE id = ?").run(id);
+  forgetUser(id);
+}

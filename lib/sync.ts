@@ -1,0 +1,183 @@
+import type { Client, InStatement } from "@libsql/client";
+import crypto from "node:crypto";
+import Database from "libsql";
+
+/**
+ * The daily refresh against the shared Turso database, done fast:
+ *   1. pull: copy what the refresh needs from Turso into a local working file;
+ *   2. the refresh runs on that file at local-disk speed (thousands of writes);
+ *   3. push: send back only what the refresh owns, 100 statements per request.
+ * One write at a time from here costs ~150–400 ms; a batch of 100 costs ~0.4 s.
+ *
+ * Only rows that really changed go back (each row's content is fingerprinted at pull time;
+ * "last seen" stamps don't count as a change). Turso's free plan allows 10M row writes a
+ * month and locks every database when any limit is passed, so this matters at scale.
+ *
+ * Ownership, so nothing you do in the app is overwritten:
+ *   refresh owns  jobs, source_checks, company details + best_score, people's
+ *                 public details and emails it found
+ *   you own       drafts, profile, settings, files, company status / AI scores,
+ *                 emails you entered yourself ("Entered by you")
+ */
+
+const PULL_TABLES = ["settings", "profile", "companies", "people", "jobs", "source_checks"];
+/** Columns that change on every visit without meaning anything changed. */
+const VOLATILE: Record<string, string[]> = { jobs: ["last_seen_at"], companies: ["updated_at"], people: [] };
+const FINGERPRINTED = Object.keys(VOLATILE);
+
+function fingerprint(table: string, cols: string[], row: Row): string {
+  const skip = VOLATILE[table] ?? [];
+  return crypto
+    .createHash("sha1")
+    .update(JSON.stringify(cols.filter((c) => !skip.includes(c)).map((c) => row[c] ?? null)))
+    .digest("hex");
+}
+const BATCH = 100;
+
+type Row = Record<string, unknown>;
+type Conn = InstanceType<typeof Database>;
+
+async function batched(client: Client, stmts: InStatement[]): Promise<void> {
+  for (let i = 0; i < stmts.length; i += BATCH) await client.batch(stmts.slice(i, i + BATCH), "write");
+}
+
+let remoteColumns: Map<string, Set<string>> | null = null;
+/** The working copy's columns that the shared database also has (it may not be migrated yet). */
+function columns(conn: Conn, table: string): string[] {
+  const mine = (conn.prepare(`PRAGMA table_info(${table})`).all() as { name: string }[]).map((c) => c.name);
+  const theirs = remoteColumns?.get(table);
+  return theirs ? mine.filter((c) => theirs.has(c)) : mine;
+}
+async function loadRemoteColumns(client: Client) {
+  remoteColumns = new Map();
+  for (const t of ["companies", "people", "jobs", "source_checks"]) {
+    const rows = (await client.execute(`PRAGMA table_info(${t})`)).rows;
+    remoteColumns.set(t, new Set(rows.map((r) => String(r.name ?? r[1]))));
+  }
+}
+
+const q = (c: string) => `"${c}"`;
+
+/** Replaces the working file's copy of the refresh's tables with Turso's current rows. */
+export async function pullToWorkCopy(client: Client, work: Conn, log: (s: string) => void = () => {}, tables: string[] = PULL_TABLES): Promise<number> {
+  let total = 0;
+  for (const table of tables) {
+    const cols = columns(work, table);
+    const rows: Row[] = [];
+    for (let offset = 0; ; offset += 2000) {
+      const res = await client.execute(`SELECT ${cols.map(q).join(", ")} FROM ${table} ORDER BY rowid LIMIT 2000 OFFSET ${offset}`);
+      for (const r of res.rows) rows.push(Object.fromEntries(cols.map((c, i) => [c, r[i] ?? null])));
+      if (res.rows.length < 2000) break;
+    }
+    const insert = work.prepare(`INSERT OR REPLACE INTO ${table} (${cols.map(q).join(", ")}) VALUES (${cols.map(() => "?").join(", ")})`);
+    work.exec("CREATE TABLE IF NOT EXISTS _pulled (tbl TEXT NOT NULL, id INTEGER NOT NULL, h TEXT NOT NULL, PRIMARY KEY (tbl, id))");
+    const remember = work.prepare("INSERT OR REPLACE INTO _pulled (tbl, id, h) VALUES (?, ?, ?)");
+    work.transaction(() => {
+      work.prepare(`DELETE FROM ${table}`).run();
+      work.prepare("DELETE FROM _pulled WHERE tbl = ?").run(table);
+      for (const r of rows) {
+        insert.run(...cols.map((c) => r[c] as never));
+        if (FINGERPRINTED.includes(table) && r.id !== null && r.id !== undefined) remember.run(table, Number(r.id), fingerprint(table, cols, r));
+      }
+    })();
+    total += rows.length;
+  }
+  // Rows this refresh adds get numbers far above the shared copy's, so they can't take the number of
+  // a row the website adds meanwhile (the push matches rows by number).
+  for (const t of ["companies", "people", "jobs"].filter((x) => tables.includes(x))) {
+    const max = (work.prepare(`SELECT COALESCE(MAX(id), 0) AS m FROM ${t}`).get() as { m: number }).m;
+    work.prepare("DELETE FROM sqlite_sequence WHERE name = ?").run(t);
+    work.prepare("INSERT INTO sqlite_sequence (name, seq) VALUES (?, ?)").run(t, max + 10_000);
+  }
+  log(`Pulled ${total} rows from the shared database into the working copy`);
+  return total;
+}
+
+function upsert(table: string, cols: string[], update: string, row: Row): InStatement {
+  return {
+    sql: `INSERT INTO ${table} (${cols.map(q).join(", ")}) VALUES (${cols.map(() => "?").join(", ")})
+          ON CONFLICT(id) DO UPDATE SET ${update} ON CONFLICT DO NOTHING`,
+    args: cols.map((c) => (row[c] ?? null) as never),
+  };
+}
+
+/** Sends the refresh's results to Turso. `since` = when this refresh started. */
+export async function pushFromWorkCopy(client: Client, work: Conn, since: string, log: (s: string) => void = () => {}): Promise<number> {
+  const started = Date.now();
+  await loadRemoteColumns(client);
+  const stmts: InStatement[] = [];
+  const hasPulled = (work.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = '_pulled'").get() as unknown) !== undefined;
+  const pulled = new Map<string, string>();
+  if (hasPulled) for (const r of work.prepare("SELECT tbl, id, h FROM _pulled").all() as { tbl: string; id: number; h: string }[]) pulled.set(`${r.tbl}:${r.id}`, r.h);
+  let unchanged = 0;
+  const changed = (table: string, cols: string[], row: Row) => {
+    const before = pulled.get(`${table}:${row.id}`);
+    if (before && before === fingerprint(table, cols, row)) {
+      unchanged++;
+      return false;
+    }
+    return true;
+  };
+
+  // companies: details and best_score; status and AI scores stay as you left them
+  const cCols = columns(work, "companies");
+  const cOwned = ["key", "name", "website", "domain", "one_liner", "description", "location", "country", "team_size", "batch", "tags", "yc_slug", "regions", "best_score", "enriched_at", "funded_at", "funding", "funding_url", "updated_at"].filter((c) => cCols.includes(c));
+  const cUpdate = cOwned.map((c) => `${q(c)} = excluded.${q(c)}`).join(", ");
+  const companies = work.prepare(`SELECT ${cCols.map(q).join(", ")} FROM companies`).all() as Row[];
+  for (const r of companies) if (changed("companies", cCols, r)) stmts.push(upsert("companies", cCols, cUpdate, r));
+  // companies the refresh merged away locally: hide them in the shared copy instead of deleting (drafts may point at them)
+  const localIds = new Set(companies.map((r) => Number(r.id)));
+  const remoteIds = (await client.execute("SELECT id FROM companies WHERE best_score IS NOT NULL")).rows.map((r) => Number(r[0]));
+  for (const id of remoteIds) if (!localIds.has(id)) stmts.push({ sql: "UPDATE companies SET best_score = NULL WHERE id = ?", args: [id] });
+
+  // people: public details always; emails only where you didn't enter one yourself
+  const pCols = columns(work, "people");
+  const keepMine = (c: string) => `${q(c)} = CASE WHEN people.email_source = 'Entered by you' THEN people.${q(c)} ELSE excluded.${q(c)} END`;
+  const pUpdate = [
+    ...["company_id", "full_name", "title", "bio", "linkedin_url", "twitter_url", "hn_user"].map((c) => `${q(c)} = excluded.${q(c)}`),
+    "is_founder = MAX(people.is_founder, excluded.is_founder)",
+    keepMine("email"),
+    keepMine("email_status"),
+    keepMine("email_source"),
+  ].join(", ");
+  for (const r of work.prepare(`SELECT ${pCols.map(q).join(", ")} FROM people`).all() as Row[]) if (changed("people", pCols, r)) stmts.push(upsert("people", pCols, pUpdate, r));
+
+  // jobs: new ones, changed ones (text, scores…) and any closed during this refresh; a fresh
+  // "last seen" stamp alone isn't sent (the shared copy doesn't need it)
+  const jCols = columns(work, "jobs");
+  const jUpdate = jCols.filter((c) => c !== "id").map((c) => `${q(c)} = excluded.${q(c)}`).join(", ");
+  for (const r of work.prepare(`SELECT ${jCols.map(q).join(", ")} FROM jobs WHERE closed_at IS NULL OR closed_at >= ?`).all(since) as Row[])
+    if (changed("jobs", jCols, r)) stmts.push(upsert("jobs", jCols, jUpdate, r));
+
+  // what was checked this time (sites, boards, YC pages)
+  const sCols = columns(work, "source_checks");
+  for (const r of work.prepare(`SELECT ${sCols.map(q).join(", ")} FROM source_checks WHERE checked_at >= ?`).all(since) as Row[])
+    stmts.push({ sql: `INSERT OR REPLACE INTO source_checks (${sCols.map(q).join(", ")}) VALUES (${sCols.map(() => "?").join(", ")})`, args: sCols.map((c) => (r[c] ?? null) as never) });
+
+  await batched(client, stmts);
+  log(`Pushed ${stmts.length} changes to the shared database in ${Math.round((Date.now() - started) / 1000)} s (${unchanged} unchanged rows skipped)`);
+  return stmts.length;
+}
+
+
+/**
+ * Rows of a working copy that are new or changed since it was pulled (same test as the push:
+ * "last seen" stamps don't count). With accounts, these are what each person's database gets.
+ */
+export function changedRows(work: Conn, table: "companies" | "jobs" | "people", since?: Map<number, string>): Row[] {
+  const cols = columns(work, table);
+  let base = since;
+  if (!base) {
+    base = new Map<number, string>();
+    for (const r of work.prepare("SELECT id, h FROM _pulled WHERE tbl = ?").all(table) as { id: number; h: string }[]) base.set(r.id, r.h);
+  }
+  return (work.prepare(`SELECT ${cols.map(q).join(", ")} FROM ${table}`).all() as Row[]).filter((r) => base.get(Number(r.id)) !== fingerprint(table, cols, r));
+}
+
+/** Every row's fingerprint now, to find later what changed after this point (see changedRows). */
+export function fingerprints(work: Conn, table: "companies" | "jobs" | "people"): Map<number, string> {
+  const cols = columns(work, table);
+  const out = new Map<number, string>();
+  for (const r of work.prepare(`SELECT ${cols.map(q).join(", ")} FROM ${table}`).all() as Row[]) out.set(Number(r.id), fingerprint(table, cols, r));
+  return out;
+}

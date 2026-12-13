@@ -1,0 +1,309 @@
+import { db, now, parseJson } from "./db";
+import { putSetting, setting } from "./settings";
+import { ATS_SOURCE_LIST, BOARD_SOURCES } from "./sources";
+import type { JobRow } from "./types";
+import { tenantBag } from "./tenant";
+
+/**
+ * The Jobs page: every open role (not just companies with a founder email), best match
+ * first, with your marks (saved, applied, hidden). Filters run inside the database and
+ * each page reads only the 30 rows it shows.
+ */
+
+export type JobTab = "all" | "saved" | "applied";
+export type JobMark = "saved" | "applied" | "interview" | "offer" | "rejected" | "hidden";
+
+export interface JobFilters {
+  tab: JobTab;
+  q: string;
+  where: string; // "", remote, india, bengaluru, hyderabad, pune, mumbai, delhi, chennai, abroad
+  mode: string; // "", remote, hybrid, onsite
+  exp: number | null; // max years asked
+  days: number | null; // posted within (fractions of a day work: 1/24 is the last hour)
+  added: number | "latest" | null; // added to ColdDoor within, in days; "latest" = the newest refresh's batch
+  min: number; // minimum match
+  source: string; // "", hn, yc, boards, careers, <provider>
+  sort: "match" | "new" | "added";
+  page: number;
+}
+
+export interface JobListRow {
+  id: number;
+  title: string | null;
+  location: string | null;
+  remote: string | null;
+  visa: string | null;
+  salary: string | null;
+  experience: string | null;
+  url: string | null;
+  apply_url: string | null;
+  posted_at: string | null;
+  created_at: string;
+  rule_score: number | null;
+  rule_reasons: string | null;
+  source: string;
+  company_id: number;
+  company: string;
+  one_liner: string | null;
+  batch: string | null;
+  website: string | null;
+  mark: JobMark | null;
+  has_contact: number;
+}
+
+const CITY: Record<string, string> = {
+  bengaluru: "(lower(j.location) LIKE '%bengaluru%' OR lower(j.location) LIKE '%bangalore%')",
+  hyderabad: "lower(j.location) LIKE '%hyderabad%'",
+  pune: "lower(j.location) LIKE '%pune%'",
+  mumbai: "(lower(j.location) LIKE '%mumbai%' OR lower(j.location) LIKE '%navi mumbai%')",
+  delhi: "(lower(j.location) LIKE '%delhi%' OR lower(j.location) LIKE '%gurgaon%' OR lower(j.location) LIKE '%gurugram%' OR lower(j.location) LIKE '%noida%')",
+  chennai: "lower(j.location) LIKE '%chennai%'",
+};
+const INDIA_SQL =
+  "(lower(COALESCE(j.location,'')) GLOB '*india*' OR lower(COALESCE(j.location,'')) GLOB '*bengaluru*' OR lower(COALESCE(j.location,'')) GLOB '*bangalore*' OR lower(COALESCE(j.location,'')) GLOB '*hyderabad*' OR lower(COALESCE(j.location,'')) GLOB '*pune*' OR lower(COALESCE(j.location,'')) GLOB '*mumbai*' OR lower(COALESCE(j.location,'')) GLOB '*delhi*' OR lower(COALESCE(j.location,'')) GLOB '*gurgaon*' OR lower(COALESCE(j.location,'')) GLOB '*gurugram*' OR lower(COALESCE(j.location,'')) GLOB '*noida*' OR lower(COALESCE(j.location,'')) GLOB '*chennai*' OR lower(COALESCE(j.location,'')) GLOB '*kolkata*' OR lower(COALESCE(j.location,'')) GLOB '*ahmedabad*' OR lower(COALESCE(j.remote,'')) GLOB '*india*')";
+const quoted = (xs: string[]) => xs.map((x) => `'${x.replace(/'/g, "''")}'`).join(",");
+
+function where(f: JobFilters): { sql: string; args: (string | number)[] } {
+  const parts = ["j.closed_at IS NULL", "c.status != 'skipped'"];
+  const args: (string | number)[] = [];
+  if (f.tab === "saved") parts.push("m.status = 'saved'");
+  else if (f.tab === "applied") parts.push("m.status IN ('applied','interview','offer','rejected')");
+  else parts.push("(m.status IS NULL OR m.status NOT IN ('hidden','applied','interview','offer','rejected'))");
+  const q = f.q.trim().toLowerCase().replace(/[%_]/g, "");
+  if (q) {
+    parts.push("(lower(COALESCE(j.title,'')) LIKE ? OR lower(c.name) LIKE ? OR lower(COALESCE(c.one_liner,'')) LIKE ?)");
+    args.push(`%${q}%`, `%${q}%`, `%${q}%`);
+  }
+  if (f.where === "remote") parts.push("j.remote IS NOT NULL AND j.remote NOT IN ('Remote (US)','Remote (Europe)')");
+  else if (f.where === "india") parts.push(INDIA_SQL);
+  else if (f.where === "abroad") parts.push(`NOT ${INDIA_SQL} AND j.remote IS NULL`);
+  else if (CITY[f.where]) parts.push(CITY[f.where]);
+  if (f.mode === "remote") parts.push("j.remote IS NOT NULL");
+  else if (f.mode === "hybrid") parts.push("j.remote IS NULL AND (lower(COALESCE(j.location,'')) LIKE '%hybrid%' OR lower(COALESCE(j.title,'')) LIKE '%hybrid%')");
+  else if (f.mode === "onsite") parts.push("j.remote IS NULL AND lower(COALESCE(j.location,'')) NOT LIKE '%hybrid%'");
+  if (f.exp !== null) {
+    parts.push("(j.experience IS NULL OR CAST(j.experience AS INTEGER) <= ?)");
+    args.push(f.exp);
+  }
+  if (f.days) {
+    parts.push("julianday(COALESCE(j.posted_at, j.created_at)) > julianday('now', ?)");
+    args.push(`-${Math.round(f.days * 24 * 60)} minutes`);
+  }
+  if (f.added === "latest") {
+    // refreshes run a few times a day and add jobs in batches: the newest batch is everything added
+    // within 3 hours before the most recent addition
+    parts.push("julianday(j.created_at) >= (SELECT julianday(MAX(created_at)) FROM jobs) - 0.125");
+  } else if (f.added) {
+    parts.push("julianday(j.created_at) > julianday('now', ?)");
+    args.push(`-${Math.round(f.added * 24 * 60)} minutes`);
+  }
+  if (f.min > 0) {
+    parts.push("COALESCE(j.rule_score, 0) >= ?");
+    args.push(f.min);
+  }
+  if (f.source === "boards") parts.push(`j.source IN (${quoted(BOARD_SOURCES)})`);
+  else if (f.source === "careers") parts.push(`j.source IN (${quoted(ATS_SOURCE_LIST)})`);
+  else if (f.source) {
+    parts.push("j.source = ?");
+    args.push(f.source);
+  }
+  return { sql: parts.join(" AND "), args };
+}
+
+export const JOBS_PAGE = 30;
+
+// Counting scans every matching job, and Turso bills rows scanned, so totals are cached briefly.
+type GlobalWithCounts = { __flJobCounts?: Map<string, { at: number; n: number }> };
+const COUNT_TTL_MS = 10 * 60_000;
+function cachedCount(key: string, compute: () => number): number {
+  const m = (tenantBag<GlobalWithCounts>().__flJobCounts ??= new Map());
+  const hit = m.get(key);
+  if (hit && Date.now() - hit.at < COUNT_TTL_MS) return hit.n;
+  const n = compute();
+  m.set(key, { at: Date.now(), n });
+  return n;
+}
+export function clearJobCounts() {
+  tenantBag<GlobalWithCounts>().__flJobCounts?.clear();
+}
+
+export function listJobs(f: JobFilters): { rows: JobListRow[]; total: number } {
+  const w = where(f);
+  const order =
+    f.sort === "new"
+      ? "COALESCE(j.posted_at, j.created_at) DESC, j.rule_score DESC"
+      : f.sort === "added"
+        ? "j.created_at DESC, j.rule_score DESC"
+        : "COALESCE(j.rule_score, 0) DESC, COALESCE(j.posted_at, j.created_at) DESC";
+  const conn = db();
+  const rows = conn
+    .prepare(
+      `SELECT j.id, j.title, j.location, j.remote, j.visa, j.salary, j.experience, j.url, j.apply_url, j.posted_at, j.created_at,
+              j.rule_score, j.rule_reasons, j.source, c.id AS company_id, c.name AS company, c.one_liner, c.batch, c.website, m.status AS mark,
+              EXISTS (SELECT 1 FROM people p WHERE p.company_id = c.id AND p.email IS NOT NULL) AS has_contact
+       FROM jobs j JOIN companies c ON c.id = j.company_id LEFT JOIN job_marks m ON m.job_id = j.id
+       WHERE ${w.sql}
+       ORDER BY ${order}
+       LIMIT ? OFFSET ?`,
+    )
+    .all(...w.args, JOBS_PAGE, (Math.max(1, f.page) - 1) * JOBS_PAGE) as JobListRow[];
+  const total =
+    f.tab === "all"
+      ? cachedCount(`list:${w.sql}:${JSON.stringify(w.args)}`, () =>
+          (conn.prepare(`SELECT COUNT(*) AS n FROM jobs j JOIN companies c ON c.id = j.company_id LEFT JOIN job_marks m ON m.job_id = j.id WHERE ${w.sql}`).get(...w.args) as { n: number }).n,
+        )
+      : (conn.prepare(`SELECT COUNT(*) AS n FROM jobs j JOIN companies c ON c.id = j.company_id LEFT JOIN job_marks m ON m.job_id = j.id WHERE ${w.sql}`).get(...w.args) as { n: number }).n;
+  return { rows, total };
+}
+
+export function jobTabCounts(): Record<JobTab, number> {
+  const conn = db();
+  const all = cachedCount("tab:all", () =>
+    (
+      conn
+        .prepare(
+          `SELECT COUNT(*) AS n FROM jobs j JOIN companies c ON c.id = j.company_id LEFT JOIN job_marks m ON m.job_id = j.id
+           WHERE j.closed_at IS NULL AND c.status != 'skipped' AND (m.status IS NULL OR m.status NOT IN ('hidden','applied','interview','offer','rejected'))`,
+        )
+        .get() as { n: number }
+    ).n,
+  );
+  const r = conn
+    .prepare(
+      `SELECT (SELECT COUNT(*) FROM job_marks WHERE status = 'saved') AS saved_n,
+              (SELECT COUNT(*) FROM job_marks WHERE status IN ('applied','interview','offer','rejected')) AS applied_n`,
+    )
+    .get() as { saved_n: number; applied_n: number };
+  return { all, saved: r.saved_n, applied: r.applied_n };
+}
+
+export interface JobDetail extends JobRow {
+  company: string;
+  one_liner: string | null;
+  website: string | null;
+  batch: string | null;
+  company_location: string | null;
+  mark: JobMark | null;
+  note: string | null;
+  applied_at: string | null;
+}
+
+export function jobDetail(id: number): JobDetail | null {
+  return (
+    (db()
+      .prepare(
+        `SELECT j.*, c.name AS company, c.one_liner, c.website, c.batch, c.location AS company_location,
+                m.status AS mark, m.note, m.applied_at
+         FROM jobs j JOIN companies c ON c.id = j.company_id LEFT JOIN job_marks m ON m.job_id = j.id WHERE j.id = ?`,
+      )
+      .get(id) as JobDetail | undefined) ?? null
+  );
+}
+
+export function otherRoles(companyId: number, exceptId: number): Pick<JobRow, "id" | "title" | "location" | "remote">[] {
+  return db()
+    .prepare("SELECT id, title, location, remote FROM jobs WHERE company_id = ? AND id != ? AND closed_at IS NULL ORDER BY rule_score DESC LIMIT 8")
+    .all(companyId, exceptId) as Pick<JobRow, "id" | "title" | "location" | "remote">[];
+}
+
+export function setJobMark(jobId: number, status: JobMark | null, note?: string) {
+  clearJobCounts();
+  if (!status) {
+    db().prepare("DELETE FROM job_marks WHERE job_id = ?").run(jobId);
+    return;
+  }
+  db()
+    .prepare(
+      `INSERT INTO job_marks (job_id, status, note, applied_at, updated_at) VALUES (?, ?, ?, ?, ?)
+       ON CONFLICT(job_id) DO UPDATE SET status = excluded.status, note = COALESCE(excluded.note, job_marks.note),
+         applied_at = COALESCE(job_marks.applied_at, excluded.applied_at), updated_at = excluded.updated_at`,
+    )
+    .run(jobId, status, note ?? null, status === "applied" ? now() : null, now());
+}
+
+// ---------------------------------------------------------------- reasons → chips
+
+export function whyAndSkills(reasons: string | null): { why: string[]; watch: string[]; skills: string[] } {
+  const list = parseJson<string[]>(reasons, []);
+  const skills = (list.find((r) => r.startsWith("+ Stack overlap:"))?.replace("+ Stack overlap:", "") ?? "")
+    .split(",")
+    .map((s) => s.trim())
+    .filter(Boolean);
+  return {
+    why: list.filter((r) => r.startsWith("+") && !r.startsWith("+ Stack overlap")).map((r) => r.slice(2)),
+    watch: list.filter((r) => r.startsWith("−")).map((r) => r.slice(2)),
+    skills,
+  };
+}
+
+export function workMode(j: Pick<JobRow, "remote" | "location" | "title">): "Remote" | "Hybrid" | "On-site" {
+  if (j.remote) return "Remote";
+  if (/hybrid/i.test(`${j.location ?? ""} ${j.title ?? ""}`)) return "Hybrid";
+  return "On-site";
+}
+
+// ---------------------------------------------------------------- Gemini write-ups, cached per job
+
+export function cachedAi(jobId: number, kind: string): { content: string; model: string | null; created_at: string } | null {
+  return (
+    (db().prepare("SELECT content, model, created_at FROM job_ai WHERE job_id = ? AND kind = ?").get(jobId, kind) as
+      | { content: string; model: string | null; created_at: string }
+      | undefined) ?? null
+  );
+}
+
+export function saveAi(jobId: number, kind: string, content: string, model: string | null) {
+  db()
+    .prepare(
+      `INSERT INTO job_ai (job_id, kind, content, model, created_at) VALUES (?, ?, ?, ?, ?)
+       ON CONFLICT(job_id, kind) DO UPDATE SET content = excluded.content, model = excluded.model, created_at = excluded.created_at`,
+    )
+    .run(jobId, kind, content, model, now());
+}
+
+// ---------------------------------------------------------------- answers for application forms
+
+export interface ApplyAnswers {
+  phone: string;
+  notice_period: string;
+  current_ctc: string;
+  expected_ctc: string;
+  earliest_start: string;
+  relocate: string;
+  work_authorization: string;
+  years_experience: string;
+  why_looking: string;
+}
+
+export const ANSWER_LABELS: Record<keyof ApplyAnswers, string> = {
+  phone: "Phone",
+  notice_period: "Notice period",
+  current_ctc: "Current CTC",
+  expected_ctc: "Expected CTC",
+  earliest_start: "Earliest start date",
+  relocate: "Open to relocating?",
+  work_authorization: "Work authorisation / visa",
+  years_experience: "Years of experience",
+  why_looking: "Why you're looking (one or two lines)",
+};
+
+export function getAnswers(): ApplyAnswers {
+  const blank = Object.fromEntries(Object.keys(ANSWER_LABELS).map((k) => [k, ""])) as unknown as ApplyAnswers;
+  return { ...blank, ...parseJson<Partial<ApplyAnswers>>(setting("apply_answers"), {}) };
+}
+
+export function saveAnswers(a: ApplyAnswers) {
+  putSetting("apply_answers", JSON.stringify(a));
+}
+
+// ---------------------------------------------------------------- where the open roles come from (cached 30 min)
+
+type GlobalWithSources = { __flSources?: { at: number; value: { source: string; n: number }[] } };
+
+export function sourceBreakdown(): { source: string; n: number }[] {
+  const g = tenantBag<GlobalWithSources>();
+  if (g.__flSources && Date.now() - g.__flSources.at < 30 * 60_000) return g.__flSources.value;
+  const value = db().prepare("SELECT source, COUNT(*) AS n FROM jobs WHERE closed_at IS NULL GROUP BY source ORDER BY n DESC").all() as { source: string; n: number }[];
+  g.__flSources = { at: Date.now(), value };
+  return value;
+}

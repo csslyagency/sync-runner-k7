@@ -1,0 +1,43 @@
+{
+  "name": "founderline",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Find startups that are hiring, the founder to write to, and a short email to send them.",
+  "scripts": {
+    "dev": "next dev -p 4930",
+    "build": "next build",
+    "start": "next start -p 4930",
+    "typecheck": "tsc --noEmit",
+    "autopilot": "tsx scripts/autopilot.ts",
+    "ingest": "tsx scripts/ingest.ts",
+    "send": "tsx scripts/send.ts"
+  },
+  "engines": {
+    "node": ">=20.9"
+  },
+  "dependencies": {
+    "@fontsource/arimo": "^5.3.1",
+    "@google/genai": "^3.9.0",
+    "@sparticuz/chromium": "^147.0.0",
+    "imapflow": "^2.12.2",
+    "libsql": "^0.5.29",
+    "next": "^16.5.1",
+    "nodemailer": "^10.6.6",
+    "puppeteer-core": "^26.1.0",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
+    "unpdf": "^3.0.0",
+    "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "@libsql/client": "^0.18.0",
+    "@tailwindcss/postcss": "^4.3.5",
+    "@types/node": "^26.6.12",
+    "@types/nodemailer": "^8.0.2",
+    "@types/react": "^19.3.3",
+    "@types/react-dom": "^19.3.0",
+    "tailwindcss": "^4.3.5",
+    "tsx": "^4.23.15",
+    "typescript": "^7.0.2"
+  }
+}

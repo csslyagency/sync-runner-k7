@@ -1,0 +1,82 @@
+import { enrichCompanies } from "../contacts";
+import { db } from "../db";
+import type { RunLogger } from "../runner";
+import { rescoreAll } from "../score";
+import { getSettings } from "../settings";
+import { collectCompanyBoards, scanCompanySites } from "./ats";
+import { collectAdzuna, collectJooble } from "./apis";
+import { collectBoards } from "./boards";
+import { collectDirectory } from "./directory";
+import { collectFunding } from "./funding";
+import { collectHackerNews } from "./hn";
+import { mergeDuplicateCompanies } from "./store";
+import { collectYc } from "./yc";
+
+export type Source = "hn" | "yc" | "boards" | "ats" | "apis" | "funding" | "directory";
+export const ALL_SOURCES: Source[] = ["hn", "yc", "boards", "ats", "apis", "funding", "directory"];
+
+/** Pull fresh postings, score them, then look for founder emails at the best matches. */
+export async function refreshStartups(log: RunLogger, sources: Source[] = ALL_SOURCES, { catalog = false }: { catalog?: boolean } = {}): Promise<string> {
+  const s = getSettings();
+  const parts: string[] = [];
+  if (sources.includes("hn")) {
+    const r = await collectHackerNews(log, { threads: s.hn_threads });
+    parts.push(`HN: ${r.kept} job posts`);
+    log(`Hacker News done: ${r.kept} of ${r.posts} posts stored`);
+  }
+  if (sources.includes("yc")) {
+    const r = await collectYc(log, { maxAgeDays: s.yc_max_age_days, maxCompanies: s.yc_max_companies });
+    parts.push(`YC: ${r.companies} companies`);
+    log(`YC done: ${r.postings} recent postings at ${r.companies} companies`);
+  }
+  if (sources.includes("boards")) {
+    const r = await collectBoards(log, { maxAgeDays: s.board_max_age_days });
+    parts.push(`Remote boards: ${r.jobs} jobs at ${r.companies} companies`);
+    log(`Remote boards done: ${r.jobs} jobs at ${r.companies} companies (${r.withSite} with the company's website)`);
+  }
+  if (sources.includes("apis")) {
+    // Free job APIs with India coverage; each runs only when you've added its free key in Settings.
+    const a = await collectAdzuna(log, { maxAgeDays: Math.min(s.board_max_age_days, 14) });
+    const jb = await collectJooble(log);
+    if (a.calls || jb.calls) parts.push(`Job APIs: ${a.jobs + jb.jobs} roles`);
+  }
+  if (sources.includes("ats")) {
+    const sites = await scanCompanySites(log);
+    log(`Company websites: ${sites.scanned} scanned, ${sites.boards} job boards found, ${sites.inboxes} hiring inboxes added`);
+    const r = await collectCompanyBoards(log, { maxAgeDays: s.board_max_age_days });
+    parts.push(`Company job boards: ${r.jobs} roles at ${r.withJobs} companies`);
+    log(`Company job boards done: ${r.boards} boards read, ${r.withJobs} with relevant openings (${r.jobs} roles)`);
+  }
+  if (sources.includes("directory")) {
+    // a slice of the ~56,000-board directory and the VC portfolio job boards each run (Mac only)
+    // GitHub's runs read a bigger slice (FOUNDERLINE_DIRECTORY_BOARDS); the default suits a laptop
+    const d = await collectDirectory(log, { maxAgeDays: s.board_max_age_days, maxBoards: Number(process.env.FOUNDERLINE_DIRECTORY_BOARDS) || undefined });
+    if (d.read) parts.push(`Board directory: ${d.kept} roles from ${d.withJobs} of ${d.read} boards (${d.checked.toLocaleString()} of ${d.known.toLocaleString()} read so far)`);
+  }
+  if (sources.includes("funding")) {
+    // startups that just raised money: their site is checked for a careers page and published addresses,
+    // then for founder emails, even before they post a role
+    const f = await collectFunding(log);
+    if (f.companyIds.length) {
+      const sites = await scanCompanySites(log, { companyIds: f.companyIds });
+      const emails = await enrichCompanies(log, f.companyIds, 60);
+      log(`Funded startups: ${sites.boards} job boards and ${sites.inboxes + emails} addresses found`);
+    }
+    parts.push(`Funding news: ${f.withSite} startups that just raised`);
+  }
+  const merged = mergeDuplicateCompanies();
+  if (merged) log(`Merged ${merged} startups that appeared twice (two monthly threads, or HN and YC)`);
+  if (!catalog) {
+    // with accounts these run per person, on their own copy (scripts/refresh-all.ts)
+    rescoreAll();
+    log("Scored every posting against your profile");
+    const found = await enrichCompanies(log);
+    rescoreAll();
+    parts.push(`${found} founder emails found or guessed`);
+  }
+  const fresh = db()
+    .prepare("SELECT COUNT(DISTINCT company_id) AS n FROM jobs WHERE closed_at IS NULL AND julianday(created_at) > julianday('now', '-1 day')")
+    .get() as { n: number };
+  parts.push(`${fresh.n} companies with openings new in the last 24 h`);
+  return parts.join(" · ");
+}

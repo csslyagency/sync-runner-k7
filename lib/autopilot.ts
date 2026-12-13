@@ -1,0 +1,110 @@
+import { HOSTED_BUDGET_S, isHosted } from "./hosted";
+import { aiReady } from "./ai";
+import { autoApprove, createDraftsDetailed, createDueFollowups, dueFollowups, firstDraftsToday, nextCompaniesToDraft } from "./drafts";
+import { gmailReady, syncReplies } from "./gmail";
+import { gasReady, syncGoogle } from "./gas";
+import { syncDeliveries } from "./delivery";
+import { scheduleApproved, sendBlockers, sendDueGmail, sendingProvider } from "./mailer";
+import type { RunLogger } from "./runner";
+import { getSettings } from "./settings";
+
+/**
+ * The run after each refresh (on your Mac):
+ * 0. Gmail is read for replies (also while paused): a thread with an answer is marked Replied
+ *    and its follow-ups are called off, even ones already scheduled.
+ * 1. Gemini writes up to "new emails each morning" for your best new matches.
+ * 2. Follow-ups: first emails with no reply after N days get one short follow-up, but only
+ *    when Gmail was read just now, so nobody who answered gets one.
+ * 3. Automatic mode: the safe ones are approved (addresses founders published; no gaps to fill)
+ *    and everything approved is scheduled through Brevo into the founders' working hours.
+ * In review mode it stops after writing, so drafts are waiting when you open the app.
+ */
+export async function runAutopilot(log: RunLogger): Promise<string> {
+  // on Vercel a run has 5 minutes: leave the last one for planning and handing emails to Google
+  const until = isHosted() ? Date.now() + (HOSTED_BUDGET_S - 60) * 1000 : undefined;
+  const replies = await checkReplies(log);
+  let s = getSettings(); // read after the Gmail check: a run of bounces there pauses everything
+  if (s.automation_paused) return `Paused (${s.automation_note || "by you"}): nothing written or scheduled${replies.note ? `; ${replies.note}` : ""}`;
+  if (!aiReady()) return "Gemini isn't connected, so no emails were written";
+  const auto = s.send_mode === "auto";
+  // what Brevo knows first: a run of bounces pauses everything before anything new goes out
+  if (auto && sendingProvider() === "brevo") {
+    try {
+      const d = await syncDeliveries({ force: true });
+      if (d.bounced.length) log(`Bounced since the last check: ${d.bounced.join(", ")} (back in To review)`);
+    } catch (err) {
+      log(`Couldn't check delivery with Brevo: ${err instanceof Error ? err.message : err}`);
+    }
+    s = getSettings();
+    if (s.automation_paused) return `${s.automation_note}`;
+  }
+  // the daily number counts everything written today, so hourly runs don't add up
+  const want = Math.max(0, Math.min(300, s.auto_drafts_per_day) - firstDraftsToday());
+  let message = want > 0 ? "No new matches to write to" : "Today's emails are already written";
+  let newIds: number[] = [];
+  if (want > 0) {
+    const ids = nextCompaniesToDraft(want, { sendableOnly: auto });
+    if (ids.length) {
+      log(`Writing ${ids.length} new email${ids.length === 1 ? "" : "s"} with Gemini…`);
+      ({ message, ids: newIds } = await createDraftsDetailed(log, ids, { requireAi: auto }));
+    }
+  }
+  const follow = await followUps(log, replies.ok, auto, until);
+  const parts = [message, follow, replies.note].filter(Boolean);
+  if (!auto) {
+    // review mode: nothing new is approved, but emails you scheduled yourself still go out from Gmail
+    const g = gasReady() ? await syncGoogle(log) : await sendDueGmail(log);
+    return `${[...parts, g.note].filter(Boolean).join("; ")} (new ones wait for your review)`;
+  }
+  const approved = autoApprove(newIds, log);
+  const provider = sendingProvider();
+  if (provider !== "brevo" && provider !== "gmail")
+    return `${parts.join("; ")}; ${approved.length} approved (connect ${s.send_via === "gmail" ? "Gmail" : "Brevo"} in Settings to send them)`;
+  const blockers = sendBlockers();
+  if (blockers.length) return `${parts.join("; ")}; ${approved.length} approved but not scheduled: ${blockers[0]}`;
+  let scheduled = await scheduleApproved(log);
+  if (provider === "gmail" && gasReady()) {
+    // Google sends at the planned times (the Mac can be closed): upload the next days now
+    const g = await syncGoogle(log);
+    if (g.replanned) {
+      scheduled = await scheduleApproved(log); // the ones that ran late get a new time…
+      const again = await syncGoogle(log); // …and go to Google too
+      if (again.note) parts.push(again.note);
+    }
+    if (g.note) parts.push(g.note);
+  } else if (provider === "gmail") {
+    const g = await sendDueGmail(log);
+    if (g.replanned) scheduled = await scheduleApproved(log); // the ones that missed their hours get a new time
+    if (g.note) parts.push(g.note);
+  }
+  return `${parts.join("; ")}; ${approved.length} approved automatically; ${scheduled}`;
+}
+
+/** Step 0: Gmail, read-only. `ok` only when it was actually read in this run. */
+async function checkReplies(log: RunLogger): Promise<{ ok: boolean; note: string }> {
+  if (!gmailReady()) return { ok: false, note: "" };
+  try {
+    const r = await syncReplies({ force: true });
+    if (r.replies.length) {
+      const who = r.replies.map((x) => x.company).join(", ");
+      log(`Replies in Gmail: ${who}${r.cancelled ? ` (${r.cancelled} follow-up${r.cancelled === 1 ? "" : "s"} called off)` : ""}`);
+    } else if (!r.bounced.length) log(`Gmail checked: no new replies to ${r.checked} sent email${r.checked === 1 ? "" : "s"}${r.automatic ? ` (${r.automatic} automatic answer${r.automatic === 1 ? "" : "s"} noted)` : ""}`);
+    if (r.bounced.length) log(`Bounced (Gmail's notices): ${r.bounced.join(", ")} (back in To review)`);
+    return { ok: true, note: r.replies.length ? `${r.replies.length} new repl${r.replies.length === 1 ? "y" : "ies"} found in Gmail` : "" };
+  } catch (err) {
+    const why = err instanceof Error ? err.message : String(err);
+    log(`Couldn't read Gmail for replies: ${why}`);
+    return { ok: false, note: "Gmail couldn't be read, so no follow-ups this time" };
+  }
+}
+
+/** Step 2: one follow-up per unanswered thread, only right after a successful Gmail check. */
+async function followUps(log: RunLogger, repliesChecked: boolean, auto: boolean, until?: number): Promise<string> {
+  const s = getSettings();
+  if (!s.auto_followups) return "";
+  if (!gmailReady()) return dueFollowups().length ? "follow-ups wait for Gmail to be connected (Settings)" : "";
+  if (!repliesChecked) return "";
+  const r = await createDueFollowups(log, { max: 20, approve: auto, until });
+  if (!r.written) return "";
+  return `${r.written} follow-up${r.written === 1 ? "" : "s"} written${auto ? `, ${r.approved} approved` : ""}`;
+}

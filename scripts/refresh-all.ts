@@ -1,0 +1,201 @@
+/**
+ * The scheduled refresh when several people use Founderline (FOUNDERLINE_MULTI_USER=1):
+ *
+ *   npx tsx scripts/refresh-all.ts [hn yc boards ats apis funding directory] [--autopilot] [--emails=N]
+ *
+ * 1. Jobs are found once, into the shared job catalogue (a local working copy of it).
+ * 2. Each person's database is pulled; what changed in the catalogue is copied in (matched by what
+ *    each row is, never by row numbers) and their matches are scored against their own profile.
+ * 3. Contact emails are looked up once, in the catalogue, for everyone's best matches together
+ *    (so two people interested in one startup don't both fetch its website). The catalogue is pushed.
+ * 4. Each person gets those emails, is scored again and pushed; with --autopilot their autopilot then
+ *    runs with their own keys and settings. Three people at a time.
+ * The log shows counts per account, never anyone's companies or addresses.
+ */
+import fs from "node:fs";
+import path from "node:path";
+
+const envFile = path.join(process.cwd(), ".env.local");
+if (fs.existsSync(envFile)) {
+  for (const line of fs.readFileSync(envFile, "utf8").split("\n")) {
+    const m = /^\s*([A-Z0-9_]+)\s*=\s*(.*?)\s*$/.exec(line);
+    if (m && !line.trim().startsWith("#") && process.env[m[1]] === undefined) process.env[m[1]] = m[2].replace(/^["']|["']$/g, "");
+  }
+}
+process.env.FOUNDERLINE_MULTI_USER = "1";
+
+async function waitForNetwork() {
+  for (let i = 0; i < 24; i++) {
+    try {
+      if ((await fetch("https://hn.algolia.com/api/v1/search?query=hiring&hitsPerPage=1", { signal: AbortSignal.timeout(8000) })).ok) return;
+    } catch {
+      // not yet
+    }
+    await new Promise((r) => setTimeout(r, 5000));
+  }
+}
+
+const PERSONAL_TABLES = ["settings", "profile", "companies", "people", "jobs"]; // what scoring needs
+
+async function main() {
+  const { createClient } = await import("@libsql/client");
+  type Client = import("@libsql/client").Client;
+  const { changedRows, fingerprints, pullToWorkCopy, pushFromWorkCopy } = await import("../lib/sync");
+  const { db } = await import("../lib/db");
+  const { runAs } = await import("../lib/tenant");
+  type Tenant = import("../lib/tenant").Tenant;
+  const { listUsers, tenantOf } = await import("../lib/accounts");
+  type UserRow = import("../lib/accounts").UserRow;
+  const { ALL_SOURCES, refreshStartups } = await import("../lib/ingest");
+  const { replayCatalog } = await import("../lib/replay");
+  const { rescoreAll } = await import("../lib/score");
+  const { mergeDuplicateCompanies } = await import("../lib/ingest/store");
+  const { enrichCompanies, enrichmentCandidates } = await import("../lib/contacts");
+  const { getSecret } = await import("../lib/secrets");
+  const { getRun, pool, sleep, startRun } = await import("../lib/runner");
+  const { runAutopilot } = await import("../lib/autopilot");
+  type Source = (typeof ALL_SOURCES)[number];
+  type Row = Record<string, unknown>;
+
+  const GROUP = process.env.FOUNDERLINE_GROUP_TOKEN?.trim();
+  const CATALOG_URL = process.env.FOUNDERLINE_CATALOG_DB_URL?.trim();
+  if (!GROUP || !CATALOG_URL || !process.env.FOUNDERLINE_HOME_DB_URL) throw new Error("FOUNDERLINE_GROUP_TOKEN, FOUNDERLINE_CATALOG_DB_URL and FOUNDERLINE_HOME_DB_URL are needed");
+  const argv = process.argv.slice(2);
+  const autopilot = argv.includes("--autopilot");
+  const perPerson = Number(/^--emails=(\d+)$/.exec(argv.find((a) => a.startsWith("--emails=")) ?? "")?.[1] ?? 60);
+  const picked = argv.filter((a): a is Source => (ALL_SOURCES as string[]).includes(a));
+  const sources: Source[] = picked.length ? picked : ALL_SOURCES;
+  const log = (l: string) => console.log(l);
+
+  await waitForNetwork();
+  console.log(`--- refresh for every account ${new Date().toString()}`);
+  const catalog = createClient({ url: CATALOG_URL, authToken: GROUP });
+  const busy = await catalog.execute("SELECT started_at FROM runs WHERE kind = 'ingest' AND status = 'running' AND julianday(started_at) > julianday('now', '-3 hours')");
+  if (busy.rows.length) throw new Error(`A refresh is already running (started ${busy.rows[0][0]}).`);
+  const runId = Number((await catalog.execute({ sql: "INSERT INTO runs (kind, status, message, started_at) VALUES ('ingest', 'running', 'Refreshing every account', ?) RETURNING id", args: [new Date().toISOString()] })).rows[0][0]);
+  let status = "done";
+  let message = "";
+  try {
+    // ------------------------------------------------------------ 1. jobs, once, into the catalogue
+    fs.mkdirSync(path.join(process.cwd(), "data"), { recursive: true });
+    const catalogTenant: Tenant = { userId: 0, email: "catalog", name: "Job catalogue", role: "admin", dbUrl: CATALOG_URL, secretMaterial: "catalog", localPath: path.join(process.cwd(), "data", "catalog-work.db") };
+    const master = runAs(catalogTenant, () => db());
+    await pullToWorkCopy(catalog, master, log);
+    const users = listUsers().filter((u) => u.status === "active");
+    // The catalogue is read with the owner's keys, only here: Gemini for its few AI steps (reading
+    // funding news) and the optional job APIs (Adzuna, Jooble) the owner connected for everyone.
+    const owner = users.find((u) => u.role === "admin");
+    const lent: string[] = [];
+    if (owner) {
+      const KEYS = { gemini_api_key: "GEMINI_API_KEY", adzuna_app_id: "ADZUNA_APP_ID", adzuna_app_key: "ADZUNA_APP_KEY", jooble_api_key: "JOOBLE_API_KEY" } as const;
+      for (const [name, env] of Object.entries(KEYS) as [keyof typeof KEYS, string][]) {
+        const value = runAs(tenantOf(owner), () => getSecret(name));
+        if (value && !process.env[env]) {
+          process.env[env] = value;
+          lent.push(env);
+        }
+      }
+    }
+    const since = new Date().toISOString();
+    let summary: string;
+    try {
+      summary = await runAs(catalogTenant, () => refreshStartups(log, sources, { catalog: true }));
+    } finally {
+      for (const env of lent) delete process.env[env];
+    }
+    const found1 = { companies: changedRows(master, "companies"), jobs: changedRows(master, "jobs"), people: changedRows(master, "people") };
+    const after1 = { companies: fingerprints(master, "companies"), people: fingerprints(master, "people") };
+    const companiesOf = () => new Map((master.prepare("SELECT * FROM companies").all() as Row[]).map((r) => [Number(r.id), r]));
+    log(`Catalogue: ${summary}`);
+    log(`Changed this run: ${found1.companies.length} companies, ${found1.jobs.length} jobs, ${found1.people.length} contacts`);
+
+    // ------------------------------------------------------------ 2. each person: their copy, scored
+    type Work = { u: UserRow; label: string; remote: Tenant; local: Tenant; client: Client; wanted: { key: string; score: number }[] };
+    const works: Work[] = [];
+    const failed = new Set<number>();
+    let masterCompanies = companiesOf();
+    await pool(users, 3, async (u) => {
+      const label = `Account #${u.id}`;
+      try {
+        const remote = tenantOf(u);
+        const local: Tenant = { ...remote, localPath: path.join(process.cwd(), "data", `work-${u.db_name}.db`) };
+        const client = createClient({ url: u.db_url, authToken: GROUP });
+        const conn = runAs(local, () => db());
+        await pullToWorkCopy(client, conn, () => {}, PERSONAL_TABLES);
+        const wanted = runAs(local, () => {
+          const copied = replayCatalog(found1, masterCompanies);
+          mergeDuplicateCompanies();
+          rescoreAll();
+          log(`${label}: ${copied.jobs} job and ${copied.companies} company changes copied, matches scored`);
+          return enrichmentCandidates(perPerson).map((c) => ({ key: c.key, score: Number(c.ai_score ?? c.best_score ?? 0) }));
+        });
+        works.push({ u, label, remote, local, client, wanted });
+      } catch (err) {
+        failed.add(u.id);
+        log(`${label}: failed (${err instanceof Error ? err.message : err})`);
+      }
+    });
+
+    // ------------------------------------------------------------ 3. emails, once, for everyone's best matches
+    const best = new Map<string, number>();
+    for (const w of works) for (const c of w.wanted) best.set(c.key, Math.max(best.get(c.key) ?? 0, c.score));
+    const keys = [...best.entries()].sort((a, b) => b[1] - a[1]).slice(0, Math.max(perPerson, 250)).map(([k]) => k);
+    const ids = keys.length
+      ? (master.prepare(`SELECT id FROM companies WHERE "key" IN (${keys.map(() => "?").join(",")})`).all(...keys) as { id: number }[]).map((r) => r.id)
+      : [];
+    const emails = ids.length ? await runAs(catalogTenant, () => enrichCompanies(log, ids)) : 0;
+    const found2 = { companies: changedRows(master, "companies", after1.companies), jobs: [] as Row[], people: changedRows(master, "people", after1.people) };
+    masterCompanies = companiesOf();
+    await pushFromWorkCopy(catalog, master, since, log);
+    log(`Emails: looked up ${ids.length} companies for ${works.length} accounts, ${emails} found or guessed`);
+
+    // ------------------------------------------------------------ 4. each person: emails in, pushed, autopilot
+    let ok = 0;
+    await pool(works, 3, async (w) => {
+      try {
+        const conn = runAs(w.local, () => db());
+        runAs(w.local, () => {
+          replayCatalog(found2, masterCompanies);
+          rescoreAll();
+        });
+        await pushFromWorkCopy(w.client, conn, since, () => {});
+        await w.client.execute(`DELETE FROM settings WHERE "key" = 'stats_cache'`);
+        // the refresh shows up in this person's own history (Dashboard, Matches, Settings)
+        await w.client.execute({
+          sql: "INSERT INTO runs (kind, status, message, started_at, finished_at) VALUES ('ingest', 'done', ?, ?, ?)",
+          args: [`${summary.split(" · ").slice(0, 4).join(" · ")} · ${emails} contact emails found for everyone`, since, new Date().toISOString()],
+        });
+        await w.client.execute("DELETE FROM runs WHERE kind = 'ingest' AND id NOT IN (SELECT id FROM runs WHERE kind = 'ingest' ORDER BY id DESC LIMIT 20)");
+        if (autopilot) {
+          const result = await runAs(w.remote, async () => {
+            const id = startRun("autopilot", runAutopilot);
+            for (;;) {
+              await sleep(2000);
+              const run = getRun(id);
+              if (!run || run.status !== "running") return `${run?.status ?? "?"}: ${run?.message ?? ""}`;
+            }
+          });
+          log(`${w.label} autopilot ${result.replace(/[^\s@]+@[^\s@]+/g, "(email)")}`);
+        }
+        ok++;
+      } catch (err) {
+        failed.add(w.u.id);
+        log(`${w.label}: failed (${err instanceof Error ? err.message : err})`);
+      }
+    });
+    message = `${summary.split(" · ").slice(0, 3).join(" · ")} · ${emails} emails · ${ok} of ${users.length} accounts updated`;
+    if (failed.size) status = ok ? "done" : "failed";
+  } catch (err) {
+    status = "failed";
+    message = err instanceof Error ? err.message : String(err);
+    throw err;
+  } finally {
+    await catalog.execute({ sql: "UPDATE runs SET status = ?, message = ?, finished_at = ? WHERE id = ?", args: [status, message.slice(0, 500), new Date().toISOString(), runId] });
+    console.log(`\n${status}: ${message}`);
+  }
+}
+
+main().catch((err) => {
+  console.error(err instanceof Error ? err.message : err);
+  process.exit(1);
+});

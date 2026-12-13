@@ -1,0 +1,78 @@
+import { AsyncLocalStorage } from "node:async_hooks";
+import { cache } from "react";
+
+/**
+ * Who the current work is for, when several people use one ColdDoor (FOUNDERLINE_MULTI_USER=1).
+ *
+ * Every person has a database of their own; the database layer (lib/db.ts) opens the one for the
+ * person here and refuses to run with nobody, so one person's request can never read another's
+ * data. Background work (a run started from a button, the daily jobs) carries the person along
+ * through AsyncLocalStorage; a page render keeps it in React's per-request cache, set by
+ * requireUser() at the top of the layout and the page.
+ */
+
+export interface Tenant {
+  userId: number;
+  email: string;
+  name: string;
+  role: "admin" | "member";
+  /** libsql://… of this person's own database */
+  dbUrl: string;
+  /** what their saved keys are encrypted with (the database's name unless it was moved) */
+  secretMaterial: string;
+  /** a local working copy of their database (refreshes on the Mac / GitHub), instead of dbUrl */
+  localPath?: string;
+}
+
+export const multiUser = (): boolean => process.env.FOUNDERLINE_MULTI_USER === "1";
+
+const als = new AsyncLocalStorage<Tenant>();
+const requestHolder = cache((): { tenant: Tenant | null } => ({ tenant: null }));
+
+function heldForRequest(): Tenant | null {
+  try {
+    return requestHolder().tenant;
+  } catch {
+    return null; // outside a React request (scripts)
+  }
+}
+
+export function currentTenant(): Tenant | null {
+  return als.getStore() ?? heldForRequest();
+}
+
+/** Runs fn (and everything it starts) as this person. */
+export function runAs<T>(t: Tenant, fn: () => T): T {
+  return als.run(t, fn);
+}
+
+/** Remembers the person for the rest of this page render. */
+export function holdForRequest(t: Tenant): void {
+  try {
+    requestHolder().tenant = t;
+  } catch {
+    // not in a React request: callers use runAs instead
+  }
+}
+
+export class NoTenantError extends Error {
+  constructor() {
+    super("No signed-in account for this request. Sign in again.");
+  }
+}
+
+/** Per-person storage for small in-memory caches (settings, counts, quota state…). */
+type Bag = Record<string, unknown>;
+type GlobalWithBags = typeof globalThis & { __flBags?: Map<string, Bag> };
+export function tenantBag<T extends Bag = Bag>(): T {
+  const g = globalThis as GlobalWithBags;
+  const bags = (g.__flBags ??= new Map());
+  const t = currentTenant();
+  const key = t ? (t.localPath ?? t.dbUrl) : "single";
+  let b = bags.get(key);
+  if (!b) {
+    b = {};
+    bags.set(key, b);
+  }
+  return b as T;
+}

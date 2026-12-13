@@ -1,0 +1,277 @@
+import crypto from "node:crypto";
+import MailComposer from "nodemailer/lib/mail-composer";
+import { db, now, parseJson } from "./db";
+import { gmailAddress } from "./gmail-account";
+import type { RunLogger } from "./runner";
+import { attachmentFile } from "./resume-versions";
+import { getSecret, setSecret } from "./secrets";
+import { deleteSetting, getSettings, putSetting, setting } from "./settings";
+import { cleanControl } from "./text";
+import type { DraftRow, Settings } from "./types";
+
+/**
+ * Sending through Google (lib/gas-script.ts runs in your Google account): your emails go out
+ * from your Gmail at their planned times on Google's servers, so the Mac can be closed.
+ *
+ * Whenever ColdDoor runs (the Mac's hourly job, or you opening the website, even on your
+ * phone) it uploads every email planned for the next three days that Google doesn't have yet,
+ * as a finished message (From your Gmail, Date = its planned time, résumé attached, follow-ups
+ * answering the first email). Google's answer says what it sent, which follow-ups it skipped
+ * because the person wrote to you, and which ran late (more than 90 minutes) and need a new
+ * time. A cancelled email (a reply came, or you pressed Cancel) is removed at Google.
+ *
+ * drafts.provider_ref: 'gas' = waiting at Google; 'gas:<gmail id>' = sent by Google.
+ */
+
+export class GasError extends Error {}
+
+const AHEAD_MS = 72 * 3_600_000;
+const SOON_MS = 3 * 60_000; // later than this from now, or it's planned again instead of uploaded
+const EVERY_MS = 10 * 60_000;
+const BATCH = 8;
+
+export function gasReady(): boolean {
+  return Boolean(setting("gas_url") && getSecret("gas_token"));
+}
+
+/** The token the script checks; made once and kept (encrypted) with your other keys. */
+export function gasToken(): string {
+  let t = getSecret("gas_token");
+  if (!t) {
+    t = crypto.randomBytes(24).toString("base64url");
+    setSecret("gas_token", t);
+  }
+  return t;
+}
+
+interface GasResult {
+  id: string;
+  at: string;
+  state: "sent" | "late" | "replied" | "failed";
+  gmailId?: string;
+  error?: string;
+}
+interface GasResponse {
+  ok: boolean;
+  error?: string;
+  account?: string;
+  now?: string;
+  cancelled?: string[];
+  queued?: string[];
+  results?: GasResult[];
+}
+
+async function gasPost(body: Record<string, unknown>, url = setting("gas_url") ?? ""): Promise<GasResponse> {
+  if (!url) throw new GasError("The Google sender isn't connected.");
+  let r: Response;
+  try {
+    // Apps Script answers a POST with a redirect to the result, which fetch follows
+    r = await fetch(url, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ token: gasToken(), ...body }), redirect: "follow", signal: AbortSignal.timeout(90_000) });
+  } catch (err) {
+    throw new GasError(`Couldn't reach your Google sender (${err instanceof Error ? err.message : err}).`);
+  }
+  const text = await r.text();
+  let j: GasResponse;
+  try {
+    j = JSON.parse(text) as GasResponse;
+  } catch {
+    throw new GasError(
+      r.status === 200
+        ? "Google answered with a web page, not the script's reply: check the deployment is a Web app, executed as you, with access for Anyone."
+        : `Google answered HTTP ${r.status}. Check the web app address.`,
+    );
+  }
+  if (!j.ok) throw new GasError(j.error === "wrong token" ? "The script's token doesn't match: copy the setup script from Settings again and redeploy." : `The script said: ${j.error}`);
+  return j;
+}
+
+/** Checks a web app address and that it runs as the Gmail you send from, then saves it. */
+export async function connectGas(url: string): Promise<string> {
+  const clean = url.trim();
+  if (!/^https:\/\/script\.google\.com\/(a\/[^/]+\/)?macros\/s\/[A-Za-z0-9_-]+\/exec$/.test(clean))
+    throw new GasError("Paste the Web app URL from Deploy → Manage deployments (it starts https://script.google.com/macros/s/ and ends /exec).");
+  const res = await gasPost({}, clean);
+  const account = (res.account ?? "").toLowerCase();
+  if (account && gmailAddress() && account !== gmailAddress())
+    throw new GasError(`That script runs as ${account}, but ColdDoor sends from ${gmailAddress()}. Make the script while signed in to ${gmailAddress()}.`);
+  putSetting("gas_url", clean);
+  putSetting("gas_error", "");
+  return account || gmailAddress();
+}
+
+export function disconnectGas(): void {
+  for (const k of ["gas_url", "gas_synced_at", "gas_error", "gas_ack", "gas_cancel", "gas_queued"]) deleteSetting(k);
+  // what was waiting at Google is planned again (and, with the script gone, sent from the Mac)
+  db().prepare("UPDATE drafts SET status = 'approved', sent_at = NULL, provider_ref = NULL, message_id = NULL, updated_at = ? WHERE status = 'scheduled' AND provider_ref = 'gas'").run(now());
+}
+
+/** The finished message for one email, as Google will send it. */
+export async function composeForGoogle(d: DraftRow, s: Settings = getSettings()): Promise<{ raw: string; messageId: string }> {
+  const conn = db();
+  const parent = d.parent_id ? (conn.prepare("SELECT message_id FROM drafts WHERE id = ?").get(d.parent_id) as { message_id: string | null } | undefined) : undefined;
+  const file = d.kind === "first" && s.attach_resume ? attachmentFile(d) : null;
+  const address = gmailAddress();
+  const messageId = `<${crypto.randomUUID()}@${address.split("@")[1] || "gmail.com"}>`;
+  const mail = new MailComposer({
+    from: { name: d.sender_name || s.sender_name || address, address },
+    to: d.to_name && !/inbox|\(HN\)/i.test(d.to_name) ? { name: d.to_name, address: d.to_email! } : d.to_email!,
+    subject: cleanControl(d.subject),
+    text: cleanControl(d.body),
+    date: d.sent_at ? new Date(d.sent_at) : new Date(),
+    messageId,
+    ...(file ? { attachments: [{ filename: file.filename, content: file.content, contentType: file.contentType }] } : {}),
+    ...(parent?.message_id ? { inReplyTo: parent.message_id, references: [parent.message_id] } : {}),
+  });
+  const buf = await mail.compile().build();
+  return { raw: buf.toString("base64url"), messageId };
+}
+
+/** Removes emails from Google's queue now; if Google can't be reached, on the next sync. */
+export async function gasCancel(ids: number[]): Promise<boolean> {
+  if (!ids.length) return true;
+  try {
+    await gasPost({ cancel: ids.map(String) });
+    return true;
+  } catch {
+    const pending = new Set(parseJson<string[]>(setting("gas_cancel"), []));
+    for (const id of ids) pending.add(String(id));
+    putSetting("gas_cancel", JSON.stringify([...pending]));
+    return false;
+  }
+}
+
+export function gasSyncDue(): boolean {
+  return gasReady() && Date.now() - Date.parse(setting("gas_synced_at") ?? "1970-01-01") > EVERY_MS;
+}
+
+export interface GasSync {
+  uploaded: number;
+  sent: number;
+  replanned: number;
+  skipped: number;
+  failed: number;
+  waiting: number;
+  note: string;
+}
+
+/** Uploads what's planned, applies what Google did, and plans again what ran late. */
+export async function syncGoogle(log: RunLogger = () => {}): Promise<GasSync> {
+  const none: GasSync = { uploaded: 0, sent: 0, replanned: 0, skipped: 0, failed: 0, waiting: 0, note: "" };
+  if (!gasReady()) return none;
+  const conn = db();
+  const s = getSettings();
+  const soon = new Date(Date.now() + SOON_MS).toISOString();
+  const out = { ...none };
+  // planned, never uploaded, and its time is (nearly) here: planned again instead of sent late
+  out.replanned += conn
+    .prepare("UPDATE drafts SET status = 'approved', sent_at = NULL, updated_at = ? WHERE status = 'scheduled' AND provider = 'gmail' AND provider_ref IS NULL AND sent_at <= ?")
+    .run(now(), soon).changes;
+  const toUpload = conn
+    .prepare("SELECT * FROM drafts WHERE status = 'scheduled' AND provider = 'gmail' AND provider_ref IS NULL AND sent_at > ? AND sent_at <= ? ORDER BY sent_at")
+    .all(soon, new Date(Date.now() + AHEAD_MS).toISOString()) as DraftRow[];
+  const ack = parseJson<string[]>(setting("gas_ack"), []);
+  const cancel = parseJson<string[]>(setting("gas_cancel"), []);
+  const batches: DraftRow[][] = [];
+  for (let i = 0; i < toUpload.length; i += BATCH) batches.push(toUpload.slice(i, i + BATCH));
+  if (!batches.length) batches.push([]);
+  let res: GasResponse | null = null;
+  try {
+    for (const [i, batch] of batches.entries()) {
+      const emails: Record<string, unknown>[] = [];
+      const ids = new Map<number, string>();
+      for (const d of batch) {
+        const { raw, messageId } = await composeForGoogle(d, s);
+        const parent = d.parent_id
+          ? (conn.prepare("SELECT sent_at, message_id FROM drafts WHERE id = ?").get(d.parent_id) as { sent_at: string | null; message_id: string | null } | undefined)
+          : undefined;
+        emails.push({
+          id: String(d.id),
+          at: d.sent_at,
+          to: d.to_email,
+          kind: d.kind,
+          after: d.kind === "followup" ? (parent?.sent_at ?? d.created_at) : null, // a follow-up isn't sent if they wrote since
+          inReplyTo: parent?.message_id ?? null, // so it sits under the first email in your Sent mail
+          raw,
+        });
+        ids.set(d.id, messageId);
+      }
+      res = await gasPost({ emails, ack: i === 0 ? ack : [], cancel: i === 0 ? cancel : [] });
+      if (i === 0) {
+        putSetting("gas_ack", "[]");
+        putSetting("gas_cancel", "[]");
+      }
+      for (const [id, messageId] of ids)
+        conn.prepare("UPDATE drafts SET provider_ref = 'gas', message_id = ?, updated_at = ? WHERE id = ? AND status = 'scheduled'").run(messageId, now(), id);
+      out.uploaded += batch.length;
+    }
+  } catch (err) {
+    const why = err instanceof Error ? err.message : String(err);
+    putSetting("gas_error", why);
+    log(`Couldn't sync with your Google sender: ${why}`);
+    out.note = "Google sender unreachable (see Settings)";
+    return out;
+  }
+  // what Google did since the last sync
+  const applied: string[] = [];
+  for (const r of res?.results ?? []) {
+    const id = Number(r.id);
+    if (!Number.isFinite(id)) continue;
+    if (r.state === "sent") {
+      out.sent += conn
+        .prepare("UPDATE drafts SET status = 'sent', sent_at = ?, provider_ref = ?, error = NULL, updated_at = ? WHERE id = ? AND status IN ('scheduled','approved','sending')")
+        .run(r.at, `gas:${r.gmailId ?? ""}`, now(), id).changes;
+    } else if (r.state === "late") {
+      out.replanned += conn
+        .prepare("UPDATE drafts SET status = 'approved', sent_at = NULL, provider_ref = NULL, message_id = NULL, updated_at = ? WHERE id = ? AND status = 'scheduled'")
+        .run(now(), id).changes;
+    } else if (r.state === "replied") {
+      out.skipped += conn
+        .prepare("UPDATE drafts SET status = 'skipped', provider_ref = NULL, error = ?, updated_at = ? WHERE id = ? AND status = 'scheduled'")
+        .run("Not sent: they wrote to you after the first email", now(), id).changes;
+    } else if (r.state === "failed") {
+      out.failed += conn
+        .prepare("UPDATE drafts SET status = 'failed', provider_ref = NULL, error = ?, updated_at = ? WHERE id = ? AND status = 'scheduled'")
+        .run(`Google didn't send it: ${r.error ?? "unknown reason"}`, now(), id).changes;
+    }
+    applied.push(r.id);
+  }
+  putSetting("gas_ack", JSON.stringify(applied)); // Google forgets them on the next sync
+  // uploaded here but unknown to Google (script reset, or a cancel that went through): upload again, or plan again
+  const queued = new Set(res?.queued ?? []);
+  const lost = (conn.prepare("SELECT id, sent_at FROM drafts WHERE status = 'scheduled' AND provider_ref = 'gas'").all() as { id: number; sent_at: string }[]).filter(
+    (d) => !queued.has(String(d.id)) && !applied.includes(String(d.id)),
+  );
+  for (const d of lost) {
+    if (d.sent_at > soon) conn.prepare("UPDATE drafts SET provider_ref = NULL, message_id = NULL, updated_at = ? WHERE id = ?").run(now(), d.id);
+    else {
+      conn.prepare("UPDATE drafts SET status = 'approved', sent_at = NULL, provider_ref = NULL, message_id = NULL, updated_at = ? WHERE id = ?").run(now(), d.id);
+      out.replanned++;
+    }
+  }
+  out.waiting = queued.size;
+  putSetting("gas_synced_at", now());
+  putSetting("gas_error", "");
+  putSetting("gas_queued", String(queued.size));
+  out.note = [
+    out.uploaded ? `${out.uploaded} uploaded to Google` : "",
+    out.sent ? `${out.sent} sent by Google` : "",
+    out.skipped ? `${out.skipped} follow-ups skipped (they wrote to you)` : "",
+    out.replanned ? `${out.replanned} given a new time` : "",
+    out.failed ? `${out.failed} failed at Google` : "",
+  ]
+    .filter(Boolean)
+    .join(", ");
+  if (out.note) log(`Google sender: ${out.note}; ${out.waiting} waiting there`);
+  return out;
+}
+
+/** What Settings shows about the Google sender. */
+export function gasStatus(): { connected: boolean; url: string; syncedAt: string | null; waiting: number; error: string | null } {
+  return {
+    connected: gasReady(),
+    url: setting("gas_url") ?? "",
+    syncedAt: setting("gas_synced_at") || null,
+    waiting: Number(setting("gas_queued") ?? 0),
+    error: setting("gas_error") || null,
+  };
+}

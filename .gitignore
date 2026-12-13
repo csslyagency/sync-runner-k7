@@ -1,0 +1,17 @@
+node_modules/
+.next/
+next-env.d.ts
+*.tsbuildinfo
+.env
+.env.local
+.DS_Store
+
+# personal data stays local: database, résumés, uploads, logs, profile seed
+data/
+.tmp/
+
+# vercel CLI link + pulled env
+.vercel/
+.env*.local
+.vercel
+.env*

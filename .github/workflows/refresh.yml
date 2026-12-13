@@ -1,0 +1,76 @@
+# Finds new jobs and companies, then runs the autopilot (replies, new emails, follow-ups,
+# approval, planning, upload to the Google sender), on GitHub's servers so no computer needs to be on.
+# With accounts (repository variable FOUNDERLINE_MULTI_USER = 1) it refreshes the shared job
+# catalogue once and then every person's own database (scripts/refresh-all.ts); otherwise the one
+# shared database (scripts/ingest.ts). A lock stops two refreshes from overlapping, and the
+# website's 07:00 IST run skips anyone whose autopilot already ran.
+name: Refresh and autopilot
+
+on:
+  schedule:
+    - cron: "30 0 * * *" # 06:00 IST: full refresh (every source), then the autopilot
+    - cron: "15 * * * *" # every hour at :15: quick refresh (new posts, a slice of the board directory), then the autopilot
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: "full (every source, ~20 min) or quick (HN, boards, funding, directory)"
+        type: choice
+        options: [quick, full]
+        default: quick
+
+concurrency:
+  group: refresh
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  refresh:
+    runs-on: ubuntu-latest
+    timeout-minutes: 80
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci --no-audit --no-fund
+      # the board directory's progress (which of the ~56,000 boards were read when) lives in
+      # data/directory.db, not the shared database; it's carried from run to run here
+      - uses: actions/cache/restore@v4
+        with:
+          path: data/directory.db
+          key: directory-${{ github.run_id }}
+          restore-keys: directory-
+      - name: Refresh, then autopilot
+        env:
+          ACCOUNTS: ${{ vars.FOUNDERLINE_MULTI_USER }}
+          # one shared database (before accounts)
+          TURSO_DATABASE_URL: ${{ secrets.TURSO_DATABASE_URL }}
+          TURSO_AUTH_TOKEN: ${{ secrets.TURSO_AUTH_TOKEN }}
+          # accounts: who has signed up, the job catalogue, and the key that opens every account's database
+          FOUNDERLINE_HOME_DB_URL: ${{ secrets.FOUNDERLINE_HOME_DB_URL }}
+          FOUNDERLINE_CATALOG_DB_URL: ${{ secrets.FOUNDERLINE_CATALOG_DB_URL }}
+          FOUNDERLINE_GROUP_TOKEN: ${{ secrets.FOUNDERLINE_GROUP_TOKEN }}
+          FOUNDERLINE_DIRECTORY_BOARDS: "1500" # ~4,500 boards a day: the 56,000-board first pass in about 12 days
+          MODE: ${{ github.event_name == 'workflow_dispatch' && inputs.mode || (github.event.schedule == '30 0 * * *' && 'full' || 'quick') }}
+        run: |
+          mkdir -p data
+          if [ "$ACCOUNTS" = "1" ]; then
+            unset TURSO_DATABASE_URL TURSO_AUTH_TOKEN # never the old shared database
+            if [ "$MODE" = "full" ]; then
+              npx tsx scripts/refresh-all.ts --autopilot --emails=80
+            else
+              npx tsx scripts/refresh-all.ts hn boards apis funding directory --autopilot --emails=40
+            fi
+          elif [ "$MODE" = "full" ]; then
+            npx tsx scripts/ingest.ts --autopilot
+          else
+            npx tsx scripts/ingest.ts hn boards apis funding directory --autopilot
+          fi
+      - uses: actions/cache/save@v4
+        if: always() && hashFiles('data/directory.db') != ''
+        with:
+          path: data/directory.db
+          key: directory-${{ github.run_id }}
