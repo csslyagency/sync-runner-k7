@@ -74,3 +74,25 @@ jobs:
         with:
           path: data/directory.db
           key: directory-${{ github.run_id }}
+
+  keepalive:
+    # GitHub switches scheduled workflows off in public repositories after 60 days without
+    # activity. Once a day this checks the last commit and, after 45 quiet days, adds an empty
+    # one, so the hourly refresh never stops. Its own job, so only it can write to the repository.
+    if: github.event_name == 'schedule' && github.event.schedule == '30 0 * * *'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - name: Empty commit after 45 quiet days
+        run: |
+          days=$(( ($(date +%s) - $(git log -1 --format=%ct)) / 86400 ))
+          if [ "$days" -ge 45 ]; then
+            git config user.name "github-actions[bot]"
+            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+            git commit --allow-empty -m "keepalive"
+            git push
+          else
+            echo "Last commit $days days ago: nothing to do."
+          fi
