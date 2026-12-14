@@ -60,6 +60,8 @@ jobs:
           mkdir -p data
           if [ "$ACCOUNTS" = "1" ]; then
             unset TURSO_DATABASE_URL TURSO_AUTH_TOKEN # never the old shared database
+            # an outside hourly trigger and GitHub's own schedule may both fire: skip if a refresh just finished
+            export FOUNDERLINE_SKIP_IF_RECENT_MIN=35
             if [ "$MODE" = "full" ]; then
               npx tsx scripts/refresh-all.ts --autopilot --emails=80
             else

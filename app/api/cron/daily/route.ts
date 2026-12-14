@@ -8,7 +8,7 @@ export const maxDuration = 300;
  * follow-ups are written, approved and handed to each person's Google sender even when no
  * computer is on. Only Vercel's scheduler can call it: it sends `Authorization: Bearer $CRON_SECRET`.
  * With accounts it runs every active person's autopilot, each in their own database; anyone whose
- * autopilot already ran in the last 10 hours (the GitHub refresh) is skipped.
+ * autopilot already ran in the last 2 hours (an hourly refresh) is skipped.
  */
 export async function GET(req: Request) {
   const secret = process.env.CRON_SECRET;
@@ -21,7 +21,7 @@ export async function GET(req: Request) {
 
   const once = () => {
     const recent = db()
-      .prepare("SELECT started_at FROM runs WHERE kind = 'autopilot' AND status = 'done' AND julianday(started_at) > julianday('now', '-10 hours') ORDER BY id DESC LIMIT 1")
+      .prepare("SELECT started_at FROM runs WHERE kind = 'autopilot' AND status = 'done' AND julianday(started_at) > julianday('now', '-2 hours') ORDER BY id DESC LIMIT 1")
       .get() as { started_at: string } | undefined;
     if (recent && !force) return { skipped: `ran at ${recent.started_at}` };
     try {

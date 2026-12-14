@@ -70,6 +70,21 @@ async function main() {
   await waitForNetwork();
   console.log(`--- refresh for every account ${new Date().toString()}`);
   const catalog = createClient({ url: CATALOG_URL, authToken: GROUP });
+  // Two triggers can fire close together (the outside hourly trigger and GitHub's own schedule): a
+  // quick refresh right after another one, or a full one soon after another full one, has nothing new
+  // to do, so it stops at once.
+  const full = !picked.length;
+  const skipMin = Number(process.env.FOUNDERLINE_SKIP_IF_RECENT_MIN ?? 0);
+  if (skipMin > 0) {
+    const recent = await catalog.execute({
+      sql: `SELECT finished_at FROM runs WHERE kind = 'ingest' AND status = 'done' AND julianday(finished_at) > julianday('now', ?)${full ? " AND message LIKE 'full%'" : ""} ORDER BY id DESC LIMIT 1`,
+      args: [`-${full ? Math.max(skipMin, 180) : skipMin} minutes`],
+    });
+    if (recent.rows.length) {
+      console.log(`Skipped: a ${full ? "full " : ""}refresh finished at ${recent.rows[0][0]}, a short while ago.`);
+      return;
+    }
+  }
   const busy = await catalog.execute("SELECT started_at FROM runs WHERE kind = 'ingest' AND status = 'running' AND julianday(started_at) > julianday('now', '-3 hours')");
   if (busy.rows.length) throw new Error(`A refresh is already running (started ${busy.rows[0][0]}).`);
   const runId = Number((await catalog.execute({ sql: "INSERT INTO runs (kind, status, message, started_at) VALUES ('ingest', 'running', 'Refreshing every account', ?) RETURNING id", args: [new Date().toISOString()] })).rows[0][0]);
@@ -183,7 +198,7 @@ async function main() {
         log(`${w.label}: failed (${err instanceof Error ? err.message : err})`);
       }
     });
-    message = `${summary.split(" · ").slice(0, 3).join(" · ")} · ${emails} emails · ${ok} of ${users.length} accounts updated`;
+    message = `${full ? "full" : "quick"} · ${summary.split(" · ").slice(0, 3).join(" · ")} · ${emails} emails · ${ok} of ${users.length} accounts updated`;
     if (failed.size) status = ok ? "done" : "failed";
   } catch (err) {
     status = "failed";
