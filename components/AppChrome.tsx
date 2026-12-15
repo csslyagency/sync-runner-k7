@@ -14,6 +14,7 @@ const NAV: { href: string; label: string; short: string; icon: IconName }[] = [
   { href: "/jobs", label: "Jobs", short: "Jobs", icon: "file" as const },
   { href: "/startups", label: "All startups", short: "Startups", icon: "list" as const },
   { href: "/outbox", label: "Outbox", short: "Outbox", icon: "send" as const },
+  { href: "/alerts", label: "Job alerts", short: "Alerts", icon: "bell" as const },
   { href: "/fit", label: "Best fit", short: "Best fit", icon: "sparkles" as const },
   { href: "/daily", label: "Daily searches", short: "Daily", icon: "search" as const },
   { href: "/profile", label: "Profile", short: "Profile", icon: "user" as const },

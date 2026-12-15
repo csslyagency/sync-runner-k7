@@ -29,7 +29,8 @@ export type IconName =
   | "logout"
   | "chevron"
   | "eye"
-  | "eyeOff";
+  | "eyeOff"
+  | "bell";
 
 const PATHS: Record<IconName, string> = {
   menu: "M4 6h16M4 12h16M4 18h16",
@@ -58,6 +59,7 @@ const PATHS: Record<IconName, string> = {
   logout: "M15 4h4a1 1 0 0 1 1 1v14a1 1 0 0 1-1 1h-4M10 17l5-5-5-5M15 12H3",
   chevron: "m9 6 6 6-6 6",
   eye: "M2.5 12S6 5 12 5s9.5 7 9.5 7-3.5 7-9.5 7S2.5 12 2.5 12Zm9.5 3a3 3 0 1 0 0-6 3 3 0 0 0 0 6Z",
+  bell: "M6 8a6 6 0 1 1 12 0c0 7 3 9 3 9H3s3-2 3-9M10.3 21a1.94 1.94 0 0 0 3.4 0",
   eyeOff: "M3 3l18 18M10.6 10.6a2 2 0 0 0 2.8 2.8M9.9 5.1A10 10 0 0 1 12 5c6 0 9.5 7 9.5 7a16.9 16.9 0 0 1-3 3.9M6.6 6.6C4 8.3 2.5 12 2.5 12S6 19 12 19c1.6 0 3-.4 4.3-1",
 };
 

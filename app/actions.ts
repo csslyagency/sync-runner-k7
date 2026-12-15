@@ -276,6 +276,38 @@ export async function unlinkMyGoogleAction(...args: Parameters<typeof impl.unlin
   return withUser(() => impl.unlinkMyGoogleAction(...args));
 }
 
+export async function connectTelegramAction(...args: Parameters<typeof impl.connectTelegramAction>) {
+  return withUser(() => impl.connectTelegramAction(...args));
+}
+
+export async function findTelegramChatAction(...args: Parameters<typeof impl.findTelegramChatAction>) {
+  return withUser(() => impl.findTelegramChatAction(...args));
+}
+
+export async function testTelegramAction(...args: Parameters<typeof impl.testTelegramAction>) {
+  return withUser(() => impl.testTelegramAction(...args));
+}
+
+export async function disconnectTelegramAction(...args: Parameters<typeof impl.disconnectTelegramAction>) {
+  return withUser(() => impl.disconnectTelegramAction(...args));
+}
+
+export async function saveAlertPrefsAction(...args: Parameters<typeof impl.saveAlertPrefsAction>) {
+  return withUser(() => impl.saveAlertPrefsAction(...args));
+}
+
+export async function addWatchAction(...args: Parameters<typeof impl.addWatchAction>) {
+  return withUser(() => impl.addWatchAction(...args));
+}
+
+export async function removeWatchAction(...args: Parameters<typeof impl.removeWatchAction>) {
+  return withUser(() => impl.removeWatchAction(...args));
+}
+
+export async function checkAlertsNowAction(...args: Parameters<typeof impl.checkAlertsNowAction>) {
+  return withUser(() => impl.checkAlertsNowAction(...args));
+}
+
 export async function createExtensionKeyAction(...args: Parameters<typeof impl.createExtensionKeyAction>) {
   return withUser(() => impl.createExtensionKeyAction(...args));
 }

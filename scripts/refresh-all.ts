@@ -54,6 +54,8 @@ async function main() {
   const { getSecret } = await import("../lib/secrets");
   const { getRun, pool, sleep, startRun } = await import("../lib/runner");
   const { runAutopilot } = await import("../lib/autopilot");
+  const { boardKey, readWatched, recordBoardChecks, runJobAlerts } = await import("../lib/alerts");
+  type WatchedBoard = import("../lib/alerts").WatchedBoard;
   type Source = (typeof ALL_SOURCES)[number];
   type Row = Record<string, unknown>;
 
@@ -111,6 +113,19 @@ async function main() {
         }
       }
     }
+    // Job alerts: everyone's watched companies (one read per board, quick runs too), into the catalogue
+    const watchedBoards = new Map<string, WatchedBoard>();
+    for (const u of users) {
+      try {
+        const rs = await createClient({ url: u.db_url, authToken: GROUP }).execute("SELECT * FROM watched_boards");
+        for (const r of rs.rows) {
+          const b = r as unknown as WatchedBoard;
+          watchedBoards.set(boardKey(b), b);
+        }
+      } catch {
+        // no watch list in this account yet
+      }
+    }
     const since = new Date().toISOString();
     let summary: string;
     try {
@@ -118,6 +133,11 @@ async function main() {
     } finally {
       for (const env of lent) delete process.env[env];
     }
+    const watchResults = watchedBoards.size
+      ? await runAs(catalogTenant, () => readWatched([...watchedBoards.values()]))
+      : new Map<string, { status: number; total: number; kept: number }>();
+    // counts only: these logs are public
+    if (watchedBoards.size) log(`Watched companies: ${watchedBoards.size} boards read, ${[...watchResults.values()].filter((r) => r.status !== 200).length} didn't answer`);
     const found1 = { companies: changedRows(master, "companies"), jobs: changedRows(master, "jobs"), people: changedRows(master, "people") };
     const after1 = { companies: fingerprints(master, "companies"), people: fingerprints(master, "people") };
     const companiesOf = () => new Map((master.prepare("SELECT * FROM companies").all() as Row[]).map((r) => [Number(r.id), r]));
@@ -191,6 +211,18 @@ async function main() {
             }
           });
           log(`${w.label} autopilot ${result.replace(/[^\s@]+@[^\s@]+/g, "(email)")}`);
+        }
+        // job alerts on Telegram (after the jobs above are in this person's database); a problem here
+        // doesn't undo the refresh
+        try {
+          const alerts = await runAs(w.remote, async () => {
+            recordBoardChecks(watchResults);
+            return runJobAlerts();
+          });
+          if (alerts.sent || alerts.note)
+            log(`${w.label} alerts: ${alerts.sent} sent${alerts.waiting > 0 ? `, ${alerts.waiting} waiting` : ""}${alerts.sent || alerts.waiting ? "" : " (Telegram didn't take them)"}`);
+        } catch (err) {
+          log(`${w.label} alerts: failed (${err instanceof Error ? err.message.slice(0, 80) : "error"})`);
         }
         ok++;
       } catch (err) {

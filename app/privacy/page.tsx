@@ -5,7 +5,7 @@ export const metadata = { title: "Privacy policy" };
 
 /** Who to write to about this policy (also the support email on Google's sign-in screen). */
 const CONTACT = "cssly.agency@gmail.com";
-const UPDATED = "15 December 2026";
+const UPDATED = "16 December 2026";
 
 function Section({ title, children }: { title: string; children: React.ReactNode }) {
   return (
@@ -55,7 +55,7 @@ export default function PrivacyPage() {
               message bodies.
             </li>
             <li>
-              <strong>Keys you connect</strong> (Gemini, Brevo, a Gmail app password, your Apps Script link): stored encrypted with AES-256-GCM.
+              <strong>Keys you connect</strong> (Gemini, Brevo, a Gmail app password, your Apps Script link, a Telegram bot token): stored encrypted with AES-256-GCM.
             </li>
           </List>
           <p>
@@ -99,6 +99,10 @@ export default function PrivacyPage() {
               <strong>Brevo</strong> (your own key): sends the emails you approve.
             </li>
             <li>
+              <strong>Telegram</strong> (a bot you make yourself): ColdDoor sends job alerts to your chat with it, so Telegram receives those job details. The bot
+              token is stored encrypted; the list of companies you watch and the filters you set stay in your database.
+            </li>
+            <li>
               <strong>The browser extension:</strong> works on a page only when you click it. It fills that application form from your profile and saved answers,
               attaches your résumé and, when you say you submitted, marks the job as applied. It never submits a form for you.
             </li>
@@ -118,7 +122,7 @@ export default function PrivacyPage() {
               autopilot when it&apos;s on).
             </li>
             <li>
-              <strong>Google</strong>, and <strong>Brevo</strong> if you connect it, as described above.
+              <strong>Google</strong>, and <strong>Brevo</strong> and <strong>Telegram</strong> if you connect them, as described above.
             </li>
           </List>
           <p>ColdDoor doesn&apos;t sell data, doesn&apos;t show ads and uses no analytics or advertising trackers.</p>

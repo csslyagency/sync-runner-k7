@@ -37,6 +37,22 @@ import type { DraftStatus, EmailStatus, Preferences, Settings } from "@/lib/type
 import { cookies } from "next/headers";
 import { AccountError, changePassword, deleteAccount, getUser, hasPassword, resetPassword, setAppSetting, setUserRole, setUserStatus, unlinkGoogle } from "@/lib/accounts";
 import { googleClient, removeGoogleClient, saveGoogleClient } from "@/lib/google-auth";
+import {
+  addWatched,
+  AlertError,
+  alertPrefs,
+  connectTelegram,
+  disconnectTelegram,
+  findTelegramChat,
+  listWatched,
+  readWatched,
+  recordBoardChecks,
+  removeWatched,
+  runJobAlerts,
+  saveAlertPrefs,
+  sendTelegram,
+  telegramStatus,
+} from "@/lib/alerts";
 import { requestOrigin } from "@/lib/origin";
 import { AUTH_COOKIE, SESSION_DAYS, signSession } from "@/lib/auth";
 import { currentTenant, multiUser } from "@/lib/tenant";
@@ -886,6 +902,106 @@ export async function unlinkMyGoogleAction(): Promise<string> {
   unlinkGoogle(u.id);
   refreshAll();
   return "Google disconnected. Sign in with your email and password from now on.";
+}
+
+// ---------------------------------------------------------------- job alerts (Telegram)
+
+const alertMessage = (err: unknown) => (err instanceof AlertError ? err.message : err instanceof Error ? err.message : String(err));
+
+export async function connectTelegramAction(_prev: string | null, form: FormData): Promise<string> {
+  try {
+    const message = await connectTelegram(String(form.get("token") ?? ""));
+    refreshAll();
+    return message;
+  } catch (err) {
+    return alertMessage(err);
+  }
+}
+
+export async function findTelegramChatAction(): Promise<string> {
+  try {
+    const chat = await findTelegramChat();
+    refreshAll();
+    return chat ? "Found your chat: a test alert is on its way to Telegram." : `No message yet. Open @${telegramStatus().bot ?? "your bot"} in Telegram, send it "hi", then try again.`;
+  } catch (err) {
+    return alertMessage(err);
+  }
+}
+
+export async function testTelegramAction(): Promise<string> {
+  try {
+    await sendTelegram("🔔 A test from ColdDoor: job alerts will arrive here.");
+    return "Sent: check Telegram.";
+  } catch (err) {
+    return alertMessage(err);
+  }
+}
+
+export async function disconnectTelegramAction(): Promise<string> {
+  disconnectTelegram();
+  refreshAll();
+  return "Telegram disconnected. No alerts are sent until you connect it again.";
+}
+
+export async function saveAlertPrefsAction(_prev: string | null, form: FormData): Promise<string> {
+  const num = (k: string, lo: number, hi: number, fallback: number) => {
+    const n = Number(form.get(k));
+    return Number.isFinite(n) && String(form.get(k) ?? "").trim() !== "" ? Math.min(hi, Math.max(lo, Math.round(n))) : fallback;
+  };
+  const p = alertPrefs();
+  const text = (k: string) => String(form.get(k) ?? "").replace(/\s+/g, " ").trim().slice(0, 400);
+  const next = {
+    ...p,
+    on: form.get("on") === "on",
+    watched: form.get("watched") === "on",
+    everywhere: form.get("everywhere") === "on",
+    include: text("include"),
+    exclude: text("exclude"),
+    skipJunior: form.get("skipJunior") === "on",
+    skipSenior: form.get("skipSenior") === "on",
+    places: text("places"),
+    minYears: num("minYears", 0, 30, p.minYears),
+    maxYears: num("maxYears", 0, 40, p.maxYears),
+    allowUnknown: form.get("allowUnknown") === "on",
+    backfill: form.get("backfill") === "on",
+    perRun: num("perRun", 1, 50, p.perRun),
+  };
+  if (next.maxYears < next.minYears) return "The most years can't be lower than the fewest.";
+  saveAlertPrefs(next);
+  refreshAll();
+  return next.on ? "Saved. New matches are sent with the next check (every hour)." : "Saved. Alerts are paused.";
+}
+
+export async function addWatchAction(_prev: string | null, form: FormData): Promise<string> {
+  try {
+    const message = await addWatched(String(form.get("company") ?? "").slice(0, 300));
+    refreshAll();
+    return message;
+  } catch (err) {
+    return alertMessage(err);
+  }
+}
+
+export async function removeWatchAction(id: number): Promise<string> {
+  removeWatched(id);
+  refreshAll();
+  return "Removed.";
+}
+
+/** Reads the companies you watch now and sends what matches (the hourly run does the same). */
+export async function checkAlertsNowAction(): Promise<string> {
+  try {
+    const boards = listWatched();
+    const results = await readWatched(boards, () => {}, { budgetMs: 45_000 });
+    recordBoardChecks(results);
+    const r = await runJobAlerts();
+    refreshAll();
+    const read = boards.length ? `${results.size} of ${boards.length} watched boards read. ` : "";
+    if (!telegramStatus().connected) return `${read}Connect Telegram to get alerts.`;
+    return `${read}${r.note || "Nothing new that matches your filters."}`;
+  } catch (err) {
+    return alertMessage(err);
+  }
 }
 
 // ---------------------------------------------------------------- browser extension and today's apply list

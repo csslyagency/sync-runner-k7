@@ -122,7 +122,7 @@ CREATE INDEX IF NOT EXISTS idx_drafts_status ON drafts(status);
 type Conn = InstanceType<typeof Database>;
 
 // Bump when migrate() gains a step: hosted databases run it once, then skip the checks.
-const SCHEMA_VERSION = "9";
+const SCHEMA_VERSION = "10";
 type GlobalWithDb = typeof globalThis & {
   __founderlineDb?: Conn;
   __founderlineSyncedAt?: number;
@@ -177,6 +177,13 @@ function migrate(conn: Conn) {
     job_id INTEGER NOT NULL, kind TEXT NOT NULL, content TEXT NOT NULL, model TEXT, created_at TEXT NOT NULL,
     PRIMARY KEY (job_id, kind))`);
   conn.exec("CREATE INDEX IF NOT EXISTS idx_jobs_open_score ON jobs(closed_at, rule_score)");
+  // Job alerts (lib/alerts.ts): the companies you watch, and every role already sent (or seen) once
+  conn.exec(`CREATE TABLE IF NOT EXISTS watched_boards (
+    id INTEGER PRIMARY KEY AUTOINCREMENT, provider TEXT NOT NULL, slug TEXT NOT NULL, name TEXT, url TEXT, added_at TEXT NOT NULL,
+    checked_at TEXT, status INTEGER, fails INTEGER NOT NULL DEFAULT 0, fail_notified INTEGER NOT NULL DEFAULT 0, total INTEGER, kept INTEGER,
+    UNIQUE(provider, slug))`);
+  conn.exec(`CREATE TABLE IF NOT EXISTS job_alerts (job_id INTEGER PRIMARY KEY, status TEXT NOT NULL, sent_at TEXT NOT NULL)`);
+  conn.exec("CREATE INDEX IF NOT EXISTS idx_jobs_created ON jobs(created_at)");
   conn.exec(`INSERT INTO settings ("key", value) VALUES ('schema_version', '${SCHEMA_VERSION}') ON CONFLICT("key") DO UPDATE SET value = excluded.value`);
 }
 

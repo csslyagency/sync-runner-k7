@@ -14,7 +14,15 @@ import { currentTenant, multiUser, NoTenantError } from "./tenant";
  * local constant. An environment variable with the same name always wins (GEMINI_API_KEY…).
  */
 
-export type SecretName = "gemini_api_key" | "brevo_api_key" | "adzuna_app_id" | "adzuna_app_key" | "jooble_api_key" | "gmail_app_password" | "gas_token";
+export type SecretName =
+  | "gemini_api_key"
+  | "brevo_api_key"
+  | "adzuna_app_id"
+  | "adzuna_app_key"
+  | "jooble_api_key"
+  | "gmail_app_password"
+  | "gas_token"
+  | "telegram_bot_token";
 
 const ENV: Record<SecretName, string> = {
   gemini_api_key: "GEMINI_API_KEY",
@@ -24,6 +32,7 @@ const ENV: Record<SecretName, string> = {
   jooble_api_key: "JOOBLE_API_KEY",
   gmail_app_password: "GMAIL_APP_PASSWORD",
   gas_token: "FOUNDERLINE_GAS_TOKEN",
+  telegram_bot_token: "TELEGRAM_BOT_TOKEN",
 };
 
 /** "libsql://My-DB-me.aws-ap-south-1.turso.io/" → "my-db-me.aws-ap-south-1.turso.io". */
