@@ -15,6 +15,9 @@ import {
 import { AddSenderForm, ConnectGmailForm, ConnectKeyForm, LocalTime, MakeDefaultButton, ServerButton, VerifySenderForm } from "@/components/Connections";
 import { SourceKeyForm } from "@/components/SourceKeys";
 import { GasSetup } from "@/components/GasSetup";
+import { ExtensionSetup } from "@/components/ExtensionSetup";
+import { extensionKeyInfo } from "@/lib/extension";
+import { applyPerDay } from "@/lib/apply-list";
 import { gasStatus } from "@/lib/gas";
 import { SubmitButton } from "@/components/SubmitButton";
 import { PendingButton } from "@/components/PendingButton";
@@ -433,6 +436,30 @@ export default async function SettingsPage() {
           )}
         </Card>
       </div>
+
+      {/* Browser extension: fills careers-page forms, you submit */}
+      <Card className="scroll-mt-24 p-5 sm:p-6">
+        <div id="extension" className="scroll-mt-24" />
+        <div className="flex flex-wrap items-start justify-between gap-3">
+          <div className="max-w-2xl">
+            <h2 className="font-semibold">Browser extension: apply on careers pages faster</h2>
+            <p className="mt-1 text-sm text-muted">
+              Fills application forms (Greenhouse, Lever, Ashby, Workable and most careers sites) with your Profile details and standard answers, writes the cover
+              letter and &ldquo;why us&rdquo; from the job&apos;s apply kit, and attaches the résumé that fits the role. You check the form, answer what it leaves
+              (marked amber) and press Submit yourself: it never submits, never solves CAPTCHAs and never answers questions about gender, ethnicity, disability or
+              eligibility.
+            </p>
+          </div>
+          <div className="flex flex-wrap gap-1.5">
+            <span className="chip">Free</span>
+            <span className="chip">Brave or Chrome</span>
+            <span className="chip">About 3 minutes</span>
+          </div>
+        </div>
+        <div className="mt-4">
+          <ExtensionSetup keyInfo={extensionKeyInfo()} perDay={applyPerDay()} />
+        </div>
+      </Card>
 
       {/* More job sources: with accounts, the owner's keys read jobs for everyone's catalogue */}
       {owner && (

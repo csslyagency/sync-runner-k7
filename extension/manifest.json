@@ -1,0 +1,49 @@
+{
+  "manifest_version": 3,
+  "name": "ColdDoor Apply Helper",
+  "short_name": "ColdDoor",
+  "version": "1.0.0",
+  "description": "Fills job applications from your ColdDoor profile and attaches the résumé that fits the role. You check the form and press Submit.",
+  "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAyARWdaO3aeCQXpuOmznqlkC/XCUcYCpaq1eJr3/4WBk59YOqyjtDAsERxyafgX15LJehkuXg9ik04IuFd0JYjuh2wJaVMdNRLlhfqnO7xyksrzAn5aITsLFDL/kBzi9qX0GgHGSAcPRFg+U39qjGAInD8V/FpVRSAzQltxGUKzDmnfrc10hudAiHA/FV8uveJ/BSlGgkO8GLPwPJlMGR9Lg/O8xb2M1DD/6xZPP74TdDadFWOxYoa4mgit0iTS3YahyqUbq6IwtX7/zPMhf3xPsnu1z5yR9flxrQu1RbiaLAB6Rg1wz/2bX/Am4YF1ms/KmERj8Tv23jGEx8clp2nQIDAQAB",
+  "icons": { "16": "icons/icon16.png", "32": "icons/icon32.png", "48": "icons/icon48.png", "128": "icons/icon128.png" },
+  "action": {
+    "default_title": "Fill this application (Alt+Shift+F)",
+    "default_popup": "popup.html",
+    "default_icon": { "16": "icons/icon16.png", "32": "icons/icon32.png", "48": "icons/icon48.png" }
+  },
+  "options_ui": { "page": "options.html", "open_in_tab": true },
+  "background": { "service_worker": "background.js", "type": "module" },
+  "permissions": ["activeTab", "scripting", "storage"],
+  "host_permissions": [
+    "https://colddoor.vercel.app/*",
+    "https://*.greenhouse.io/*",
+    "https://*.lever.co/*",
+    "https://*.ashbyhq.com/*",
+    "https://*.workable.com/*",
+    "https://*.recruitee.com/*",
+    "https://*.smartrecruiters.com/*",
+    "https://*.breezy.hr/*",
+    "https://*.teamtailor.com/*",
+    "https://*.bamboohr.com/*",
+    "https://*.personio.de/*",
+    "https://*.personio.com/*",
+    "https://*.jobvite.com/*",
+    "https://*.pinpointhq.com/*",
+    "https://*.comeet.com/*",
+    "https://*.comeet.co/*",
+    "https://join.com/*",
+    "https://*.careers-page.com/*",
+    "https://*.applytojob.com/*",
+    "https://*.rippling.com/*",
+    "https://*.keka.com/*",
+    "https://*.zohorecruit.com/*",
+    "https://*.zohorecruit.in/*",
+    "https://*.myworkdayjobs.com/*"
+  ],
+  "optional_host_permissions": ["https://*/*", "http://localhost/*", "http://127.0.0.1/*"],
+  "externally_connectable": { "matches": ["https://colddoor.vercel.app/*", "http://localhost/*", "http://127.0.0.1/*"] },
+  "commands": {
+    "fill-form": { "suggested_key": { "default": "Alt+Shift+F" }, "description": "Fill this application form" }
+  },
+  "minimum_chrome_version": "120"
+}

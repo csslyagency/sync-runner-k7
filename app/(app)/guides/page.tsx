@@ -210,6 +210,35 @@ function guides(accounts: boolean): Guide[] {
       open: { href: "/fit", label: "Open Best fit" },
     },
     {
+      id: "extension",
+      title: "Apply on careers pages with the browser extension",
+      icon: "bolt",
+      what: "Emails reach founders; many roles also want an application on their careers page. The ColdDoor extension for Brave or Chrome fills those forms for you: your details and standard answers from your Profile, a cover letter and “why us” from the job's apply kit, and the résumé version that fits the role. You check everything and press Submit yourself.",
+      facts: ["Free", "About 3 minutes to set up", "Brave or Chrome"],
+      steps: [
+        <>
+          Fill in your standard answers once (phone, notice period, CTC, start date, work authorisation) on{" "}
+          <Link className="font-medium text-brand-600 hover:underline" href="/profile#answers">Profile</Link>, and upload your résumé on{" "}
+          <Link className="font-medium text-brand-600 hover:underline" href="/fit">Best fit</Link>.
+        </>,
+        <>
+          In <Link className="font-medium text-brand-600 hover:underline" href="/settings#extension">Settings → Browser extension</Link>, download the extension and unzip it.
+        </>,
+        <>Open brave://extensions (or chrome://extensions), switch on Developer mode, click Load unpacked and choose the colddoor-extension folder. Pin it from the puzzle-piece menu.</>,
+        <>Back in Settings, click Connect the extension.</>,
+        <>
+          Open a role from the Dashboard&apos;s <em>Apply today</em> list (or any careers page), click the ColdDoor icon or press Alt+Shift+F, then <em>Fill this form</em>. Check
+          it, answer what&apos;s marked amber, press Submit, then click <em>I submitted it</em>.
+        </>,
+      ],
+      tips: [
+        "It never submits a form, never touches CAPTCHAs, and never answers questions about gender, ethnicity, disability, age, eligibility or how you heard about the job.",
+        "It never overwrites what you typed, and skips hidden fields, which are often traps for bots.",
+        "Making a new key in Settings turns off the old one; changing your password turns it off too.",
+      ],
+      open: { href: "/settings#extension", label: "Set it up" },
+    },
+    {
       id: "autopilot",
       title: "Autopilot and sending rules",
       icon: "refresh",

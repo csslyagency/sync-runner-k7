@@ -1,0 +1,435 @@
+import crypto from "node:crypto";
+import { getUser, homeDb, tenantOf } from "./accounts";
+import { aiReady, applyKit, type ApplyKit } from "./ai";
+import { db, now, parseJson } from "./db";
+import { getFile } from "./files";
+import { boardsIn } from "./ingest/ats";
+import { cachedAi, getAnswers, jobDetail, saveAi, setJobMark, type JobMark } from "./jobs";
+import { getProfile } from "./profile";
+import { resumeVersions, versionForRole, VERSION_LABELS, VERSIONS } from "./resume-versions";
+import { getSettings, putSetting, setting } from "./settings";
+import { currentTenant, multiUser, NoTenantError, runAs } from "./tenant";
+
+/**
+ * The browser extension ("Apply helper"): it fills a careers-page form from your ColdDoor
+ * profile, attaches the résumé that fits the role and, when you say you submitted, marks the
+ * job applied. You check the form and press Submit yourself; nothing here submits anything.
+ *
+ * The extension signs in with a key you make in Settings (shown once). Only a SHA-256 hash of
+ * the key is stored: in the accounts database next to your account (accounts mode), or in your
+ * own settings (single-user mode). Making a new key replaces the old one; Turn off deletes it.
+ */
+
+export const KEY_PREFIX = "cdx_";
+const hashKey = (key: string) => crypto.createHash("sha256").update(key).digest("hex");
+
+interface SingleKey {
+  hash: string;
+  created_at: string;
+  last_used_at: string | null;
+}
+
+export interface ExtensionKeyInfo {
+  created_at: string;
+  last_used_at: string | null;
+}
+
+/** Makes a new key for the signed-in person (the old one stops working) and returns it once. */
+export function newExtensionKey(): string {
+  const key = KEY_PREFIX + crypto.randomBytes(32).toString("base64url");
+  const hash = hashKey(key);
+  if (multiUser()) {
+    const t = currentTenant();
+    if (!t) throw new NoTenantError();
+    const home = homeDb();
+    home.prepare("DELETE FROM extension_keys WHERE user_id = ?").run(t.userId);
+    home.prepare("INSERT INTO extension_keys (key_hash, user_id, created_at) VALUES (?, ?, ?)").run(hash, t.userId, now());
+  } else {
+    putSetting("extension_key", JSON.stringify({ hash, created_at: now(), last_used_at: null } satisfies SingleKey));
+  }
+  return key;
+}
+
+export function extensionKeyInfo(): ExtensionKeyInfo | null {
+  if (multiUser()) {
+    const t = currentTenant();
+    if (!t) return null;
+    return (homeDb().prepare("SELECT created_at, last_used_at FROM extension_keys WHERE user_id = ?").get(t.userId) as ExtensionKeyInfo | undefined) ?? null;
+  }
+  const k = parseJson<SingleKey | null>(setting("extension_key"), null);
+  return k ? { created_at: k.created_at, last_used_at: k.last_used_at } : null;
+}
+
+export function removeExtensionKey(): void {
+  if (multiUser()) {
+    const t = currentTenant();
+    if (!t) throw new NoTenantError();
+    homeDb().prepare("DELETE FROM extension_keys WHERE user_id = ?").run(t.userId);
+  } else putSetting("extension_key", "");
+}
+
+// ---------------------------------------------------------------- the API's door
+
+const CORS = {
+  // the key in the Authorization header is the only way in (no cookies), so any origin may ask
+  "Access-Control-Allow-Origin": "*",
+  "Access-Control-Allow-Methods": "GET, POST, OPTIONS",
+  "Access-Control-Allow-Headers": "Authorization, Content-Type",
+  "Access-Control-Max-Age": "600",
+};
+
+export function json(body: unknown, status = 200): Response {
+  return new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json", "Cache-Control": "no-store", ...CORS } });
+}
+
+export function preflight(): Response {
+  return new Response(null, { status: 204, headers: CORS });
+}
+
+export function withCors(res: Response): Response {
+  for (const [k, v] of Object.entries(CORS)) res.headers.set(k, v);
+  return res;
+}
+
+const NOT_VALID = "This key doesn't work any more. Make a new one in ColdDoor → Settings → Browser extension.";
+const TOUCH_EVERY_MS = 10 * 60_000; // note "last used" at most every 10 minutes (each note is a write)
+
+/** Runs fn as the person whose extension key came with the request, or answers 401. */
+export async function withExtensionKey(req: Request, fn: () => Promise<Response>): Promise<Response> {
+  const m = /^Bearer\s+(cdx_[A-Za-z0-9_-]{20,100})\s*$/.exec(req.headers.get("authorization") ?? "");
+  if (!m) return json({ error: "Connect the extension first: paste your key from ColdDoor → Settings → Browser extension." }, 401);
+  const hash = hashKey(m[1]);
+  const stale = (at: string | null) => !at || Date.now() - Date.parse(at) > TOUCH_EVERY_MS;
+  if (multiUser()) {
+    const home = homeDb();
+    const row = home.prepare("SELECT user_id, last_used_at FROM extension_keys WHERE key_hash = ?").get(hash) as { user_id: number; last_used_at: string | null } | undefined;
+    const user = row ? getUser(row.user_id) : undefined;
+    if (!row || !user || user.status !== "active") return json({ error: NOT_VALID }, 401);
+    if (stale(row.last_used_at)) home.prepare("UPDATE extension_keys SET last_used_at = ? WHERE key_hash = ?").run(now(), hash);
+    return runAs(tenantOf(user), fn);
+  }
+  const k = parseJson<SingleKey | null>(setting("extension_key"), null);
+  if (!k?.hash || k.hash.length !== hash.length || !crypto.timingSafeEqual(Buffer.from(k.hash), Buffer.from(hash))) return json({ error: NOT_VALID }, 401);
+  if (stale(k.last_used_at)) putSetting("extension_key", JSON.stringify({ ...k, last_used_at: now() }));
+  return fn();
+}
+
+// ---------------------------------------------------------------- what a form gets filled with
+
+export interface FillValues {
+  first_name: string;
+  last_name: string;
+  full_name: string;
+  email: string;
+  phone: string;
+  location: string;
+  city: string;
+  country: string;
+  linkedin: string;
+  github: string;
+  website: string;
+  headline: string;
+  years_experience: string;
+  notice_period: string;
+  current_ctc: string;
+  expected_ctc: string;
+  earliest_start: string;
+  relocate: string;
+  work_authorization: string;
+  why_looking: string;
+}
+
+export function fillValues(): FillValues {
+  const p = getProfile();
+  const a = getAnswers();
+  const name = p.name.trim().replace(/\s+/g, " ");
+  const parts = name.split(" ");
+  const loc = p.location.split(",").map((x) => x.trim()).filter(Boolean);
+  const years = a.years_experience || (p.analysis?.years_experience ? String(p.analysis.years_experience) : "");
+  return {
+    first_name: parts[0] ?? "",
+    last_name: parts.length > 1 ? parts.slice(1).join(" ") : "",
+    full_name: name,
+    email: (p.email || getSettings().sender_email || currentTenant()?.email || "").trim(),
+    phone: a.phone,
+    location: p.location.trim(),
+    city: loc[0] ?? "",
+    country: loc.length > 1 ? loc[loc.length - 1] : "",
+    linkedin: p.linkedin_url.trim(),
+    github: p.github.trim(),
+    website: p.website.trim(),
+    headline: p.headline.trim(),
+    years_experience: years,
+    notice_period: a.notice_period,
+    current_ctc: a.current_ctc,
+    expected_ctc: a.expected_ctc,
+    earliest_start: a.earliest_start,
+    relocate: a.relocate,
+    work_authorization: a.work_authorization,
+    why_looking: a.why_looking,
+  };
+}
+
+// ---------------------------------------------------------------- which ColdDoor job a page is
+
+export interface ExtJob {
+  id: number;
+  title: string;
+  company: string;
+  score: number | null;
+  where: string | null;
+  mark: JobMark | null;
+  closed: boolean;
+}
+
+interface JobHit {
+  id: number;
+  title: string | null;
+  company: string;
+  rule_score: number | null;
+  location: string | null;
+  remote: string | null;
+  mark: JobMark | null;
+  closed_at: string | null;
+}
+
+const HIT_SQL = `SELECT j.id, j.title, c.name AS company, j.rule_score, j.location, j.remote, m.status AS mark, j.closed_at
+  FROM jobs j JOIN companies c ON c.id = j.company_id LEFT JOIN job_marks m ON m.job_id = j.id`;
+
+const toExt = (h: JobHit): ExtJob => ({
+  id: h.id,
+  title: h.title ?? "Role",
+  company: h.company,
+  score: h.rule_score,
+  where: h.remote ?? h.location,
+  mark: h.mark,
+  closed: Boolean(h.closed_at),
+});
+
+/** Pieces of a job address that name one job: UUIDs, long numbers, short codes (Workable, Comeet). */
+export function jobTokens(raw: string): string[] {
+  let u: URL;
+  try {
+    u = new URL(raw);
+  } catch {
+    return [];
+  }
+  const pieces = [...u.pathname.split("/"), ...u.searchParams.values()].map((p) => {
+    try {
+      return decodeURIComponent(p);
+    } catch {
+      return p;
+    }
+  });
+  const out = new Set<string>();
+  for (const p of pieces) {
+    for (const m of p.matchAll(/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/gi)) out.add(m[0].toLowerCase());
+    for (const m of p.matchAll(/(?<![\w])\d{5,}(?![\w])/g)) out.add(m[0]);
+    if (/^[A-Za-z0-9]{8,14}$/.test(p) && /\d/.test(p) && /[A-Za-z]/.test(p) && !/^[a-f0-9]{32,}$/i.test(p)) out.add(p.toLowerCase());
+    for (const m of p.matchAll(/\b[0-9A-F]{2}\.[0-9A-F]{3,}\b/gi)) out.add(m[0].toLowerCase()); // Comeet position uid
+  }
+  return [...out].slice(0, 6);
+}
+
+/** "jobs.lever.co/acme/123/apply?x=1" → "jobs.lever.co/acme/123": host and path without the apply step. */
+export function corePath(raw: string): string | null {
+  try {
+    const u = new URL(raw);
+    const path = u.pathname.replace(/\/+$/, "").replace(/\/(apply|application|applications\/new|apply-now|form)$/i, "");
+    if (path.split("/").filter(Boolean).length < 2) return null; // a bare site or one word: too vague
+    return `${u.hostname.replace(/^www\./, "")}${path}`.toLowerCase();
+  } catch {
+    return null;
+  }
+}
+
+const words = (s: string) =>
+  new Set(
+    s
+      .toLowerCase()
+      .replace(/[^a-z0-9+#]+/g, " ")
+      .split(" ")
+      .filter((w) => w.length > 1 && !/^(the|and|for|with|at|in|of|to|job|jobs|careers|apply|application|role|position|opening|remote|hybrid)$/.test(w)),
+  );
+
+/** How alike a page's title is to a job title: the share of the job title's words found, and how many. */
+export function titleLikeness(page: string, job: string): { like: number; hits: number } {
+  const a = words(page);
+  const b = words(job);
+  if (!b.size) return { like: 0, hits: 0 };
+  let hits = 0;
+  for (const w of b) if (a.has(w)) hits++;
+  return { like: hits / b.size, hits };
+}
+const better = (x: { like: number; hits: number }, y: { like: number; hits: number }) => y.like - x.like || y.hits - x.hits;
+
+/** The registrable part of a host: careers.acme.co.in → acme.co.in, jobs.acme.com → acme.com. */
+function siteOf(host: string): string {
+  const h = host.toLowerCase().replace(/^www\./, "");
+  const parts = h.split(".");
+  const twoPart = /^(co|com|org|net|ac|gov|edu)\.[a-z]{2}$/.test(parts.slice(-2).join("."));
+  return parts.slice(twoPart ? -3 : -2).join(".");
+}
+
+const ATS_HOSTS = /(greenhouse\.io|lever\.co|ashbyhq\.com|workable\.com|recruitee\.com|keka\.com|zohorecruit\.|personio\.|smartrecruiters\.com|breezy\.hr|teamtailor\.com|bamboohr\.com|rippling\.com|gem\.com|jobvite\.com|pinpointhq\.com|comeet\.com|join\.com|careers-page\.com|applytojob\.com|myworkdayjobs\.com|workday\.com)$/i;
+
+export interface PageMatch {
+  job: ExtJob | null; // the one this page is (confident)
+  candidates: ExtJob[]; // others it may be, best first
+  how: "address" | "board" | "site" | "none";
+}
+
+/**
+ * Finds the ColdDoor job behind a careers page. Tries, in order: a job id in the address (or in an
+ * application form's frame), the address itself, then the company's job board or website with
+ * the page title to pick the role.
+ */
+export function matchPage(urls: string[], title: string): PageMatch {
+  const conn = db();
+  const list = [...new Set(urls.filter((u) => /^https?:\/\//i.test(u)))].slice(0, 8);
+  const seen = new Map<number, JobHit>();
+  const byAddress: JobHit[] = [];
+
+  for (const u of list) {
+    for (const t of jobTokens(u)) {
+      const hits = conn
+        .prepare(`${HIT_SQL} WHERE instr(lower(COALESCE(j.url, '')), ?) > 0 OR instr(lower(COALESCE(j.apply_url, '')), ?) > 0 ORDER BY j.closed_at IS NOT NULL, j.id DESC LIMIT 5`)
+        .all(t, t) as JobHit[];
+      for (const h of hits) if (!seen.has(h.id)) (seen.set(h.id, h), byAddress.push(h));
+    }
+    const core = corePath(u);
+    if (core && !byAddress.length) {
+      const hits = conn
+        .prepare(`${HIT_SQL} WHERE instr(lower(COALESCE(j.url, '')), ?) > 0 OR instr(lower(COALESCE(j.apply_url, '')), ?) > 0 ORDER BY j.closed_at IS NOT NULL, j.id DESC LIMIT 5`)
+        .all(core, core) as JobHit[];
+      for (const h of hits) if (!seen.has(h.id)) (seen.set(h.id, h), byAddress.push(h));
+    }
+  }
+  if (byAddress.length) {
+    const ranked = [...byAddress].sort((a, b) => better(titleLikeness(title, a.title ?? ""), titleLikeness(title, b.title ?? "")));
+    return { job: toExt(ranked[0]), candidates: ranked.slice(1, 6).map(toExt), how: "address" };
+  }
+
+  // the company's board on a careers service, or its own website: pick the role by the page title
+  const pool: JobHit[] = [];
+  let how: PageMatch["how"] = "none";
+  for (const u of list) {
+    for (const b of boardsIn(u)) {
+      const hits = conn
+        .prepare(`${HIT_SQL} WHERE j.board = ? AND j.closed_at IS NULL ORDER BY COALESCE(j.rule_score, 0) DESC LIMIT 60`)
+        .all(`${b.provider}:${b.slug.toLowerCase()}`) as JobHit[];
+      if (hits.length) how = "board";
+      for (const h of hits) if (!seen.has(h.id)) (seen.set(h.id, h), pool.push(h));
+    }
+  }
+  if (!pool.length) {
+    for (const u of list) {
+      let host = "";
+      try {
+        host = new URL(u).hostname;
+      } catch {
+        continue;
+      }
+      if (ATS_HOSTS.test(host)) continue;
+      const site = siteOf(host);
+      const hits = conn
+        .prepare(
+          `${HIT_SQL} WHERE j.closed_at IS NULL AND j.company_id IN (SELECT id FROM companies WHERE lower(COALESCE(domain, '')) = ? LIMIT 3)
+           ORDER BY COALESCE(j.rule_score, 0) DESC LIMIT 60`,
+        )
+        .all(site) as JobHit[];
+      if (hits.length) how = "site";
+      for (const h of hits) if (!seen.has(h.id)) (seen.set(h.id, h), pool.push(h));
+    }
+  }
+  if (!pool.length) return { job: null, candidates: [], how: "none" };
+  const ranked = pool
+    .map((h) => ({ h, ...titleLikeness(title, h.title ?? "") }))
+    .sort((a, b) => better(a, b) || (b.h.rule_score ?? 0) - (a.h.rule_score ?? 0));
+  const best = ranked[0];
+  const runnerUp = ranked[1];
+  // sure only when the title fits well and clearly better than the next role (more of its words, or a fuller fit)
+  const confident = best.like >= 0.75 && best.hits >= 2 && (!runnerUp || better(runnerUp, best) > 0);
+  return {
+    job: confident ? toExt(best.h) : null,
+    candidates: ranked.slice(confident ? 1 : 0, confident ? 6 : 8).map((r) => toExt(r.h)),
+    how,
+  };
+}
+
+/** Open jobs whose company or title has the words typed. */
+export function searchJobs(q: string): ExtJob[] {
+  const t = q.trim().toLowerCase().replace(/[%_]/g, "").slice(0, 80);
+  if (t.length < 2) return [];
+  return (
+    db()
+      .prepare(
+        `${HIT_SQL} WHERE j.closed_at IS NULL AND (lower(c.name) LIKE ? OR lower(COALESCE(j.title, '')) LIKE ?)
+         ORDER BY lower(c.name) LIKE ? DESC, COALESCE(j.rule_score, 0) DESC LIMIT 8`,
+      )
+      .all(`%${t}%`, `%${t}%`, `${t}%`) as JobHit[]
+  ).map(toExt);
+}
+
+export function extJob(id: number): ExtJob | null {
+  const h = db().prepare(`${HIT_SQL} WHERE j.id = ?`).get(id) as JobHit | undefined;
+  return h ? toExt(h) : null;
+}
+
+// ---------------------------------------------------------------- résumé and marks
+
+export interface ResumePick {
+  bytes: Buffer;
+  filename: string;
+  label: string;
+}
+
+/** The résumé for this role: your version for its type (Best fit page), else your main résumé. */
+export function resumeFor(jobId: number | null): ResumePick | null {
+  const filename = (setting("resume_filename") || "Resume.pdf").replace(/[^\w .()-]+/g, "_");
+  const j = jobId ? jobDetail(jobId) : null;
+  if (j) {
+    const pick = versionForRole(j.title ?? "", j.text ?? "");
+    const file = pick ? getFile(pick.version.ref) : null;
+    if (pick && file) return { bytes: file.bytes, filename, label: `${VERSION_LABELS[pick.variant]} version` };
+  } else {
+    const all = resumeVersions();
+    for (const v of ["fullstack", ...VERSIONS] as const) {
+      const file = all[v] ? getFile(all[v]!.ref) : null;
+      if (file) return { bytes: file.bytes, filename, label: `${VERSION_LABELS[v]} version` };
+    }
+  }
+  const main = getFile(getSettings().resume_path || null);
+  return main ? { bytes: main.bytes, filename, label: "Main résumé" } : null;
+}
+
+const AFTER_APPLYING: JobMark[] = ["applied", "interview", "offer", "rejected"];
+
+/** Marks a job applied (keeps a later outcome), or takes a plain "applied" back. */
+export function markApplied(jobId: number, applied: boolean): JobMark | null {
+  const cur = (db().prepare("SELECT status FROM job_marks WHERE job_id = ?").get(jobId) as { status: JobMark } | undefined)?.status ?? null;
+  if (applied) {
+    if (cur && AFTER_APPLYING.includes(cur)) return cur;
+    setJobMark(jobId, "applied");
+    return "applied";
+  }
+  if (cur === "applied") setJobMark(jobId, null);
+  return cur === "applied" ? null : cur;
+}
+
+/** The job's apply kit (cover letter, why this company, one-line pitch): cached, or written now by Gemini. */
+export async function kitForJob(jobId: number, fresh = false): Promise<ApplyKit> {
+  const cached = fresh ? null : cachedAi(jobId, "kit");
+  if (cached) return JSON.parse(cached.content) as ApplyKit;
+  if (!aiReady()) throw new Error("Connect Gemini in ColdDoor → Settings first (a free key from Google AI Studio).");
+  const j = jobDetail(jobId);
+  if (!j) throw new Error("Job not found");
+  const { kit, model } = await applyKit(getProfile(), getSettings(), j);
+  saveAi(jobId, "kit", JSON.stringify(kit), model);
+  return kit;
+}
+
+export function cachedKit(jobId: number): ApplyKit | null {
+  const k = cachedAi(jobId, "kit");
+  return k ? (JSON.parse(k.content) as ApplyKit) : null;
+}

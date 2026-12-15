@@ -38,6 +38,8 @@ import { cookies } from "next/headers";
 import { AccountError, changePassword, deleteAccount, getUser, resetPassword, setAppSetting, setUserRole, setUserStatus } from "@/lib/accounts";
 import { AUTH_COOKIE, SESSION_DAYS, signSession } from "@/lib/auth";
 import { currentTenant, multiUser } from "@/lib/tenant";
+import { newExtensionKey, removeExtensionKey } from "@/lib/extension";
+import { addToApplyToday, setApplyPerDay } from "@/lib/apply-list";
 
 const refreshAll = () => {
   revalidatePath("/", "layout");
@@ -847,4 +849,32 @@ export async function changeMyPasswordAction(_prev: string | null, form: FormDat
     });
   }
   return "Password changed. Your other devices are signed out.";
+}
+
+// ---------------------------------------------------------------- browser extension and today's apply list
+
+/** A new key for the browser extension, shown once (the old key stops working). */
+export async function createExtensionKeyAction(): Promise<string> {
+  const key = newExtensionKey();
+  refreshAll();
+  return key;
+}
+
+export async function removeExtensionKeyAction(): Promise<void> {
+  removeExtensionKey();
+  refreshAll();
+}
+
+export async function setApplyPerDayAction(_prev: string | null, form: FormData): Promise<string> {
+  const n = Number(form.get("apply_per_day"));
+  if (!Number.isFinite(n) || n < 0 || n > 40) return "Pick a number from 0 to 40.";
+  setApplyPerDay(n);
+  refreshAll();
+  return n === 0 ? "Saved. The Dashboard won't suggest roles to apply to." : `Saved. Tomorrow's list has ${Math.round(n)} roles.`;
+}
+
+export async function addToApplyTodayAction(n = 5): Promise<number> {
+  const added = addToApplyToday(n);
+  refreshAll();
+  return added;
 }

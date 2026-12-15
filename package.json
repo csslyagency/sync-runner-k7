@@ -5,7 +5,8 @@
   "description": "Find startups that are hiring, the founder to write to, and a short email to send them.",
   "scripts": {
     "dev": "next dev -p 4930",
-    "build": "next build",
+    "build": "node scripts/pack-extension.mjs && next build",
+    "pack-extension": "node scripts/pack-extension.mjs",
     "start": "next start -p 4930",
     "typecheck": "tsc --noEmit",
     "autopilot": "tsx scripts/autopilot.ts",

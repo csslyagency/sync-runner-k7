@@ -50,6 +50,14 @@ CREATE TABLE IF NOT EXISTS users (
   locked_until TEXT
 );
 CREATE TABLE IF NOT EXISTS app_settings ("key" TEXT PRIMARY KEY, value TEXT NOT NULL);
+-- the browser extension's key per person: only its SHA-256 hash (lib/extension.ts)
+CREATE TABLE IF NOT EXISTS extension_keys (
+  key_hash TEXT PRIMARY KEY,
+  user_id INTEGER NOT NULL,
+  created_at TEXT NOT NULL,
+  last_used_at TEXT
+);
+CREATE INDEX IF NOT EXISTS extension_keys_user ON extension_keys (user_id);
 `;
 
 /** What a sign-up can be told (the sign-up page shows these by code, never text from the address bar). */
@@ -376,6 +384,7 @@ export function setUserRole(id: number, role: "admin" | "member"): void {
 export function resetPassword(id: number): string {
   const temp = crypto.randomBytes(9).toString("base64url");
   homeDb().prepare("UPDATE users SET password_hash = ?, session_version = session_version + 1 WHERE id = ?").run(hashPassword(temp), id);
+  homeDb().prepare("DELETE FROM extension_keys WHERE user_id = ?").run(id); // and the browser extension's key
   forgetUser(id);
   return temp;
 }
@@ -386,6 +395,7 @@ export function changePassword(id: number, current: string, next: string): void 
   const weak = passwordProblem(next);
   if (weak) throw new AccountError(weak);
   homeDb().prepare("UPDATE users SET password_hash = ?, session_version = session_version + 1 WHERE id = ?").run(hashPassword(next), id);
+  homeDb().prepare("DELETE FROM extension_keys WHERE user_id = ?").run(id); // and the browser extension's key
   forgetUser(id);
 }
 
@@ -394,6 +404,7 @@ export async function deleteAccount(id: number): Promise<void> {
   if (!u) return;
   if (u.role === "admin" && listUsers().filter((x) => x.role === "admin" && x.status === "active").length <= 1) throw new AccountError("You can't delete the last owner.");
   if (/^fl-u-[a-f0-9]+$/.test(u.db_name)) await dropPersonalDatabase(u.db_name);
+  homeDb().prepare("DELETE FROM extension_keys WHERE user_id = ?").run(id);
   homeDb().prepare("DELETE FROM users WHERE id = ?").run(id);
   forgetUser(id);
 }

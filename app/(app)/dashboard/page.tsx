@@ -1,9 +1,12 @@
 import Link from "next/link";
 import { ActivityChart } from "@/components/ActivityChart";
+import { ApplyToday } from "@/components/ApplyToday";
 import { LocalTime } from "@/components/Connections";
 import { LocalWhen } from "@/components/LocalWhen";
 import { Card, Dot, Icon } from "@/components/ui";
+import { applyToday } from "@/lib/apply-list";
 import { dashboardData } from "@/lib/dashboard";
+import { extensionKeyInfo } from "@/lib/extension";
 import { gasStatus } from "@/lib/gas";
 import { dailyAllowance } from "@/lib/mailer";
 import { setupSteps } from "@/lib/onboarding";
@@ -38,6 +41,8 @@ export default async function DashboardPage() {
   const first = (me?.name ?? "").trim().split(" ")[0];
   const steps = setupSteps();
   const left = steps.filter((x) => !x.done);
+  const apply = applyToday();
+  const extensionOn = Boolean(extensionKeyInfo());
 
   return (
     <div className="space-y-6">
@@ -52,6 +57,7 @@ export default async function DashboardPage() {
             </span>
             <span>
               Today: {allowance.used} of {allowance.cap} sent{allowance.warming ? " (warming up)" : ""}
+              {apply.target > 0 ? ` · ${apply.counts.today} of ${apply.target} applied` : apply.counts.today ? ` · ${apply.counts.today} applied` : ""}
             </span>
           </div>
           <h1 className="mt-4 max-w-2xl text-[28px] font-semibold leading-[1.1] tracking-tight sm:text-[40px]">
@@ -60,17 +66,18 @@ export default async function DashboardPage() {
           </h1>
           <p className="mt-3 max-w-xl text-[16px] leading-relaxed text-white/70">What went out, what came back and what&apos;s planned next, from your own data.</p>
 
-          <div className="mt-6 grid grid-cols-2 gap-2.5 sm:grid-cols-4 sm:gap-3">
+          <div className="mt-6 grid grid-cols-2 gap-2.5 sm:grid-cols-3 sm:gap-3 lg:grid-cols-5">
             {[
               { label: "Emails sent", value: t.sent.toLocaleString(), hint: `${t.firstSent} first · ${t.followupsSent} follow-ups`, href: "/outbox?tab=sent" },
+              { label: "Applied today", value: apply.counts.today.toLocaleString(), hint: `${apply.counts.total} application${apply.counts.total === 1 ? "" : "s"} in all`, href: "/jobs?tab=applied" },
               { label: "Replies", value: t.replied.toLocaleString(), hint: `${pct(t.replied, t.contacted)} of ${t.contacted} companies`, href: "/outbox?tab=sent" },
               { label: "Planned to send", value: t.scheduled.toLocaleString(), hint: gas.connected ? `${t.atGoogle} waiting at Google` : `${t.approved} approved`, href: "/outbox?tab=scheduled" },
               { label: "To review", value: t.toReview.toLocaleString(), hint: t.toReview ? "drafts waiting for you" : "nothing waiting", href: "/outbox" },
-            ].map((k) => (
+            ].map((k, i, all) => (
               <Link
                 key={k.label}
                 href={k.href}
-                className="group rounded-2xl border border-white/10 bg-white/[0.06] p-3.5 transition hover:border-white/20 hover:bg-white/[0.1] sm:p-4"
+                className={`group rounded-2xl border border-white/10 bg-white/[0.06] p-3.5 transition hover:border-white/20 hover:bg-white/[0.1] sm:p-4 ${i === all.length - 1 ? "col-span-2 sm:col-span-1" : ""}`}
               >
                 <p className="text-xs font-medium text-white/60">{k.label}</p>
                 <p className="mt-1.5 text-2xl font-semibold leading-none tracking-tight tabular-nums sm:text-[28px]">{k.value}</p>
@@ -109,6 +116,8 @@ export default async function DashboardPage() {
         </Card>
       )}
 
+
+      {apply.target > 0 && <ApplyToday items={apply.items} target={apply.target} appliedToday={apply.counts.today} appliedTotal={apply.counts.total} extension={extensionOn} />}
 
       <Card className="p-5 sm:p-6">
         <div className="flex flex-wrap items-baseline justify-between gap-2">

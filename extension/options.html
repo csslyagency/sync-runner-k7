@@ -1,0 +1,57 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>ColdDoor Apply Helper: settings</title>
+    <link rel="stylesheet" href="ui.css" />
+  </head>
+  <body class="options">
+    <header class="top">
+      <img src="icons/icon32.png" width="22" height="22" alt="" />
+      <span class="brand">ColdDoor</span>
+      <span class="sub">Apply helper</span>
+    </header>
+    <div class="wrap">
+      <section class="card">
+        <h1>Connect to ColdDoor</h1>
+        <p class="muted">
+          The extension fills job applications with your ColdDoor details and attaches the résumé that fits the role. You check the form and press Submit
+          yourself; it never submits anything.
+        </p>
+        <p id="status" class="status"><span class="dot"></span><span>Not connected</span></p>
+      </section>
+
+      <section class="card">
+        <h2>Easiest: one click from ColdDoor</h2>
+        <ol class="steps">
+          <li>Open <a id="settingsLink" href="https://colddoor.vercel.app/settings#extension" target="_blank">ColdDoor → Settings → Browser extension</a>.</li>
+          <li>Click <strong>Connect the extension</strong>. This page shows Connected.</li>
+        </ol>
+      </section>
+
+      <form id="form" class="card">
+        <h2>Or paste a key</h2>
+        <label for="key">Extension key (from ColdDoor → Settings → Browser extension → Show a key to paste)</label>
+        <input id="key" class="input" type="password" autocomplete="off" spellcheck="false" placeholder="cdx_…" />
+        <label for="server">ColdDoor address</label>
+        <input id="server" class="input" type="url" spellcheck="false" placeholder="https://colddoor.vercel.app" />
+        <div class="row">
+          <button class="btn primary" type="submit">Connect</button>
+          <button class="btn ghost" id="disconnect" type="button">Disconnect</button>
+        </div>
+        <p id="message" class="muted small" role="status"></p>
+      </form>
+
+      <section class="card">
+        <h2>How to use it</h2>
+        <ol class="steps">
+          <li>Open a job's application page (Apply on the Jobs page, or any careers site).</li>
+          <li>Click the ColdDoor icon in the toolbar (pin it from the puzzle-piece menu), or press <strong>Alt+Shift+F</strong>.</li>
+          <li>Check every field. Answer the ones marked amber: ColdDoor never answers questions about gender, ethnicity, disability, age or eligibility for you.</li>
+          <li>Press Submit on the form yourself, then click <strong>I submitted it</strong> so the job shows as applied in ColdDoor.</li>
+        </ol>
+      </section>
+    </div>
+    <script type="module" src="options.js"></script>
+  </body>
+</html>

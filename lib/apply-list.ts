@@ -1,0 +1,150 @@
+import { db, parseJson } from "./db";
+import type { JobMark } from "./jobs";
+import { guessTimeZone } from "./mailer";
+import { getProfile } from "./profile";
+import { putSetting, setting } from "./settings";
+
+/**
+ * Today's apply list (Dashboard): the best-fit open roles to apply to on their careers pages
+ * today, one per company, your saved jobs first. Picked once a day (your own day, from the
+ * location on your Profile) so it doesn't reshuffle with every hourly refresh; what you apply to
+ * stays on it with a tick. "Applied today" counts every job you mark applied, on the list or not.
+ */
+
+export const APPLY_PER_DAY_DEFAULT = 10;
+const MAX_PER_DAY = 40;
+
+export function applyPerDay(): number {
+  const raw = setting("apply_per_day");
+  if (raw === null || raw.trim() === "") return APPLY_PER_DAY_DEFAULT;
+  const n = Math.round(Number(raw));
+  return Number.isFinite(n) ? Math.max(0, Math.min(MAX_PER_DAY, n)) : APPLY_PER_DAY_DEFAULT;
+}
+
+export function setApplyPerDay(n: number): void {
+  putSetting("apply_per_day", String(Math.max(0, Math.min(MAX_PER_DAY, Math.round(n)))));
+}
+
+/** Your time zone, from the location on your Profile (UTC when it doesn't say). */
+function zone(): string {
+  const loc = getProfile().location.trim();
+  return loc ? guessTimeZone(loc) : "UTC";
+}
+
+const dayFormat = new Map<string, Intl.DateTimeFormat>();
+function dayKey(ms: number, tz: string): string {
+  let f = dayFormat.get(tz);
+  if (!f) {
+    f = new Intl.DateTimeFormat("en-CA", { timeZone: tz, year: "numeric", month: "2-digit", day: "2-digit" });
+    dayFormat.set(tz, f);
+  }
+  return f.format(ms); // 2026-12-15
+}
+
+export interface ApplyCounts {
+  today: number;
+  total: number;
+}
+
+/** Jobs you marked applied today (your day) and in all. */
+export function appliedCounts(): ApplyCounts {
+  const tz = zone();
+  const today = dayKey(Date.now(), tz);
+  const recent = db()
+    .prepare("SELECT applied_at FROM job_marks WHERE applied_at IS NOT NULL AND applied_at > ?")
+    .all(new Date(Date.now() - 2 * 86_400_000).toISOString()) as { applied_at: string }[];
+  const total = (db().prepare("SELECT COUNT(*) AS n FROM job_marks WHERE status IN ('applied','interview','offer','rejected')").get() as { n: number }).n;
+  return { today: recent.filter((r) => dayKey(Date.parse(r.applied_at), tz) === today).length, total };
+}
+
+export interface ApplyItem {
+  id: number;
+  title: string;
+  company: string;
+  company_id: number;
+  score: number | null;
+  apply: string | null;
+  place: string | null;
+  mark: JobMark | null;
+}
+
+interface Stored {
+  day: string;
+  ids: number[];
+}
+
+/** Picks up to n roles to apply to: saved first, then best match; fresh, one per company, never a company you applied to. */
+function pick(n: number, except: Set<number>): number[] {
+  if (n <= 0) return [];
+  const rows = db()
+    .prepare(
+      `SELECT j.id, j.company_id FROM jobs j JOIN companies c ON c.id = j.company_id LEFT JOIN job_marks m ON m.job_id = j.id
+       WHERE j.closed_at IS NULL AND c.status != 'skipped' AND COALESCE(j.apply_url, j.url) IS NOT NULL
+         AND (m.status IS NULL OR m.status = 'saved')
+         AND julianday(COALESCE(j.posted_at, j.created_at)) > julianday('now', '-30 days')
+         AND j.company_id NOT IN (SELECT j2.company_id FROM job_marks m2 JOIN jobs j2 ON j2.id = m2.job_id WHERE m2.status IN ('applied','interview','offer','rejected'))
+       ORDER BY m.status = 'saved' DESC, COALESCE(j.rule_score, 0) DESC, COALESCE(j.posted_at, j.created_at) DESC
+       LIMIT 400`,
+    )
+    .all() as { id: number; company_id: number }[];
+  const taken = new Set<number>(); // companies already on the list
+  if (except.size) {
+    const ids = [...except];
+    const placeholders = ids.map(() => "?").join(",");
+    for (const r of db().prepare(`SELECT company_id FROM jobs WHERE id IN (${placeholders})`).all(...ids) as { company_id: number }[]) taken.add(r.company_id);
+  }
+  const out: number[] = [];
+  for (const r of rows) {
+    if (out.length >= n) break;
+    if (except.has(r.id) || taken.has(r.company_id)) continue;
+    taken.add(r.company_id);
+    out.push(r.id);
+  }
+  return out;
+}
+
+function load(ids: number[]): ApplyItem[] {
+  if (!ids.length) return [];
+  const placeholders = ids.map(() => "?").join(",");
+  const rows = db()
+    .prepare(
+      `SELECT j.id, COALESCE(j.title, 'Role') AS title, c.name AS company, c.id AS company_id, j.rule_score AS score,
+              COALESCE(j.apply_url, j.url) AS apply, COALESCE(j.remote, j.location) AS place, m.status AS mark, j.closed_at
+       FROM jobs j JOIN companies c ON c.id = j.company_id LEFT JOIN job_marks m ON m.job_id = j.id
+       WHERE j.id IN (${placeholders})`,
+    )
+    .all(...ids) as (ApplyItem & { closed_at: string | null })[];
+  const byId = new Map(rows.map((r) => [r.id, r]));
+  return ids
+    .map((id) => byId.get(id))
+    .filter((r): r is ApplyItem & { closed_at: string | null } => Boolean(r) && r!.mark !== "hidden" && (!r!.closed_at || Boolean(r!.mark && r!.mark !== "saved")))
+    .map(({ closed_at: _closed, ...r }) => r);
+}
+
+export interface ApplyToday {
+  day: string;
+  target: number;
+  items: ApplyItem[];
+  counts: ApplyCounts;
+}
+
+/** Today's list (picked on the first look of the day). */
+export function applyToday(): ApplyToday {
+  const target = applyPerDay();
+  const day = dayKey(Date.now(), zone());
+  let stored = parseJson<Stored | null>(setting("apply_list"), null);
+  if (!stored || stored.day !== day) {
+    stored = { day, ids: pick(target, new Set()) };
+    putSetting("apply_list", JSON.stringify(stored));
+  }
+  return { day, target, items: load(stored.ids), counts: appliedCounts() };
+}
+
+/** Adds n more roles to today's list. */
+export function addToApplyToday(n = 5): number {
+  const t = applyToday();
+  const current = parseJson<Stored | null>(setting("apply_list"), null) ?? { day: t.day, ids: [] };
+  const more = pick(Math.max(1, Math.min(20, n)), new Set(current.ids));
+  putSetting("apply_list", JSON.stringify({ day: t.day, ids: [...current.ids, ...more] } satisfies Stored));
+  return more.length;
+}

@@ -263,3 +263,19 @@ export async function changeMyPasswordAction(...args: Parameters<typeof impl.cha
   return withUser(() => impl.changeMyPasswordAction(...args));
 }
 
+
+export async function createExtensionKeyAction(...args: Parameters<typeof impl.createExtensionKeyAction>) {
+  return withUser(() => impl.createExtensionKeyAction(...args));
+}
+
+export async function removeExtensionKeyAction(...args: Parameters<typeof impl.removeExtensionKeyAction>) {
+  return withUser(() => impl.removeExtensionKeyAction(...args));
+}
+
+export async function setApplyPerDayAction(...args: Parameters<typeof impl.setApplyPerDayAction>) {
+  return withUser(() => impl.setApplyPerDayAction(...args));
+}
+
+export async function addToApplyTodayAction(...args: Parameters<typeof impl.addToApplyTodayAction>) {
+  return withUser(() => impl.addToApplyTodayAction(...args));
+}

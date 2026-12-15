@@ -20,6 +20,8 @@ export async function proxy(req: NextRequest) {
   if (PUBLIC.has(pathname)) return NextResponse.next();
   // Vercel's scheduler can't sign in; the cron route refuses anything without its secret
   if (pathname.startsWith("/api/cron/")) return NextResponse.next();
+  // the browser extension has no session cookie; its routes refuse anything without a valid extension key
+  if (pathname.startsWith("/api/ext/")) return NextResponse.next();
 
   const token = req.cookies.get(AUTH_COOKIE)?.value ?? "";
   if (accounts) {
