@@ -8,6 +8,7 @@ import { buildTailoredPdf, resumeAvailable } from "./resume";
 import { firstName, truncate } from "./text";
 import { bouncedAddress } from "./delivery";
 import { postAsks } from "./post-asks";
+import { freshJobSql, isFreshJob, jobAgeDays } from "./freshness";
 import type { CompanyRow, DraftRow, JobRow, PersonRow, Profile, Settings } from "./types";
 
 const STATUS_RANK: Record<string, number> = { public: 4, verified: 3, site: 2, guess: 1, none: 0 };
@@ -23,9 +24,17 @@ export function pickRecipient(people: PersonRow[]): PersonRow | null {
   })[0];
 }
 
+/**
+ * The role to write about: the best match among roles that are still listed and recent
+ * (lib/freshness.ts), a newer one winning a close call. None when every role is old or closed:
+ * the email is then about the company itself (recent funding), never about a stale role.
+ */
 export function bestJob(jobs: JobRow[]): JobRow | null {
-  const open = jobs.filter((j) => !j.closed_at);
-  return [...(open.length ? open : jobs)].sort((a, b) => (b.rule_score ?? 0) - (a.rule_score ?? 0))[0] ?? null;
+  const newer = (j: JobRow) => {
+    const age = jobAgeDays(j) ?? 99;
+    return age <= 7 ? 6 : age <= 14 ? 3 : 0;
+  };
+  return jobs.filter((j) => isFreshJob(j)).sort((a, b) => (b.rule_score ?? 0) + newer(b) - ((a.rule_score ?? 0) + newer(a)))[0] ?? null;
 }
 
 export function companyBundle(companyId: number) {
@@ -259,10 +268,10 @@ export function nextCompaniesToDraft(count: number, { sendableOnly = false }: { 
          AND EXISTS (SELECT 1 FROM people p WHERE p.company_id = c.id AND p.email IS NOT NULL
                      ${sendableOnly ? `AND p.email_status IN (${trusted.map(() => "?").join(",")})` : ""})
          AND (
-           (c.best_score IS NOT NULL AND EXISTS (SELECT 1 FROM jobs j WHERE j.company_id = c.id AND j.closed_at IS NULL))
+           (c.best_score IS NOT NULL AND EXISTS (SELECT 1 FROM jobs j WHERE j.company_id = c.id AND ${freshJobSql("j")}))
            OR (c.funded_at IS NOT NULL AND julianday(c.funded_at) > julianday('now', '-60 days'))
          )
-       ORDER BY COALESCE(c.ai_score, c.best_score, 55) DESC LIMIT ?`,
+       ORDER BY COALESCE(c.ai_score, (SELECT MAX(j.rule_score) FROM jobs j WHERE j.company_id = c.id AND ${freshJobSql("j")}), c.best_score, 55) DESC LIMIT ?`,
     )
     .all(...(sendableOnly ? trusted : []), sendableOnly ? count * 4 : count) as { id: number }[];
   if (!sendableOnly) return rows.map((r) => r.id);
@@ -479,9 +488,10 @@ export async function rewriteDraft(draftId: number): Promise<{ subject: string; 
     model = out.model;
   } else {
     let job = d.job_id ? ((conn.prepare("SELECT * FROM jobs WHERE id = ?").get(d.job_id) as JobRow | undefined) ?? null) : null;
-    if (!job || job.closed_at) {
-      job = bestJob(conn.prepare("SELECT * FROM jobs WHERE company_id = ?").all(d.company_id) as JobRow[]) ?? job;
-      jobId = job?.id ?? d.job_id;
+    if (!job || !isFreshJob(job)) {
+      // the role went old or closed: another recent one at the company, or none (never the stale one)
+      job = bestJob(conn.prepare("SELECT * FROM jobs WHERE company_id = ?").all(d.company_id) as JobRow[]);
+      jobId = job?.id ?? null;
     }
     const person = d.person_id ? ((conn.prepare("SELECT * FROM people WHERE id = ?").get(d.person_id) as PersonRow | undefined) ?? null) : null;
     const out = await draftEmail(p, s, { company, job, person });

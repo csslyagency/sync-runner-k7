@@ -10,6 +10,7 @@ import { getSettings, isWorkAddress, putSetting, setting, smtpConfig } from "./s
 import { gmailAddress, gmailPassword, gmailReady } from "./gmail-account";
 import { gasCancel, gasReady, syncGoogle } from "./gas";
 import { cleanControl } from "./text";
+import { holdStaleEmails } from "./freshness";
 import type { DraftRow, PersonRow, Settings } from "./types";
 import { tenantBag } from "./tenant";
 
@@ -310,6 +311,7 @@ function takeSlot(slots: Slots, t: number) {
 export async function scheduleApproved(log: RunLogger, ids?: number[]): Promise<string> {
   const blockers = sendBlockers();
   if (blockers.length) throw new Error(blockers.join(" "));
+  holdStaleEmails(log); // nothing goes out about a role that has gone old or closed
   const conn = db();
   const s = getSettings();
   const rows = (
@@ -455,6 +457,7 @@ export function stopSending() {
 }
 
 async function smtpQueue(log: RunLogger): Promise<string> {
+  holdStaleEmails(log);
   const conn = db();
   let sent = 0;
   const started = Date.now();
@@ -546,6 +549,7 @@ export async function sendDueGmail(
   const none = { sent: 0, replanned: 0, note: "" };
   // with the Google sender connected, Google sends (lib/gas.ts); the Mac only uploads
   if (sendingProvider() !== "gmail" || isHosted() || gasReady()) return none;
+  holdStaleEmails(log);
   const conn = db();
   const s = getSettings();
   const due = conn

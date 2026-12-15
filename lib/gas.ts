@@ -7,6 +7,7 @@ import { attachmentFile } from "./resume-versions";
 import { getSecret, setSecret } from "./secrets";
 import { deleteSetting, getSettings, putSetting, setting } from "./settings";
 import { cleanControl } from "./text";
+import { holdStaleEmails } from "./freshness";
 import type { DraftRow, Settings } from "./types";
 
 /**
@@ -162,6 +163,8 @@ export async function syncGoogle(log: RunLogger = () => {}): Promise<GasSync> {
   const s = getSettings();
   const soon = new Date(Date.now() + SOON_MS).toISOString();
   const out = { ...none };
+  // emails about roles that went old or closed don't go out; ones already at Google are cancelled below
+  const held = holdStaleEmails(log);
   // planned, never uploaded, and its time is (nearly) here: planned again instead of sent late
   out.replanned += conn
     .prepare("UPDATE drafts SET status = 'approved', sent_at = NULL, updated_at = ? WHERE status = 'scheduled' AND provider = 'gmail' AND provider_ref IS NULL AND sent_at <= ?")
@@ -218,8 +221,11 @@ export async function syncGoogle(log: RunLogger = () => {}): Promise<GasSync> {
     if (!Number.isFinite(id)) continue;
     if (r.state === "sent") {
       out.sent += conn
-        .prepare("UPDATE drafts SET status = 'sent', sent_at = ?, provider_ref = ?, error = NULL, updated_at = ? WHERE id = ? AND status IN ('scheduled','approved','sending')")
-        .run(r.at, `gas:${r.gmailId ?? ""}`, now(), id).changes;
+        .prepare(
+          `UPDATE drafts SET status = 'sent', sent_at = ?, provider_ref = ?, error = NULL, updated_at = ?
+           WHERE id = ? AND (status IN ('scheduled','approved','sending') OR (status IN ('draft','skipped') AND (error LIKE 'Held back%' OR error LIKE 'Not sent: the role%')))`,
+        )
+        .run(r.at, `gas:${r.gmailId ?? ""}`, now(), id).changes; // held back too late: Google had already sent it
     } else if (r.state === "late") {
       out.replanned += conn
         .prepare("UPDATE drafts SET status = 'approved', sent_at = NULL, provider_ref = NULL, message_id = NULL, updated_at = ? WHERE id = ? AND status = 'scheduled'")
@@ -252,7 +258,7 @@ export async function syncGoogle(log: RunLogger = () => {}): Promise<GasSync> {
         queued.delete(String(id));
         strayCancelled++;
       }
-      log(`Cancelled ${strayCancelled} email${strayCancelled === 1 ? "" : "s"} at Google that this account had already sent or never made`);
+      log(`Cancelled ${strayCancelled} email${strayCancelled === 1 ? "" : "s"} at Google that shouldn't go out (already sent, held back, or not made by this account)`);
     } catch (err) {
       log(`Couldn't cancel ${stray.length} unexpected email(s) at Google: ${err instanceof Error ? err.message : String(err)}`);
     }
@@ -278,7 +284,8 @@ export async function syncGoogle(log: RunLogger = () => {}): Promise<GasSync> {
     out.skipped ? `${out.skipped} follow-ups skipped (they wrote to you)` : "",
     out.replanned ? `${out.replanned} given a new time` : "",
     out.failed ? `${out.failed} failed at Google` : "",
-    strayCancelled ? `${strayCancelled} repeat${strayCancelled === 1 ? "" : "s"} cancelled at Google` : "",
+    strayCancelled ? `${strayCancelled} cancelled at Google` : "",
+    held ? `${held} about old or closed roles held back` : "",
   ]
     .filter(Boolean)
     .join(", ");
