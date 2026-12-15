@@ -1,9 +1,11 @@
 import Link from "next/link";
 import { redirect } from "next/navigation";
 import { AuthShell, authCard, authInput } from "@/components/AuthShell";
+import { GoogleButton, OrLine } from "@/components/GoogleButton";
 import { PasswordInput } from "@/components/PasswordInput";
 import { PendingButton } from "@/components/PendingButton";
 import { SIGNUP_MESSAGES, seatLimit, setupCodeNeeded, signupsOpen, userCount } from "@/lib/accounts";
+import { GOOGLE_MESSAGES, googleReady } from "@/lib/google-auth";
 import { multiUser } from "@/lib/tenant";
 
 export const metadata = { title: "Create your account" };
@@ -17,7 +19,10 @@ export default async function SignupPage({ searchParams }: { searchParams: Promi
   const needCode = setupCodeNeeded();
   const full = count >= seatLimit() && !needCode;
   const closed = count > 0 && !signupsOpen() && !needCode;
-  const error = sp.error ? ((SIGNUP_MESSAGES as Record<string, string>)[sp.error] ?? "Couldn't create the account. Try again in a minute.") : null;
+  const error = sp.error
+    ? ((SIGNUP_MESSAGES as Record<string, string>)[sp.error] ?? (GOOGLE_MESSAGES as Record<string, string>)[sp.error] ?? "Couldn't create the account. Try again in a minute.")
+    : null;
+  const google = !needCode && googleReady();
   return (
     <AuthShell title="Create your account" subtitle="Your own private ColdDoor: your profile, your emails, your keys.">
       {full || closed ? (
@@ -29,9 +34,15 @@ export default async function SignupPage({ searchParams }: { searchParams: Promi
         </div>
       ) : (
         <form action="/api/signup" method="post" className={authCard}>
+          {google && (
+            <>
+              <GoogleButton href="/api/auth/google?from=signup" label="Sign up with Google" />
+              <OrLine />
+            </>
+          )}
           <label className="block">
             <span className="mb-1.5 block text-[14px] font-semibold text-white/70">Your name</span>
-            <input name="name" required autoFocus autoComplete="name" maxLength={80} className={`input ${authInput}`} placeholder="Full name" />
+            <input name="name" required autoFocus={!google} autoComplete="name" maxLength={80} className={`input ${authInput}`} placeholder="Full name" />
           </label>
           <label className="block">
             <span className="mb-1.5 block text-[14px] font-semibold text-white/70">Email</span>

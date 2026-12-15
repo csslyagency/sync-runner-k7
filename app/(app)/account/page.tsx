@@ -1,21 +1,68 @@
+import { unlinkMyGoogleAction } from "@/app/actions";
 import { ChangePasswordForm } from "@/components/AccountForms";
+import { ServerButton } from "@/components/Connections";
+import { GoogleButton, GoogleMark } from "@/components/GoogleButton";
 import { Card, PageHeader } from "@/components/ui";
+import { getUser, hasPassword } from "@/lib/accounts";
+import { GOOGLE_MESSAGES, googleReady } from "@/lib/google-auth";
 import { requireUser } from "@/lib/session";
 
 export const metadata = { title: "Account" };
 
-export default async function AccountPage() {
+export default async function AccountPage({ searchParams }: { searchParams: Promise<{ google?: string }> }) {
   const me = await requireUser();
+  const sp = await searchParams;
+  const u = me ? getUser(me.userId) : undefined;
+  const pw = u ? hasPassword(u) : true;
+  const showGoogle = Boolean(u) && (googleReady() || Boolean(u?.google_sub));
+  const note =
+    sp.google === "connected"
+      ? { ok: true, text: "Google connected: you can sign in with it now." }
+      : sp.google
+        ? { ok: false, text: (GOOGLE_MESSAGES as Record<string, string>)[sp.google] ?? "Couldn't connect Google. Try again." }
+        : null;
   return (
     <div className="space-y-6">
       <PageHeader eyebrow="Account" title={me?.name ?? "Your account"} subtitle={me?.email ?? ""} />
       <Card className="p-5 sm:p-6">
-        <h2 className="font-semibold">Password</h2>
-        <p className="mt-1 text-sm text-muted">Changing it signs you out on your other devices.</p>
+        <h2 className="font-semibold">{pw ? "Password" : "Set a password"}</h2>
+        <p className="mt-1 text-sm text-muted">
+          {pw ? "Changing it signs you out on your other devices." : "You sign in with Google. Add a password too, to sign in with your email without Google."}
+        </p>
         <div className="mt-4">
-          <ChangePasswordForm />
+          <ChangePasswordForm hasPassword={pw} />
         </div>
       </Card>
+      {showGoogle && (
+        <Card className="p-5 sm:p-6">
+          <h2 className="flex items-center gap-2 font-semibold">
+            <GoogleMark className="h-4 w-4" /> Google
+          </h2>
+          {u?.google_sub ? (
+            <>
+              <p className="mt-1 text-sm text-muted">
+                Connected to <strong className="font-medium text-ink">{u.google_email}</strong>: you can sign in with Continue with Google.
+              </p>
+              <div className="mt-4">
+                {pw ? (
+                  <ServerButton action={unlinkMyGoogleAction} label="Disconnect Google" className="btn btn-sm" confirmText="Disconnect Google? You'll sign in with your email and password." />
+                ) : (
+                  <p className="text-sm text-muted">To disconnect it, set a password first (above).</p>
+                )}
+              </div>
+            </>
+          ) : (
+            <>
+              <p className="mt-1 text-sm text-muted">Sign in with one click using a Google account of your choice.</p>
+              <div className="mt-4 max-w-xs">
+                <GoogleButton href="/api/auth/google?from=account" label="Connect Google" dark={false} />
+              </div>
+            </>
+          )}
+          {note && <p className={`mt-3 rounded-xl px-3.5 py-2.5 text-sm ${note.ok ? "bg-emerald-50 text-emerald-800" : "bg-amber-50 text-amber-900"}`}>{note.text}</p>}
+        </Card>
+      )}
+      {!showGoogle && note && <p className="rounded-xl bg-amber-50 px-3.5 py-2.5 text-sm text-amber-900">{note.text}</p>}
       <Card className="p-5 sm:p-6">
         <h2 className="font-semibold">Your data</h2>
         <p className="mt-1 text-sm leading-relaxed text-muted">

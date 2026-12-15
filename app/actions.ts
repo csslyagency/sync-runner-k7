@@ -264,6 +264,18 @@ export async function changeMyPasswordAction(...args: Parameters<typeof impl.cha
 }
 
 
+export async function saveGoogleClientAction(...args: Parameters<typeof impl.saveGoogleClientAction>) {
+  return withUser(() => impl.saveGoogleClientAction(...args));
+}
+
+export async function removeGoogleClientAction(...args: Parameters<typeof impl.removeGoogleClientAction>) {
+  return withUser(() => impl.removeGoogleClientAction(...args));
+}
+
+export async function unlinkMyGoogleAction(...args: Parameters<typeof impl.unlinkMyGoogleAction>) {
+  return withUser(() => impl.unlinkMyGoogleAction(...args));
+}
+
 export async function createExtensionKeyAction(...args: Parameters<typeof impl.createExtensionKeyAction>) {
   return withUser(() => impl.createExtensionKeyAction(...args));
 }

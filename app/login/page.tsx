@@ -1,7 +1,9 @@
 import Link from "next/link";
 import { AuthShell, authCard, authInput } from "@/components/AuthShell";
+import { GoogleButton, OrLine } from "@/components/GoogleButton";
 import { PasswordInput } from "@/components/PasswordInput";
 import { PendingButton } from "@/components/PendingButton";
+import { GOOGLE_MESSAGES, googleReady } from "@/lib/google-auth";
 import { multiUser } from "@/lib/tenant";
 
 export const metadata = { title: "Sign in" };
@@ -17,10 +19,18 @@ const ERRORS: Record<string, string> = {
 export default async function LoginPage({ searchParams }: { searchParams: Promise<{ error?: string; next?: string; created?: string }> }) {
   const sp = await searchParams;
   const accounts = multiUser();
+  const google = accounts && googleReady();
+  const error = sp.error ? (ERRORS[sp.error] ?? (GOOGLE_MESSAGES as Record<string, string>)[sp.error] ?? "Couldn't sign you in. Try again.") : null;
   return (
     <AuthShell title={accounts ? "Welcome back" : "ColdDoor"} subtitle={accounts ? "Sign in to your ColdDoor." : "Startups hiring now, and the founder to write to."}>
       <form action="/api/login" method="post" className={authCard}>
         <input type="hidden" name="next" value={sp.next ?? "/"} />
+        {google && (
+          <>
+            <GoogleButton href={`/api/auth/google?from=login${sp.next ? `&next=${encodeURIComponent(sp.next)}` : ""}`} />
+            <OrLine />
+          </>
+        )}
         {accounts && (
           <label className="block">
             <span className="mb-1.5 block text-[14px] font-semibold text-white/70">Email</span>
@@ -38,7 +48,7 @@ export default async function LoginPage({ searchParams }: { searchParams: Promis
           </span>
           <PasswordInput name="password" autoFocus={!accounts} required dark autoComplete="current-password" ariaLabel="Password" className={authInput} />
         </label>
-        {sp.error && <p className="text-sm text-rose-300">{ERRORS[sp.error] ?? "Couldn't sign you in. Try again."}</p>}
+        {error && <p className="text-sm text-rose-300">{error}</p>}
         <PendingButton className="btn btn-light w-full" pendingText="Signing in…">
           Sign in
         </PendingButton>

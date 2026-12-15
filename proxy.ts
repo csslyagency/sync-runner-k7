@@ -9,7 +9,7 @@ import { AUTH_COOKIE, safeEqual, sessionToken, verifySession } from "@/lib/auth"
  * - One password (APP_PASSWORD): the original single-user lock.
  * - On your Mac with neither, the app is open (only you can reach localhost).
  */
-const PUBLIC = new Set(["/login", "/signup", "/forgot", "/reset", "/api/login", "/api/signup", "/api/forgot", "/api/reset"]);
+const PUBLIC = new Set(["/login", "/signup", "/forgot", "/reset", "/api/login", "/api/signup", "/api/forgot", "/api/reset", "/api/auth/google", "/api/auth/google/callback"]);
 
 export async function proxy(req: NextRequest) {
   const { pathname } = req.nextUrl;

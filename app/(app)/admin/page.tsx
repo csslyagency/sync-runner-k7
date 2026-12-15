@@ -1,8 +1,11 @@
 import { deleteUserAction, resetPasswordAction, setSignupsAction, setUserRoleAction, setUserStatusAction } from "@/app/actions";
 import { SeatLimitForm } from "@/components/AccountForms";
+import { GoogleSetup } from "@/components/GoogleSetup";
 import { LocalTime, ServerButton } from "@/components/Connections";
 import { Card, PageHeader } from "@/components/ui";
 import { listUsers, seatLimit, signupsOpen, tursoUsage } from "@/lib/accounts";
+import { googleClient, redirectUri } from "@/lib/google-auth";
+import { requestOrigin } from "@/lib/origin";
 import { requireAdmin } from "@/lib/session";
 
 export const metadata = { title: "Admin" };
@@ -40,6 +43,8 @@ export default async function AdminPage() {
   const seats = seatLimit();
   const open = signupsOpen();
   const usage = await tursoUsage();
+  const google = googleClient();
+  const redirect = redirectUri(await requestOrigin());
   return (
     <div className="space-y-6">
       <PageHeader eyebrow="Admin" title="Accounts and limits" subtitle="Who uses this ColdDoor, how many can join, and how much of the free database plan is used." />
@@ -56,6 +61,17 @@ export default async function AdminPage() {
         </div>
         <div className="mt-4">
           <SeatLimitForm seats={seats} />
+        </div>
+      </Card>
+
+      <Card className="p-5 sm:p-6">
+        <h2 className="font-semibold">Sign in with Google</h2>
+        <p className="mt-1 text-sm text-muted">
+          Adds Continue with Google to the sign-in and sign-up pages. Someone whose Gmail or Google Workspace email already has an account is signed in to it; a new email
+          gets a new account under the same sign-up rules as above.
+        </p>
+        <div className="mt-4">
+          <GoogleSetup state={google ? google.source : "off"} clientId={google?.clientId ?? null} redirect={redirect} />
         </div>
       </Card>
 
@@ -95,6 +111,7 @@ export default async function AdminPage() {
                   <span className="chip">
                     Last sign-in <LocalTime iso={u.last_login_at} empty="never" />
                   </span>
+                  {u.google_sub && <span className="chip">Google</span>}
                 </p>
               </div>
               {u.id !== me?.userId && (

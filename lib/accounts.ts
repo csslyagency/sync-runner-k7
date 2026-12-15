@@ -1,4 +1,5 @@
 import crypto from "node:crypto";
+import path from "node:path";
 import Database from "libsql";
 import type { Tenant } from "./tenant";
 
@@ -30,6 +31,9 @@ export interface UserRow {
   last_login_at: string | null;
   failed_logins: number;
   locked_until: string | null;
+  /** "Sign in with Google": the Google account's id (its "sub"), and its email for display */
+  google_sub: string | null;
+  google_email: string | null;
 }
 
 const HOME_SCHEMA = `
@@ -108,6 +112,10 @@ export function homeDb(): Conn {
     const cols = new Set((conn.prepare("PRAGMA table_info(users)").all() as { name: string }[]).map((c) => c.name));
     if (!cols.has("failed_logins")) conn.exec("ALTER TABLE users ADD COLUMN failed_logins INTEGER NOT NULL DEFAULT 0");
     if (!cols.has("locked_until")) conn.exec("ALTER TABLE users ADD COLUMN locked_until TEXT");
+    if (!cols.has("google_sub")) conn.exec("ALTER TABLE users ADD COLUMN google_sub TEXT");
+    if (!cols.has("google_email")) conn.exec("ALTER TABLE users ADD COLUMN google_email TEXT");
+    // one ColdDoor account per Google account (after the columns exist, so older databases work too)
+    conn.exec("CREATE UNIQUE INDEX IF NOT EXISTS users_google_sub ON users (google_sub) WHERE google_sub IS NOT NULL");
     g.__flHome = { conn, at: Date.now() };
   }
   g.__flHome.at = Date.now();
@@ -133,6 +141,15 @@ export function verifyPassword(password: string, stored: string): boolean {
   const got = crypto.scryptSync(password, Buffer.from(salt, "base64"), expected.length, { N: Number(n), r: Number(r), p: Number(p) });
   return got.length === expected.length && crypto.timingSafeEqual(got, expected);
 }
+
+/**
+ * What an account made with Google (and no password yet) has in password_hash. It never matches a
+ * password; Forgot password or Account → Password sets a real one. (An empty hash means something
+ * else: the owner's account waiting for its setup code.)
+ */
+export const NO_PASSWORD = "none$google";
+
+export const hasPassword = (u: Pick<UserRow, "password_hash">): boolean => u.password_hash.startsWith("scrypt$");
 
 export function passwordProblem(password: string): string | null {
   if (password.length < 10) return "Use at least 10 characters.";
@@ -260,6 +277,9 @@ async function turso<T>(path: string, init: { method?: string; body?: unknown } 
 /** A new database for a new account: a copy of the job catalogue, so it starts with every job. */
 export async function createPersonalDatabase(): Promise<{ name: string; url: string }> {
   const name = `fl-u-${crypto.randomBytes(5).toString("hex")}`;
+  // local tests only (never on Vercel): new accounts get a file database in this folder
+  const localDir = process.env.FOUNDERLINE_LOCAL_ACCOUNT_DIR?.trim();
+  if (localDir && !process.env.VERCEL) return { name, url: path.join(localDir, `${name}.db`) };
   const catalog = process.env.FOUNDERLINE_CATALOG_DB?.trim();
   const res = await turso<{ database?: { Hostname?: string; Name?: string } }>("/databases", {
     method: "POST",
@@ -324,24 +344,33 @@ function codeMatches(given: string | undefined): boolean {
   return expected.length >= 8 && a.length === b.length && crypto.timingSafeEqual(a, b);
 }
 
-export async function createAccount(input: { email: string; name: string; password: string; code?: string }): Promise<UserRow> {
+/** A new account: with a password, or with Google (password null and the Google account's id). */
+export async function createAccount(input: {
+  email: string;
+  name: string;
+  password: string | null;
+  code?: string;
+  google?: { sub: string; email: string };
+}): Promise<UserRow> {
   const email = input.email.trim().toLowerCase();
   const name = input.name.trim().slice(0, 80);
   if (!/^[^@\s]+@[^@\s]+\.[a-z]{2,}$/i.test(email)) throw signupError("email");
   if (!name) throw signupError("name");
-  const weak = passwordProblem(input.password);
+  if (input.password === null && !input.google) throw signupError("password");
+  const weak = input.password === null ? null : passwordProblem(input.password);
   if (weak) throw signupError("password", weak);
+  const passwordHash = input.password === null ? NO_PASSWORD : hashPassword(input.password);
   const taken = findUserByEmail(email);
 
   // the owner claiming the account made for them: their data, their keys, their automation
   const waiting = unclaimedOwner();
-  if (input.code?.trim()) {
+  if (input.code?.trim() && !input.google) {
     if (!codeMatches(input.code)) throw signupError("code");
     if (waiting) {
       if (taken && taken.id !== waiting.id) throw signupError("taken");
       const r = homeDb()
         .prepare("UPDATE users SET email = ?, name = ?, password_hash = ?, session_version = session_version + 1, last_login_at = ? WHERE id = ? RETURNING *")
-        .get(email, name, hashPassword(input.password), now(), waiting.id) as UserRow;
+        .get(email, name, passwordHash, now(), waiting.id) as UserRow;
       forgetUser(r.id);
       return r;
     }
@@ -371,11 +400,43 @@ export async function createAccount(input: { email: string; name: string; passwo
   const db = useOwnerDb ? { name: dbNameFromUrl(ownerUrl!), url: ownerUrl! } : await createPersonalDatabase();
   const r = homeDb()
     .prepare(
-      `INSERT INTO users (email, name, password_hash, role, db_name, db_url, secret_material, created_at, last_login_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING *`,
+      `INSERT INTO users (email, name, password_hash, role, db_name, db_url, secret_material, created_at, last_login_at, google_sub, google_email)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING *`,
     )
-    .get(email, name, hashPassword(input.password), isOwner ? "admin" : "member", db.name, db.url, useOwnerDb ? process.env.FOUNDERLINE_OWNER_SECRET_MATERIAL?.trim() || null : null, now(), now()) as UserRow;
+    .get(
+      email,
+      name,
+      passwordHash,
+      isOwner ? "admin" : "member",
+      db.name,
+      db.url,
+      useOwnerDb ? process.env.FOUNDERLINE_OWNER_SECRET_MATERIAL?.trim() || null : null,
+      now(),
+      now(),
+      input.google?.sub ?? null,
+      input.google?.email ?? null,
+    ) as UserRow;
   return r;
+}
+
+// ---------------------------------------------------------------- Google sign-in links
+
+export function findUserByGoogle(sub: string): UserRow | undefined {
+  return homeDb().prepare("SELECT * FROM users WHERE google_sub = ?").get(sub) as UserRow | undefined;
+}
+
+/** Connects a Google account to a ColdDoor account (false if that Google account is already on another one). */
+export function linkGoogle(id: number, sub: string, googleEmail: string): boolean {
+  const other = findUserByGoogle(sub);
+  if (other && other.id !== id) return false;
+  homeDb().prepare("UPDATE users SET google_sub = ?, google_email = ? WHERE id = ?").run(sub, googleEmail.toLowerCase(), id);
+  forgetUser(id);
+  return true;
+}
+
+export function unlinkGoogle(id: number): void {
+  homeDb().prepare("UPDATE users SET google_sub = NULL, google_email = NULL WHERE id = ?").run(id);
+  forgetUser(id);
 }
 
 // ---------------------------------------------------------------- the owner's tools
@@ -401,7 +462,9 @@ export function resetPassword(id: number): string {
 
 export function changePassword(id: number, current: string, next: string): void {
   const u = getUser(id);
-  if (!u || !verifyPassword(current, u.password_hash)) throw new AccountError("Your current password isn't right.");
+  if (!u) throw new AccountError("Sign in again.");
+  // an account made with Google has no password to confirm: this sets its first one
+  if (hasPassword(u) && !verifyPassword(current, u.password_hash)) throw new AccountError("Your current password isn't right.");
   const weak = passwordProblem(next);
   if (weak) throw new AccountError(weak);
   homeDb().prepare("UPDATE users SET password_hash = ?, session_version = session_version + 1 WHERE id = ?").run(hashPassword(next), id);

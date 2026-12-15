@@ -35,7 +35,9 @@ import { isHosted } from "@/lib/hosted";
 import { DEFAULT_SETTINGS, deleteSetting, getSettings, isWorkAddress, putSetting, saveSettings } from "@/lib/settings";
 import type { DraftStatus, EmailStatus, Preferences, Settings } from "@/lib/types";
 import { cookies } from "next/headers";
-import { AccountError, changePassword, deleteAccount, getUser, resetPassword, setAppSetting, setUserRole, setUserStatus } from "@/lib/accounts";
+import { AccountError, changePassword, deleteAccount, getUser, hasPassword, resetPassword, setAppSetting, setUserRole, setUserStatus, unlinkGoogle } from "@/lib/accounts";
+import { googleClient, removeGoogleClient, saveGoogleClient } from "@/lib/google-auth";
+import { requestOrigin } from "@/lib/origin";
 import { AUTH_COOKIE, SESSION_DAYS, signSession } from "@/lib/auth";
 import { currentTenant, multiUser } from "@/lib/tenant";
 import { newExtensionKey, removeExtensionKey } from "@/lib/extension";
@@ -849,6 +851,41 @@ export async function changeMyPasswordAction(_prev: string | null, form: FormDat
     });
   }
   return "Password changed. Your other devices are signed out.";
+}
+
+// ---------------------------------------------------------------- Sign in with Google
+
+const GOOGLE_IN_ENV = "Google sign-in is set in the server's environment (GOOGLE_CLIENT_ID / GOOGLE_CLIENT_SECRET): change it there.";
+
+export async function saveGoogleClientAction(_prev: string | null, form: FormData): Promise<string> {
+  assertAdmin();
+  if (googleClient()?.source === "environment") return GOOGLE_IN_ENV;
+  try {
+    const message = await saveGoogleClient(String(form.get("client_id") ?? ""), String(form.get("client_secret") ?? ""), await requestOrigin());
+    refreshAll();
+    return message;
+  } catch (err) {
+    return err instanceof AccountError ? err.message : String(err);
+  }
+}
+
+export async function removeGoogleClientAction(): Promise<string> {
+  assertAdmin();
+  if (googleClient()?.source === "environment") return GOOGLE_IN_ENV;
+  removeGoogleClient();
+  refreshAll();
+  return "Google sign-in is off. Anyone who only used Google can still get in with Forgot password.";
+}
+
+export async function unlinkMyGoogleAction(): Promise<string> {
+  const me = currentTenant();
+  if (!me) return "Sign in first.";
+  const u = getUser(me.userId);
+  if (!u?.google_sub) return "Google isn't connected.";
+  if (!hasPassword(u)) return "Set a password first (above), so you can still sign in without Google.";
+  unlinkGoogle(u.id);
+  refreshAll();
+  return "Google disconnected. Sign in with your email and password from now on.";
 }
 
 // ---------------------------------------------------------------- browser extension and today's apply list
