@@ -236,8 +236,28 @@ export async function syncGoogle(log: RunLogger = () => {}): Promise<GasSync> {
     applied.push(r.id);
   }
   putSetting("gas_ack", JSON.stringify(applied)); // Google forgets them on the next sync
-  // uploaded here but unknown to Google (script reset, or a cancel that went through): upload again, or plan again
   const queued = new Set(res?.queued ?? []);
+  // Waiting at Google but not waiting there as far as this account knows: already sent, taken
+  // back, or never made here (15 Dec: an old copy of the data on a Mac uploaded 71 emails that
+  // had already gone out). Cancel them, so nobody gets the same email twice.
+  const waitingHere = new Set(
+    (conn.prepare("SELECT id FROM drafts WHERE status = 'scheduled' AND provider_ref = 'gas'").all() as { id: number }[]).map((d) => String(d.id)),
+  );
+  const stray = [...queued].filter((id) => !waitingHere.has(id));
+  let strayCancelled = 0;
+  if (stray.length) {
+    try {
+      const c = await gasPost({ emails: [], ack: [], cancel: stray });
+      for (const id of c.cancelled ?? []) {
+        queued.delete(String(id));
+        strayCancelled++;
+      }
+      log(`Cancelled ${strayCancelled} email${strayCancelled === 1 ? "" : "s"} at Google that this account had already sent or never made`);
+    } catch (err) {
+      log(`Couldn't cancel ${stray.length} unexpected email(s) at Google: ${err instanceof Error ? err.message : String(err)}`);
+    }
+  }
+  // uploaded here but unknown to Google (script reset, or a cancel that went through): upload again, or plan again
   const lost = (conn.prepare("SELECT id, sent_at FROM drafts WHERE status = 'scheduled' AND provider_ref = 'gas'").all() as { id: number; sent_at: string }[]).filter(
     (d) => !queued.has(String(d.id)) && !applied.includes(String(d.id)),
   );
@@ -258,6 +278,7 @@ export async function syncGoogle(log: RunLogger = () => {}): Promise<GasSync> {
     out.skipped ? `${out.skipped} follow-ups skipped (they wrote to you)` : "",
     out.replanned ? `${out.replanned} given a new time` : "",
     out.failed ? `${out.failed} failed at Google` : "",
+    strayCancelled ? `${strayCancelled} repeat${strayCancelled === 1 ? "" : "s"} cancelled at Google` : "",
   ]
     .filter(Boolean)
     .join(", ");
