@@ -1,3 +1,4 @@
+import Link from "next/link";
 import { unlinkMyGoogleAction } from "@/app/actions";
 import { ChangePasswordForm } from "@/components/AccountForms";
 import { ServerButton } from "@/components/Connections";
@@ -67,7 +68,10 @@ export default async function AccountPage({ searchParams }: { searchParams: Prom
         <h2 className="font-semibold">Your data</h2>
         <p className="mt-1 text-sm leading-relaxed text-muted">
           Your profile, resume, emails, replies, settings and keys live in a database of your own. Nobody else using this ColdDoor can see them; keys are
-          stored encrypted. Job listings are found once for everyone and copied into your database, so your matches use your profile.
+          stored encrypted. Job listings are found once for everyone and copied into your database, so your matches use your profile.{" "}
+          <Link href="/privacy" className="font-medium text-brand-600 hover:underline">
+            Privacy policy
+          </Link>
         </p>
       </Card>
     </div>

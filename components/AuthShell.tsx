@@ -1,3 +1,4 @@
+import Link from "next/link";
 import { Logo, LogoMark } from "@/components/Logo";
 import { Icon, type IconName } from "@/components/ui";
 
@@ -82,6 +83,9 @@ export function AuthShell({ title, subtitle, children }: { title: string; subtit
             {children}
             <p className="mt-6 flex items-center justify-center gap-1.5 text-[12px] text-white/40 lg:justify-start">
               <Icon name="shield" className="h-3.5 w-3.5" /> Your data lives in its own database. Keys are stored encrypted.
+              <Link href="/privacy" className="ml-1 font-medium text-white/55 underline decoration-white/20 underline-offset-4 hover:text-white">
+                Privacy
+              </Link>
             </p>
           </div>
         </section>
