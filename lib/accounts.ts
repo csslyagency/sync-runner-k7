@@ -58,6 +58,16 @@ CREATE TABLE IF NOT EXISTS extension_keys (
   last_used_at TEXT
 );
 CREATE INDEX IF NOT EXISTS extension_keys_user ON extension_keys (user_id);
+-- "Forgot password": an HMAC of the emailed 6-digit code and its limits (lib/password-reset.ts)
+CREATE TABLE IF NOT EXISTS password_resets (
+  user_id INTEGER PRIMARY KEY,
+  code_hash TEXT,
+  expires_at TEXT,
+  attempts INTEGER NOT NULL DEFAULT 0,
+  sent_at TEXT,
+  sends INTEGER NOT NULL DEFAULT 0,
+  window_start TEXT
+);
 `;
 
 /** What a sign-up can be told (the sign-up page shows these by code, never text from the address bar). */
@@ -405,6 +415,7 @@ export async function deleteAccount(id: number): Promise<void> {
   if (u.role === "admin" && listUsers().filter((x) => x.role === "admin" && x.status === "active").length <= 1) throw new AccountError("You can't delete the last owner.");
   if (/^fl-u-[a-f0-9]+$/.test(u.db_name)) await dropPersonalDatabase(u.db_name);
   homeDb().prepare("DELETE FROM extension_keys WHERE user_id = ?").run(id);
+  homeDb().prepare("DELETE FROM password_resets WHERE user_id = ?").run(id);
   homeDb().prepare("DELETE FROM users WHERE id = ?").run(id);
   forgetUser(id);
 }

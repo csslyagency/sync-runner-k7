@@ -11,7 +11,7 @@ const ERRORS: Record<string, string> = {
   invalid: "That email and password don't match an account.",
   disabled: "This account is switched off. Ask the owner.",
   expired: "You were signed out. Sign in again.",
-  locked: "Too many wrong passwords. Wait 15 minutes, then try again.",
+  locked: "Too many wrong passwords. Wait 15 minutes, or use Forgot password.",
 };
 
 export default async function LoginPage({ searchParams }: { searchParams: Promise<{ error?: string; next?: string; created?: string }> }) {
@@ -28,7 +28,14 @@ export default async function LoginPage({ searchParams }: { searchParams: Promis
           </label>
         )}
         <label className="block">
-          <span className="mb-1.5 block text-[14px] font-semibold text-white/70">Password</span>
+          <span className="mb-1.5 flex items-baseline justify-between gap-3">
+            <span className="text-[14px] font-semibold text-white/70">Password</span>
+            {accounts && (
+              <Link href="/forgot" className="text-[13px] font-medium text-white/55 underline decoration-white/20 underline-offset-4 hover:text-white hover:decoration-white">
+                Forgot password?
+              </Link>
+            )}
+          </span>
           <PasswordInput name="password" autoFocus={!accounts} required dark autoComplete="current-password" ariaLabel="Password" className={authInput} />
         </label>
         {sp.error && <p className="text-sm text-rose-300">{ERRORS[sp.error] ?? "Couldn't sign you in. Try again."}</p>}
