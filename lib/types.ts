@@ -214,7 +214,7 @@ export interface Settings {
   gemini_model: string; // main model for drafts and research
   gemini_fallback_model: string; // used when the main model's free daily quota runs out
   warmup: boolean; // ramp a new sender up to the daily cap over about ten days
-  send_mode: "review" | "auto"; // auto: new drafts to trusted addresses are approved and scheduled
+  send_mode: "review" | "auto" | "draft" | "dryrun"; // auto: new drafts to trusted addresses are approved and scheduled; draft: never sends; dryrun: reports what auto would send, sends nothing
   auto_drafts_per_day: number; // how many new emails the daily run writes
   send_window_start: number; // hour, recipient's local time
   send_window_end: number;

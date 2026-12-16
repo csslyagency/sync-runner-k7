@@ -276,6 +276,14 @@ export async function unlinkMyGoogleAction(...args: Parameters<typeof impl.unlin
   return withUser(() => impl.unlinkMyGoogleAction(...args));
 }
 
+export async function savePipelineAction(...args: Parameters<typeof impl.savePipelineAction>) {
+  return withUser(() => impl.savePipelineAction(...args));
+}
+
+export async function saveLinkedInSearchesAction(...args: Parameters<typeof impl.saveLinkedInSearchesAction>) {
+  return withUser(() => impl.saveLinkedInSearchesAction(...args));
+}
+
 export async function connectTelegramAction(...args: Parameters<typeof impl.connectTelegramAction>) {
   return withUser(() => impl.connectTelegramAction(...args));
 }

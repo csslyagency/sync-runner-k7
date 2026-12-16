@@ -27,6 +27,7 @@ export async function runAutopilot(log: RunLogger): Promise<string> {
   if (s.automation_paused) return `Paused (${s.automation_note || "by you"}): nothing written or scheduled${replies.note ? `; ${replies.note}` : ""}`;
   if (!aiReady()) return "Gemini isn't connected, so no emails were written";
   const auto = s.send_mode === "auto";
+  const dry = s.send_mode === "dryrun"; // everything automatic mode would do, except approving and sending
   // what Brevo knows first: a run of bounces pauses everything before anything new goes out
   if (auto && sendingProvider() === "brevo") {
     try {
@@ -43,20 +44,25 @@ export async function runAutopilot(log: RunLogger): Promise<string> {
   let message = want > 0 ? "No new matches to write to" : "Today's emails are already written";
   let newIds: number[] = [];
   if (want > 0) {
-    const ids = nextCompaniesToDraft(want, { sendableOnly: auto });
+    const ids = nextCompaniesToDraft(want, { sendableOnly: auto || dry });
     if (ids.length) {
       log(`Writing ${ids.length} new email${ids.length === 1 ? "" : "s"} with Gemini…`);
-      ({ message, ids: newIds } = await createDraftsDetailed(log, ids, { requireAi: auto }));
+      ({ message, ids: newIds } = await createDraftsDetailed(log, ids, { requireAi: auto || dry }));
     }
   }
   const follow = await followUps(log, replies.ok, auto, until);
   const parts = [message, follow, replies.note].filter(Boolean);
+  if (dry) {
+    const would = await autoApprove(newIds, log, { dryRun: true });
+    return `${parts.join("; ")}; dry run: ${would.length} would be approved and sent, newest roles first (nothing was sent)`;
+  }
   if (!auto) {
     // review mode: nothing new is approved, but emails you scheduled yourself still go out from Gmail
+    // (draft-only mode: lib/gas.ts and lib/mailer.ts send nothing)
     const g = gasReady() ? await syncGoogle(log) : await sendDueGmail(log);
     return `${[...parts, g.note].filter(Boolean).join("; ")} (new ones wait for your review)`;
   }
-  const approved = autoApprove(newIds, log);
+  const approved = await autoApprove(newIds, log);
   const provider = sendingProvider();
   if (provider !== "brevo" && provider !== "gmail")
     return `${parts.join("; ")}; ${approved.length} approved (connect ${s.send_via === "gmail" ? "Gmail" : "Brevo"} in Settings to send them)`;

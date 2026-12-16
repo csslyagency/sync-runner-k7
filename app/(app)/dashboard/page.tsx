@@ -6,6 +6,7 @@ import { LocalWhen } from "@/components/LocalWhen";
 import { Card, Dot, Icon } from "@/components/ui";
 import { applyToday } from "@/lib/apply-list";
 import { dashboardData } from "@/lib/dashboard";
+import { pipelineStats } from "@/lib/pipeline-stats";
 import { extensionKeyInfo } from "@/lib/extension";
 import { gasStatus } from "@/lib/gas";
 import { dailyAllowance } from "@/lib/mailer";
@@ -16,6 +17,21 @@ import { requireUser } from "@/lib/session";
 export const metadata = { title: "Dashboard" };
 
 export const dynamic = "force-dynamic";
+
+const SOURCE_NAMES: Record<string, string> = {
+  hn: "Hacker News",
+  yc: "YC",
+  wwr: "We Work Remotely",
+  remoteok: "RemoteOK",
+  workablejobs: "Workable jobs",
+  fourdayweek: "4 Day Week",
+  vcboard: "VC job boards",
+  zohorecruit: "Zoho Recruit",
+  smartrecruiters: "SmartRecruiters",
+  bamboohr: "BambooHR",
+  jazzhr: "JazzHR",
+  careers: "Careers pages",
+};
 
 const pct = (a: number, b: number) => (b > 0 ? `${Math.round((a / b) * 100)}%` : "–");
 
@@ -35,6 +51,8 @@ export default async function DashboardPage() {
   const me = await requireUser(); // this person's own data only
   const d = dashboardData();
   const t = d.totals;
+  const ps = pipelineStats();
+  const MODE: Record<string, string> = { auto: "Automatic", review: "You review each email", draft: "Drafts only", dryrun: "Dry run (nothing sent)" };
   const chrome = chromeStatus();
   const gas = gasStatus();
   const allowance = dailyAllowance();
@@ -253,6 +271,73 @@ export default async function DashboardPage() {
               <p className="text-muted">Waiting for the first refresh</p>
             )}
             <p className="text-xs leading-relaxed text-muted">Every hour (a full read of every source at 6:00 India time), with your autopilot right after.</p>
+          </div>
+        </div>
+      </Card>
+
+      <Card className="p-5 sm:p-6">
+        <div className="flex flex-wrap items-baseline justify-between gap-2">
+          <h2 className="font-semibold">Job pipeline</h2>
+          <p className="text-xs text-muted">
+            {MODE[ps.mode] ?? ps.mode} · newest roles first{ps.maxAgeHours ? ` · only roles posted in the last ${ps.maxAgeHours} h` : ""} ·{" "}
+            <Link href="/settings#latest-first" className="font-medium text-brand-600 hover:underline">
+              Change
+            </Link>
+          </p>
+        </div>
+        <div className="mt-4 grid grid-cols-2 gap-x-6 gap-y-3 text-sm sm:grid-cols-4">
+          {[
+            ["Open roles", ps.jobs.open, `${ps.jobs.foundToday.toLocaleString()} found today`],
+            ["Posted in the last hour", ps.jobs.postedHour, `${ps.jobs.postedDay.toLocaleString()} in the last 24 h`],
+            ["Matched", ps.jobs.matched, `match score ${"≥"} your minimum`],
+            ["No posting time", ps.jobs.unknownTime, "they go last"],
+            ["Sent today", ps.emails.sentToday, `${ps.emails.pending.toLocaleString()} approved or planned`],
+            ["Held for review", ps.emails.held, `${ps.emails.failed.toLocaleString()} failed`],
+            ["Bounce rate, 30 days", ps.emails.bounceRate === null ? "–" : `${ps.emails.bounceRate}%`, `${ps.emails.bounced30} of ${ps.emails.sent30} sent`],
+            ["Trusted contact emails", ps.emails.trusted, "published, on the site or confirmed"],
+          ].map(([label, value, hint]) => (
+            <div key={String(label)}>
+              <p className="text-xs text-muted">{label}</p>
+              <p className="text-[20px] font-semibold tabular-nums tracking-tight">{typeof value === "number" ? value.toLocaleString() : value}</p>
+              <p className="text-[11px] text-faint">{hint}</p>
+            </div>
+          ))}
+        </div>
+        <div className="mt-5 grid gap-5 lg:grid-cols-[1.4fr_1fr]">
+          <div>
+            <p className="text-xs font-medium uppercase tracking-wide text-faint">Sources</p>
+            <table className="mt-2 w-full text-sm">
+              <thead>
+                <tr className="text-left text-[11px] text-faint">
+                  <th className="py-1 font-medium">Source</th>
+                  <th className="py-1 text-right font-medium">Open</th>
+                  <th className="py-1 text-right font-medium">New, 24 h</th>
+                  <th className="py-1 text-right font-medium">Newest post</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-line">
+                {ps.sources.map((r) => (
+                  <tr key={r.source}>
+                    <td className="py-1.5">{SOURCE_NAMES[r.source] ?? r.source.charAt(0).toUpperCase() + r.source.slice(1)}</td>
+                    <td className="py-1.5 text-right tabular-nums">{r.open.toLocaleString()}</td>
+                    <td className="py-1.5 text-right tabular-nums">{r.new24h.toLocaleString()}</td>
+                    <td className="py-1.5 text-right text-muted">{r.newest ? <LocalTime iso={r.newest} /> : "–"}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+          <div className="space-y-3 text-sm">
+            <div>
+              <p className="text-xs font-medium uppercase tracking-wide text-faint">Last refresh</p>
+              <p>{ps.lastFetch ? <><LocalTime iso={ps.lastFetch.at} /> · {ps.lastFetch.status === "done" ? "worked" : ps.lastFetch.status}</> : "Not yet"}</p>
+            </div>
+            <div>
+              <p className="text-xs font-medium uppercase tracking-wide text-faint">Next refresh</p>
+              <p>
+                About <LocalTime iso={ps.nextFetch} />
+              </p>
+            </div>
           </div>
         </div>
       </Card>

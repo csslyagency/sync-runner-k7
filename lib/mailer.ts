@@ -11,6 +11,8 @@ import { gmailAddress, gmailPassword, gmailReady } from "./gmail-account";
 import { gasCancel, gasReady, syncGoogle } from "./gas";
 import { cleanControl } from "./text";
 import { holdStaleEmails } from "./freshness";
+import { checkEmail } from "./email-check";
+import { pipelinePrefs, priorityRankSql } from "./pipeline";
 import type { DraftRow, PersonRow, Settings } from "./types";
 import { tenantBag } from "./tenant";
 
@@ -150,6 +152,8 @@ export function resumeAttachment(d: Parameters<typeof attachmentFile>[0]): { fil
 /** What stops sending as a whole (empty = ready). */
 export function sendBlockers(): string[] {
   const s = getSettings();
+  if (s.send_mode === "draft") return ["Draft-only mode is on: ColdDoor writes emails but never sends them. Change it in Settings → Sending."];
+  if (s.send_mode === "dryrun") return ["Dry run is on: ColdDoor shows what it would send but sends nothing. Change it in Settings → Sending."];
   const provider = sendingProvider();
   const out: string[] = [];
   if (!provider) {
@@ -314,16 +318,31 @@ export async function scheduleApproved(log: RunLogger, ids?: number[]): Promise<
   holdStaleEmails(log); // nothing goes out about a role that has gone old or closed
   const conn = db();
   const s = getSettings();
+  const p = pipelinePrefs();
+  // Re-checked every time: planned emails not yet handed to Google go back in the queue, so a role
+  // posted since can take an earlier slot (one handed over keeps its time)
+  if (!ids?.length && sendingProvider() === "gmail") {
+    const back = conn
+      .prepare("UPDATE drafts SET status = 'approved', sent_at = NULL, updated_at = ? WHERE status = 'scheduled' AND provider = 'gmail' AND provider_ref IS NULL AND sent_at > ?")
+      .run(now(), new Date(Date.now() + 15 * 60_000).toISOString()).changes;
+    if (back) log(`  ${back} planned email${back === 1 ? "" : "s"} put back in the queue to be planned again, newest roles first`);
+  }
+  // latest jobs first (lib/pipeline.ts): follow-ups, then first emails by how recently the role was
+  // posted (unknown last), then the better match
+  const order = `d.kind = 'followup' DESC, ${priorityRankSql("j", p)}, COALESCE(c.ai_score, c.best_score) DESC, d.id`;
   const rows = (
     ids?.length
-      ? conn.prepare(`SELECT d.* FROM drafts d WHERE d.status = 'approved' AND d.id IN (${ids.map(() => "?").join(",")}) ORDER BY d.id`).all(...ids)
-      : conn
+      ? conn
           .prepare(
-            `SELECT d.* FROM drafts d JOIN companies c ON c.id = d.company_id WHERE d.status = 'approved'
-             ORDER BY d.kind = 'followup' DESC, COALESCE(c.ai_score, c.best_score) DESC, d.id`,
+            `SELECT d.* FROM drafts d JOIN companies c ON c.id = d.company_id LEFT JOIN jobs j ON j.id = d.job_id
+             WHERE d.status = 'approved' AND d.id IN (${ids.map(() => "?").join(",")}) ORDER BY ${order}`,
           )
+          .all(...ids)
+      : conn
+          .prepare(`SELECT d.* FROM drafts d JOIN companies c ON c.id = d.company_id LEFT JOIN jobs j ON j.id = d.job_id WHERE d.status = 'approved' ORDER BY ${order}`)
           .all()
   ) as DraftRow[];
+  const statusOf = conn.prepare("SELECT email_status FROM people WHERE id = ?");
   if (!rows.length) return "Nothing approved to schedule";
   const slots = loadSlots();
   const zoneText = conn.prepare(
@@ -338,7 +357,12 @@ export async function scheduleApproved(log: RunLogger, ids?: number[]): Promise<
       log("Stopped near Vercel's time limit; the rest stay approved. Press Schedule again.");
       break;
     }
-    const problem = draftProblem(d);
+    let problem = draftProblem(d);
+    if (!problem && p.verifyEmails && d.kind === "first") {
+      // well-formed, a domain that takes email, not a throwaway inbox (your approval stands otherwise)
+      const v = await checkEmail(d.to_email, (statusOf.get(d.person_id ?? -1) as { email_status: string } | undefined)?.email_status);
+      if (!v.sendable) problem = `Not sent: ${v.reasons[0]}`;
+    }
     if (problem) {
       conn.prepare("UPDATE drafts SET status = 'draft', error = ?, updated_at = ? WHERE id = ?").run(problem, now(), d.id);
       log(`  Back to review #${d.id} (${d.to_email ?? "no email"}): ${problem}`);
@@ -548,7 +572,7 @@ export async function sendDueGmail(
 ): Promise<{ sent: number; replanned: number; note: string }> {
   const none = { sent: 0, replanned: 0, note: "" };
   // with the Google sender connected, Google sends (lib/gas.ts); the Mac only uploads
-  if (sendingProvider() !== "gmail" || isHosted() || gasReady()) return none;
+  if (sendingProvider() !== "gmail" || isHosted() || gasReady() || sendBlockers().length) return none;
   holdStaleEmails(log);
   const conn = db();
   const s = getSettings();

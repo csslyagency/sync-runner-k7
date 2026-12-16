@@ -1,11 +1,15 @@
+import { LinkedInSearchForm } from "@/components/LinkedInSearchForm";
 import { Icon, PageHeader } from "@/components/ui";
 import { DAILY_LINKS } from "@/lib/daily-links";
+import { groupsToText, jobsUrl, linkedInPrefs, postsUrl } from "@/lib/linkedin-searches";
 import { requireUser } from "@/lib/session";
 
 export const metadata = { title: "Daily searches" };
 
 export default async function DailyPage() {
   await requireUser(); // this person's own data only
+  const li = linkedInPrefs();
+  const posted = li.posted === "past-24h" ? "last 24 hours" : li.posted === "past-week" ? "last week" : "last month";
   return (
     <div className="mx-auto max-w-4xl space-y-6">
       <PageHeader
@@ -13,6 +17,43 @@ export default async function DailyPage() {
         title="Ten minutes every morning"
         subtitle="LinkedIn, Naukri, Wellfound, Indeed and Glassdoor don't allow automated collection, so ColdDoor doesn't read them. Each link opens a live search, newest first."
       />
+
+      <section className="card p-5 sm:p-6">
+        <h2 className="font-semibold">LinkedIn: hiring posts and jobs for your roles</h2>
+        <p className="mt-1 text-xs text-muted">
+          Posts: each role with any of your {li.phrases.length} hiring phrases (&ldquo;we&apos;re hiring&rdquo;, &ldquo;send your resume&rdquo;…), {posted}, newest first.
+          Jobs: the same role in {li.location || "any location"}, {posted}. They open in your own LinkedIn.
+        </p>
+        <div className="mt-4 grid grid-cols-1 gap-x-6 gap-y-4 md:grid-cols-2">
+          {li.groups.map((g) => (
+            <div key={g.name}>
+              <h3 className="text-[13px] font-semibold uppercase tracking-wide text-muted">{g.name}</h3>
+              <ul className="mt-1 divide-y divide-line text-sm">
+                {g.roles.map((r) => (
+                  <li key={r} className="flex items-center justify-between gap-3 py-1.5">
+                    <span className="min-w-0 truncate font-medium">{r}</span>
+                    <span className="flex shrink-0 gap-3 text-[13px]">
+                      <a className="inline-flex items-center gap-1 font-medium text-brand-600 hover:underline" href={postsUrl(r, li)} target="_blank" rel="noreferrer">
+                        Posts <Icon name="external" className="h-3 w-3" />
+                      </a>
+                      <a className="inline-flex items-center gap-1 font-medium text-brand-600 hover:underline" href={jobsUrl(r, li)} target="_blank" rel="noreferrer">
+                        Jobs <Icon name="external" className="h-3 w-3" />
+                      </a>
+                    </span>
+                  </li>
+                ))}
+              </ul>
+            </div>
+          ))}
+        </div>
+        <details className="mt-5 rounded-xl border border-line p-4">
+          <summary className="cursor-pointer text-sm font-medium">Edit roles, phrases and filters</summary>
+          <div className="mt-4">
+            <LinkedInSearchForm prefs={li} groupsText={groupsToText(li.groups)} />
+          </div>
+        </details>
+      </section>
+
       <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
         {DAILY_LINKS.map((g) => (
           <section key={g.site} className="card p-5 sm:p-6">
