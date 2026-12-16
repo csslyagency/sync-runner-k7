@@ -54,6 +54,8 @@ import {
   telegramStatus,
 } from "@/lib/alerts";
 import { requestOrigin } from "@/lib/origin";
+import { pipelinePrefs, savePipelinePrefs, type PipelinePrefs } from "@/lib/pipeline";
+import { DEFAULT_LINKEDIN, saveLinkedInPrefs, textToGroups, type LinkedInPrefs } from "@/lib/linkedin-searches";
 import { AUTH_COOKIE, SESSION_DAYS, signSession } from "@/lib/auth";
 import { currentTenant, multiUser } from "@/lib/tenant";
 import { newExtensionKey, removeExtensionKey } from "@/lib/extension";
@@ -467,7 +469,7 @@ export async function saveSettingsAction(form: FormData): Promise<void> {
   if (typeof patch.daily_cap === "number") patch.daily_cap = Math.max(1, Math.min(300, Math.round(patch.daily_cap)));
   if (typeof patch.auto_drafts_per_day === "number") patch.auto_drafts_per_day = Math.max(0, Math.min(300, Math.round(patch.auto_drafts_per_day)));
   for (const k of ["send_window_start", "send_window_end"] as const) if (typeof patch[k] === "number") patch[k] = Math.max(0, Math.min(24, patch[k] as number));
-  if (patch.send_mode !== undefined && patch.send_mode !== "auto") patch.send_mode = "review";
+  if (patch.send_mode !== undefined && !["auto", "draft", "dryrun"].includes(String(patch.send_mode))) patch.send_mode = "review";
   if (patch.send_via !== undefined && patch.send_via !== "gmail") patch.send_via = "brevo";
   if (patch.resume_mode !== undefined && !["versions", "tailored", "default"].includes(String(patch.resume_mode))) patch.resume_mode = "versions";
   if (typeof patch.sender_email === "string") {
@@ -902,6 +904,60 @@ export async function unlinkMyGoogleAction(): Promise<string> {
   unlinkGoogle(u.id);
   refreshAll();
   return "Google disconnected. Sign in with your email and password from now on.";
+}
+
+// ---------------------------------------------------------------- latest jobs first
+
+export async function savePipelineAction(_prev: string | null, form: FormData): Promise<string> {
+  const cur = pipelinePrefs();
+  const num = (k: string, lo: number, hi: number, fallback: number) => {
+    const raw = String(form.get(k) ?? "").trim();
+    const n = Number(raw);
+    return raw !== "" && Number.isFinite(n) ? Math.min(hi, Math.max(lo, Math.round(n))) : fallback;
+  };
+  const tiers = [0, 1, 2, 3, 4].map((i) => num(`tier${i}`, 1, 720, cur.tiers[i]));
+  if (tiers.some((t, i) => i > 0 && t <= tiers[i - 1])) return "Each band must end later than the one before it (for example 1, 6, 24, 48, 72).";
+  const next: PipelinePrefs = {
+    tiers: tiers as PipelinePrefs["tiers"],
+    maxAgeHours: num("maxAgeHours", 0, 2160, cur.maxAgeHours),
+    verifyEmails: form.get("verifyEmails") === "on",
+    minConfidence: num("minConfidence", 0, 100, cur.minConfidence),
+  };
+  savePipelinePrefs(next);
+  refreshAll();
+  return next.maxAgeHours
+    ? `Saved. Only roles posted in the last ${next.maxAgeHours} hours are written about and sent; newest first.`
+    : "Saved. Newest roles go first; the standard age rule applies.";
+}
+
+export async function saveLinkedInSearchesAction(_prev: string | null, form: FormData): Promise<string> {
+  if (form.get("reset")) {
+    saveLinkedInPrefs(DEFAULT_LINKEDIN);
+    refreshAll();
+    return "Saved: back to the suggested lists.";
+  }
+  const groups = textToGroups(String(form.get("groups") ?? "").slice(0, 5000));
+  if (!groups.length) return "Add at least one role (for example “Frontend: React Developer, UI Engineer”).";
+  const list = (k: string, max: number) =>
+    String(form.get(k) ?? "")
+      .split(",")
+      .map((w) => w.trim().replace(/"/g, "").slice(0, 60))
+      .filter(Boolean)
+      .slice(0, max);
+  const posted = String(form.get("posted") ?? "past-24h");
+  const next: LinkedInPrefs = {
+    groups,
+    phrases: list("phrases", 25),
+    location: String(form.get("location") ?? "").trim().slice(0, 60),
+    postPlaces: list("postPlaces", 15).join(", "),
+    stack: list("stack", 15).join(", "),
+    posted: (["past-24h", "past-week", "past-month"].includes(posted) ? posted : "past-24h") as LinkedInPrefs["posted"],
+    workplace: form.getAll("workplace").map(String).filter((w): w is LinkedInPrefs["workplace"][number] => ["onsite", "remote", "hybrid"].includes(w)),
+    experience: form.getAll("experience").map(String).filter((e): e is LinkedInPrefs["experience"][number] => ["internship", "entry", "associate", "mid"].includes(e)),
+  };
+  saveLinkedInPrefs(next);
+  refreshAll();
+  return `Saved: ${groups.reduce((n, g) => n + g.roles.length, 0)} roles in ${groups.length} groups.`;
 }
 
 // ---------------------------------------------------------------- job alerts (Telegram)

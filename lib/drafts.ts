@@ -8,7 +8,9 @@ import { buildTailoredPdf, resumeAvailable } from "./resume";
 import { firstName, truncate } from "./text";
 import { bouncedAddress } from "./delivery";
 import { postAsks } from "./post-asks";
-import { freshJobSql, isFreshJob, jobAgeDays } from "./freshness";
+import { freshJobSql, isFreshJob } from "./freshness";
+import { pipelinePrefs, priorityLabel, priorityRank, priorityRankSql } from "./pipeline";
+import { checkEmail } from "./email-check";
 import type { CompanyRow, DraftRow, JobRow, PersonRow, Profile, Settings } from "./types";
 
 const STATUS_RANK: Record<string, number> = { public: 4, verified: 3, site: 2, guess: 1, none: 0 };
@@ -25,16 +27,22 @@ export function pickRecipient(people: PersonRow[]): PersonRow | null {
 }
 
 /**
- * The role to write about: the best match among roles that are still listed and recent
- * (lib/freshness.ts), a newer one winning a close call. None when every role is old or closed:
- * the email is then about the company itself (recent funding), never about a stale role.
+ * The role to write about, among roles still listed and recent (lib/freshness.ts): the most
+ * recently posted one that matches well enough (your minimum match score), the better match
+ * within the same freshness band (lib/pipeline.ts); if none matches that well, the best match.
+ * None when every role is old or closed: the email is then about the company itself (recent
+ * funding), never about a stale role.
  */
-export function bestJob(jobs: JobRow[]): JobRow | null {
-  const newer = (j: JobRow) => {
-    const age = jobAgeDays(j) ?? 99;
-    return age <= 7 ? 6 : age <= 14 ? 3 : 0;
-  };
-  return jobs.filter((j) => isFreshJob(j)).sort((a, b) => (b.rule_score ?? 0) + newer(b) - ((a.rule_score ?? 0) + newer(a)))[0] ?? null;
+export function bestJob(jobs: JobRow[], minScore = getSettings().min_score): JobRow | null {
+  const fresh = jobs.filter((j) => isFreshJob(j));
+  const good = fresh.filter((j) => (j.rule_score ?? 0) >= minScore);
+  const pool = good.length ? good : fresh;
+  const key = (j: JobRow) => [priorityRank(good.length ? j.posted_at : null), -(j.rule_score ?? 0)];
+  return [...pool].sort((a, b) => {
+    const [ra, sa] = key(a);
+    const [rb, sb] = key(b);
+    return ra - rb || sa - sb;
+  })[0] ?? null;
 }
 
 export function companyBundle(companyId: number) {
@@ -244,7 +252,7 @@ export async function createDraftsDetailed(
 
 export async function createDrafts(log: RunLogger, companyIds: number[], opts: { useAi?: boolean } = {}): Promise<string> {
   const { message, ids } = await createDraftsDetailed(log, companyIds, opts);
-  const approved = autoApprove(ids, log);
+  const approved = await autoApprove(ids, log);
   return approved.length ? `${message}; ${approved.length} approved automatically` : message;
 }
 
@@ -256,6 +264,9 @@ export async function createDrafts(log: RunLogger, companyIds: number[], opts: {
  * post with instructions for applicants or a request that AI-written applications say so: those are
  * left for you to apply to personally.
  */
+/** Recently funded companies without an eligible role: after every company with a dated role. */
+const UNKNOWN_FUNDED = 200_000;
+
 export function nextCompaniesToDraft(count: number, { sendableOnly = false }: { sendableOnly?: boolean } = {}): number[] {
   if (count <= 0) return [];
   const s = getSettings();
@@ -268,12 +279,17 @@ export function nextCompaniesToDraft(count: number, { sendableOnly = false }: { 
          AND EXISTS (SELECT 1 FROM people p WHERE p.company_id = c.id AND p.email IS NOT NULL
                      ${sendableOnly ? `AND p.email_status IN (${trusted.map(() => "?").join(",")})` : ""})
          AND (
-           (c.best_score IS NOT NULL AND EXISTS (SELECT 1 FROM jobs j WHERE j.company_id = c.id AND ${freshJobSql("j")}))
+           (c.best_score IS NOT NULL AND EXISTS (SELECT 1 FROM jobs j WHERE j.company_id = c.id AND ${freshJobSql("j")}
+              AND (j.rule_score >= ? OR c.ai_score >= ?)))
            OR (c.funded_at IS NOT NULL AND julianday(c.funded_at) > julianday('now', '-60 days'))
          )
-       ORDER BY COALESCE(c.ai_score, (SELECT MAX(j.rule_score) FROM jobs j WHERE j.company_id = c.id AND ${freshJobSql("j")}), c.best_score, 55) DESC LIMIT ?`,
+       -- latest jobs first: the freshest eligible role's band, then the better match (lib/pipeline.ts)
+       ORDER BY COALESCE((SELECT MIN(${priorityRankSql("j")}) FROM jobs j WHERE j.company_id = c.id AND ${freshJobSql("j")}
+                            AND (j.rule_score >= ? OR c.ai_score >= ?)), ${UNKNOWN_FUNDED}),
+                COALESCE(c.ai_score, (SELECT MAX(j.rule_score) FROM jobs j WHERE j.company_id = c.id AND ${freshJobSql("j")}), c.best_score, 55) DESC
+       LIMIT ?`,
     )
-    .all(...(sendableOnly ? trusted : []), sendableOnly ? count * 4 : count) as { id: number }[];
+    .all(...(sendableOnly ? trusted : []), s.min_score, s.min_score, s.min_score, s.min_score, sendableOnly ? count * 4 : count) as { id: number }[];
   if (!sendableOnly) return rows.map((r) => r.id);
   const out: number[] = [];
   for (const { id } of rows) {
@@ -299,9 +315,9 @@ export function firstDraftsToday(): number {
  * (address published by the founder, on their site or confirmed by you; no [ADD: …] gaps)
  * are approved. Guessed addresses only if you allow them.
  */
-export function autoApprove(newIds: number[], log: RunLogger): number[] {
+export async function autoApprove(newIds: number[], log: RunLogger, { dryRun = false }: { dryRun?: boolean } = {}): Promise<number[]> {
   const s = getSettings();
-  if (s.send_mode !== "auto") return [];
+  if (s.send_mode !== "auto" && !dryRun) return [];
   // Gemini's drafts from the last 3 days that a crashed run never got to approve (13 Dec: two
   // runs failed after writing, and 19 good emails sat in To review); ones sent back to review
   // with a reason (error set) stay there
@@ -317,13 +333,34 @@ export function autoApprove(newIds: number[], log: RunLogger): number[] {
   if (!ids.length) return [];
   const rows = db()
     .prepare(
-      `SELECT d.id, d.body, d.to_email, p.email_status FROM drafts d LEFT JOIN people p ON p.id = d.person_id
-       WHERE d.status = 'draft' AND d.id IN (${ids.map(() => "?").join(",")})`,
+      `SELECT d.id, d.body, d.to_email, p.email_status, c.name AS company, j.posted_at
+       FROM drafts d LEFT JOIN people p ON p.id = d.person_id JOIN companies c ON c.id = d.company_id LEFT JOIN jobs j ON j.id = d.job_id
+       WHERE d.status = 'draft' AND d.id IN (${ids.map(() => "?").join(",")})
+       ORDER BY ${priorityRankSql("j")}, d.id`,
     )
-    .all(...ids) as { id: number; body: string; to_email: string | null; email_status: string | null }[];
-  const ok = rows.filter(
+    .all(...ids) as { id: number; body: string; to_email: string | null; email_status: string | null; company: string; posted_at: string | null }[];
+  const basic = rows.filter(
     (r) => r.to_email && !/\[ADD:/.test(r.body) && (["public", "site", "verified"].includes(r.email_status ?? "") || (r.email_status === "guess" && s.allow_guessed)),
   );
+  // only confident, deliverable addresses go out unread (the rest wait in To review with the reason)
+  const p = pipelinePrefs();
+  const ok: typeof basic = [];
+  for (const r of basic) {
+    if (p.verifyEmails) {
+      const v = await checkEmail(r.to_email, r.email_status);
+      if (!v.sendable || v.confidence < p.minConfidence) {
+        const why = `Held for your review: ${v.reasons.join(", ")} (confidence ${v.confidence}/100, automatic sending needs ${p.minConfidence})`;
+        if (!dryRun) db().prepare("UPDATE drafts SET error = ?, updated_at = ? WHERE id = ? AND status = 'draft'").run(why, now(), r.id);
+        log(`  ${r.company}: ${why}`);
+        continue;
+      }
+    }
+    ok.push(r);
+  }
+  if (dryRun) {
+    for (const r of ok) log(`  Dry run, would send: ${r.company} → ${r.to_email} (${priorityLabel(priorityRank(r.posted_at, p), p)})`);
+    return ok.map((r) => r.id);
+  }
   if (ok.length) db().prepare(`UPDATE drafts SET status = 'approved', updated_at = ? WHERE id IN (${ok.map(() => "?").join(",")})`).run(now(), ...ok.map((r) => r.id));
   const leftOver = ok.filter((r) => !newIds.includes(r.id)).length;
   if (leftOver) log(`  ${leftOver} written earlier and still waiting were approved too`);

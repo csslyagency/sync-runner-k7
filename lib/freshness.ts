@@ -1,4 +1,5 @@
 import { db, now } from "./db";
+import { pipelinePrefs } from "./pipeline";
 import type { RunLogger } from "./runner";
 import type { JobRow } from "./types";
 
@@ -55,10 +56,12 @@ export function jobAgeDays(j: Pick<JobRow, "posted_at" | "created_at">, at = Dat
   return Number.isFinite(base) ? (at - base) / 86_400_000 : null;
 }
 
-/** Still listed and recent enough to write about. */
+/** Still listed and recent enough to write about (your hour limit, when you set one). */
 export function isFreshJob(j: JobDates, at = Date.now()): boolean {
   if (j.closed_at) return false;
   const age = jobAgeDays(j, at);
+  const max = pipelinePrefs().maxAgeHours;
+  if (max > 0) return age === null || age * 24 <= max;
   return age === null || age <= freshDays(j.source);
 }
 
@@ -66,6 +69,8 @@ export function isFreshJob(j: JobDates, at = Date.now()): boolean {
 export function freshJobSql(alias = "j"): string {
   const boards = COMPANY_BOARDS.map((s) => `'${s}'`).join(",");
   const age = `julianday('now') - COALESCE(julianday(${alias}.posted_at), julianday(${alias}.created_at))`;
+  const max = pipelinePrefs().maxAgeHours;
+  if (max > 0) return `(${alias}.closed_at IS NULL AND COALESCE((${age}) * 24 <= ${Number(max)}, 1))`;
   return `(${alias}.closed_at IS NULL AND COALESCE(${age} <= CASE WHEN ${alias}.source IN (${boards}) THEN ${BOARD_FRESH_DAYS} ELSE ${FRESH_DAYS} END, 1))`;
 }
 
@@ -73,8 +78,10 @@ export function freshJobSql(alias = "j"): string {
 export function staleReason(j: JobDates, kind: "first" | "followup" = "first"): string | null {
   if (j.closed_at) return "the role is no longer listed, so it's probably filled";
   const age = jobAgeDays(j);
-  const limit = freshDays(j.source) + (kind === "followup" ? FOLLOWUP_GRACE_DAYS : 0);
-  if (age !== null && age > limit) return `the role was posted ${Math.round(age)} days ago, so it may be filled`;
+  const max = pipelinePrefs().maxAgeHours;
+  const limit = (max > 0 ? max / 24 : freshDays(j.source)) + (kind === "followup" ? FOLLOWUP_GRACE_DAYS : 0);
+  if (age !== null && age > limit)
+    return age < 2 ? `the role was posted ${Math.round(age * 24)} hours ago, past your limit` : `the role was posted ${Math.round(age)} days ago, so it may be filled`;
   return null;
 }
 

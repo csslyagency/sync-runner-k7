@@ -22,6 +22,8 @@ import { gasStatus } from "@/lib/gas";
 import { SubmitButton } from "@/components/SubmitButton";
 import { PendingButton } from "@/components/PendingButton";
 import { Card, Dot, Icon, PageHeader } from "@/components/ui";
+import { PipelineForm } from "@/components/PipelineForm";
+import { pipelinePrefs } from "@/lib/pipeline";
 import { FREE_MODELS, quotaState } from "@/lib/ai";
 import { cachedAccount, cachedSenders } from "@/lib/brevo";
 import { parseJson } from "@/lib/db";
@@ -568,7 +570,7 @@ export default async function SettingsPage() {
           <span className="label">How emails go out</span>
           <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
             <label className="flex cursor-pointer items-start gap-3 rounded-xl border border-line p-3 has-[:checked]:border-brand-500 has-[:checked]:bg-brand-50/50">
-              <input type="radio" name="send_mode" value="review" defaultChecked={s.send_mode !== "auto"} className="mt-0.5 accent-[#5b42f3]" />
+              <input type="radio" name="send_mode" value="review" defaultChecked={s.send_mode === "review" || !s.send_mode} className="mt-0.5 accent-[#5b42f3]" />
               <span>
                 <span className="block text-sm font-medium">I review each email</span>
                 <span className="mt-0.5 block text-xs text-muted">Gemini drafts; nothing is sent until you approve it. Recommended.</span>
@@ -583,7 +585,22 @@ export default async function SettingsPage() {
                 </span>
               </span>
             </label>
+            <label className="flex cursor-pointer items-start gap-3 rounded-xl border border-line p-3 has-[:checked]:border-brand-500 has-[:checked]:bg-brand-50/50">
+              <input type="radio" name="send_mode" value="draft" defaultChecked={s.send_mode === "draft"} className="mt-0.5 accent-[#5b42f3]" />
+              <span>
+                <span className="block text-sm font-medium">Drafts only</span>
+                <span className="mt-0.5 block text-xs text-muted">Gemini drafts; ColdDoor never sends anything, even what you approve. Copy them into Gmail yourself.</span>
+              </span>
+            </label>
+            <label className="flex cursor-pointer items-start gap-3 rounded-xl border border-line p-3 has-[:checked]:border-brand-500 has-[:checked]:bg-brand-50/50">
+              <input type="radio" name="send_mode" value="dryrun" defaultChecked={s.send_mode === "dryrun"} className="mt-0.5 accent-[#5b42f3]" />
+              <span>
+                <span className="block text-sm font-medium">Dry run (testing)</span>
+                <span className="mt-0.5 block text-xs text-muted">Does everything automatic mode would, then lists what it would send, in order. Nothing is approved or sent.</span>
+              </span>
+            </label>
           </div>
+          <p className="mt-2 text-xs text-muted">Switching modes doesn&apos;t take back emails already planned: use Pause on the autopilot card for that.</p>
         </div>
 
         <fieldset className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
@@ -694,6 +711,16 @@ export default async function SettingsPage() {
         </label>
         <SubmitButton label="Save sending settings" />
       </form>
+
+      <Card className="scroll-mt-24 p-5 sm:p-6" as="section">
+        <h2 className="font-semibold" id="latest-first">
+          Latest jobs first
+        </h2>
+        <p className="mt-1 text-sm text-muted">The order new emails are written and sent in, how old a role may be, and the checks before an address is used.</p>
+        <div className="mt-4">
+          <PipelineForm prefs={pipelinePrefs()} minScore={s.min_score} />
+        </div>
+      </Card>
 
       <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
         {/* Matching and sources */}

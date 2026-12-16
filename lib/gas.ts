@@ -169,9 +169,13 @@ export async function syncGoogle(log: RunLogger = () => {}): Promise<GasSync> {
   out.replanned += conn
     .prepare("UPDATE drafts SET status = 'approved', sent_at = NULL, updated_at = ? WHERE status = 'scheduled' AND provider = 'gmail' AND provider_ref IS NULL AND sent_at <= ?")
     .run(now(), soon).changes;
-  const toUpload = conn
-    .prepare("SELECT * FROM drafts WHERE status = 'scheduled' AND provider = 'gmail' AND provider_ref IS NULL AND sent_at > ? AND sent_at <= ? ORDER BY sent_at")
-    .all(soon, new Date(Date.now() + AHEAD_MS).toISOString()) as DraftRow[];
+  // draft-only mode and dry runs hand nothing new to Google
+  const sendingOff = s.send_mode === "draft" || s.send_mode === "dryrun";
+  const toUpload = sendingOff
+    ? []
+    : (conn
+        .prepare("SELECT * FROM drafts WHERE status = 'scheduled' AND provider = 'gmail' AND provider_ref IS NULL AND sent_at > ? AND sent_at <= ? ORDER BY sent_at")
+        .all(soon, new Date(Date.now() + AHEAD_MS).toISOString()) as DraftRow[]);
   const ack = parseJson<string[]>(setting("gas_ack"), []);
   const cancel = parseJson<string[]>(setting("gas_cancel"), []);
   const batches: DraftRow[][] = [];
