@@ -40,7 +40,11 @@ export function startRun(kind: string, task: (log: RunLogger) => Promise<string 
     .prepare("SELECT id, started_at FROM runs WHERE kind = ? AND status = 'running' AND julianday(started_at) > julianday('now', '-3 hours') ORDER BY id DESC LIMIT 1")
     .get(kind) as { id: number; started_at: string } | undefined;
   const label: Record<string, string> = { ingest: "refresh", send: "send", draft: "drafting run", score: "scoring run", enrich: "email search", analyze: "profile read-out", tailor: "resume tailoring", autopilot: "morning autopilot", rewrite: "Gemini rewrite" };
-  if (elsewhere) throw new Error(`A ${label[kind] ?? kind} is already running (started ${new Date(elsewhere.started_at).toLocaleTimeString()}). Wait for it to finish.`);
+  if (elsewhere) {
+    // minutes, not a clock time: the server's clock is UTC, not the reader's time zone
+    const mins = Math.max(0, Math.round((Date.now() - Date.parse(elsewhere.started_at)) / 60_000));
+    throw new Error(`A ${label[kind] ?? kind} is already running (started ${mins < 1 ? "just now" : `${mins} min ago`}). Wait for it to finish.`);
+  }
   // Rows left "running" by a crash or restart more than 3 hours ago are closed.
   conn.prepare("UPDATE runs SET status = 'failed', message = 'Interrupted (server restarted)', finished_at = ? WHERE kind = ? AND status = 'running'").run(now(), kind);
   const id = Number((conn.prepare("INSERT INTO runs (kind, started_at) VALUES (?, ?) RETURNING id").get(kind, now()) as { id: number }).id);
