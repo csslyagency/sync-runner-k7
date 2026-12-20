@@ -16,6 +16,7 @@ import {
   testGeminiAction,
 } from "@/app/actions";
 import { AddSenderForm, ConnectGmailForm, ConnectKeyForm, LocalTime, MakeDefaultButton, ServerButton, VerifySenderForm } from "@/components/Connections";
+import { LocalWhen } from "@/components/LocalWhen";
 import { SourceKeyForm } from "@/components/SourceKeys";
 import { GasSetup } from "@/components/GasSetup";
 import { ExtensionSetup } from "@/components/ExtensionSetup";
@@ -252,8 +253,12 @@ export default async function SettingsPage() {
                 <p className="rounded-xl bg-amber-50 px-3 py-2 text-xs text-amber-800">
                   {quota
                     .filter((q) => q.until)
-                    .map((q) => `${q.model}: free quota used up until ${new Date(q.until!).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}`)
-                    .join(" · ")}
+                    .map((q, i) => (
+                      <span key={q.model}>
+                        {i > 0 && " · "}
+                        {q.model}: free quota used up until <LocalWhen iso={q.until!} />
+                      </span>
+                    ))}
                 </p>
               )}
               <p className="text-xs leading-relaxed text-muted">
@@ -1166,7 +1171,9 @@ export default async function SettingsPage() {
                 <span className={`h-2 w-2 shrink-0 rounded-full ${r.status === "failed" ? "bg-red-500" : r.status === "running" ? "animate-pulse bg-brand-500" : "bg-emerald-500"}`} />
                 <span className="font-medium capitalize">{r.kind}</span>
               </span>
-              <span className="text-xs text-faint">{new Date(r.started_at).toLocaleString()}</span>
+              <span className="text-xs text-faint">
+                <LocalWhen iso={r.started_at} />
+              </span>
               {r.message && <span className="min-w-0 truncate text-xs text-muted sm:flex-1">{r.message}</span>}
             </li>
           ))}
