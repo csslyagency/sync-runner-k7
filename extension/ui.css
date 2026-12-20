@@ -382,3 +382,9 @@ body.options {
   margin-top: 3px;
   accent-color: var(--brand);
 }
+
+.plain.notice {
+  background: var(--warn-bg);
+  border-radius: 10px;
+  padding: 8px 10px;
+}

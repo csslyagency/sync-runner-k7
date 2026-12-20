@@ -509,3 +509,34 @@ export async function answersFor(
   }
   return { answers, by: writerName(out.model), saved };
 }
+
+// ---------------------------------------------------------------- what you already did at this company
+
+export interface CompanyHistory {
+  /** your first email to the company, if any: when it went (or is planned), and whether they replied */
+  emailed: { at: string | null; status: string; replied: boolean } | null;
+  /** other roles there you marked applied (or further) */
+  applied: { title: string; at: string | null }[];
+}
+
+/** So the extension can say "you already emailed them" or "you applied to another role here" before you fill. */
+export function companyHistory(jobId: number): CompanyHistory | null {
+  const conn = db();
+  const j = conn.prepare("SELECT company_id FROM jobs WHERE id = ?").get(jobId) as { company_id: number } | undefined;
+  if (!j) return null;
+  const e = conn
+    .prepare(
+      `SELECT sent_at AS at, status, reply_at IS NOT NULL AS replied FROM drafts
+       WHERE company_id = ? AND kind = 'first' AND status IN ('approved','scheduled','sent','replied','interview','closed')
+       ORDER BY COALESCE(sent_at, created_at) DESC LIMIT 1`,
+    )
+    .get(j.company_id) as { at: string | null; status: string; replied: number } | undefined;
+  const applied = conn
+    .prepare(
+      `SELECT COALESCE(jb.title, 'a role') AS title, m.applied_at AS at FROM job_marks m JOIN jobs jb ON jb.id = m.job_id
+       WHERE jb.company_id = ? AND jb.id != ? AND m.status IN ('applied','interview','offer','rejected')
+       ORDER BY m.applied_at DESC LIMIT 3`,
+    )
+    .all(j.company_id, jobId) as { title: string; at: string | null }[];
+  return { emailed: e ? { at: e.at, status: e.status, replied: Boolean(e.replied) } : null, applied };
+}

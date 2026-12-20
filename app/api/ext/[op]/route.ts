@@ -5,6 +5,7 @@ import {
   answersFor,
   cachedKit,
   cleanQuestions,
+  companyHistory,
   extJob,
   fillValues,
   json,
@@ -117,6 +118,7 @@ export async function POST(req: Request, { params }: Ctx) {
         candidates: m.candidates,
         how: m.how,
         kit: m.job ? cachedKit(m.job.id) : null,
+        history: m.job ? companyHistory(m.job.id) : null,
         gemini: aiReady(), // "an AI can write" (the name older extensions read)
         claude: claudeReady(),
         aiAnswers: getSettings().ai_form_answers && aiReady(),

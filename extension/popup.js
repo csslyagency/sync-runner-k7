@@ -127,6 +127,23 @@ function chooser() {
   );
 }
 
+const day = (iso) => (iso ? new Date(iso).toLocaleDateString(undefined, { day: "numeric", month: "short" }) : "");
+
+/** What you already did at this company: an email, or an application to another role. */
+function historyNotes(history, company) {
+  if (!history) return [];
+  const out = [];
+  const e = history.emailed;
+  if (e)
+    out.push(
+      e.status === "approved" || e.status === "scheduled"
+        ? `An email to ${company} is already planned${e.at ? ` (${day(e.at)})` : ""}.`
+        : `You emailed ${company}${e.at ? ` on ${day(e.at)}` : ""}${e.replied ? ", and they replied" : ""}.`,
+    );
+  for (const a of history.applied ?? []) out.push(`You applied here to ${a.title}${a.at ? ` on ${day(a.at)}` : ""}.`);
+  return out;
+}
+
 function resultBlock(r) {
   const lines = [];
   lines.push(h("p", { class: "ok" }, `Filled ${r.filled} field${r.filled === 1 ? "" : "s"}${r.resume === "attached" ? " and attached your résumé" : ""}.`));
@@ -201,6 +218,8 @@ function render() {
   const parts = [];
   if (state.job) {
     parts.push(h("section", { class: "card" }, jobCard(state.job), h("button", { class: "link small", onclick: () => ((state.choosing = true), render()) }, "Not this job?")));
+    const notes = historyNotes(ctx.history, state.job.company);
+    if (notes.length) parts.push(h("section", { class: "plain notice" }, ...notes.map((n) => h("p", { class: "warn-text small" }, n))));
   } else {
     parts.push(h("section", { class: "card" }, h("p", { class: "muted small" }, "Filling with your profile only: no cover letter, and nothing to mark applied."), h("button", { class: "link small", onclick: () => ((state.profileOnly = false), (state.choosing = true), render()) }, "Pick the job instead")));
   }
