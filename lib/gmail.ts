@@ -374,6 +374,35 @@ export function textPart(s: Structure | undefined): { part: string; html: boolea
   return html ? { part: html.part ?? "1", html: true } : null;
 }
 
+/** LinkedIn's job-alert emails since a date, newest first: each one's date and its text (plain, else HTML). Read-only. */
+export async function linkedInAlertEmails(since: Date, max = 15): Promise<{ at: string; body: string; html: boolean }[]> {
+  const out: { at: string; body: string; html: boolean }[] = [];
+  await withGmail(async (c) => {
+    const lock = await c.getMailboxLock(await allMail(c), { readOnly: true });
+    try {
+      const after = `${since.getUTCFullYear()}/${since.getUTCMonth() + 1}/${since.getUTCDate()}`;
+      const found = await c.search({ gmraw: `from:(jobalerts-noreply@linkedin.com OR jobs-noreply@linkedin.com OR jobs-listings@linkedin.com) after:${after}` }, { uid: true });
+      const uids = [...(found || [])].sort((a, b) => b - a).slice(0, max);
+      if (!uids.length) return;
+      const parts = new Map<number, { part: string; html: boolean; at: string }>();
+      for await (const m of c.fetch(uids, { uid: true, bodyStructure: true, internalDate: true }, { uid: true })) {
+        const pick = textPart(m.bodyStructure);
+        if (pick && m.uid) parts.set(m.uid, { ...pick, at: m.internalDate ? new Date(m.internalDate).toISOString() : now() });
+      }
+      for (const [uid, p] of parts) {
+        const dl = await c.download(String(uid), p.part, { uid: true, maxBytes: 400_000 });
+        if (!("content" in dl) || !dl.content) continue;
+        const chunks: Buffer[] = [];
+        for await (const chunk of dl.content) chunks.push(Buffer.from(chunk as Uint8Array));
+        out.push({ at: p.at, body: Buffer.concat(chunks).toString("utf8"), html: p.html });
+      }
+    } finally {
+      lock.release();
+    }
+  });
+  return out;
+}
+
 /** Replies recorded without a preview (before previews were kept): find each in Gmail and keep its preview and kind. */
 async function backfillReplyPreviews(limit = 15): Promise<number> {
   const conn = db();

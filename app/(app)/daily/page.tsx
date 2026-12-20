@@ -1,8 +1,12 @@
+import Link from "next/link";
+import { InboxJobs } from "@/components/InboxJobs";
 import { LinkedInSearchForm } from "@/components/LinkedInSearchForm";
 import { Icon, PageHeader } from "@/components/ui";
 import { DAILY_LINKS } from "@/lib/daily-links";
 import { groupsToText, jobsUrl, linkedInPrefs, postsUrl } from "@/lib/linkedin-searches";
 import { requireUser } from "@/lib/session";
+import { inboxJobs } from "@/lib/linkedin-alerts";
+import { getSettings } from "@/lib/settings";
 
 export const metadata = { title: "Daily searches" };
 
@@ -10,6 +14,8 @@ export default async function DailyPage() {
   await requireUser(); // this person's own data only
   const li = linkedInPrefs();
   const posted = li.posted === "past-24h" ? "last 24 hours" : li.posted === "past-week" ? "last week" : "last month";
+  const alertsOn = getSettings().linkedin_alert_emails;
+  const alertJobs = alertsOn ? inboxJobs(14) : [];
   return (
     <div className="mx-auto max-w-4xl space-y-6">
       <PageHeader
@@ -17,6 +23,32 @@ export default async function DailyPage() {
         title="Ten minutes every morning"
         subtitle="LinkedIn, Naukri, Wellfound, Indeed and Glassdoor don't allow automated collection, so ColdDoor doesn't read them. Each link opens a live search, newest first."
       />
+
+      <section className="card p-5 sm:p-6">
+        <h2 className="font-semibold">From your LinkedIn job alerts</h2>
+        {alertsOn ? (
+          <>
+            <p className="mt-1 text-xs text-muted">
+              The jobs in LinkedIn&apos;s alert emails in your Gmail (read-only, every hourly run), newest first. Set alerts up on LinkedIn: Jobs → search a role → Set alert.
+            </p>
+            {alertJobs.length ? (
+              <div className="mt-3">
+                <InboxJobs jobs={alertJobs} />
+              </div>
+            ) : (
+              <p className="mt-3 rounded-xl border border-dashed border-line p-4 text-sm text-muted">No alert jobs in the last 14 days yet. They show up after the next hourly run once LinkedIn emails you.</p>
+            )}
+          </>
+        ) : (
+          <p className="mt-1 text-sm text-muted">
+            LinkedIn emails you new jobs for searches you save there. ColdDoor can list those jobs here, from your Gmail, read-only:{" "}
+            <Link className="font-medium text-brand-600 hover:underline" href="/settings#connections">
+              switch it on in Settings → Gmail
+            </Link>
+            .
+          </p>
+        )}
+      </section>
 
       <section className="card p-5 sm:p-6">
         <h2 className="font-semibold">LinkedIn: hiring posts and jobs for your roles</h2>

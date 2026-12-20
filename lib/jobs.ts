@@ -68,7 +68,16 @@ function where(f: JobFilters): { sql: string; args: (string | number)[] } {
   const args: (string | number)[] = [];
   if (f.tab === "saved") parts.push("m.status = 'saved'");
   else if (f.tab === "applied") parts.push("m.status IN ('applied','interview','offer','rejected')");
-  else parts.push("(m.status IS NULL OR m.status NOT IN ('hidden','applied','interview','offer','rejected'))");
+  else {
+    parts.push("(m.status IS NULL OR m.status NOT IN ('hidden','applied','interview','offer','rejected'))");
+    // the same role found on two sources (HN and the company's board, say) shows once: the freshest copy,
+    // and none once you've applied to either (so nobody applies twice)
+    parts.push(`NOT EXISTS (SELECT 1 FROM jobs j2 LEFT JOIN job_marks m2 ON m2.job_id = j2.id
+      WHERE j2.company_id = j.company_id AND j2.id <> j.id AND lower(trim(COALESCE(j2.title, ''))) = lower(trim(COALESCE(j.title, ''))) AND COALESCE(j.title, '') <> ''
+        AND (m2.status IN ('applied','interview','offer','rejected')
+             OR (j2.closed_at IS NULL AND (COALESCE(j2.posted_at, j2.created_at) > COALESCE(j.posted_at, j.created_at)
+                 OR (COALESCE(j2.posted_at, j2.created_at) = COALESCE(j.posted_at, j.created_at) AND j2.id > j.id)))))`);
+  }
   const q = f.q.trim().toLowerCase().replace(/[%_]/g, "");
   if (q) {
     parts.push("(lower(COALESCE(j.title,'')) LIKE ? OR lower(c.name) LIKE ? OR lower(COALESCE(c.one_liner,'')) LIKE ?)");

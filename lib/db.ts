@@ -122,7 +122,7 @@ CREATE INDEX IF NOT EXISTS idx_drafts_status ON drafts(status);
 type Conn = InstanceType<typeof Database>;
 
 // Bump when migrate() gains a step: hosted databases run it once, then skip the checks.
-const SCHEMA_VERSION = "12";
+const SCHEMA_VERSION = "13";
 type GlobalWithDb = typeof globalThis & {
   __founderlineDb?: Conn;
   __founderlineSyncedAt?: number;
@@ -203,6 +203,20 @@ function migrate(conn: Conn) {
     created_at TEXT NOT NULL
   )`);
   conn.exec("CREATE INDEX IF NOT EXISTS idx_ai_usage_created ON ai_usage(created_at)");
+  // jobs from your LinkedIn job-alert emails (read from your Gmail when you switch it on)
+  conn.exec(`CREATE TABLE IF NOT EXISTS inbox_jobs (
+    id INTEGER PRIMARY KEY,
+    source TEXT NOT NULL,
+    ext_id TEXT NOT NULL,
+    title TEXT NOT NULL,
+    company TEXT,
+    location TEXT,
+    url TEXT NOT NULL,
+    seen_at TEXT NOT NULL,
+    status TEXT,
+    created_at TEXT NOT NULL,
+    UNIQUE (source, ext_id)
+  )`);
   conn.exec(`INSERT INTO settings ("key", value) VALUES ('schema_version', '${SCHEMA_VERSION}') ON CONFLICT("key") DO UPDATE SET value = excluded.value`);
 }
 

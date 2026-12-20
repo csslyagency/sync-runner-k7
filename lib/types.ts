@@ -226,6 +226,7 @@ export interface Settings {
   ai_form_answers: boolean; // the browser extension asks the AI to answer an application form's own questions
   ai_classify_replies: boolean; // replies the rules can't sort are sorted by Gemini (a few tokens each, never Claude)
   fetch_minutes: number; // owner: how often the scheduled refresh checks for new jobs (20, 30 or 60)
+  linkedin_alert_emails: boolean; // read the job lists in your LinkedIn job-alert emails (Gmail, read-only)
   send_timing: string; // "smart": in each founder's working hours when their location is known; "immediate": as soon as the limits allow
   warmup: boolean; // ramp a new sender up to the daily cap over about ten days
   send_mode: "review" | "auto" | "draft" | "dryrun"; // auto: new drafts to trusted addresses are approved and scheduled; draft: never sends; dryrun: reports what auto would send, sends nothing

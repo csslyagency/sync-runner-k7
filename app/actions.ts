@@ -164,6 +164,10 @@ export async function setReplyKindAction(...args: Parameters<typeof impl.setRepl
   return withUser(() => impl.setReplyKindAction(...args));
 }
 
+export async function markInboxJobAction(...args: Parameters<typeof impl.markInboxJobAction>) {
+  return withUser(() => impl.markInboxJobAction(...args));
+}
+
 export async function testGeminiAction() {
   return withUser(() => impl.testAiAction("gemini"));
 }

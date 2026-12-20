@@ -616,12 +616,18 @@ export default async function SettingsPage() {
                 </div>
               )}
               <form action={saveSettingsAction} className="space-y-2">
-                {fields("ai_classify_replies")}
+                {fields("ai_classify_replies", "linkedin_alert_emails")}
                 <Toggle
                   name="ai_classify_replies"
                   checked={s.ai_classify_replies}
                   label="Sort unclear replies with Gemini"
                   hint="Rules sort most replies (interview, rejection, out of office…). The rest can go to Gemini's light model: a few hundred tokens each, never Claude."
+                />
+                <Toggle
+                  name="linkedin_alert_emails"
+                  checked={s.linkedin_alert_emails}
+                  label="List the jobs in my LinkedIn job-alert emails"
+                  hint="Reads only LinkedIn's alert emails, read-only, and lists their jobs on Daily searches. LinkedIn itself is never read."
                 />
                 <SubmitButton label="Save" />
               </form>

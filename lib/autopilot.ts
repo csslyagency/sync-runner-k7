@@ -1,12 +1,13 @@
 import { HOSTED_BUDGET_S, isHosted } from "./hosted";
 import { aiReady } from "./ai";
 import { autoApprove, createDraftsDetailed, createDueFollowups, dueFollowups, firstDraftsToday, nextCompaniesToDraft } from "./drafts";
-import { gmailReady, syncReplies } from "./gmail";
+import { gmailReady, linkedInAlertEmails, syncReplies } from "./gmail";
+import { parseLinkedInAlert, saveAlertJobs } from "./linkedin-alerts";
 import { gasReady, syncGoogle } from "./gas";
 import { syncDeliveries } from "./delivery";
 import { scheduleApproved, sendBlockers, sendDueGmail, sendingProvider } from "./mailer";
 import type { RunLogger } from "./runner";
-import { getSettings } from "./settings";
+import { getSettings, putSetting, setting } from "./settings";
 
 /**
  * The run after each refresh (on your Mac):
@@ -23,6 +24,7 @@ export async function runAutopilot(log: RunLogger): Promise<string> {
   // on Vercel a run has 5 minutes: leave the last one for planning and handing emails to Google
   const until = isHosted() ? Date.now() + (HOSTED_BUDGET_S - 60) * 1000 : undefined;
   const replies = await checkReplies(log);
+  const alerts = await linkedInAlerts(log);
   let s = getSettings(); // read after the Gmail check: a run of bounces there pauses everything
   if (s.automation_paused) return `Paused (${s.automation_note || "by you"}): nothing written or scheduled${replies.note ? `; ${replies.note}` : ""}`;
   if (!aiReady()) return "Gemini isn't connected, so no emails were written";
@@ -51,7 +53,7 @@ export async function runAutopilot(log: RunLogger): Promise<string> {
     }
   }
   const follow = await followUps(log, replies.ok, auto, until);
-  const parts = [message, follow, replies.note].filter(Boolean);
+  const parts = [message, follow, replies.note, alerts].filter(Boolean);
   if (dry) {
     const would = await autoApprove(newIds, log, { dryRun: true });
     return `${parts.join("; ")}; dry run: ${would.length} would be approved and sent, newest roles first (nothing was sent)`;
@@ -101,6 +103,33 @@ async function checkReplies(log: RunLogger): Promise<{ ok: boolean; note: string
     const why = err instanceof Error ? err.message : String(err);
     log(`Couldn't read Gmail for replies: ${why}`);
     return { ok: false, note: "Gmail couldn't be read, so no follow-ups this time" };
+  }
+}
+
+/**
+ * Jobs from your LinkedIn job-alert emails (when you switched it on): read at most every 30 minutes,
+ * from a day before the last read, so nothing is missed between runs. Counts only in the log.
+ */
+async function linkedInAlerts(log: RunLogger): Promise<string> {
+  if (!getSettings().linkedin_alert_emails || !gmailReady()) return "";
+  const last = setting("linkedin_alerts_at");
+  if (last && Date.now() - Date.parse(last) < 30 * 60_000) return "";
+  try {
+    const since = new Date(last ? Date.parse(last) - 86_400_000 : Date.now() - 3 * 86_400_000);
+    const mails = await linkedInAlertEmails(since);
+    let listed = 0;
+    let added = 0;
+    for (const m of mails) {
+      const jobs = parseLinkedInAlert(m.body, { html: m.html });
+      listed += jobs.length;
+      added += saveAlertJobs(jobs, m.at);
+    }
+    putSetting("linkedin_alerts_at", new Date().toISOString());
+    log(`LinkedIn alerts: ${mails.length} email${mails.length === 1 ? "" : "s"} read, ${listed} jobs listed, ${added} new`);
+    return added ? `${added} new job${added === 1 ? "" : "s"} from LinkedIn alerts` : "";
+  } catch (err) {
+    log(`Couldn't read LinkedIn alerts: ${err instanceof Error ? err.message.slice(0, 120) : err}`);
+    return "";
   }
 }
 

@@ -36,6 +36,7 @@ export const DEFAULT_SETTINGS: Settings = {
   ai_form_answers: true,
   ai_classify_replies: false,
   fetch_minutes: 20,
+  linkedin_alert_emails: false,
   send_timing: "smart",
   warmup: true,
   send_mode: "review",

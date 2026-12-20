@@ -564,6 +564,12 @@ export async function setReplyKindAction(draftId: number, kind: string): Promise
   refreshAll();
 }
 
+export async function markInboxJobAction(id: number, status: "applied" | "hidden" | null): Promise<void> {
+  const { markInboxJob } = await import("@/lib/linkedin-alerts");
+  markInboxJob(id, status === "applied" || status === "hidden" ? status : null);
+  refreshAll();
+}
+
 /** Settings → Test: one tiny call to the provider, and what came back. */
 export async function testAiAction(provider: "gemini" | "claude"): Promise<string> {
   const r = provider === "claude" ? await testClaude() : await testGemini();
