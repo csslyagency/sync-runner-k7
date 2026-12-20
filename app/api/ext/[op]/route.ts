@@ -1,7 +1,25 @@
 import { aiReady } from "@/lib/ai";
-import { appliedCounts, applyPerDay } from "@/lib/apply-list";
-import { cachedKit, extJob, fillValues, json, kitForJob, markApplied, matchPage, preflight, resumeFor, searchJobs, withCors, withExtensionKey } from "@/lib/extension";
+import { appliedCounts, applyPerDay, nextOnApplyList } from "@/lib/apply-list";
+import { claudeReady } from "@/lib/claude";
+import {
+  answersFor,
+  cachedKit,
+  cleanQuestions,
+  companyHistory,
+  extJob,
+  fillValues,
+  json,
+  kitForJob,
+  markApplied,
+  matchPage,
+  preflight,
+  resumeFor,
+  searchJobs,
+  withCors,
+  withExtensionKey,
+} from "@/lib/extension";
 import { getProfile } from "@/lib/profile";
+import { getSettings } from "@/lib/settings";
 import { currentTenant } from "@/lib/tenant";
 
 /**
@@ -11,7 +29,9 @@ import { currentTenant } from "@/lib/tenant";
  *   POST context         {urls, title, job?} → the values to fill, the matching job, its cached apply kit
  *   GET  search?q=       open jobs by company or title (when the page wasn't recognised)
  *   GET  resume?job=     the résumé PDF for that role
- *   POST kit             {job, fresh?} → cover letter and answers (Gemini writes them once per job)
+ *   POST kit             {job, fresh?} → cover letter and answers (Gemini writes them once per job, Claude if Gemini can't)
+ *   POST answers         {job?, questions, fresh?} → answers to the form's own questions (saved per job)
+ *   POST next            {skip?} → the next role on today's apply list, and its application address
  *   POST applied         {job, applied} → marks the job applied (or takes it back)
  * Nothing here submits an application: the extension fills the form and you press Submit.
  */
@@ -26,9 +46,9 @@ const idOf = (v: unknown): number | null => {
   return Number.isInteger(n) && n > 0 ? n : null;
 };
 
-async function body(req: Request): Promise<Record<string, unknown>> {
+async function body(req: Request, max = 20_000): Promise<Record<string, unknown>> {
   const text = await req.text();
-  if (text.length > 20_000) throw new Error("Request too large");
+  if (text.length > max) throw new Error("Request too large");
   try {
     const v = JSON.parse(text || "{}");
     return v && typeof v === "object" ? (v as Record<string, unknown>) : {};
@@ -50,7 +70,8 @@ export async function GET(req: Request, { params }: Ctx) {
       return json({
         name: p.name || currentTenant()?.name || "",
         email: p.email || currentTenant()?.email || "",
-        gemini: aiReady(),
+        gemini: aiReady(), // "an AI can write" (the name older extensions read)
+        claude: claudeReady(),
         resume: Boolean(resumeFor(null)),
         applied: appliedCounts(),
         perDay: applyPerDay(),
@@ -81,7 +102,7 @@ export async function POST(req: Request, { params }: Ctx) {
   return withExtensionKey(req, async () => {
     let b: Record<string, unknown>;
     try {
-      b = await body(req);
+      b = await body(req, op === "answers" ? 80_000 : 20_000); // a long form's questions and options
     } catch (e) {
       return json({ error: (e as Error).message }, 413);
     }
@@ -97,7 +118,10 @@ export async function POST(req: Request, { params }: Ctx) {
         candidates: m.candidates,
         how: m.how,
         kit: m.job ? cachedKit(m.job.id) : null,
-        gemini: aiReady(),
+        history: m.job ? companyHistory(m.job.id) : null,
+        gemini: aiReady(), // "an AI can write" (the name older extensions read)
+        claude: claudeReady(),
+        aiAnswers: getSettings().ai_form_answers && aiReady(),
         resume: resume ? { filename: resume.filename, label: resume.label } : null,
         applied: appliedCounts(),
         perDay: applyPerDay(),
@@ -112,6 +136,25 @@ export async function POST(req: Request, { params }: Ctx) {
       } catch (e) {
         return json({ error: (e as Error).message || "Gemini couldn't write it just now. Try again in a minute." }, 502);
       }
+    }
+    if (op === "answers") {
+      const id = idOf(b.job);
+      if (id && !extJob(id)) return json({ error: "Job not found." }, 404);
+      if (!getSettings().ai_form_answers) return json({ answers: {}, off: true });
+      const questions = cleanQuestions(b.questions);
+      if (!questions.length) return json({ answers: {} });
+      try {
+        return json(await answersFor(id, questions, b.fresh === true));
+      } catch (e) {
+        return json({ error: (e as Error).message || "The AI couldn't answer just now. Try again in a minute." }, 502);
+      }
+    }
+    if (op === "next") {
+      const skip = (Array.isArray(b.skip) ? b.skip : []).map(idOf).filter((n): n is number => n !== null).slice(0, 200);
+      const item = nextOnApplyList(skip);
+      const job = item ? extJob(item.id) : null;
+      if (!item || !job) return json({ job: null, applied: appliedCounts(), perDay: applyPerDay() });
+      return json({ job, url: item.apply, applied: appliedCounts(), perDay: applyPerDay() });
     }
     if (op === "applied") {
       const id = idOf(b.job);

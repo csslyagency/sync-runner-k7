@@ -2,19 +2,23 @@
 // press the shortcut. Each function is sent to the page on its own, so it must not use anything
 // from outside its own body.
 //
-// colddoorPage("scan")          → which fields this frame has, without changing anything
-// colddoorPage("fill", payload) → fills empty fields it recognises, attaches the résumé, marks
-//                                  what it filled (purple) and what it left for you (amber)
+// colddoorPage("scan")            → which fields this frame has, without changing anything
+// colddoorPage("fill", payload)   → fills empty fields it recognises, attaches the résumé, marks
+//                                    what it filled (purple) and what it left for you (amber); with
+//                                    payload.ask it lists the form's own questions for the AI instead
+// colddoorPage("answer", payload) → puts the AI's answers into those questions (blue), and marks
+//                                    the ones it couldn't answer (amber)
 //
 // It never presses Submit, never touches CAPTCHAs or consent boxes, never answers questions about
-// gender, ethnicity, disability, veteran status, age or the like, and never overwrites something
-// you typed. Hidden fields (often bot traps) are left alone.
+// gender, ethnicity, disability, veteran status, age or the like (nor sends them to the AI), and
+// never overwrites something you typed. Hidden fields (often bot traps) are left alone.
 
 export function colddoorPage(mode, payload) {
   const norm = (s) => String(s ?? "").replace(/\s+/g, " ").trim();
   const low = (s) => norm(s).toLowerCase();
   const PURPLE = "#7c5cff";
   const AMBER = "#f59e0b";
+  const BLUE = "#2563eb"; // written by the AI: read it before you submit
 
   // ------------------------------------------------------------ what a field asks for
   const SENSITIVE =
@@ -69,6 +73,15 @@ export function colddoorPage(mode, payload) {
     country: "country",
     url: "website",
   };
+  // "leave" questions the AI may answer from the profile and resume (current job, education, languages)
+  const ASK_LEAVE =
+    /\b(current (company|employer|title|role|position|job title|designation)|company name|employer name|job title|(highest )?(degree|qualification|education)|school|university|college|graduation|languages? (do )?you speak)\b/;
+  // never sent to the AI: how you heard, referrals, consent and legal statements, grades, other profiles
+  const NEVER_ASK =
+    /\b(how did you (hear|find|learn)|where did you (hear|find|see)|source of (this )?application|referr\w*|referred|referral|recruiter name|employee name|consent|agree|acknowledge|privacy|terms|gdpr|accept|certify|confirm|declar\w*|attest\w*|background check|gpa|grade|marks|percentage|twitter|x\.com|stack ?overflow|dribbble|behance|medium|kaggle|leetcode|hackerrank|codeforces)\b/;
+  // an optional box is asked only when it reads like a question
+  const QUESTIONY = /\?|^(what|why|how|which|when|where|who|describe|tell|explain|share|give|list|please|briefly|do you|are you|have you|can you|would you|will you)\b/i;
+  const QID = `cdq${Math.random().toString(36).slice(2, 8)}`; // this frame's question ids
   const KIT = new Set(["cover_letter", "why_company", "pitch"]);
   const SELECT_OK = new Set(["country", "years_experience"]); // lists ColdDoor may pick from; yes/no questions stay yours
 
@@ -124,11 +137,83 @@ export function colddoorPage(mode, payload) {
     return parts;
   }
 
+  const short = (t) => (t.length > 70 ? `${t.slice(0, 67)}…` : t);
   const shortLabel = (el, parts) => {
     const first = parts.find((p) => p && !/^[\w-]+$/.test(p)) ?? parts[0] ?? el.name ?? el.id ?? "Field";
     const t = norm(first).replace(/\s*[*✱]+\s*$/, "").replace(/\s*\(required\)\s*$/i, "");
-    return t.length > 70 ? `${t.slice(0, 67)}…` : t;
+    return short(t);
   };
+
+  /** The whole question for the AI: the label, with the help text under it when there is some. */
+  function questionText(parts) {
+    const [a = "", b = ""] = parts.map(norm);
+    let q = a;
+    if (b && b.length <= 400) q = b.includes(a) ? b : `${a} ${b}`;
+    return norm(q.replace(/\s*[*✱]+/g, " ").replace(/\(required\)/gi, " ")).slice(0, 400);
+  }
+
+  /** A radio group's choices: each radio and the words beside it. */
+  function radioOptions(el) {
+    const scope = el.form ?? document;
+    const all = el.name ? [...scope.querySelectorAll(`input[type="radio"][name="${CSS.escape(el.name)}"]`)] : [el];
+    return all
+      .map((r) => {
+        let t = "";
+        try {
+          t = norm([...(r.labels ?? [])].map((l) => l.innerText || l.textContent).join(" "));
+        } catch {}
+        if (!t) t = norm(r.getAttribute("aria-label"));
+        if (!t) t = norm(r.closest("label")?.innerText);
+        if (!t) t = norm(r.parentElement?.innerText);
+        if (!t) t = norm(r.value);
+        return { el: r, text: t.slice(0, 150) };
+      })
+      .filter((o) => o.text);
+  }
+
+  /** The box around a radio group (to mark it). */
+  function groupBox(el, options) {
+    const set = el.closest("fieldset, [role='radiogroup']");
+    if (set) return set;
+    let box = el.parentElement;
+    while (box && box !== document.body && !options.every((o) => box.contains(o.el))) box = box.parentElement;
+    return box && box !== document.body ? box : el;
+  }
+
+  /** A radio group's question: its legend or label, else the text around the group without the choices. */
+  function radioQuestion(el, options) {
+    const strip = (t) => {
+      let x = norm(t);
+      for (const o of options) x = x.split(o.text).join(" ");
+      return norm(x.replace(/\s*[*✱]+/g, " ").replace(/\(required\)/gi, " "));
+    };
+    const legend = el.closest("fieldset")?.querySelector("legend");
+    if (legend && strip(legend.innerText)) return strip(legend.innerText).slice(0, 400);
+    const rg = el.closest("[role='radiogroup']");
+    if (rg) {
+      const named =
+        norm(rg.getAttribute("aria-label")) ||
+        norm(
+          (rg.getAttribute("aria-labelledby") ?? "")
+            .split(/\s+/)
+            .filter(Boolean)
+            .map((id) => document.getElementById(id)?.innerText ?? "")
+            .join(" "),
+        );
+      if (named) return strip(named).slice(0, 400);
+    }
+    let box = el.parentElement;
+    while (box && box !== document.body && !options.every((o) => box.contains(o.el))) box = box.parentElement;
+    let text = "";
+    for (let i = 0; i < 3 && box && box !== document.body; i++) {
+      const others = controlsIn(box).some((c) => !(c.type === "radio" && c.name === el.name));
+      if (others && i > 0) break; // the box now holds another question too
+      text = strip(box.innerText);
+      if (text.length >= 3) break;
+      box = box.parentElement;
+    }
+    return text.slice(0, 400);
+  }
 
   function kindOf(el, parts) {
     const hint = low([...parts, el.name, el.id, el.getAttribute("placeholder"), el.getAttribute("data-qa"), el.getAttribute("data-testid"), el.getAttribute("data-automation-id")].join(" | "))
@@ -228,7 +313,7 @@ export function colddoorPage(mode, payload) {
     const target = el.type === "file" ? (el.closest("label, [class*='upload' i], [class*='drop' i], [class*='attach' i], div") ?? el) : el;
     target.style.setProperty("outline", `2px solid ${color}`, "important");
     target.style.setProperty("outline-offset", "2px", "important");
-    target.dataset.colddoor = color === PURPLE ? "filled" : "check";
+    target.dataset.colddoor = color === PURPLE ? "filled" : color === BLUE ? "ai" : "check";
     const clear = () => {
       target.style.removeProperty("outline");
       target.style.removeProperty("outline-offset");
@@ -249,6 +334,133 @@ export function colddoorPage(mode, payload) {
     return el.files?.length === 1;
   }
 
+  // ------------------------------------------------------------ the form's own questions (for the AI)
+
+  /** A required list ColdDoor knows the topic of (notice period, relocation…) but whose choices don't match your stored answer word for word: the AI picks the matching choice. */
+  function selectAsk(p) {
+    const { el, parts } = p;
+    const hint = low(parts.join(" | "));
+    if (SENSITIVE.test(hint) || NEVER_ASK.test(hint)) return null;
+    const options = [...el.options]
+      .filter((o) => o.value !== "" && !/^(select|choose|please|--)/i.test(o.text.trim()))
+      .map((o) => norm(o.text).slice(0, 150))
+      .filter(Boolean);
+    const label = questionText(parts);
+    if (options.length < 2 || options.length > 30 || label.length < 3) return null;
+    return { type: "select", label, options, required: true };
+  }
+
+  /** Lists a question for the AI (filled in by the "answer" pass). */
+  function listQuestion(report, el, q) {
+    const id = `${QID}-${report.questions.length}`;
+    el.dataset.colddoorQ = id;
+    report.questions.push({ id, ...q });
+  }
+
+  /** What to ask the AI about a field, or null: never protected, legal, consent or referral questions. */
+  function askOf(p) {
+    const { el, kind, parts } = p;
+    if (["file", "checkbox", "password", "hidden", "submit", "button"].includes(el.type)) return null;
+    const hint = low(parts.join(" | "));
+    if (kind === "sensitive" || SENSITIVE.test(hint) || NEVER_ASK.test(hint)) return null;
+    const need = required(el, parts);
+    if (el.type === "radio") {
+      if (!need) return null;
+      const options = radioOptions(el);
+      if (options.length < 2 || options.length > 12) return null;
+      const label = radioQuestion(el, options);
+      if (label.length < 3 || SENSITIVE.test(low(label)) || NEVER_ASK.test(low(label))) return null;
+      return { type: "radio", label, options: options.map((o) => o.text), required: true };
+    }
+    if (kind !== null && !(kind === "leave" && ASK_LEAVE.test(hint))) return null;
+    const label = questionText(parts);
+    if (label.length < 3) return null;
+    if (el.tagName === "SELECT") {
+      if (!need) return null;
+      const options = [...el.options]
+        .filter((o) => o.value !== "" && !/^(select|choose|please|--)/i.test(o.text.trim()))
+        .map((o) => norm(o.text).slice(0, 150))
+        .filter(Boolean);
+      if (options.length < 2 || options.length > 30) return null;
+      return { type: "select", label, options, required: true };
+    }
+    if (isCombo(el)) return need ? { type: "combo", label, required: true } : null;
+    const long = el.tagName === "TEXTAREA";
+    if (!long && el.type !== "text") return null;
+    if (!(need || kind === "leave" || QUESTIONY.test(label))) return null;
+    return { type: long ? "long" : "short", label, max: el.maxLength > 0 ? el.maxLength : undefined, required: need };
+  }
+
+  /** Puts the AI's answers (payload.answers, by question id) into the questions the fill listed. */
+  function answerQuestions(report) {
+    const answers = payload?.answers ?? {};
+    for (const el of document.querySelectorAll("[data-colddoor-q]")) {
+      const id = el.dataset.colddoorQ;
+      delete el.dataset.colddoorQ; // answered once per fill
+      const isRadio = el.type === "radio";
+      const options = isRadio ? radioOptions(el) : [];
+      const parts = questionOf(el);
+      const label = isRadio ? short(radioQuestion(el, options) || shortLabel(el, parts)) : shortLabel(el, parts);
+      const need = isRadio || required(el, parts);
+      const raw = answers[id];
+      const ans = norm(raw);
+      const leave = (why) => {
+        if (need && isEmpty(el)) {
+          report.check.push({ label, why });
+          mark(isRadio ? groupBox(el, options) : el, AMBER);
+        }
+      };
+      if (!ans) {
+        leave(payload?.error ? `Your answer (the AI couldn't: ${payload.error})` : id in answers ? "Your answer (your profile doesn't say)" : "Your answer");
+        continue;
+      }
+      if (!isEmpty(el)) {
+        report.kept++; // you answered it meanwhile
+        continue;
+      }
+      if (isRadio) {
+        const pick = options.find((o) => low(o.text) === low(ans));
+        if (!pick) {
+          leave("Your answer");
+          continue;
+        }
+        pick.el.click();
+        if (!pick.el.checked) {
+          pick.el.checked = true;
+          pick.el.dispatchEvent(new Event("change", { bubbles: true }));
+        }
+        report.ai.push({ label, answer: pick.text });
+        mark(groupBox(el, options), BLUE);
+        continue;
+      }
+      if (el.tagName === "SELECT") {
+        const o = [...el.options].find((x) => low(x.text) === low(ans));
+        if (!o) {
+          leave("Pick from the list");
+          continue;
+        }
+        setValue(el, o.value);
+        report.ai.push({ label, answer: norm(o.text) });
+        mark(el, BLUE);
+        continue;
+      }
+      if (isCombo(el)) {
+        report.check.push({ label, why: `Pick from the list (suggested: ${ans.slice(0, 80)})` });
+        mark(el, AMBER);
+        continue;
+      }
+      const v = fit(el, "ai", String(raw));
+      if (v === null) {
+        leave("Your answer");
+        continue;
+      }
+      setValue(el, v);
+      report.ai.push({ label, answer: v.length > 140 ? `${v.slice(0, 137)}…` : v });
+      mark(el, BLUE);
+    }
+    return report;
+  }
+
   // ------------------------------------------------------------ the work
   const fields = controlsIn(document).filter(usable);
   const report = {
@@ -264,7 +476,11 @@ export function colddoorPage(mode, payload) {
     check: [],
     resume: "none",
     kept: 0,
+    askable: 0, // questions the AI could answer (scan)
+    questions: [], // listed for the AI (fill with payload.ask)
+    ai: [], // answered by the AI (answer)
   };
+  if (mode === "answer") return answerQuestions(report);
 
   const seenRadio = new Set();
   const plan = [];
@@ -275,11 +491,14 @@ export function colddoorPage(mode, payload) {
     }
     const parts = questionOf(el);
     const kind = kindOf(el, parts);
-    plan.push({ el, parts, kind, label: shortLabel(el, parts) });
+    // a radio group's own question, not its choices ("Have you…?" rather than "Yes No")
+    const label = el.type === "radio" ? short(radioQuestion(el, radioOptions(el)) || shortLabel(el, parts)) : shortLabel(el, parts);
+    plan.push({ el, parts, kind, label });
   }
 
   for (const p of plan) {
     if (p.kind === "resume") report.resumeInputs++;
+    if (mode === "scan" && isEmpty(p.el) && askOf(p)) report.askable++;
     if (p.kind && !["sensitive", "leave", "cover_file"].includes(p.kind) && !["file", "radio", "checkbox"].includes(p.el.type)) {
       report.fields++;
       if (!report.kinds.includes(p.kind)) report.kinds.push(p.kind);
@@ -294,6 +513,17 @@ export function colddoorPage(mode, payload) {
     const { el, kind, label, parts } = p;
     if (el.type === "file") continue;
     if (only && !only.has(kind)) continue;
+    if (payload?.ask && !only) {
+      const q = askOf(p);
+      if (q) {
+        if (!isEmpty(el)) {
+          report.kept++;
+          continue;
+        }
+        listQuestion(report, el, q);
+        continue;
+      }
+    }
     const need = required(el, parts);
     if (!kind || kind === "sensitive" || kind === "leave" || kind === "cover_file") {
       if (!only && need && isEmpty(el)) {
@@ -320,6 +550,11 @@ export function colddoorPage(mode, payload) {
     if (el.tagName === "SELECT") {
       const o = SELECT_OK.has(kind) ? pickOption(el, kind, value) : null;
       if (!o) {
+        const q = payload?.ask && !only && need ? selectAsk(p) : null;
+        if (q) {
+          listQuestion(report, el, q); // e.g. "30 days" in your answers, "1 month" on the list
+          continue;
+        }
         if (need || kind !== "country") {
           report.check.push({ label, why: "Pick from the list" });
           mark(el, AMBER);
@@ -430,6 +665,19 @@ export function colddoorPanel(summary) {
     if (summary.resume === "failed") line("Couldn't attach the résumé here: drop it in yourself.", "#b45309");
     if (summary.resume === "none" && summary.resumeWanted) line("No résumé box found on this step.", "#5b5f76");
   }
+  if (summary.ai?.length) {
+    box.append(
+      el(
+        "p",
+        "margin: 8px 0 4px; font-weight: 600; color: #1d4ed8;",
+        `${summary.by ? `${summary.by} wrote` : "The AI wrote"} ${summary.ai.length} answer${summary.ai.length === 1 ? "" : "s"} (marked blue). Read each one:`,
+      ),
+    );
+    const ul = el("ul", "margin: 0 0 6px; padding-left: 18px; color: #5b5f76;");
+    for (const a of summary.ai.slice(0, 6)) ul.append(el("li", "margin: 2px 0;", `${a.label}: ${a.answer}`));
+    if (summary.ai.length > 6) ul.append(el("li", "", `and ${summary.ai.length - 6} more`));
+    box.append(ul);
+  }
   if (summary.check?.length) {
     box.append(el("p", "margin: 8px 0 4px; font-weight: 600; color: #b45309;", `Left for you (${summary.check.length}, marked amber):`));
     const ul = el("ul", "margin: 0 0 6px; padding-left: 18px; color: #5b5f76;");
@@ -446,6 +694,20 @@ export function colddoorPanel(summary) {
         "all: unset; box-sizing: border-box; display: block; width: 100%; text-align: center; cursor: pointer; background: #5b42f3; color: #fff; font-weight: 600; border-radius: 12px; padding: 9px 12px;",
         summary.applied ? "Marked applied ✓" : "I submitted it: mark applied",
       );
+      // the next role on today's list opens in this tab and fills itself (you still press Submit there)
+      const next = el(
+        "button",
+        "all: unset; box-sizing: border-box; display: block; width: 100%; text-align: center; cursor: pointer; margin-top: 8px; border: 1px solid #d9d4f7; color: #3b2bb5; font-weight: 600; border-radius: 12px; padding: 8px 12px;",
+        "Next job on your list →",
+      );
+      next.onclick = () => {
+        next.textContent = "Finding the next job…";
+        chrome.runtime.sendMessage({ type: "next", job: summary.job.id }, (res) => {
+          if (chrome.runtime.lastError || !res || res.error) next.textContent = res?.error ?? "Couldn't reach ColdDoor. Try again.";
+          else if (!res.job) next.textContent = res.message ?? "That's everything on today's list.";
+          else next.textContent = `Opening ${res.job.title} · ${res.job.company}…`;
+        });
+      };
       btn.onclick = () => {
         if (summary.applied) return;
         btn.textContent = "Saving…";
@@ -457,9 +719,11 @@ export function colddoorPanel(summary) {
           summary.applied = true;
           btn.textContent = `Marked applied ✓ · ${res.applied?.today ?? 1} today`;
           btn.style.background = "#059669";
+          if (!next.isConnected) box.append(next);
         });
       };
       box.append(btn);
+      if (summary.applied) box.append(next);
     }
   }
   root.append(box);

@@ -1,6 +1,8 @@
 import type { Metadata } from "next";
 import { Geist, Geist_Mono } from "next/font/google";
 import "./globals.css";
+import "./theme-dark.css";
+import { THEME_SCRIPT } from "@/lib/theme";
 
 const geist = Geist({ subsets: ["latin"], display: "swap", variable: "--font-geist" });
 const geistMono = Geist_Mono({ subsets: ["latin"], display: "swap", variable: "--font-geist-mono" });
@@ -21,7 +23,11 @@ export const maxDuration = 300;
 /** The page frame only; the signed-in app (sidebar, data) is app/(app)/layout.tsx. */
 export default function RootLayout({ children }: { children: React.ReactNode }) {
   return (
-    <html lang="en">
+    // the theme script sets html's class before React hydrates, so React shouldn't warn about it
+    <html lang="en" suppressHydrationWarning>
+      <head>
+        <script dangerouslySetInnerHTML={{ __html: THEME_SCRIPT }} />
+      </head>
       <body className={`${geist.variable} ${geistMono.variable} min-h-screen font-sans`}>{children}</body>
     </html>
   );

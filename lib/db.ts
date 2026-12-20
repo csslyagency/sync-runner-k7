@@ -122,7 +122,7 @@ CREATE INDEX IF NOT EXISTS idx_drafts_status ON drafts(status);
 type Conn = InstanceType<typeof Database>;
 
 // Bump when migrate() gains a step: hosted databases run it once, then skip the checks.
-const SCHEMA_VERSION = "10";
+const SCHEMA_VERSION = "13";
 type GlobalWithDb = typeof globalThis & {
   __founderlineDb?: Conn;
   __founderlineSyncedAt?: number;
@@ -158,6 +158,10 @@ function migrate(conn: Conn) {
   if (!draft.has("reply_from")) conn.exec("ALTER TABLE drafts ADD COLUMN reply_from TEXT");
   if (!draft.has("reply_subject")) conn.exec("ALTER TABLE drafts ADD COLUMN reply_subject TEXT");
   if (!draft.has("reply_note")) conn.exec("ALTER TABLE drafts ADD COLUMN reply_note TEXT"); // an automatic answer (out of office)
+  if (!draft.has("reply_snippet")) conn.exec("ALTER TABLE drafts ADD COLUMN reply_snippet TEXT"); // the start of their reply (Replies page)
+  if (!draft.has("reply_kind")) conn.exec("ALTER TABLE drafts ADD COLUMN reply_kind TEXT"); // interview, positive, info, rejection, auto, ooo, other
+  if (!draft.has("reply_seen_at")) conn.exec("ALTER TABLE drafts ADD COLUMN reply_seen_at TEXT"); // when you read it in ColdDoor
+  if (!draft.has("reply_message_id")) conn.exec("ALTER TABLE drafts ADD COLUMN reply_message_id TEXT");
   const profile = cols("profile");
   if (!profile.has("linkedin_text")) conn.exec("ALTER TABLE profile ADD COLUMN linkedin_text TEXT");
   if (!profile.has("resume_text")) conn.exec("ALTER TABLE profile ADD COLUMN resume_text TEXT");
@@ -184,6 +188,35 @@ function migrate(conn: Conn) {
     UNIQUE(provider, slug))`);
   conn.exec(`CREATE TABLE IF NOT EXISTS job_alerts (job_id INTEGER PRIMARY KEY, status TEXT NOT NULL, sent_at TEXT NOT NULL)`);
   conn.exec("CREATE INDEX IF NOT EXISTS idx_jobs_created ON jobs(created_at)");
+  // each paid AI call (Claude, the backup writer): tokens, cost and why it was needed
+  conn.exec(`CREATE TABLE IF NOT EXISTS ai_usage (
+    id INTEGER PRIMARY KEY,
+    provider TEXT NOT NULL,
+    model TEXT NOT NULL,
+    purpose TEXT,
+    reason TEXT,
+    input_tokens INTEGER NOT NULL DEFAULT 0,
+    cache_write_tokens INTEGER NOT NULL DEFAULT 0,
+    cache_read_tokens INTEGER NOT NULL DEFAULT 0,
+    output_tokens INTEGER NOT NULL DEFAULT 0,
+    usd REAL NOT NULL DEFAULT 0,
+    created_at TEXT NOT NULL
+  )`);
+  conn.exec("CREATE INDEX IF NOT EXISTS idx_ai_usage_created ON ai_usage(created_at)");
+  // jobs from your LinkedIn job-alert emails (read from your Gmail when you switch it on)
+  conn.exec(`CREATE TABLE IF NOT EXISTS inbox_jobs (
+    id INTEGER PRIMARY KEY,
+    source TEXT NOT NULL,
+    ext_id TEXT NOT NULL,
+    title TEXT NOT NULL,
+    company TEXT,
+    location TEXT,
+    url TEXT NOT NULL,
+    seen_at TEXT NOT NULL,
+    status TEXT,
+    created_at TEXT NOT NULL,
+    UNIQUE (source, ext_id)
+  )`);
   conn.exec(`INSERT INTO settings ("key", value) VALUES ('schema_version', '${SCHEMA_VERSION}') ON CONFLICT("key") DO UPDATE SET value = excluded.value`);
 }
 

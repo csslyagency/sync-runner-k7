@@ -1,7 +1,14 @@
 /**
  * The scheduled refresh when several people use Founderline (FOUNDERLINE_MULTI_USER=1):
  *
- *   npx tsx scripts/refresh-all.ts [hn yc boards ats apis funding directory] [--autopilot] [--emails=N]
+ *   npx tsx scripts/refresh-all.ts [hn yc boards ats apis funding directory] [--fast] [--autopilot] [--emails=N]
+ *
+ * --fast (every 20 minutes, or the interval the owner picks in Settings): new posts only (HN,
+ * remote boards, job APIs) into the catalogue; each person's database is updated only when new
+ * jobs came in or the hourly pass is due (with the board directory and funding news). Every run
+ * notes how many rows it read; when this month's reads head past the budget (Turso's free plan
+ * blocks the databases at about 500 million), the in-between runs stop updating accounts and
+ * everything falls back to hourly.
  *
  * 1. Jobs are found once, into the shared job catalogue (a local working copy of it).
  * 2. Each person's database is pulled; what changed in the catalogue is copied in (matched by what
@@ -51,6 +58,7 @@ async function main() {
   const { rescoreAll } = await import("../lib/score");
   const { mergeDuplicateCompanies } = await import("../lib/ingest/store");
   const { enrichCompanies, enrichmentCandidates } = await import("../lib/contacts");
+  const { domainCandidates, findDomains } = await import("../lib/domains");
   const { getSecret } = await import("../lib/secrets");
   const { getRun, pool, sleep, startRun } = await import("../lib/runner");
   const { runAutopilot } = await import("../lib/autopilot");
@@ -66,8 +74,9 @@ async function main() {
   const autopilot = argv.includes("--autopilot");
   const perPerson = Number(/^--emails=(\d+)$/.exec(argv.find((a) => a.startsWith("--emails=")) ?? "")?.[1] ?? 60);
   const picked = argv.filter((a): a is Source => (ALL_SOURCES as string[]).includes(a));
-  const sources: Source[] = picked.length ? picked : ALL_SOURCES;
+  const fast = argv.includes("--fast");
   const log = (l: string) => console.log(l);
+  const { setting } = await import("../lib/settings");
 
   await waitForNetwork();
   console.log(`--- refresh for every account ${new Date().toString()}`);
@@ -75,8 +84,11 @@ async function main() {
   // Two triggers can fire close together (the outside hourly trigger and GitHub's own schedule): a
   // quick refresh right after another one, or a full one soon after another full one, has nothing new
   // to do, so it stops at once.
-  const full = !picked.length;
-  const skipMin = Number(process.env.FOUNDERLINE_SKIP_IF_RECENT_MIN ?? 0);
+  const full = !fast && !picked.length;
+  // how often the owner wants new jobs checked (Settings), 20 minutes unless set
+  const owner0 = listUsers().find((u) => u.status === "active" && u.role === "admin");
+  const fetchMinutes = Math.max(10, Math.min(120, Number(owner0 ? runAs(tenantOf(owner0), () => setting("fetch_minutes")) : null) || 20));
+  const skipMin = Number(process.env.FOUNDERLINE_SKIP_IF_RECENT_MIN || (fast ? Math.max(5, fetchMinutes - 5) : 0));
   if (skipMin > 0) {
     const recent = await catalog.execute({
       sql: `SELECT finished_at FROM runs WHERE kind = 'ingest' AND status = 'done' AND julianday(finished_at) > julianday('now', ?)${full ? " AND message LIKE 'full%'" : ""} ORDER BY id DESC LIMIT 1`,
@@ -89,6 +101,22 @@ async function main() {
   }
   const busy = await catalog.execute("SELECT started_at FROM runs WHERE kind = 'ingest' AND status = 'running' AND julianday(started_at) > julianday('now', '-3 hours')");
   if (busy.rows.length) throw new Error(`A refresh is already running (started ${busy.rows[0][0]}).`);
+  // the hourly pass: every account updated, the board directory and funding news read
+  const lastAccounts = await catalog.execute("SELECT finished_at FROM runs WHERE kind = 'accounts' AND status = 'done' ORDER BY id DESC LIMIT 1");
+  const accountsDue = !fast || !lastAccounts.rows.length || Date.now() - Date.parse(String(lastAccounts.rows[0][0])) > 55 * 60_000;
+  const sources: Source[] = picked.length ? picked : fast ? (accountsDue ? ["hn", "boards", "apis", "funding", "directory"] : ["hn", "boards", "apis"]) : ALL_SOURCES;
+  // rows read this month (this script's pulls), against a budget under Turso's free-plan limit
+  const month = new Date().toISOString().slice(0, 7);
+  const readKey = `rows_read:${month}`;
+  const readSoFar = Number((await catalog.execute({ sql: `SELECT value FROM settings WHERE "key" = ?`, args: [readKey] })).rows[0]?.[0] ?? 0);
+  const nowUtc = new Date();
+  const daysInMonth = new Date(Date.UTC(nowUtc.getUTCFullYear(), nowUtc.getUTCMonth() + 1, 0)).getUTCDate();
+  const elapsedDays = Math.max(1, nowUtc.getUTCDate() - 1 + nowUtc.getUTCHours() / 24);
+  const projected = (readSoFar / elapsedDays) * daysInMonth;
+  const readBudget = Number(process.env.FOUNDERLINE_READ_BUDGET || 300_000_000);
+  const readsOk = projected < readBudget;
+  let pulled = 0;
+  const millions = (n: number) => `${(n / 1e6).toFixed(1)}M`;
   const runId = Number((await catalog.execute({ sql: "INSERT INTO runs (kind, status, message, started_at) VALUES ('ingest', 'running', 'Refreshing every account', ?) RETURNING id", args: [new Date().toISOString()] })).rows[0][0]);
   let status = "done";
   let message = "";
@@ -97,7 +125,7 @@ async function main() {
     fs.mkdirSync(path.join(process.cwd(), "data"), { recursive: true });
     const catalogTenant: Tenant = { userId: 0, email: "catalog", name: "Job catalogue", role: "admin", dbUrl: CATALOG_URL, secretMaterial: "catalog", localPath: path.join(process.cwd(), "data", "catalog-work.db") };
     const master = runAs(catalogTenant, () => db());
-    await pullToWorkCopy(catalog, master, log);
+    pulled += await pullToWorkCopy(catalog, master, log);
     const users = listUsers().filter((u) => u.status === "active");
     // The catalogue is read with the owner's keys, only here: Gemini for its few AI steps (reading
     // funding news) and the optional job APIs (Adzuna, Jooble) the owner connected for everyone.
@@ -143,9 +171,15 @@ async function main() {
     const companiesOf = () => new Map((master.prepare("SELECT * FROM companies").all() as Row[]).map((r) => [Number(r.id), r]));
     log(`Catalogue: ${summary}`);
     log(`Changed this run: ${found1.companies.length} companies, ${found1.jobs.length} jobs, ${found1.people.length} contacts`);
+    const doAccounts = !fast || accountsDue || (found1.jobs.length > 0 && readsOk);
+    if (!doAccounts) {
+      await pushFromWorkCopy(catalog, master, since, log);
+      message = `fast · ${summary.split(" · ").slice(0, 2).join(" · ")} · accounts at the next hourly pass${readsOk ? "" : " (reads budget)"}`;
+      return;
+    }
 
     // ------------------------------------------------------------ 2. each person: their copy, scored
-    type Work = { u: UserRow; label: string; remote: Tenant; local: Tenant; client: Client; wanted: { key: string; score: number }[] };
+    type Work = { u: UserRow; label: string; remote: Tenant; local: Tenant; client: Client; wanted: { key: string; score: number }[]; noSite: { key: string; score: number }[] };
     const works: Work[] = [];
     const failed = new Set<number>();
     let masterCompanies = companiesOf();
@@ -156,15 +190,19 @@ async function main() {
         const local: Tenant = { ...remote, localPath: path.join(process.cwd(), "data", `work-${u.db_name}.db`) };
         const client = createClient({ url: u.db_url, authToken: GROUP });
         const conn = runAs(local, () => db());
-        await pullToWorkCopy(client, conn, () => {}, PERSONAL_TABLES);
-        const wanted = runAs(local, () => {
+        pulled += await pullToWorkCopy(client, conn, () => {}, PERSONAL_TABLES);
+        const { wanted, noSite } = runAs(local, () => {
           const copied = replayCatalog(found1, masterCompanies);
           mergeDuplicateCompanies();
           rescoreAll();
           log(`${label}: ${copied.jobs} job and ${copied.companies} company changes copied, matches scored`);
-          return enrichmentCandidates(perPerson).map((c) => ({ key: c.key, score: Number(c.ai_score ?? c.best_score ?? 0) }));
+          return {
+            wanted: enrichmentCandidates(perPerson).map((c) => ({ key: c.key, score: Number(c.ai_score ?? c.best_score ?? 0) })),
+            // good matches ColdDoor knows no website for: their founders can't be looked up until it does
+            noSite: domainCandidates(120),
+          };
         });
-        works.push({ u, label, remote, local, client, wanted });
+        works.push({ u, label, remote, local, client, wanted, noSite });
       } catch (err) {
         failed.add(u.id);
         log(`${label}: failed (${err instanceof Error ? err.message : err})`);
@@ -175,9 +213,27 @@ async function main() {
     const best = new Map<string, number>();
     for (const w of works) for (const c of w.wanted) best.set(c.key, Math.max(best.get(c.key) ?? 0, c.score));
     const keys = [...best.entries()].sort((a, b) => b[1] - a[1]).slice(0, Math.max(perPerson, 250)).map(([k]) => k);
-    const ids = keys.length
-      ? (master.prepare(`SELECT id FROM companies WHERE "key" IN (${keys.map(() => "?").join(",")})`).all(...keys) as { id: number }[]).map((r) => r.id)
-      : [];
+    // ids for these keys, in the same order (best match first)
+    const idsOf = (list: string[]) => {
+      if (!list.length) return [];
+      const rows = master.prepare(`SELECT id, "key" FROM companies WHERE "key" IN (${list.map(() => "?").join(",")})`).all(...list) as { id: number; key: string }[];
+      const byKey = new Map(rows.map((r) => [r.key, r.id]));
+      return list.map((k) => byKey.get(k)).filter((id): id is number => id !== undefined);
+    };
+    const ids = idsOf(keys);
+    // websites first, for the best matches that have none (40 a run; each is tried once a fortnight),
+    // so their founders can be looked up in this same run
+    const noSite = new Map<string, number>();
+    for (const w of works) for (const c of w.noSite) noSite.set(c.key, Math.max(noSite.get(c.key) ?? 0, c.score));
+    const siteKeys = [...noSite.entries()].sort((a, b) => b[1] - a[1]).map(([k]) => k);
+    if (siteKeys.length) {
+      try {
+        const sited = await runAs(catalogTenant, () => findDomains(log, idsOf(siteKeys.slice(0, 200)), { max: 40 }));
+        for (const id of sited) if (!ids.includes(id)) ids.push(id);
+      } catch (err) {
+        log(`Websites: failed (${err instanceof Error ? err.message.slice(0, 80) : "error"})`);
+      }
+    }
     const emails = ids.length ? await runAs(catalogTenant, () => enrichCompanies(log, ids)) : 0;
     const found2 = { companies: changedRows(master, "companies", after1.companies), jobs: [] as Row[], people: changedRows(master, "people", after1.people) };
     masterCompanies = companiesOf();
@@ -230,14 +286,29 @@ async function main() {
         log(`${w.label}: failed (${err instanceof Error ? err.message : err})`);
       }
     });
-    message = `${full ? "full" : "quick"} · ${summary.split(" · ").slice(0, 3).join(" · ")} · ${emails} emails · ${ok} of ${users.length} accounts updated`;
+    message = `${full ? "full" : fast ? "fast" : "quick"} · ${summary.split(" · ").slice(0, 3).join(" · ")} · ${emails} emails · ${ok} of ${users.length} accounts updated`;
     if (failed.size) status = ok ? "done" : "failed";
+    if (ok) {
+      const t = new Date().toISOString();
+      await catalog.execute({ sql: "INSERT INTO runs (kind, status, message, started_at, finished_at) VALUES ('accounts', 'done', ?, ?, ?)", args: [`${ok} of ${users.length} accounts updated`, since, t] });
+      await catalog.execute("DELETE FROM runs WHERE kind = 'accounts' AND id NOT IN (SELECT id FROM runs WHERE kind = 'accounts' ORDER BY id DESC LIMIT 50)");
+    }
   } catch (err) {
     status = "failed";
     message = err instanceof Error ? err.message : String(err);
     throw err;
   } finally {
     await catalog.execute({ sql: "UPDATE runs SET status = ?, message = ?, finished_at = ? WHERE id = ?", args: [status, message.slice(0, 500), new Date().toISOString(), runId] });
+    // rows this run read, for the month's budget
+    try {
+      await catalog.execute({
+        sql: `INSERT INTO settings ("key", value) VALUES (?, ?) ON CONFLICT("key") DO UPDATE SET value = CAST(CAST(value AS INTEGER) + CAST(excluded.value AS INTEGER) AS TEXT)`,
+        args: [readKey, String(pulled)],
+      });
+    } catch {
+      // the count is a safety net, not a reason to fail the run
+    }
+    console.log(`Database reads: ${millions(pulled)} rows this run, ${millions(readSoFar + pulled)} this month (projected ${millions(projected)}, budget ${millions(readBudget)})`);
     console.log(`\n${status}: ${message}`);
   }
 }

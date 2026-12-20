@@ -1,0 +1,123 @@
+# December 2026 upgrades
+
+Branch `feat/claude-backup-apply-answers`, seven commits on top of the live version (main `0c27cf8`).
+Nothing here is live until it's merged, pushed and deployed (see *Release* below).
+
+## What changed, in short
+
+- **Claude as a paid backup writer.** Gemini still writes everything; Claude (your own Anthropic key) steps in only when Gemini can't (no key, free quota used up, Google refusing the key, errors), within a spending limit per 24 hours and a monthly budget. Never for match scores or funding news.
+- **Gemini free or paid.** Pick the plan in Settings: the paid plan runs without the free tier's spacing, every call's cost is estimated from Google's list prices, and Gemini stops for the month at your budget. Every AI call (Gemini and Claude) is logged with its tokens and cost; Settings shows usage, the latest good answer or error, and a Test button. A notice shows on every page when Gemini keeps failing and nothing covers for it.
+- **Browser extension 1.1.0.** Answers an application form's own questions in your voice (one AI call per form, saved per job, marked blue), never protected, legal, consent or referral questions; fills a job by itself when you open it from ColdDoor (Dashboard → Apply, or *Next job*); says when you already emailed the company or applied to another role there. Submit always stays your click.
+- **Why sending stopped near 50.** Settings and the Dashboard now show the day's limits side by side and which one holds the day back (see *The 50-email question*).
+- **Website finder.** Good matches with no known website (about 1,000 on the 15 Dec copy) get one, from their job links, their careers-service page, or a strict name guess, 40 a run, so their founders can be looked up.
+- **Replies page.** Every reply with its kind (interview, positive, wants more info, rejection, automatic, out of office), a short preview, read/unread, search, filters, and the outcome numbers.
+- **Jobs every 20 minutes.** Fresh posts every 20 minutes (the owner can pick 30 or 60); accounts are updated when new jobs arrive and fully once an hour, under a monthly database-read budget.
+- **Send timing.** *Smart*: the founder's working hours when their location is known, otherwise right away (no more guessing US hours). *Send right away*: as soon as the limits allow.
+- **LinkedIn job-alert emails.** Off until you switch it on: the jobs in LinkedIn's own alert emails in your Gmail are listed on Daily searches. LinkedIn itself is never read.
+- **One copy of each role** in the Jobs list (the same role from two sources shows once, and not at all once you applied to either).
+- **Dark theme** (Account → Look: light, dark, or the computer's setting).
+
+## Audit against the brief
+
+| Brief section | Before | Now |
+|---|---|---|
+| 1 Audit | — | Done; baseline typecheck and build passed before any change |
+| 2 Job discovery | HN, YC, remote boards, ~47,000 company boards (Greenhouse, Lever, Ashby, Workday…), Adzuna/Jooble, funding news, watched companies | + LinkedIn alert emails (opt-in), + website finder. **Not integrated:** Monid and Mindcase (LinkedIn-derived data; their terms put LinkedIn compliance on the user), automated LinkedIn reading (forbidden by LinkedIn's terms) |
+| 3 Every 20 minutes | Hourly | 20 minutes for new posts, accounts on new jobs or hourly; read budget; interval in Settings |
+| 4 Matching | Explainable rule score + AI score, minimum score, latest-first | Unchanged (already met) |
+| 5 Free/paid AI | Gemini free only | Free/paid plan, prices, usage, budgets, tests, health; Claude backup with its own limits |
+| 6 Emails | Gemini emails, house style, send modes (review, auto, drafts only, dry run) | + Claude backup when Gemini can't |
+| 7 Deliverability | MX checks, throwaway domains, bounce pause, warm-up, spacing, repeat guard | Unchanged; capacity panel explains the limits |
+| 8 The 50 limit | — | Diagnosed (below); panel in Settings and Dashboard |
+| 9 Replies | Matched in Gmail, counted | Replies page: kinds, previews, read/unread, search, numbers |
+| 10 Scheduling | Recipient working hours, unknown = US Central | Smart (known zones only) or immediate |
+| 11 Google sign-in | Done in December (Gmail access stays separate) | Unchanged |
+| 12 Extension | Fill, résumé, apply kit, mark applied | + form questions by AI, fills by itself, Next job, history warnings |
+| 13 UI | Light only | + dark theme. No full redesign |
+| 14 Reliability | Lock, skip window, concurrency group | + read budget, fast path, accounts pass marker |
+| 15 Dedup | One first email per company, repeat guard | + one copy per role in Jobs, applied-to-either hides both, website finder never takes another company's site |
+| 16 Security | Keys encrypted per account, prompt-injection guards | New keys the same way; form questions filtered on both sides; Claude key never in the extension |
+| 17 Cost | Free tier only | Budgets, usage log, low effort and cached prefix for Claude, no Claude for background work |
+| 18 Tests | — | See *Tests* |
+
+## The 50-email question
+
+From the public run logs (counts only), 14–20 Dec:
+
+- Until 17 Dec the autopilot reached its own limit almost every day: **30 new emails a day** ("New emails a day (autopilot)" in Settings). With follow-ups that's 31–40 sent a day; the Settings label also suggested "Gmail: 50 is safe".
+- 16 Dec: nothing written, because Google switched the Gemini project off the free tier (the Claude backup now covers that).
+- From 18 Dec the limit is **matches**: most runs said "No new matches to write to". A first email needs a recent role scoring at least the minimum, a trusted founder address, and no email yet; about 1,000 good matches had no known website, so their founders were never looked up. The website finder addresses that.
+- Gmail's own limit: about 100 emails a day from a personal Gmail (Google Workspace about 1,500). ColdDoor never goes past it, and no setting can.
+
+## Database changes (all additive)
+
+Schema version 10 → 13, applied by `migrate()` when a database is opened:
+
+- `ai_usage` (one row per AI call: provider, model, purpose, reason, tokens, estimated US dollars), rows older than 120 days pruned daily.
+- `inbox_jobs` (LinkedIn alert jobs).
+- `drafts`: `reply_snippet`, `reply_kind`, `reply_seen_at`, `reply_message_id`.
+- The shared catalogue's `settings` gets `rows_read:YYYY-MM` (database rows the refresh read that month) and `runs` gets `accounts` rows.
+
+Nothing is dropped or rewritten, so the previous code runs fine on the new schema (rollback is safe).
+
+## New settings (in the app)
+
+`gemini_tier`, `gemini_monthly_usd`, `claude_backup`, `claude_model`, `claude_daily_usd`, `claude_monthly_usd`, `ai_form_answers`, `ai_classify_replies`, `fetch_minutes` (owner), `send_timing`, `linkedin_alert_emails`. Defaults keep today's behaviour except: unknown recipient locations now get *smart* timing (right away instead of US Central hours).
+
+## New environment variables (all optional)
+
+- `COLDDOOR_ANTHROPIC_API_KEY`: a Claude key for a single-user setup (accounts paste theirs in Settings). Deliberately not `ANTHROPIC_API_KEY`, so a developer's own key is never picked up and billed.
+- `FOUNDERLINE_READ_BUDGET`: monthly row-read budget for the 20-minute runs (default 300,000,000).
+- `FOUNDERLINE_SKIP_IF_RECENT_MIN`: overrides the skip window (default: the owner's interval minus 5 minutes).
+- Tests only: `COLDDOOR_ANTHROPIC_BASE_URL`, `GEMINI_API_BASE`.
+
+## Your steps
+
+1. **Claude key** (optional, paid by use): console.anthropic.com → API keys → create a key, add credit under Billing, paste it in Settings → Claude (backup). A Claude.ai Pro or Max subscription doesn't cover the API. Starts at $1 per 24 hours and $10 a month; Opus 5.5 is the default model, Haiku 5.5 is about 40× cheaper.
+2. **Gemini plan**: if billing is on for your Gemini key's project, pick *Paid* and a monthly budget.
+3. **LinkedIn alerts** (optional): set job alerts on LinkedIn, then Settings → Gmail → *List the jobs in my LinkedIn job-alert emails*.
+4. **Extension**: after the release, download it again from Settings → Browser extension, unzip it over the old folder, and press reload on the extensions page (the connection is kept). For company sites outside the usual careers services, the extension's settings have *Allow on every site* so jobs opened from ColdDoor fill themselves there too.
+5. **cron-job.org** can stay as it is (hourly); GitHub's own schedule now adds runs at :01, :21 and :41.
+
+## Limits and costs
+
+- Gmail: about 100 a day (personal), the autopilot writes 30 a day unless you raise it.
+- Gemini paid (per million tokens): Hydrogen $1.50 in / $7.50 out (about 1 cent an email), 3.5 Flash-Lite $0.30 / $2.50.
+- Claude (per million tokens): Opus 5.5 $4 / $20 (2–3 cents an email), Sonnet 5.5 $2 / $10, Haiku 5.5 $0.10 / $0.50.
+- Turso free plan: about 500 million rows read a month and the databases are blocked past it. One account at 20 minutes reads roughly 200 million a month (hourly: about 70 million); past 300 million the in-between runs stop updating accounts.
+- GitHub Actions: free for this public repository.
+
+## Tests (throwaway local accounts, stand-in Gemini, Claude, Google and Telegram servers; no real AI, email or application)
+
+| Suite | Checks |
+|---|---|
+| Claude backup (request shape, caching, limits, failures, form answers, run summary) | 54/54 |
+| AI settings (free/paid, usage, budgets, health, notice, tests) | 23/23 |
+| Replies (kinds, previews, list, filters, numbers) | 29/29 |
+| Send timing (known zone, unknown, immediate) | 6/6 |
+| LinkedIn alerts and duplicate roles | 12/12 |
+| Company history for the extension | 3/3 |
+| Website finder rules + four real samples of 30 (public pages) | 14/14; found 70–85%, wrong-company rules tightened after the first samples |
+| Extension background (fill flow, Next job, filling by itself, Dashboard Apply, permissions) | 32/32 |
+| Extension form script on a sample application (browser) | 9/9 |
+| Runner trials (`--fast`: first run, skip, no new jobs, read budget, new jobs) | 5/5 |
+| Earlier suites: pipeline, recent roles, repeat guard, job alerts, forgot password | 29, 18, 6, 37, 13 — all pass |
+
+Typecheck and `npm run build` pass. Also checked in the browser: Settings (Claude connect, model and limit saved), the extension API on the running app, Dashboard, Replies, Jobs and Account, light and dark.
+
+**Not tested against the real services:** reading a reply's preview from Gmail and LinkedIn alert emails (both need your mailbox; parsing is tested on samples), and real Claude or Gemini calls (stand-ins only, by design).
+
+## Known limitations
+
+- The dark theme was checked on the main pages (Dashboard, Replies, Settings, Jobs, Account); less-used pages may show a light patch.
+- No full redesign or general performance overhaul; the new queries were measured (the duplicate filter: no slower on the 15 Dec copy).
+- GitHub runs its schedule on a best-effort basis (often minutes late); cron-job.org stays the reliable hourly trigger.
+- Answers to a form's questions are only as good as your profile and résumé; read the blue ones before you submit.
+
+## Release (needs your approval)
+
+1. Merge the branch into `main` and push `main` to the public repository (the hourly runner uses it).
+2. Deploy the website from the CLI: `npx vercel deploy --prod --yes -Q ~/.vercel-founderline` (pushing doesn't deploy).
+3. Reload the extension as in *Your steps*.
+
+**Rollback:** redeploy the previous Vercel deployment (main `0c27cf8`) and push the previous `main` to the public repository; the database changes are additive, so the old code keeps working.

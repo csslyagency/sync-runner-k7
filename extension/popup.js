@@ -48,8 +48,15 @@ function renderConnect(message) {
   );
 }
 
-function renderError(message) {
-  show(h("section", { class: "card" }, h("p", { class: "muted" }, message)));
+function renderError(message, { withNext = false } = {}) {
+  show(
+    h(
+      "section",
+      { class: "card" },
+      h("p", { class: "muted" }, message),
+      withNext && state.tab?.id ? h("button", { class: "btn primary wide", onclick: nextJob }, "Open the next job on your list →") : null,
+    ),
+  );
 }
 
 function jobCard(job) {
@@ -120,9 +127,31 @@ function chooser() {
   );
 }
 
+const day = (iso) => (iso ? new Date(iso).toLocaleDateString(undefined, { day: "numeric", month: "short" }) : "");
+
+/** What you already did at this company: an email, or an application to another role. */
+function historyNotes(history, company) {
+  if (!history) return [];
+  const out = [];
+  const e = history.emailed;
+  if (e)
+    out.push(
+      e.status === "approved" || e.status === "scheduled"
+        ? `An email to ${company} is already planned${e.at ? ` (${day(e.at)})` : ""}.`
+        : `You emailed ${company}${e.at ? ` on ${day(e.at)}` : ""}${e.replied ? ", and they replied" : ""}.`,
+    );
+  for (const a of history.applied ?? []) out.push(`You applied here to ${a.title}${a.at ? ` on ${day(a.at)}` : ""}.`);
+  return out;
+}
+
 function resultBlock(r) {
   const lines = [];
   lines.push(h("p", { class: "ok" }, `Filled ${r.filled} field${r.filled === 1 ? "" : "s"}${r.resume === "attached" ? " and attached your résumé" : ""}.`));
+  if (r.ai?.length)
+    lines.push(
+      h("p", { class: "ai-text strong" }, `${r.by ? `${r.by} wrote` : "The AI wrote"} ${r.ai.length} answer${r.ai.length === 1 ? "" : "s"} (marked blue). Read each one:`),
+      h("ul", { class: "small muted bullets" }, ...r.ai.slice(0, 5).map((a) => h("li", {}, `${a.label}: ${a.answer}`)), r.ai.length > 5 ? h("li", {}, `and ${r.ai.length - 5} more`) : null),
+    );
   if (r.resume === "failed") lines.push(h("p", { class: "warn-text" }, "Couldn't attach the résumé here: drop it in yourself."));
   if (r.kept) lines.push(h("p", { class: "muted small" }, `${r.kept} field${r.kept === 1 ? " was" : "s were"} already filled; left as they were.`));
   if (r.check?.length)
@@ -150,6 +179,21 @@ async function markApplied(applied) {
   render();
 }
 
+async function nextJob() {
+  state.busy = "Finding the next job on your list…";
+  if (state.look) render();
+  else show(h("p", { class: "muted center pad" }, h("span", { class: "spinner" }), ` ${state.busy}`));
+  const r = await send({ type: "next", tabId: state.tab.id, job: state.job?.id });
+  state.busy = null;
+  if (r?.error || !r?.job) {
+    const message = r?.error ?? r?.message ?? "That's everything on today's list.";
+    if (!state.look) return renderError(message);
+    state.error = message;
+    return render();
+  }
+  window.close(); // the tab opens the job and fills it when it loads
+}
+
 async function fill() {
   state.busy = "Filling the form…";
   state.result = null;
@@ -174,16 +218,40 @@ function render() {
   const parts = [];
   if (state.job) {
     parts.push(h("section", { class: "card" }, jobCard(state.job), h("button", { class: "link small", onclick: () => ((state.choosing = true), render()) }, "Not this job?")));
+    const notes = historyNotes(ctx.history, state.job.company);
+    if (notes.length) parts.push(h("section", { class: "plain notice" }, ...notes.map((n) => h("p", { class: "warn-text small" }, n))));
   } else {
     parts.push(h("section", { class: "card" }, h("p", { class: "muted small" }, "Filling with your profile only: no cover letter, and nothing to mark applied."), h("button", { class: "link small", onclick: () => ((state.profileOnly = false), (state.choosing = true), render()) }, "Pick the job instead")));
   }
 
-  const formLine = look.fields || look.resumeInputs ? `This page has ${look.fields} field${look.fields === 1 ? "" : "s"} ColdDoor knows${look.resumeInputs ? " and a résumé box" : ""}.` : "No application form on this page yet. Open the Apply step, then click the icon again.";
+  const hasForm = Boolean(look.fields || look.resumeInputs || look.askable);
+  const formLine = hasForm ? `This page has ${look.fields} field${look.fields === 1 ? "" : "s"} ColdDoor knows${look.resumeInputs ? " and a résumé box" : ""}.` : "No application form on this page yet. Open the Apply step, then click the icon again.";
   const bits = [h("p", { class: "muted small" }, formLine)];
+  if (look.askable)
+    bits.push(
+      h(
+        "p",
+        { class: "muted small" },
+        ctx.aiAnswers
+          ? `${look.askable} of the form's own question${look.askable === 1 ? "" : "s"}: the AI answers ${look.askable === 1 ? "it" : "them"} from your profile when you fill (marked blue).`
+          : `${look.askable} of the form's own question${look.askable === 1 ? "" : "s"} left for you. Switch on AI answers in ColdDoor → Settings → Browser extension.`,
+      ),
+    );
   if (ctx.resume && look.resumeInputs) bits.push(h("p", { class: "muted small" }, `Résumé: ${ctx.resume.label} (${ctx.resume.filename})`));
   if (!ctx.resume && look.resumeInputs) bits.push(h("p", { class: "warn-text small" }, "No résumé in ColdDoor yet: upload one on the Best fit page."));
   if (!ctx.values?.phone) bits.push(h("p", { class: "small" }, h("a", { href: `${state.server}/profile#answers`, target: "_blank" }, "Add your phone and standard answers"), h("span", { class: "muted" }, " (notice period, CTC…) in ColdDoor so they're filled too.")));
-  if (look.needsKit && state.job) bits.push(h("p", { class: "muted small" }, ctx.kit ? "Cover letter and answers: ready." : ctx.gemini ? "Cover letter and answers: Gemini writes them when you fill (about 15 s)." : "Connect Gemini in ColdDoor to have the cover letter written."));
+  if (look.needsKit && state.job)
+    bits.push(
+      h(
+        "p",
+        { class: "muted small" },
+        ctx.kit
+          ? "Cover letter and answers: ready."
+          : ctx.gemini
+            ? `Cover letter and answers: ${ctx.claude ? "Gemini (or Claude, if Gemini can't)" : "Gemini"} writes them when you fill (about 15 s).`
+            : "Connect Gemini (or Claude) in ColdDoor to have the cover letter written.",
+      ),
+    );
   parts.push(h("section", { class: "plain" }, ...bits));
 
   if (state.error) parts.push(h("p", { class: "error" }, state.error));
@@ -191,17 +259,20 @@ function render() {
   else if (state.result) {
     parts.push(resultBlock(state.result));
     if (state.job) {
+      const applied = appliedMark(state.job.mark);
       parts.push(
-        appliedMark(state.job.mark)
+        applied
           ? h("div", { class: "row" }, h("span", { class: "chip good big" }, "Marked applied ✓"), h("button", { class: "link small", onclick: () => markApplied(false) }, "Undo"))
           : h("button", { class: "btn primary wide", onclick: () => markApplied(true) }, "I submitted it: mark applied"),
       );
+      if (applied) parts.push(h("button", { class: "btn primary wide", onclick: nextJob }, "Next job on your list →"));
     }
     parts.push(h("button", { class: "btn ghost wide", onclick: fill }, "Fill again"));
   } else {
-    parts.push(h("button", { class: "btn primary wide", disabled: !(look.fields || look.resumeInputs), onclick: fill }, "Fill this form"));
+    parts.push(h("button", { class: "btn primary wide", disabled: !hasForm, onclick: fill }, "Fill this form"));
     parts.push(h("p", { class: "muted tiny center" }, "Nothing is submitted: you check the form and press Submit. Shortcut: Alt+Shift+F"));
     if (state.job && !appliedMark(state.job.mark)) parts.push(h("button", { class: "link small center-block", onclick: () => markApplied(true) }, "Already applied? Mark it applied"));
+    parts.push(h("button", { class: "link small center-block", onclick: nextJob }, state.job ? "Skip: next job on your list →" : "Open the next job on your list →"));
   }
   show(...parts);
   renderFoot();
@@ -226,7 +297,7 @@ async function start() {
   const forced = Number(new URLSearchParams(location.search).get("tab"));
   const tab = forced ? await chrome.tabs.get(forced).catch(() => null) : (await chrome.tabs.query({ active: true, currentWindow: true }))[0];
   state.tab = tab;
-  if (!tab?.id || !/^https?:/i.test(tab.url || "")) return renderError("Open a job application page, then click the ColdDoor icon.");
+  if (!tab?.id || !/^https?:/i.test(tab.url || "")) return renderError("Open a job application page, then click the ColdDoor icon. Or start with today's list:", { withNext: Boolean(tab?.id) });
   const look = await send({ type: "look", tabId: tab.id });
   if (look?.error) return look.status === 401 ? renderConnect(look.error) : renderError(look.error);
   state.look = look;

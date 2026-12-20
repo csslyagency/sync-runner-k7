@@ -63,12 +63,25 @@ const INDIA_SQL =
   "(lower(COALESCE(j.location,'')) GLOB '*india*' OR lower(COALESCE(j.location,'')) GLOB '*bengaluru*' OR lower(COALESCE(j.location,'')) GLOB '*bangalore*' OR lower(COALESCE(j.location,'')) GLOB '*hyderabad*' OR lower(COALESCE(j.location,'')) GLOB '*pune*' OR lower(COALESCE(j.location,'')) GLOB '*mumbai*' OR lower(COALESCE(j.location,'')) GLOB '*delhi*' OR lower(COALESCE(j.location,'')) GLOB '*gurgaon*' OR lower(COALESCE(j.location,'')) GLOB '*gurugram*' OR lower(COALESCE(j.location,'')) GLOB '*noida*' OR lower(COALESCE(j.location,'')) GLOB '*chennai*' OR lower(COALESCE(j.location,'')) GLOB '*kolkata*' OR lower(COALESCE(j.location,'')) GLOB '*ahmedabad*' OR lower(COALESCE(j.remote,'')) GLOB '*india*')";
 const quoted = (xs: string[]) => xs.map((x) => `'${x.replace(/'/g, "''")}'`).join(",");
 
+/**
+ * The same role found on two sources (HN and the company's board, say) shows once: the freshest
+ * copy, and none once you've applied to either copy (so nobody applies twice).
+ */
+const NOT_A_REPEAT = `NOT EXISTS (SELECT 1 FROM jobs j2 LEFT JOIN job_marks m2 ON m2.job_id = j2.id
+  WHERE j2.company_id = j.company_id AND j2.id <> j.id AND lower(trim(COALESCE(j2.title, ''))) = lower(trim(COALESCE(j.title, ''))) AND COALESCE(j.title, '') <> ''
+    AND (m2.status IN ('applied','interview','offer','rejected')
+         OR (j2.closed_at IS NULL AND (COALESCE(j2.posted_at, j2.created_at) > COALESCE(j.posted_at, j.created_at)
+             OR (COALESCE(j2.posted_at, j2.created_at) = COALESCE(j.posted_at, j.created_at) AND j2.id > j.id)))))`;
+
 function where(f: JobFilters): { sql: string; args: (string | number)[] } {
   const parts = ["j.closed_at IS NULL", "c.status != 'skipped'"];
   const args: (string | number)[] = [];
   if (f.tab === "saved") parts.push("m.status = 'saved'");
   else if (f.tab === "applied") parts.push("m.status IN ('applied','interview','offer','rejected')");
-  else parts.push("(m.status IS NULL OR m.status NOT IN ('hidden','applied','interview','offer','rejected'))");
+  else {
+    parts.push("(m.status IS NULL OR m.status NOT IN ('hidden','applied','interview','offer','rejected'))");
+    parts.push(NOT_A_REPEAT); // one copy of each role
+  }
   const q = f.q.trim().toLowerCase().replace(/[%_]/g, "");
   if (q) {
     parts.push("(lower(COALESCE(j.title,'')) LIKE ? OR lower(c.name) LIKE ? OR lower(COALESCE(c.one_liner,'')) LIKE ?)");
@@ -163,7 +176,7 @@ export function jobTabCounts(): Record<JobTab, number> {
       conn
         .prepare(
           `SELECT COUNT(*) AS n FROM jobs j JOIN companies c ON c.id = j.company_id LEFT JOIN job_marks m ON m.job_id = j.id
-           WHERE j.closed_at IS NULL AND c.status != 'skipped' AND (m.status IS NULL OR m.status NOT IN ('hidden','applied','interview','offer','rejected'))`,
+           WHERE j.closed_at IS NULL AND c.status != 'skipped' AND (m.status IS NULL OR m.status NOT IN ('hidden','applied','interview','offer','rejected')) AND ${NOT_A_REPEAT}`,
         )
         .get() as { n: number }
     ).n,

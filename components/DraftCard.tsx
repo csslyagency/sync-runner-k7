@@ -45,6 +45,7 @@ function writer(by: string | null): string {
   if (!by || by === "template") return "Template";
   if (by.startsWith("gemini:")) return `Gemini · ${by.slice(7).replace(/^gemini-/, "")}`;
   if (by === "claude-code") return "Claude Code";
+  if (by.startsWith("claude:")) return `Claude · ${by.slice(7).replace(/^claude-/, "")}`;
   if (by.startsWith("claude")) return "Claude";
   return by;
 }

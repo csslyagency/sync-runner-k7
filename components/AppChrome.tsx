@@ -14,6 +14,7 @@ const NAV: { href: string; label: string; short: string; icon: IconName }[] = [
   { href: "/jobs", label: "Jobs", short: "Jobs", icon: "file" as const },
   { href: "/startups", label: "All startups", short: "Startups", icon: "list" as const },
   { href: "/outbox", label: "Outbox", short: "Outbox", icon: "send" as const },
+  { href: "/replies", label: "Replies", short: "Replies", icon: "mail" as const },
   { href: "/alerts", label: "Job alerts", short: "Alerts", icon: "bell" as const },
   { href: "/fit", label: "Best fit", short: "Best fit", icon: "sparkles" as const },
   { href: "/daily", label: "Daily searches", short: "Daily", icon: "search" as const },
@@ -48,6 +49,8 @@ export function AppChrome({
   signOut,
   autopilot,
   account,
+  aiProblem = null,
+  unreadReplies = 0,
 }: {
   children: ReactNode;
   ai: boolean;
@@ -58,6 +61,10 @@ export function AppChrome({
   /** accounts mode: who is signed in (owners also get the Admin page) */
   account?: { name: string; email: string; admin: boolean };
   autopilot: AutopilotState;
+  /** Gemini keeps failing and nothing covers for it: why */
+  aiProblem?: string | null;
+  /** replies you haven't read yet (Replies page) */
+  unreadReplies?: number;
 }) {
   const path = usePathname() ?? "/";
   const [menu, setMenu] = useState(false);
@@ -107,6 +114,11 @@ export function AppChrome({
                 {n.href === "/outbox" && toReview > 0 && (
                   <span className="rounded-full bg-gradient-to-r from-brand-500 to-[#4f46e5] px-2 py-0.5 text-[12px] font-semibold leading-4 text-white shadow-[0_0_14px_rgba(114,89,255,0.6)]">
                     {toReview}
+                  </span>
+                )}
+                {n.href === "/replies" && unreadReplies > 0 && (
+                  <span className="rounded-full bg-gradient-to-r from-emerald-500 to-teal-500 px-2 py-0.5 text-[12px] font-semibold leading-4 text-white shadow-[0_0_14px_rgba(16,185,129,0.5)]">
+                    {unreadReplies}
                   </span>
                 )}
               </Link>
@@ -222,7 +234,15 @@ export function AppChrome({
             </div>
           </div>
         )}
-        <main className="safe-bottom mx-auto w-full max-w-6xl px-4 py-6 sm:px-6 sm:py-8 lg:px-10 lg:py-10">{children}</main>
+        <main className="safe-bottom mx-auto w-full max-w-6xl px-4 py-6 sm:px-6 sm:py-8 lg:px-10 lg:py-10">
+          {aiProblem && path !== "/settings" && (
+            <Link href="/settings#connections" className="mb-5 block rounded-2xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-900 transition hover:border-red-300" role="alert">
+              <span className="font-semibold">Gemini isn&apos;t writing:</span> {aiProblem.slice(0, 220)}{" "}
+              <span className="whitespace-nowrap font-medium underline">Fix it in Settings, or add Claude as backup →</span>
+            </Link>
+          )}
+          {children}
+        </main>
       </div>
 
       {/* phone tab bar: floating */}

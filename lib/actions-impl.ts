@@ -4,10 +4,11 @@
  */
 
 import { revalidatePath } from "next/cache";
-import { aiReady, analyzeProfile, applyKit, FREE_MODELS, interviewPrep, listModelsFor, rewriteLinkedIn, type ApplyKit, type InterviewPrep, type LinkedInRewrite, explainKeyError } from "@/lib/ai";
+import { aiReady, analyzeProfile, applyKit, FREE_MODELS, interviewPrep, listModelsFor, rewriteLinkedIn, testClaude, testGemini, type ApplyKit, type InterviewPrep, type LinkedInRewrite, explainKeyError } from "@/lib/ai";
 import { ANSWER_LABELS, cachedAi, jobDetail, saveAi, saveAnswers, setJobMark, type ApplyAnswers, type JobMark } from "@/lib/jobs";
 import { cachedSenders, checkKey, clearBrevoCache, createSender, refreshBrevo, validateSender } from "@/lib/brevo";
 import { getSecret, setSecret } from "@/lib/secrets";
+import { checkClaudeKey, CLAUDE_LIMIT_MAX, CLAUDE_MODELS, CLAUDE_MONTHLY_MAX, claudeKeyModels, DEFAULT_CLAUDE_MODEL } from "@/lib/claude";
 import { removeResumeVersion, saveResumeVersion, VERSION_LABELS, type ResumeChoice } from "@/lib/resume-versions";
 import type { Variant } from "@/lib/resume";
 import { testAdzuna, testJooble } from "@/lib/ingest/apis";
@@ -472,6 +473,13 @@ export async function saveSettingsAction(form: FormData): Promise<void> {
   if (patch.send_mode !== undefined && !["auto", "draft", "dryrun"].includes(String(patch.send_mode))) patch.send_mode = "review";
   if (patch.send_via !== undefined && patch.send_via !== "gmail") patch.send_via = "brevo";
   if (patch.resume_mode !== undefined && !["versions", "tailored", "default"].includes(String(patch.resume_mode))) patch.resume_mode = "versions";
+  if (patch.claude_model !== undefined && !CLAUDE_MODELS.some((m) => m.id === patch.claude_model) && !claudeKeyModels().includes(String(patch.claude_model))) patch.claude_model = DEFAULT_CLAUDE_MODEL;
+  if (patch.gemini_tier !== undefined && patch.gemini_tier !== "paid") patch.gemini_tier = "free";
+  if (typeof patch.fetch_minutes === "number") patch.fetch_minutes = [20, 30, 60].includes(patch.fetch_minutes) ? patch.fetch_minutes : 20;
+  if (patch.send_timing !== undefined && patch.send_timing !== "immediate") patch.send_timing = "smart";
+  if (typeof patch.gemini_monthly_usd === "number") patch.gemini_monthly_usd = Math.max(0, Math.min(500, Math.round(patch.gemini_monthly_usd * 100) / 100));
+  if (typeof patch.claude_monthly_usd === "number") patch.claude_monthly_usd = Math.max(0, Math.min(CLAUDE_MONTHLY_MAX, Math.round(patch.claude_monthly_usd * 100) / 100));
+  if (typeof patch.claude_daily_usd === "number") patch.claude_daily_usd = Math.max(0.05, Math.min(CLAUDE_LIMIT_MAX, Math.round(patch.claude_daily_usd * 100) / 100));
   if (typeof patch.sender_email === "string") {
     patch.sender_email = (patch.sender_email as string).toLowerCase();
     if (patch.sender_email && isWorkAddress(patch.sender_email as string)) throw new Error("That's a blocked (work) address. Use a personal one.");
@@ -512,6 +520,65 @@ export async function connectGeminiAction(_prev: string | null, form: FormData):
 
 export async function disconnectGeminiAction(): Promise<void> {
   setSecret("gemini_api_key", null);
+  refreshAll();
+}
+
+/** Saves a Claude key after checking it with Anthropic (listing models costs nothing). */
+export async function connectClaudeAction(_prev: string | null, form: FormData): Promise<string> {
+  const key = String(form.get("key") ?? "").trim();
+  if (!/^sk-ant-/.test(key) || key.length < 40) return "Paste the whole API key from console.anthropic.com → API keys (it starts with sk-ant-).";
+  if (/^sk-ant-admin/.test(key)) return "That's an Admin key. Paste a normal API key instead (console.anthropic.com → API keys).";
+  let models: string[];
+  try {
+    models = await checkClaudeKey(key);
+  } catch (err) {
+    return err instanceof Error ? err.message : String(err);
+  }
+  setSecret("anthropic_api_key", key);
+  putSetting("claude_models", JSON.stringify(models.filter((m) => /^claude-/.test(m))));
+  const s = getSettings();
+  const usable = CLAUDE_MODELS.filter((m) => models.includes(m.id));
+  if (usable.length && !usable.some((m) => m.id === s.claude_model)) saveSettings({ claude_model: usable[0].id });
+  refreshAll();
+  return `Connected. Claude steps in when Gemini can't write, up to $${s.claude_daily_usd.toFixed(2)} in any 24 hours.${usable.length ? "" : " (This key didn't list the usual models: check its workspace in the Anthropic Console.)"}`;
+}
+
+// ---------------------------------------------------------------- replies
+
+export async function markReplySeenAction(draftId: number, seen: boolean): Promise<void> {
+  const { markReplySeen } = await import("@/lib/replies");
+  markReplySeen(draftId, seen);
+  refreshAll();
+}
+
+export async function markAllRepliesSeenAction(): Promise<string> {
+  const { markAllRepliesSeen } = await import("@/lib/replies");
+  const n = markAllRepliesSeen();
+  refreshAll();
+  return n ? `${n} marked read` : "Nothing unread";
+}
+
+export async function setReplyKindAction(draftId: number, kind: string): Promise<void> {
+  const { setReplyKind } = await import("@/lib/replies");
+  setReplyKind(draftId, kind as import("@/lib/replies").ReplyKind);
+  refreshAll();
+}
+
+export async function markInboxJobAction(id: number, status: "applied" | "hidden" | null): Promise<void> {
+  const { markInboxJob } = await import("@/lib/linkedin-alerts");
+  markInboxJob(id, status === "applied" || status === "hidden" ? status : null);
+  refreshAll();
+}
+
+/** Settings → Test: one tiny call to the provider, and what came back. */
+export async function testAiAction(provider: "gemini" | "claude"): Promise<string> {
+  const r = provider === "claude" ? await testClaude() : await testGemini();
+  refreshAll();
+  return r.ok ? r.message : `Didn't work: ${r.message}`;
+}
+
+export async function disconnectClaudeAction(): Promise<void> {
+  setSecret("anthropic_api_key", null);
   refreshAll();
 }
 

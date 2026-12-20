@@ -1,7 +1,7 @@
 "use client";
 
 import { useActionState, useState, useTransition } from "react";
-import { addSenderAction, connectBrevoAction, connectGeminiAction, connectGmailAction, setDefaultSenderAction, verifySenderAction } from "@/app/actions";
+import { addSenderAction, connectBrevoAction, connectClaudeAction, connectGeminiAction, connectGmailAction, setDefaultSenderAction, verifySenderAction } from "@/app/actions";
 import { PasswordInput } from "./PasswordInput";
 import { Icon, Spinner } from "./ui";
 import { useInBrowser } from "./useInBrowser";
@@ -41,13 +41,13 @@ export function LocalTime({ iso, empty = "not yet" }: { iso: string | null; empt
 }
 
 /** Paste-a-key form used to connect Gemini or Brevo. The key goes straight to the server and is stored encrypted. */
-export function ConnectKeyForm({ service, placeholder }: { service: "gemini" | "brevo"; placeholder: string }) {
-  const [message, action, pending] = useActionState(service === "gemini" ? connectGeminiAction : connectBrevoAction, null);
+export function ConnectKeyForm({ service, placeholder }: { service: "gemini" | "claude" | "brevo"; placeholder: string }) {
+  const [message, action, pending] = useActionState(service === "gemini" ? connectGeminiAction : service === "claude" ? connectClaudeAction : connectBrevoAction, null);
   const ok = message?.startsWith("Connected");
   return (
     <form action={action} className="space-y-2">
       <div className="flex flex-col gap-2 sm:flex-row">
-        <PasswordInput name="key" required placeholder={placeholder} className="font-mono" ariaLabel={service === "gemini" ? "Gemini API key" : "Brevo API key"} />
+        <PasswordInput name="key" required placeholder={placeholder} className="font-mono" ariaLabel={service === "gemini" ? "Gemini API key" : service === "claude" ? "Claude API key" : "Brevo API key"} />
         <button className="btn btn-primary shrink-0" disabled={pending} aria-busy={pending || undefined}>
           {pending ? <Spinner /> : <Icon name="link" />}
           {pending ? "Checking…" : "Connect"}

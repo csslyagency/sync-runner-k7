@@ -1,10 +1,11 @@
 import crypto from "node:crypto";
+import { aiFailing, aiHealth } from "./ai-usage";
 import { db } from "./db";
 import { deleteSetting, putSetting, setting, settingRows } from "./settings";
 import { currentTenant, multiUser, NoTenantError } from "./tenant";
 
 /**
- * API keys you connect in Settings (Gemini, Brevo, job APIs) are saved once in the shared
+ * API keys you connect in Settings (Gemini, Claude, Brevo, job APIs) are saved once in the shared
  * database, encrypted with AES-256-GCM, so the website, your Mac and the daily refresh all
  * use them until you press Disconnect.
  * The encryption key is derived from the shared database's own name, which only lives in the
@@ -22,7 +23,8 @@ export type SecretName =
   | "jooble_api_key"
   | "gmail_app_password"
   | "gas_token"
-  | "telegram_bot_token";
+  | "telegram_bot_token"
+  | "anthropic_api_key";
 
 const ENV: Record<SecretName, string> = {
   gemini_api_key: "GEMINI_API_KEY",
@@ -33,6 +35,8 @@ const ENV: Record<SecretName, string> = {
   gmail_app_password: "GMAIL_APP_PASSWORD",
   gas_token: "FOUNDERLINE_GAS_TOKEN",
   telegram_bot_token: "TELEGRAM_BOT_TOKEN",
+  // not ANTHROPIC_API_KEY: a developer's own key in the shell must never be picked up and billed
+  anthropic_api_key: "COLDDOOR_ANTHROPIC_API_KEY",
 };
 
 /** "libsql://My-DB-me.aws-ap-south-1.turso.io/" → "my-db-me.aws-ap-south-1.turso.io". */
@@ -122,6 +126,22 @@ export function secretHint(name: SecretName): string | null {
   return v ? `${v.slice(0, 4)}…${v.slice(-4)}` : null;
 }
 
+/**
+ * Gemini keeps failing (its latest result an error for 30 minutes or more, not a daily quota that
+ * resets on its own) and Claude isn't set up to step in: the reason, for a notice on every page.
+ */
+function aiProblem(rows: Map<string, string>): string | null {
+  const gemini = (envAllowed() && Boolean(process.env.GEMINI_API_KEY?.trim())) || rows.has("secret:gemini_api_key");
+  if (!gemini) return null;
+  const claude = ((envAllowed() && Boolean(process.env.COLDDOOR_ANTHROPIC_API_KEY?.trim())) || rows.has("secret:anthropic_api_key")) && rows.get("claude_backup") !== "false";
+  if (claude) return null;
+  const h = aiHealth("gemini");
+  if (!aiFailing(h) || !h.errorAt || !h.error) return null;
+  if (/quota is used up|resets at midnight|monthly budget/i.test(h.error)) return null;
+  const since = h.okAt ? Date.parse(h.errorAt) - Date.parse(h.okAt) : Infinity;
+  return since >= 30 * 60_000 ? h.error : null;
+}
+
 /** Layout data in one round trip: which services are connected, and how many drafts wait for review. */
 export function chromeStatus(): {
   gemini: boolean;
@@ -130,6 +150,9 @@ export function chromeStatus(): {
   sender: { via: "gmail" | "brevo"; ok: boolean };
   toReview: number;
   autopilot: { auto: boolean; paused: boolean; note: string; scheduled: number };
+  /** Gemini has been failing for half an hour or more and Claude isn't covering for it: why */
+  aiProblem: string | null;
+  unreadReplies: number;
 } {
   const rows = settingRows();
   const n = db().prepare("SELECT COALESCE(SUM(status IN ('draft','failed')), 0) AS review, COALESCE(SUM(status = 'scheduled'), 0) AS scheduled FROM drafts").get() as {
@@ -144,6 +167,14 @@ export function chromeStatus(): {
         ? { via: "gmail", ok: Boolean(rows.get("gmail_address")) && ((envAllowed() && Boolean(process.env.GMAIL_APP_PASSWORD?.trim())) || rows.has("secret:gmail_app_password")) }
         : { via: "brevo", ok: (envAllowed() && Boolean(process.env.BREVO_API_KEY?.trim())) || rows.has("secret:brevo_api_key") },
     toReview: Number(n.review),
+    aiProblem: aiProblem(rows),
+    unreadReplies: (() => {
+      try {
+        return Number((db().prepare("SELECT COUNT(*) AS n FROM drafts WHERE reply_at IS NOT NULL AND reply_seen_at IS NULL").get() as { n: number }).n);
+      } catch {
+        return 0; // before the reply columns exist
+      }
+    })(),
     autopilot: {
       auto: rows.get("send_mode") === "auto",
       paused: rows.get("automation_paused") === "true",
