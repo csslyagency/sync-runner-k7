@@ -1,15 +1,16 @@
 "use client";
 
 import Link from "next/link";
-import { useState, useTransition } from "react";
+import { useEffect, useState, useTransition } from "react";
 import { addToApplyTodayAction, setJobMarkAction } from "@/app/actions";
 import type { ApplyItem } from "@/lib/apply-list";
 import type { JobMark } from "@/lib/jobs";
+import { askExtension } from "./extension-bridge";
 import { Avatar, Icon, Spinner } from "./ui";
 
 const done = (m: JobMark | null) => m === "applied" || m === "interview" || m === "offer" || m === "rejected";
 
-function Row({ item, onApplied }: { item: ApplyItem; onApplied: (delta: number) => void }) {
+function Row({ item, onApplied, extReady }: { item: ApplyItem; onApplied: (delta: number) => void; extReady: boolean }) {
   const [mark, setMark] = useState<JobMark | null>(item.mark);
   const [pending, start] = useTransition();
   const [busyKey, setBusyKey] = useState<"applied" | "skip" | null>(null);
@@ -60,7 +61,22 @@ function Row({ item, onApplied }: { item: ApplyItem; onApplied: (delta: number) 
       </div>
       <div className="grid shrink-0 grid-cols-3 gap-2 sm:flex sm:items-center">
         {item.apply ? (
-          <a className="btn btn-sm btn-primary px-2 sm:px-3" href={item.apply} target="_blank" rel="noreferrer" title="Opens their application page: click the ColdDoor extension there to fill it">
+          <a
+            className="btn btn-sm btn-primary px-2 sm:px-3"
+            href={item.apply}
+            target="_blank"
+            rel="noreferrer"
+            title={extReady ? "Opens their application page; the ColdDoor extension fills it (you press Submit)" : "Opens their application page: click the ColdDoor extension there to fill it"}
+            onClick={(e) => {
+              if (!extReady || !item.apply) return; // a plain link
+              e.preventDefault();
+              const url = item.apply;
+              // the extension opens it and fills the form when it appears; a plain tab if it doesn't answer
+              void askExtension<{ ok?: boolean }>({ type: "colddoor-open", job: item.id, url }, 3000).then((r) => {
+                if (!r?.ok) window.open(url, "_blank", "noopener");
+              });
+            }}
+          >
             Apply <Icon name="external" className="h-3 w-3" />
           </a>
         ) : (
@@ -100,6 +116,15 @@ export function ApplyToday({ items, target, appliedToday, appliedTotal, extensio
   const [today, setToday] = useState(appliedToday);
   const [pending, start] = useTransition();
   const [note, setNote] = useState<string | null>(null);
+  const [extReady, setExtReady] = useState(false); // the extension is in this browser and connected
+  useEffect(() => {
+    if (!extension) return;
+    let live = true;
+    void askExtension<{ installed?: boolean; connected?: boolean }>({ type: "colddoor-ping" }, 2500).then((p) => live && setExtReady(Boolean(p?.installed && p.connected)));
+    return () => {
+      live = false;
+    };
+  }, [extension]);
   const share = target > 0 ? Math.min(1, today / target) : 0;
   const more = () =>
     start(async () => {
@@ -141,7 +166,7 @@ export function ApplyToday({ items, target, appliedToday, appliedTotal, extensio
       {items.length ? (
         <ul className="mt-3 divide-y divide-line">
           {items.map((it) => (
-            <Row key={it.id} item={it} onApplied={(d) => setToday((t) => Math.max(0, t + d))} />
+            <Row key={it.id} item={it} extReady={extReady} onApplied={(d) => setToday((t) => Math.max(0, t + d))} />
           ))}
         </ul>
       ) : (

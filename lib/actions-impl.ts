@@ -8,6 +8,7 @@ import { aiReady, analyzeProfile, applyKit, FREE_MODELS, interviewPrep, listMode
 import { ANSWER_LABELS, cachedAi, jobDetail, saveAi, saveAnswers, setJobMark, type ApplyAnswers, type JobMark } from "@/lib/jobs";
 import { cachedSenders, checkKey, clearBrevoCache, createSender, refreshBrevo, validateSender } from "@/lib/brevo";
 import { getSecret, setSecret } from "@/lib/secrets";
+import { checkClaudeKey, CLAUDE_LIMIT_MAX, CLAUDE_MODELS, DEFAULT_CLAUDE_MODEL } from "@/lib/claude";
 import { removeResumeVersion, saveResumeVersion, VERSION_LABELS, type ResumeChoice } from "@/lib/resume-versions";
 import type { Variant } from "@/lib/resume";
 import { testAdzuna, testJooble } from "@/lib/ingest/apis";
@@ -472,6 +473,8 @@ export async function saveSettingsAction(form: FormData): Promise<void> {
   if (patch.send_mode !== undefined && !["auto", "draft", "dryrun"].includes(String(patch.send_mode))) patch.send_mode = "review";
   if (patch.send_via !== undefined && patch.send_via !== "gmail") patch.send_via = "brevo";
   if (patch.resume_mode !== undefined && !["versions", "tailored", "default"].includes(String(patch.resume_mode))) patch.resume_mode = "versions";
+  if (patch.claude_model !== undefined && !CLAUDE_MODELS.some((m) => m.id === patch.claude_model)) patch.claude_model = DEFAULT_CLAUDE_MODEL;
+  if (typeof patch.claude_daily_usd === "number") patch.claude_daily_usd = Math.max(0.05, Math.min(CLAUDE_LIMIT_MAX, Math.round(patch.claude_daily_usd * 100) / 100));
   if (typeof patch.sender_email === "string") {
     patch.sender_email = (patch.sender_email as string).toLowerCase();
     if (patch.sender_email && isWorkAddress(patch.sender_email as string)) throw new Error("That's a blocked (work) address. Use a personal one.");
@@ -512,6 +515,30 @@ export async function connectGeminiAction(_prev: string | null, form: FormData):
 
 export async function disconnectGeminiAction(): Promise<void> {
   setSecret("gemini_api_key", null);
+  refreshAll();
+}
+
+/** Saves a Claude key after checking it with Anthropic (listing models costs nothing). */
+export async function connectClaudeAction(_prev: string | null, form: FormData): Promise<string> {
+  const key = String(form.get("key") ?? "").trim();
+  if (!/^sk-ant-/.test(key) || key.length < 40) return "Paste the whole API key from console.anthropic.com → API keys (it starts with sk-ant-).";
+  if (/^sk-ant-admin/.test(key)) return "That's an Admin key. Paste a normal API key instead (console.anthropic.com → API keys).";
+  let models: string[];
+  try {
+    models = await checkClaudeKey(key);
+  } catch (err) {
+    return err instanceof Error ? err.message : String(err);
+  }
+  setSecret("anthropic_api_key", key);
+  const s = getSettings();
+  const usable = CLAUDE_MODELS.filter((m) => models.includes(m.id));
+  if (usable.length && !usable.some((m) => m.id === s.claude_model)) saveSettings({ claude_model: usable[0].id });
+  refreshAll();
+  return `Connected. Claude steps in when Gemini can't write, up to $${s.claude_daily_usd.toFixed(2)} in any 24 hours.${usable.length ? "" : " (This key didn't list the usual models: check its workspace in the Anthropic Console.)"}`;
+}
+
+export async function disconnectClaudeAction(): Promise<void> {
+  setSecret("anthropic_api_key", null);
   refreshAll();
 }
 

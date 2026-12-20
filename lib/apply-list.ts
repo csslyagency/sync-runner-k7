@@ -148,3 +148,16 @@ export function addToApplyToday(n = 5): number {
   putSetting("apply_list", JSON.stringify({ day: t.day, ids: [...current.ids, ...more] } satisfies Stored));
   return more.length;
 }
+
+/**
+ * The next role on today's list that you haven't applied to (the browser extension's "Next job"),
+ * skipping the ones given. Adds a few more to the list when it runs out.
+ */
+export function nextOnApplyList(skip: number[]): ApplyItem | null {
+  const seen = new Set(skip);
+  const find = () =>
+    applyToday().items.find(
+      (i) => !seen.has(i.id) && Boolean(i.apply && /^https?:\/\//i.test(i.apply)) && !(i.mark && i.mark !== "saved"),
+    ) ?? null;
+  return find() ?? (addToApplyToday(5) > 0 ? find() : null);
+}

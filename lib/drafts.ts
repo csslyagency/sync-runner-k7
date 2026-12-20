@@ -1,4 +1,5 @@
-import { aiReady, draftEmail, draftFollowup, QuotaError, scoreBatch } from "./ai";
+import { aiReady, draftEmail, draftFollowup, geminiReady, QuotaError, scoreBatch, writerModel, writerTag } from "./ai";
+import { claudeModel, claudeReady } from "./claude";
 import { db, now, parseJson } from "./db";
 import { getProfile } from "./profile";
 import { pool, type RunLogger } from "./runner";
@@ -166,11 +167,18 @@ export async function createDraftsDetailed(
   const p = getProfile();
   const s = getSettings();
   let ai = useAi !== false && aiReady();
-  if (requireAi && !ai) return { message: "Gemini isn't available, so nothing was written", ids: [] };
+  if (requireAi && !ai) return { message: "No AI is connected (Gemini or Claude), so nothing was written", ids: [] };
   let quotaGone = false;
   let waiting = 0;
-  log(ai ? `Writing with Gemini (${s.gemini_model}, then ${s.gemini_fallback_model} if its free daily quota runs out)` : "Writing from templates (connect Gemini in Settings for personal emails)");
+  log(
+    ai
+      ? geminiReady()
+        ? `Writing with Gemini (${s.gemini_model}, then ${s.gemini_fallback_model} if its free daily quota runs out${claudeReady() ? `; ${claudeModel().id} if Gemini can't` : ""})`
+        : `Writing with ${claudeModel().id} (Gemini isn't connected)`
+      : "Writing from templates (connect Gemini in Settings for personal emails)",
+  );
   let made = 0;
+  let byClaude = 0;
   let skipped = 0;
   const ids: number[] = [];
   const started = Date.now();
@@ -206,14 +214,14 @@ export async function createDraftsDetailed(
           if (attempt < (requireAi ? 2 : 1)) await new Promise((r) => setTimeout(r, 20_000));
           else if (requireAi) {
             waiting++;
-            log(`  ${b.company.name}: Gemini failed twice (${String(err instanceof Error ? err.message : err).slice(0, 120)}); it waits for the next run`);
+            log(`  ${b.company.name}: the AI failed twice (${String(err instanceof Error ? err.message : err).slice(0, 160)}); it waits for the next run`);
             return;
-          } else log(`  ${b.company.name}: Gemini failed (${err instanceof Error ? err.message : err}); used the template`);
+          } else log(`  ${b.company.name}: the AI failed (${err instanceof Error ? err.message : err}); used the template`);
         }
       }
       if (out) {
         draft = out;
-        by = `gemini:${out.model}`;
+        by = writerTag(out.model);
       } else draft = templateDraft(p, s, b.company, job, person);
     } else {
       draft = templateDraft(p, s, b.company, job, person);
@@ -241,11 +249,12 @@ export async function createDraftsDetailed(
     }
     db().prepare("UPDATE companies SET status = 'shortlisted', updated_at = ? WHERE id = ? AND status = 'new'").run(now(), id);
     made++;
+    if (by.startsWith("claude:")) byClaude++;
     log(`  Drafted ${b.company.name}${person?.email ? ` → ${person.email}` : " (no email yet)"}`);
   });
   const left = companyIds.length - made - skipped;
   return {
-    message: `${made} drafts written${skipped ? `, ${skipped} companies already had one` : ""}${waiting ? `, ${waiting} waiting for Gemini` : ""}${quotaGone ? " (Gemini's free quota is used up for today)" : ""}${left > 0 && isHosted() ? `; ${left} left for the next run (Vercel's time limit)` : ""}`,
+    message: `${made} drafts written${byClaude ? ` (${byClaude} by Claude)` : ""}${skipped ? `, ${skipped} companies already had one` : ""}${waiting ? `, ${waiting} waiting for the AI` : ""}${quotaGone ? " (the AI's allowance is used up for now)" : ""}${left > 0 && isHosted() ? `; ${left} left for the next run (Vercel's time limit)` : ""}`,
     ids,
   };
 }
@@ -318,13 +327,13 @@ export function firstDraftsToday(): number {
 export async function autoApprove(newIds: number[], log: RunLogger, { dryRun = false }: { dryRun?: boolean } = {}): Promise<number[]> {
   const s = getSettings();
   if (s.send_mode !== "auto" && !dryRun) return [];
-  // Gemini's drafts from the last 3 days that a crashed run never got to approve (13 Dec: two
+  // AI drafts (Gemini's or Claude's) from the last 3 days that a crashed run never got to approve (13 Dec: two
   // runs failed after writing, and 19 good emails sat in To review); ones sent back to review
   // with a reason (error set) stay there
   const stranded = (
     db()
       .prepare(
-        `SELECT id FROM drafts WHERE status = 'draft' AND error IS NULL AND generated_by LIKE 'gemini:%'
+        `SELECT id FROM drafts WHERE status = 'draft' AND error IS NULL AND (generated_by LIKE 'gemini:%' OR generated_by LIKE 'claude:%')
            AND julianday(created_at) > julianday('now', '-3 days')`,
       )
       .all() as { id: number }[]
@@ -465,7 +474,7 @@ export async function createFollowup(parentId: number, { requireAi = false }: { 
   if (aiReady()) {
     const out = await draftFollowup(p, s, { subject: parent.subject, body: parent.body, company: company.name, firstName: greet });
     body = out.body;
-    by = `gemini:${out.model}`;
+    by = writerTag(out.model);
   } else {
     body = `Hi ${greet},
 
@@ -536,7 +545,7 @@ export async function rewriteDraft(draftId: number): Promise<{ subject: string; 
     body = out.body;
     model = out.model;
   }
-  const by = `gemini:${model}`;
+  const by = writerTag(model);
   conn
     .prepare("UPDATE drafts SET subject = ?, body = ?, job_id = ?, generated_by = ?, updated_at = ? WHERE id = ? AND status IN ('draft', 'failed')")
     .run(subject, body.trim(), jobId, by, now(), draftId);
@@ -559,7 +568,7 @@ export async function rewriteTemplateDrafts(log: RunLogger, ids?: number[]): Pro
     try {
       const out = await rewriteDraft(id);
       done++;
-      log(`  Rewrote ${out.company} (${out.generated_by.slice(7)})`);
+      log(`  Rewrote ${out.company} (${writerModel(out.generated_by)})`);
     } catch (err) {
       if (err instanceof QuotaError) {
         quota = true;

@@ -2,6 +2,7 @@ import Link from "next/link";
 import {
   checkRepliesAction,
   disconnectBrevoAction,
+  disconnectClaudeAction,
   disconnectGeminiAction,
   disconnectGasAction,
   disconnectGmailAction,
@@ -25,6 +26,7 @@ import { Card, Dot, Icon, PageHeader } from "@/components/ui";
 import { PipelineForm } from "@/components/PipelineForm";
 import { pipelinePrefs } from "@/lib/pipeline";
 import { FREE_MODELS, quotaState } from "@/lib/ai";
+import { CLAUDE_MODELS, claudeLimit, claudeSpend, recentClaudeUse } from "@/lib/claude";
 import { cachedAccount, cachedSenders } from "@/lib/brevo";
 import { parseJson } from "@/lib/db";
 import { fileExists } from "@/lib/files";
@@ -70,6 +72,12 @@ export default async function SettingsPage() {
 
   const gemini = { source: secretSource("gemini_api_key"), hint: secretHint("gemini_api_key") };
   const brevo = { source: secretSource("brevo_api_key"), hint: secretHint("brevo_api_key") };
+  const claude = { source: secretSource("anthropic_api_key"), hint: secretHint("anthropic_api_key") };
+  const claudeOn = claude.source === "app" || claude.source === "environment";
+  const claudeDay = claudeOn ? claudeSpend(1) : { usd: 0, calls: 0 };
+  const claudeMonth = claudeOn ? claudeSpend(30) : { usd: 0, calls: 0 };
+  const claudeRecent = claudeOn ? recentClaudeUse(5) : [];
+  const usd = (n: number) => `$${n < 0.1 && n > 0 ? n.toFixed(3) : n.toFixed(2)}`;
   const gmail = { ...replyStatus(), source: secretSource("gmail_app_password") };
   const gmailGuess = /@(gmail|googlemail)\.com$/i.test(s.sender_email) ? s.sender_email : "";
   const adzunaOn = secretSource("adzuna_app_id") !== null && secretSource("adzuna_app_id") !== "unreadable";
@@ -188,6 +196,118 @@ export default async function SettingsPage() {
                 </li>
               </ol>
               <ConnectKeyForm service="gemini" placeholder="Paste your Gemini API key" />
+            </div>
+          )}
+        </Card>
+
+        {/* Claude: the paid backup writer */}
+        <Card className="p-5 sm:p-6">
+          <div className="flex items-start gap-3">
+            <span className="grid h-11 w-11 shrink-0 place-items-center rounded-2xl bg-gradient-to-br from-amber-500 to-orange-600 text-white shadow-lg shadow-orange-500/20">
+              <Icon name="sparkles" className="h-5 w-5" />
+            </span>
+            <div className="min-w-0 flex-1">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <h2 className="font-semibold">Claude (backup)</h2>
+                <Dot ok={claudeOn && s.claude_backup} label={claudeOn ? (s.claude_backup ? "Ready as backup" : "Switched off") : "Not connected"} />
+              </div>
+              <p className="mt-0.5 text-sm text-muted">
+                Writes only when Gemini can&apos;t (no key, free quota used up, Google refusing the key), so your emails and the extension&apos;s answers keep coming.
+                Paid by use on your own Anthropic account, never past the limit you set here.
+              </p>
+            </div>
+          </div>
+
+          {claude.source === "unreadable" && (
+            <p className="mt-4 rounded-xl bg-amber-50 px-3 py-2 text-xs text-amber-900">A saved key can&apos;t be read here (it was saved for a different database). Paste it again.</p>
+          )}
+          {claudeOn ? (
+            <div className="mt-5 space-y-4">
+              <p className="text-sm">
+                Key <code className="rounded-md bg-canvas px-1.5 py-0.5 font-mono text-xs">{claude.hint}</code>
+                {claude.source === "environment" ? " (from the server's environment)" : ""}
+              </p>
+              <div className="grid grid-cols-2 gap-2 text-sm">
+                <div className="rounded-xl bg-canvas p-3">
+                  <p className="text-[12px] text-muted">Last 24 hours</p>
+                  <p className="font-medium tabular-nums">
+                    {usd(claudeDay.usd)} of {usd(claudeLimit())}
+                  </p>
+                  <p className="text-[12px] text-muted">
+                    {claudeDay.calls} call{claudeDay.calls === 1 ? "" : "s"}
+                  </p>
+                </div>
+                <div className="rounded-xl bg-canvas p-3">
+                  <p className="text-[12px] text-muted">Last 30 days</p>
+                  <p className="font-medium tabular-nums">{usd(claudeMonth.usd)}</p>
+                  <p className="text-[12px] text-muted">
+                    {claudeMonth.calls} call{claudeMonth.calls === 1 ? "" : "s"}
+                  </p>
+                </div>
+              </div>
+              <form action={saveSettingsAction} className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                {fields("claude_backup", "claude_model", "claude_daily_usd")}
+                <label className="sm:col-span-2">
+                  <span className="label">Model</span>
+                  <select name="claude_model" defaultValue={s.claude_model} className="input">
+                    {CLAUDE_MODELS.map((m) => (
+                      <option key={m.id} value={m.id}>
+                        {m.label}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+                <label>
+                  <span className="label">Spending limit (US$ in any 24 hours)</span>
+                  <input name="claude_daily_usd" type="number" min={0.05} max={50} step={0.05} defaultValue={s.claude_daily_usd} className="input" />
+                </label>
+                <div className="sm:col-span-2">
+                  <Toggle name="claude_backup" checked={s.claude_backup} label="Write with Claude when Gemini can't" hint="Off: Claude is never used, even with the key saved." />
+                </div>
+                <div className="sm:col-span-2">
+                  <SubmitButton label="Save Claude settings" />
+                </div>
+              </form>
+              {claudeRecent.length > 0 && (
+                <div>
+                  <h3 className="text-sm font-semibold">When Claude stepped in</h3>
+                  <ul className="mt-2 space-y-1.5 text-xs text-muted">
+                    {claudeRecent.map((u, i) => (
+                      <li key={i}>
+                        <LocalTime iso={u.at} /> · {u.purpose ?? "writing"} · {usd(u.usd)}
+                        {u.reason ? <span className="block text-faint">Why: {u.reason}</span> : null}
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+              )}
+              <p className="text-xs leading-relaxed text-muted">
+                Claude thinks briefly (low effort) and reads the long, unchanging instructions from a cache, so a run of emails pays full price for them once.
+                Match scores and funding news never use Claude: they wait for Gemini. The limit counts every Claude call in the last 24 hours.
+              </p>
+              {claude.source === "app" && (
+                <ServerButton action={disconnectClaudeAction} label="Disconnect Claude" className="btn btn-ghost btn-danger" confirmText="Take the Claude key out? Gemini keeps writing; nothing steps in when it can't." />
+              )}
+            </div>
+          ) : (
+            <div className="mt-5 space-y-4">
+              <ol className="space-y-2 text-sm">
+                <li className="flex gap-2">
+                  <span className="grid h-5 w-5 shrink-0 place-items-center rounded-full bg-brand-50 text-[12px] font-bold text-brand-700">1</span>
+                  <span>
+                    Open{" "}
+                    <a className="font-medium text-brand-600 hover:underline" href="https://console.anthropic.com/settings/keys" target="_blank" rel="noreferrer">
+                      Anthropic Console → API keys
+                    </a>{" "}
+                    and create a key. Add some credit under Billing: Claude is paid by use.
+                  </span>
+                </li>
+                <li className="flex gap-2">
+                  <span className="grid h-5 w-5 shrink-0 place-items-center rounded-full bg-brand-50 text-[12px] font-bold text-brand-700">2</span>
+                  <span>Paste it here. It&apos;s checked with Anthropic (free), then saved encrypted. The spending limit starts at $1 in any 24 hours.</span>
+                </li>
+              </ol>
+              <ConnectKeyForm service="claude" placeholder="Paste your Claude API key (sk-ant-…)" />
             </div>
           )}
         </Card>
@@ -447,9 +567,9 @@ export default async function SettingsPage() {
             <h2 className="font-semibold">Browser extension: apply on careers pages faster</h2>
             <p className="mt-1 text-sm text-muted">
               Fills application forms (Greenhouse, Lever, Ashby, Workable and most careers sites) with your Profile details and standard answers, writes the cover
-              letter and &ldquo;why us&rdquo; from the job&apos;s apply kit, and attaches the résumé that fits the role. You check the form, answer what it leaves
-              (marked amber) and press Submit yourself: it never submits, never solves CAPTCHAs and never answers questions about gender, ethnicity, disability or
-              eligibility.
+              letter and &ldquo;why us&rdquo; from the job&apos;s apply kit, answers the form&apos;s own questions in your voice (marked blue, from your profile and
+              résumé only), and attaches the résumé that fits the role. You check the form, answer what it leaves (marked amber) and press Submit yourself: it never
+              submits, never solves CAPTCHAs and never answers legal declarations or questions about gender, ethnicity, disability or the like.
             </p>
           </div>
           <div className="flex flex-wrap gap-1.5">
@@ -461,6 +581,16 @@ export default async function SettingsPage() {
         <div className="mt-4">
           <ExtensionSetup keyInfo={extensionKeyInfo()} perDay={applyPerDay()} />
         </div>
+        <form action={saveSettingsAction} className="mt-4 space-y-3 border-t border-line pt-4">
+          {fields("ai_form_answers")}
+          <Toggle
+            name="ai_form_answers"
+            checked={s.ai_form_answers}
+            label="Answer the form's own questions with AI"
+            hint="Questions ColdDoor has no stored answer for (a project you're proud of, current company, yes/no skill questions). Gemini writes them, Claude if Gemini can't; each answer is saved per job, so filling again costs nothing."
+          />
+          <SubmitButton label="Save" />
+        </form>
       </Card>
 
       {/* More job sources: with accounts, the owner's keys read jobs for everyone's catalogue */}

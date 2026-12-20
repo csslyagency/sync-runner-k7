@@ -43,12 +43,28 @@
       </form>
 
       <section class="card">
+        <h2>Fill by itself</h2>
+        <label class="check">
+          <input id="autoFill" type="checkbox" checked />
+          <span>Fill the form as soon as it appears when I open a job from ColdDoor (Dashboard → Apply, or <strong>Next job</strong>). It never submits.</span>
+        </label>
+        <p class="muted small">
+          Careers services (Greenhouse, Lever, Ashby, Workable and others) work right away. A company's own careers site needs your permission once:
+        </p>
+        <div class="row">
+          <button class="btn" id="allowAll" type="button">Allow on every site</button>
+          <button class="btn ghost" id="revokeAll" type="button" hidden>Stop on other sites</button>
+        </div>
+        <p id="allowStatus" class="muted small" role="status"></p>
+      </section>
+
+      <section class="card">
         <h2>How to use it</h2>
         <ol class="steps">
-          <li>Open a job's application page (Apply on the Jobs page, or any careers site).</li>
-          <li>Click the ColdDoor icon in the toolbar (pin it from the puzzle-piece menu), or press <strong>Alt+Shift+F</strong>.</li>
-          <li>Check every field. Answer the ones marked amber: ColdDoor never answers questions about gender, ethnicity, disability, age or eligibility for you.</li>
-          <li>Press Submit on the form yourself, then click <strong>I submitted it</strong> so the job shows as applied in ColdDoor.</li>
+          <li>On ColdDoor's Dashboard, click <strong>Apply</strong> on a job (or open any job's application page and click the ColdDoor icon, or press <strong>Alt+Shift+F</strong>).</li>
+          <li>Purple fields came from your profile. Blue answers were written by the AI (Gemini, or Claude when Gemini can't) from your profile and résumé: read each one.</li>
+          <li>Answer the ones marked amber: ColdDoor never answers legal declarations or questions about gender, ethnicity, disability, age and the like for you.</li>
+          <li>Press Submit on the form yourself, click <strong>I submitted it</strong>, then <strong>Next job on your list</strong>.</li>
         </ol>
       </section>
     </div>

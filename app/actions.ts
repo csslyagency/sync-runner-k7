@@ -148,6 +148,14 @@ export async function disconnectGeminiAction(...args: Parameters<typeof impl.dis
   return withUser(() => impl.disconnectGeminiAction(...args));
 }
 
+export async function connectClaudeAction(...args: Parameters<typeof impl.connectClaudeAction>) {
+  return withUser(() => impl.connectClaudeAction(...args));
+}
+
+export async function disconnectClaudeAction(...args: Parameters<typeof impl.disconnectClaudeAction>) {
+  return withUser(() => impl.disconnectClaudeAction(...args));
+}
+
 export async function connectBrevoAction(...args: Parameters<typeof impl.connectBrevoAction>) {
   return withUser(() => impl.connectBrevoAction(...args));
 }

@@ -17,6 +17,7 @@
     "node": ">=20.9"
   },
   "dependencies": {
+    "@anthropic-ai/sdk": "^1.22.0",
     "@fontsource/arimo": "^5.3.1",
     "@google/genai": "^3.9.0",
     "@sparticuz/chromium": "^147.0.0",

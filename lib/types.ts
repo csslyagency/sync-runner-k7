@@ -213,6 +213,10 @@ export interface Settings {
   resume_mode: "versions" | "tailored" | "default"; // what first emails attach: your version for the role type, a generated one-pager, or your main resume
   gemini_model: string; // main model for drafts and research
   gemini_fallback_model: string; // used when the main model's free daily quota runs out
+  claude_backup: boolean; // Claude writes when Gemini can't (needs a Claude key in Settings)
+  claude_model: string; // which Claude model the backup uses
+  claude_daily_usd: number; // Claude's spending limit for any 24 hours, in US dollars
+  ai_form_answers: boolean; // the browser extension asks the AI to answer an application form's own questions
   warmup: boolean; // ramp a new sender up to the daily cap over about ten days
   send_mode: "review" | "auto" | "draft" | "dryrun"; // auto: new drafts to trusted addresses are approved and scheduled; draft: never sends; dryrun: reports what auto would send, sends nothing
   auto_drafts_per_day: number; // how many new emails the daily run writes

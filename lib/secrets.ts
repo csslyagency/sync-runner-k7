@@ -4,7 +4,7 @@ import { deleteSetting, putSetting, setting, settingRows } from "./settings";
 import { currentTenant, multiUser, NoTenantError } from "./tenant";
 
 /**
- * API keys you connect in Settings (Gemini, Brevo, job APIs) are saved once in the shared
+ * API keys you connect in Settings (Gemini, Claude, Brevo, job APIs) are saved once in the shared
  * database, encrypted with AES-256-GCM, so the website, your Mac and the daily refresh all
  * use them until you press Disconnect.
  * The encryption key is derived from the shared database's own name, which only lives in the
@@ -22,7 +22,8 @@ export type SecretName =
   | "jooble_api_key"
   | "gmail_app_password"
   | "gas_token"
-  | "telegram_bot_token";
+  | "telegram_bot_token"
+  | "anthropic_api_key";
 
 const ENV: Record<SecretName, string> = {
   gemini_api_key: "GEMINI_API_KEY",
@@ -33,6 +34,8 @@ const ENV: Record<SecretName, string> = {
   gmail_app_password: "GMAIL_APP_PASSWORD",
   gas_token: "FOUNDERLINE_GAS_TOKEN",
   telegram_bot_token: "TELEGRAM_BOT_TOKEN",
+  // not ANTHROPIC_API_KEY: a developer's own key in the shell must never be picked up and billed
+  anthropic_api_key: "COLDDOOR_ANTHROPIC_API_KEY",
 };
 
 /** "libsql://My-DB-me.aws-ap-south-1.turso.io/" → "my-db-me.aws-ap-south-1.turso.io". */

@@ -2,32 +2,15 @@
 
 import { useActionState, useEffect, useState, useTransition } from "react";
 import { createExtensionKeyAction, removeExtensionKeyAction, setApplyPerDayAction } from "@/app/actions";
-import { EXTENSION_ID } from "@/lib/extension-id";
+import { askExtension } from "./extension-bridge";
 import { LocalTime } from "./Connections";
 import { PendingButton } from "./PendingButton";
 import { Icon, Spinner } from "./ui";
 
-type Runtime = { sendMessage?: (id: string, msg: unknown, cb: (res: unknown) => void) => void; lastError?: unknown };
 type Ping = { installed: boolean; connected: boolean; version?: string };
 
 /** Asks the extension in this browser (if it's installed) whether it's there and connected. */
-function ask<T>(msg: unknown): Promise<T | null> {
-  return new Promise((resolve) => {
-    const rt = (globalThis as { chrome?: { runtime?: Runtime } }).chrome?.runtime;
-    if (!rt?.sendMessage) return resolve(null);
-    const timer = setTimeout(() => resolve(null), 4000);
-    try {
-      rt.sendMessage(EXTENSION_ID, msg, (res) => {
-        clearTimeout(timer);
-        void rt.lastError; // reading it keeps "no extension" out of the console
-        resolve((res as T) ?? null);
-      });
-    } catch {
-      clearTimeout(timer);
-      resolve(null);
-    }
-  });
-}
+const ask = askExtension;
 
 export function ExtensionSetup({ keyInfo, perDay }: { keyInfo: { created_at: string; last_used_at: string | null } | null; perDay: number }) {
   const [ext, setExt] = useState<Ping | null | "checking">("checking");

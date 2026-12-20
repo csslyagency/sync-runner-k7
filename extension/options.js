@@ -70,5 +70,36 @@ $("disconnect").addEventListener("click", async () => {
   refresh();
 });
 
+// ---------------------------------------------------------------- filling by itself
+
+const EVERY_SITE = { origins: ["https://*/*"] };
+
+async function refreshAuto() {
+  const { autoFill = true } = await chrome.storage.local.get("autoFill");
+  $("autoFill").checked = autoFill;
+  const all = await chrome.permissions.contains(EVERY_SITE);
+  $("allowAll").hidden = all;
+  $("revokeAll").hidden = !all;
+  $("allowStatus").textContent = all
+    ? "Allowed on every site: jobs you open from ColdDoor fill themselves on company sites too."
+    : "Only on careers services for now. On other sites, click the ColdDoor icon (or Alt+Shift+F).";
+}
+
+$("autoFill").addEventListener("change", async (e) => {
+  await chrome.storage.local.set({ autoFill: e.target.checked });
+});
+
+$("allowAll").addEventListener("click", async () => {
+  // asked from your click, as Chrome requires; the extension still only acts on tabs you opened from ColdDoor or clicked it on
+  await chrome.permissions.request(EVERY_SITE).catch(() => false);
+  refreshAuto();
+});
+
+$("revokeAll").addEventListener("click", async () => {
+  await chrome.permissions.remove(EVERY_SITE).catch(() => false);
+  refreshAuto();
+});
+
 chrome.storage.onChanged.addListener(refresh);
 refresh();
+refreshAuto();

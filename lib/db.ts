@@ -122,7 +122,7 @@ CREATE INDEX IF NOT EXISTS idx_drafts_status ON drafts(status);
 type Conn = InstanceType<typeof Database>;
 
 // Bump when migrate() gains a step: hosted databases run it once, then skip the checks.
-const SCHEMA_VERSION = "10";
+const SCHEMA_VERSION = "11";
 type GlobalWithDb = typeof globalThis & {
   __founderlineDb?: Conn;
   __founderlineSyncedAt?: number;
@@ -184,6 +184,21 @@ function migrate(conn: Conn) {
     UNIQUE(provider, slug))`);
   conn.exec(`CREATE TABLE IF NOT EXISTS job_alerts (job_id INTEGER PRIMARY KEY, status TEXT NOT NULL, sent_at TEXT NOT NULL)`);
   conn.exec("CREATE INDEX IF NOT EXISTS idx_jobs_created ON jobs(created_at)");
+  // each paid AI call (Claude, the backup writer): tokens, cost and why it was needed
+  conn.exec(`CREATE TABLE IF NOT EXISTS ai_usage (
+    id INTEGER PRIMARY KEY,
+    provider TEXT NOT NULL,
+    model TEXT NOT NULL,
+    purpose TEXT,
+    reason TEXT,
+    input_tokens INTEGER NOT NULL DEFAULT 0,
+    cache_write_tokens INTEGER NOT NULL DEFAULT 0,
+    cache_read_tokens INTEGER NOT NULL DEFAULT 0,
+    output_tokens INTEGER NOT NULL DEFAULT 0,
+    usd REAL NOT NULL DEFAULT 0,
+    created_at TEXT NOT NULL
+  )`);
+  conn.exec("CREATE INDEX IF NOT EXISTS idx_ai_usage_created ON ai_usage(created_at)");
   conn.exec(`INSERT INTO settings ("key", value) VALUES ('schema_version', '${SCHEMA_VERSION}') ON CONFLICT("key") DO UPDATE SET value = excluded.value`);
 }
 
