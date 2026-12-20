@@ -305,6 +305,9 @@ function parseGeminiJson<T>(schema: z.ZodType<T>, text: string): T {
 
 const errText = (err: unknown) => (err instanceof Error ? err.message : String(err)).replace(/\s+/g, " ").trim().slice(0, 240);
 
+/** A Gemini failure in plain words: Google's own reason without its JSON wrapping. */
+const geminiWhy = (err: unknown) => (err instanceof QuotaError || !(err as { status?: number })?.status ? errText(err) : explainKeyError(err).slice(0, 240));
+
 /**
  * Claude answers when Gemini couldn't. Without Claude (no key, switched off), Gemini's own error
  * goes to the caller unchanged. Within Claude's limit it writes; past it, a SpendLimitError (a
@@ -312,7 +315,7 @@ const errText = (err: unknown) => (err instanceof Error ? err.message : String(e
  */
 async function viaClaude(geminiErr: unknown, opts: CallOptions): Promise<{ text: string; parsed: unknown; model: string }> {
   if (opts.backup === false || !claudeReady()) throw geminiErr;
-  const reason = errText(geminiErr);
+  const reason = geminiWhy(geminiErr);
   try {
     return await claudeWrite({ system: opts.system, prompt: opts.prompt, schema: opts.json, purpose: opts.purpose ?? "writing", reason, urgent: opts.urgent });
   } catch (err) {
@@ -331,7 +334,7 @@ async function call(opts: CallOptions): Promise<{ text: string; model: string }>
       return out;
     } catch (err) {
       geminiErr = err;
-      markAiHealth("gemini", false, errText(err));
+      markAiHealth("gemini", false, geminiWhy(err));
     }
   }
   const { text, model } = await viaClaude(geminiErr, opts);
@@ -349,7 +352,7 @@ async function callJson<T>(schema: z.ZodType<T>, opts: Omit<CallOptions, "json">
       return { data, model };
     } catch (err) {
       geminiErr = err;
-      markAiHealth("gemini", false, errText(err));
+      markAiHealth("gemini", false, geminiWhy(err));
     }
   }
   const { parsed, model } = await viaClaude(geminiErr, { ...opts, json: schema });
@@ -892,7 +895,7 @@ export async function testGemini(): Promise<{ ok: boolean; message: string }> {
     markAiHealth("gemini", true);
     return { ok: true, message: `Gemini answered "${text.slice(0, 20)}" in ${((Date.now() - started) / 1000).toFixed(1)} s (${model}, ${geminiTier()} tier).` };
   } catch (err) {
-    markAiHealth("gemini", false, errText(err));
+    markAiHealth("gemini", false, geminiWhy(err));
     return { ok: false, message: err instanceof QuotaError ? err.message : explainKeyError(err) };
   }
 }

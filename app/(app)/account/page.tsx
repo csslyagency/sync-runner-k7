@@ -4,6 +4,7 @@ import { ChangePasswordForm } from "@/components/AccountForms";
 import { ServerButton } from "@/components/Connections";
 import { GoogleButton, GoogleMark } from "@/components/GoogleButton";
 import { Card, PageHeader } from "@/components/ui";
+import { ThemeSwitch } from "@/components/ThemeSwitch";
 import { getUser, hasPassword } from "@/lib/accounts";
 import { GOOGLE_MESSAGES, googleReady } from "@/lib/google-auth";
 import { requireUser } from "@/lib/session";
@@ -25,6 +26,13 @@ export default async function AccountPage({ searchParams }: { searchParams: Prom
   return (
     <div className="space-y-6">
       <PageHeader eyebrow="Account" title={me?.name ?? "Your account"} subtitle={me?.email ?? ""} />
+      <Card className="p-5 sm:p-6">
+        <h2 className="font-semibold">Look</h2>
+        <p className="mt-0.5 text-sm text-muted">Light or dark, for this browser.</p>
+        <div className="mt-3">
+          <ThemeSwitch />
+        </div>
+      </Card>
       <Card className="p-5 sm:p-6">
         <h2 className="font-semibold">{pw ? "Password" : "Set a password"}</h2>
         <p className="mt-1 text-sm text-muted">
