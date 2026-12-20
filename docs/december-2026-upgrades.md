@@ -114,6 +114,21 @@ Typecheck and `npm run build` pass. Also checked in the browser: Settings (Claud
 - GitHub runs its schedule on a best-effort basis (often minutes late); cron-job.org stays the reliable hourly trigger.
 - Answers to a form's questions are only as good as your profile and résumé; read the blue ones before you submit.
 
+## One email per person (21 Dec)
+
+Before a first email is written, planned, handed to Google or sent, ColdDoor checks that its address never got an email from you:
+
+- for any company, at any time, and for the same mailbox in any spelling (case, spaces, "+tags", dots in Gmail addresses);
+- in your Gmail's Sent mail too, when Gmail is connected, so people you wrote to yourself are left alone (asked right before an email is handed to Google or sent; with Brevo, when it's planned);
+- two companies sharing a founder get one email between them, and a company where you emailed everyone already is passed over;
+- a follow-up goes only after exactly one email to that person (the one it follows), never after they wrote back.
+
+A repeat is marked *Skipped* with the reason ("Not sent: you already emailed this address on …"), and run summaries count them. When Google reports an email as sent, ColdDoor records it whatever state it had here, so it can't be approved and sent a second time.
+
+**Google sender script, version 2.** Right before each email, the script looks in your Sent mail: by its Message-ID (a send Google reported as failed that went out after all isn't sent again) and by address (an address that already has an email from you, two for a follow-up, is skipped as a repeat). Settings → Gmail shows a note with three steps until the new script is pasted; the web app address stays the same. Until then, ColdDoor's own checks still apply.
+
+Tests only: `GMAIL_IMAP_HOST`, `GMAIL_IMAP_PORT` point the Gmail reader at a local stand-in. Tests: 36 checks on the rule, writing, planning, Google uploads, direct sends and follow-ups (stand-in Gmail, Google sender and mail transport), 10 on the script with mock Google services, and every earlier suite again.
+
 ## Release (needs your approval)
 
 1. Merge the branch into `main` and push `main` to the public repository (the hourly runner uses it).

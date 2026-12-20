@@ -11,12 +11,15 @@ export function GasSetup({
   syncedAt,
   waiting,
   error,
+  outdated = false,
   accounts = false,
 }: {
   connected: boolean;
   syncedAt: string | null;
   waiting: number;
   error: string | null;
+  /** the script in your Google account is an older version */
+  outdated?: boolean;
   /** several people use this ColdDoor: there's no Mac, the scheduled refreshes do the work */
   accounts?: boolean;
 }) {
@@ -60,6 +63,30 @@ export function GasSetup({
         </p>
       )}
       {error && <p className="rounded-xl bg-amber-50 px-3 py-2 text-xs text-amber-900">{error}</p>}
+      {connected && outdated && (
+        <div className="space-y-1.5 rounded-xl bg-amber-50 px-3 py-2.5 text-xs leading-relaxed text-amber-900">
+          <p>
+            <strong>Update your Google sender (about 2 minutes).</strong> The new version looks in your Sent mail right before each email, so nobody gets an email
+            twice, even when Google reports a send as failed that went out after all.
+          </p>
+          <ol className="list-decimal space-y-0.5 pl-4">
+            <li>
+              Press <em>Show the setup script</em> below, then <em>Copy script</em>.
+            </li>
+            <li>
+              Open your ColdDoor script at{" "}
+              <a className="font-medium underline" href="https://script.google.com/home" target="_blank" rel="noreferrer">
+                script.google.com
+              </a>
+              , select everything, paste, and Save.
+            </li>
+            <li>
+              <em>Deploy → Manage deployments</em> → the pencil → Version: <em>New version</em> → <em>Deploy</em>.
+            </li>
+          </ol>
+          <p>The web app address stays the same, so there&apos;s nothing to change here. This note goes away after the next sync.</p>
+        </div>
+      )}
 
       {!connected && (
         <p className="text-xs">

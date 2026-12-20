@@ -1,8 +1,8 @@
-import { ImapFlow } from "imapflow";
 import { classifyReply, cleanSnippet, type ReplyKind } from "./replies";
 import { cancelScheduled } from "./mailer";
 import { db, now } from "./db";
 import { gmailAddress, gmailPassword, gmailReady } from "./gmail-account";
+import { allMail, explainGmailError, GmailError, withGmail } from "./gmail-imap";
 import { bounceGuard, rememberBounce } from "./delivery";
 import { getSettings, putSetting, saveSettings, setting } from "./settings";
 import type { DraftRow } from "./types";
@@ -27,59 +27,9 @@ const WINDOW_DAYS = 60;
 const FREEMAIL =
   /^(gmail|googlemail|yahoo|ymail|outlook|hotmail|live|msn|icloud|me|mac|aol|proton|protonmail|pm|zoho|zohomail|yandex|gmx|mail|rediffmail|qq|163|126|fastmail|hey|tutanota)\.[a-z.]+$/;
 
-export class GmailError extends Error {}
+export { explainGmailError, gmailAddress, gmailReady, GmailError };
 
-export { gmailAddress, gmailReady };
-
-/** Google's answers, in words that say what to do. */
-export function explainGmailError(err: unknown): string {
-  const e = err as { message?: string; responseText?: string; code?: string; authenticationFailed?: boolean };
-  const said = `${e?.responseText ?? ""} ${e?.message ?? ""}`.replace(/\s+/g, " ").trim();
-  if (/application-specific password required/i.test(said))
-    return "Gmail wants an app password here, not your Google password. Create one at myaccount.google.com/apppasswords and paste that.";
-  if (e?.authenticationFailed || /AUTHENTICATIONFAILED|invalid credentials|username and password not accepted/i.test(said))
-    return "Gmail didn't accept that address and app password. Check the address, then create a new app password at myaccount.google.com/apppasswords (it's 16 letters; spaces don't matter).";
-  if (/web login required|log ?in via your web browser|WEBALERT/i.test(said))
-    return "Google wants you to confirm this sign-in once: open Gmail in your browser, check for a security alert and confirm it's you, then try again.";
-  if (/ENOTFOUND|ETIMEDOUT|ECONNREFUSED|ECONNRESET|EAI_AGAIN|timed? ?out/i.test(said)) return "Couldn't reach Gmail (network). Try again in a minute.";
-  return `Gmail said: ${said.slice(0, 180) || "unknown error"}`;
-}
-
-async function withGmail<T>(fn: (c: ImapFlow) => Promise<T>, creds?: { address: string; password: string }): Promise<T> {
-  const user = creds?.address ?? gmailAddress();
-  const pass = (creds?.password ?? gmailPassword() ?? "").replace(/\s+/g, "");
-  if (!user || !pass) throw new GmailError("Connect Gmail in Settings first.");
-  const client = new ImapFlow({
-    host: "imap.gmail.com",
-    port: 993,
-    secure: true,
-    auth: { user, pass },
-    logger: false,
-    disableAutoIdle: true,
-    connectionTimeout: 20_000,
-    greetingTimeout: 15_000,
-    socketTimeout: 60_000,
-  });
-  client.on("error", () => undefined); // a dropped socket surfaces through the awaited call instead
-  try {
-    await client.connect();
-  } catch (err) {
-    throw new GmailError(explainGmailError(err));
-  }
-  try {
-    return await fn(client);
-  } finally {
-    await client.logout().catch(() => client.close());
-  }
-}
-
-/** All Mail (its name depends on Gmail's language), so archived replies are found too. */
-async function allMail(c: ImapFlow): Promise<string> {
-  const boxes = await c.list();
-  return boxes.find((b) => b.specialUse === "\\All")?.path ?? "[Gmail]/All Mail";
-}
-
-/** Signs in once with what you pasted, so Settings can say straight away whether it works. */
+/** Google's answers, in words that say who Settings can say straight away whether it works. */
 export async function checkGmail(address: string, password: string): Promise<string> {
   return withGmail(async (c) => allMail(c), { address, password });
 }
