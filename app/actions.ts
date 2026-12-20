@@ -152,6 +152,18 @@ export async function connectClaudeAction(...args: Parameters<typeof impl.connec
   return withUser(() => impl.connectClaudeAction(...args));
 }
 
+export async function markReplySeenAction(...args: Parameters<typeof impl.markReplySeenAction>) {
+  return withUser(() => impl.markReplySeenAction(...args));
+}
+
+export async function markAllRepliesSeenAction() {
+  return withUser(() => impl.markAllRepliesSeenAction());
+}
+
+export async function setReplyKindAction(...args: Parameters<typeof impl.setReplyKindAction>) {
+  return withUser(() => impl.setReplyKindAction(...args));
+}
+
 export async function testGeminiAction() {
   return withUser(() => impl.testAiAction("gemini"));
 }

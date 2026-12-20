@@ -541,6 +541,27 @@ export async function connectClaudeAction(_prev: string | null, form: FormData):
   return `Connected. Claude steps in when Gemini can't write, up to $${s.claude_daily_usd.toFixed(2)} in any 24 hours.${usable.length ? "" : " (This key didn't list the usual models: check its workspace in the Anthropic Console.)"}`;
 }
 
+// ---------------------------------------------------------------- replies
+
+export async function markReplySeenAction(draftId: number, seen: boolean): Promise<void> {
+  const { markReplySeen } = await import("@/lib/replies");
+  markReplySeen(draftId, seen);
+  refreshAll();
+}
+
+export async function markAllRepliesSeenAction(): Promise<string> {
+  const { markAllRepliesSeen } = await import("@/lib/replies");
+  const n = markAllRepliesSeen();
+  refreshAll();
+  return n ? `${n} marked read` : "Nothing unread";
+}
+
+export async function setReplyKindAction(draftId: number, kind: string): Promise<void> {
+  const { setReplyKind } = await import("@/lib/replies");
+  setReplyKind(draftId, kind as import("@/lib/replies").ReplyKind);
+  refreshAll();
+}
+
 /** Settings → Test: one tiny call to the provider, and what came back. */
 export async function testAiAction(provider: "gemini" | "claude"): Promise<string> {
   const r = provider === "claude" ? await testClaude() : await testGemini();

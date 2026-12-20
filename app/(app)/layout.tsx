@@ -18,6 +18,7 @@ export default async function AppLayout({ children }: { children: React.ReactNod
       signOut={authEnabled() || Boolean(me)}
       autopilot={st.autopilot}
       aiProblem={st.aiProblem}
+      unreadReplies={st.unreadReplies}
       account={me ? { name: me.name, email: me.email, admin: me.role === "admin" } : undefined}
     >
       {children}

@@ -615,8 +615,21 @@ export default async function SettingsPage() {
                   />
                 </div>
               )}
+              <form action={saveSettingsAction} className="space-y-2">
+                {fields("ai_classify_replies")}
+                <Toggle
+                  name="ai_classify_replies"
+                  checked={s.ai_classify_replies}
+                  label="Sort unclear replies with Gemini"
+                  hint="Rules sort most replies (interview, rejection, out of office…). The rest can go to Gemini's light model: a few hundred tokens each, never Claude."
+                />
+                <SubmitButton label="Save" />
+              </form>
               <div className="flex flex-wrap gap-2">
                 <ServerButton action={checkRepliesAction} label="Check replies now" busy="Reading Gmail…" className="btn btn-sm" />
+                <Link href="/replies" className="btn btn-sm btn-ghost">
+                  Open Replies
+                </Link>
                 {gmail.source === "app" && (
                   <ServerButton
                     action={disconnectGmailAction}

@@ -34,6 +34,7 @@ export const DEFAULT_SETTINGS: Settings = {
   claude_daily_usd: 1,
   claude_monthly_usd: 10,
   ai_form_answers: true,
+  ai_classify_replies: false,
   warmup: true,
   send_mode: "review",
   auto_drafts_per_day: 30,

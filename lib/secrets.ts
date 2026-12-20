@@ -152,6 +152,7 @@ export function chromeStatus(): {
   autopilot: { auto: boolean; paused: boolean; note: string; scheduled: number };
   /** Gemini has been failing for half an hour or more and Claude isn't covering for it: why */
   aiProblem: string | null;
+  unreadReplies: number;
 } {
   const rows = settingRows();
   const n = db().prepare("SELECT COALESCE(SUM(status IN ('draft','failed')), 0) AS review, COALESCE(SUM(status = 'scheduled'), 0) AS scheduled FROM drafts").get() as {
@@ -167,6 +168,13 @@ export function chromeStatus(): {
         : { via: "brevo", ok: (envAllowed() && Boolean(process.env.BREVO_API_KEY?.trim())) || rows.has("secret:brevo_api_key") },
     toReview: Number(n.review),
     aiProblem: aiProblem(rows),
+    unreadReplies: (() => {
+      try {
+        return Number((db().prepare("SELECT COUNT(*) AS n FROM drafts WHERE reply_at IS NOT NULL AND reply_seen_at IS NULL").get() as { n: number }).n);
+      } catch {
+        return 0; // before the reply columns exist
+      }
+    })(),
     autopilot: {
       auto: rows.get("send_mode") === "auto",
       paused: rows.get("automation_paused") === "true",

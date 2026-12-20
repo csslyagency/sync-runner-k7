@@ -184,6 +184,10 @@ export interface DraftRow {
   reply_from: string | null;
   reply_subject: string | null;
   reply_note: string | null; // an automatic answer (out of office, "thanks for applying")
+  reply_snippet?: string | null; // the start of their reply (Replies page)
+  reply_kind?: string | null; // interview, positive, info, rejection, auto, ooo, other
+  reply_seen_at?: string | null; // when you read it in ColdDoor
+  reply_message_id?: string | null;
   created_at: string;
   updated_at: string;
 }
@@ -220,6 +224,7 @@ export interface Settings {
   claude_daily_usd: number; // Claude's spending limit for any 24 hours, in US dollars
   claude_monthly_usd: number; // Claude's budget for the calendar month, in US dollars (0 = only the 24-hour limit)
   ai_form_answers: boolean; // the browser extension asks the AI to answer an application form's own questions
+  ai_classify_replies: boolean; // replies the rules can't sort are sorted by Gemini (a few tokens each, never Claude)
   warmup: boolean; // ramp a new sender up to the daily cap over about ten days
   send_mode: "review" | "auto" | "draft" | "dryrun"; // auto: new drafts to trusted addresses are approved and scheduled; draft: never sends; dryrun: reports what auto would send, sends nothing
   auto_drafts_per_day: number; // how many new emails the daily run writes

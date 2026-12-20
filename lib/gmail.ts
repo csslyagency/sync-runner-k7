@@ -1,4 +1,5 @@
 import { ImapFlow } from "imapflow";
+import { classifyReply, cleanSnippet, type ReplyKind } from "./replies";
 import { cancelScheduled } from "./mailer";
 import { db, now } from "./db";
 import { gmailAddress, gmailPassword, gmailReady } from "./gmail-account";
@@ -136,6 +137,9 @@ export interface MailMsg {
   at: string;
   subject: string;
   headers: Record<string, string>;
+  /** where it is in All Mail, to read its text */
+  uid?: number;
+  messageId?: string;
 }
 
 /**
@@ -269,7 +273,7 @@ export async function syncReplies({ force = false }: { force?: boolean } = {}): 
           const from = m.envelope?.from?.[0]?.address?.toLowerCase();
           const when = m.internalDate ?? m.envelope?.date;
           if (!from || !when) continue;
-          out.push({ from, at: new Date(when).toISOString(), subject: m.envelope?.subject ?? "", headers: parseHeaders(m.headers) });
+          out.push({ from, at: new Date(when).toISOString(), subject: m.envelope?.subject ?? "", headers: parseHeaders(m.headers), uid: m.uid, messageId: m.envelope?.messageId ?? undefined });
         }
         return out;
       } finally {
@@ -289,19 +293,127 @@ export async function syncReplies({ force = false }: { force?: boolean } = {}): 
     if (why && !getSettings().automation_paused) saveSettings({ automation_paused: true, automation_note: why });
   }
   const found = matchReplies(rows, messages, [gmailAddress(), getSettings().sender_email]);
+  // each new reply's own words, for the Replies page (a second short read of just those messages)
+  const texts = found.replies.length ? await replyTexts(found.replies.map((x) => x.msg.uid).filter((u): u is number => typeof u === "number")).catch(() => new Map<number, string>()) : new Map<number, string>();
   for (const a of found.automatic) {
     if (a.target.reply_note === a.note) continue;
     conn.prepare("UPDATE drafts SET reply_note = ?, updated_at = ? WHERE id = ?").run(a.note, now(), a.target.id);
     result.automatic++;
   }
   for (const { target, msg } of found.replies) {
-    result.cancelled += await recordReply(target, msg.from, msg.at, msg.subject);
+    const snippet = (msg.uid !== undefined ? texts.get(msg.uid) : undefined) ?? null;
+    const kind = await sortReply(msg.subject, snippet ?? "");
+    result.cancelled += await recordReply(target, msg.from, msg.at, msg.subject, { snippet, kind, messageId: msg.messageId ?? null });
     const company = (conn.prepare("SELECT name FROM companies WHERE id = ?").get(target.company_id) as { name: string } | undefined)?.name ?? "?";
     result.replies.push({ draftId: target.id, company, from: msg.from, at: msg.at, subject: msg.subject });
   }
   putSetting("reply_ok_at", now());
   putSetting("reply_error", "");
+  // replies found before previews were kept get theirs, a few each time
+  try {
+    await backfillReplyPreviews();
+  } catch {
+    // a preview is a nice-to-have: the reply itself is already recorded
+  }
   return result;
+}
+
+/** A reply's kind: rules first; the ones they can't sort go to Gemini if you switched that on. */
+async function sortReply(subject: string, text: string): Promise<ReplyKind> {
+  const kind = classifyReply(subject, text);
+  if (kind !== "other" || !text || !getSettings().ai_classify_replies) return kind;
+  try {
+    const { classifyReplyAi } = await import("./ai");
+    return (await classifyReplyAi(subject, text)) as ReplyKind;
+  } catch {
+    return kind;
+  }
+}
+
+/** The text of these messages (All Mail, by uid), as a short preview each: plain text if there is some, else the HTML's words. */
+export async function replyTexts(uids: number[]): Promise<Map<number, string>> {
+  const out = new Map<number, string>();
+  if (!uids.length) return out;
+  await withGmail(async (c) => {
+    const lock = await c.getMailboxLock(await allMail(c), { readOnly: true });
+    try {
+      const parts = new Map<number, { part: string; html: boolean }>();
+      for await (const m of c.fetch(uids.slice(0, 40), { uid: true, bodyStructure: true }, { uid: true })) {
+        const pick = textPart(m.bodyStructure);
+        if (pick && m.uid) parts.set(m.uid, pick);
+      }
+      for (const [uid, p] of parts) {
+        const dl = await c.download(String(uid), p.part, { uid: true, maxBytes: 40_000 });
+        if (!("content" in dl) || !dl.content) continue;
+        const chunks: Buffer[] = [];
+        for await (const chunk of dl.content) chunks.push(Buffer.from(chunk as Uint8Array));
+        out.set(uid, cleanSnippet(Buffer.concat(chunks).toString("utf8"), { html: p.html }));
+      }
+    } finally {
+      lock.release();
+    }
+  });
+  return out;
+}
+
+type Structure = { part?: string; type: string; childNodes?: Structure[]; disposition?: string };
+
+/** The part of a message to preview: its first text/plain part, else its first text/html part (never an attachment). */
+export function textPart(s: Structure | undefined): { part: string; html: boolean } | null {
+  if (!s) return null;
+  const all: Structure[] = [];
+  const walk = (n: Structure) => {
+    all.push(n);
+    for (const k of n.childNodes ?? []) walk(k);
+  };
+  walk(s);
+  const ok = (n: Structure) => !/attachment/i.test(n.disposition ?? "");
+  const plain = all.find((n) => n.type?.toLowerCase() === "text/plain" && ok(n));
+  if (plain) return { part: plain.part ?? "1", html: false };
+  const html = all.find((n) => n.type?.toLowerCase() === "text/html" && ok(n));
+  return html ? { part: html.part ?? "1", html: true } : null;
+}
+
+/** Replies recorded without a preview (before previews were kept): find each in Gmail and keep its preview and kind. */
+async function backfillReplyPreviews(limit = 15): Promise<number> {
+  const conn = db();
+  const rows = conn
+    .prepare(
+      `SELECT id, reply_from, reply_at, reply_subject FROM drafts
+        WHERE reply_at IS NOT NULL AND reply_kind IS NULL AND reply_from IS NOT NULL AND julianday(reply_at) > julianday('now', '-90 days')
+        ORDER BY reply_at DESC LIMIT ?`,
+    )
+    .all(limit) as { id: number; reply_from: string; reply_at: string; reply_subject: string | null }[];
+  if (!rows.length) return 0;
+  const found = new Map<number, number>(); // draft id → uid
+  await withGmail(async (c) => {
+    const lock = await c.getMailboxLock(await allMail(c), { readOnly: true });
+    try {
+      for (const r of rows) {
+        const day = new Date(Date.parse(r.reply_at) - 86_400_000);
+        const uids = await c.search({ from: r.reply_from, since: day }, { uid: true });
+        if (!uids || !uids.length) continue;
+        // the message closest to when the reply was recorded
+        let best: { uid: number; gap: number } | null = null;
+        for await (const m of c.fetch(uids.slice(-20), { uid: true, internalDate: true }, { uid: true })) {
+          const t = m.internalDate ? new Date(m.internalDate).getTime() : NaN;
+          const gap = Math.abs(t - Date.parse(r.reply_at));
+          if (Number.isFinite(gap) && (!best || gap < best.gap)) best = { uid: m.uid, gap };
+        }
+        if (best && best.gap < 6 * 3_600_000) found.set(r.id, best.uid);
+      }
+    } finally {
+      lock.release();
+    }
+  });
+  const texts = await replyTexts([...found.values()]);
+  for (const r of rows) {
+    const uid = found.get(r.id);
+    const snippet = uid !== undefined ? (texts.get(uid) ?? null) : null;
+    const kind = await sortReply(r.reply_subject ?? "", snippet ?? "");
+    conn.prepare("UPDATE drafts SET reply_snippet = COALESCE(reply_snippet, ?), reply_kind = ? WHERE id = ?").run(snippet, kind, r.id);
+  }
+  return rows.length;
 }
 
 /** Gmail's bounce notices for emails sent from your Gmail: each one marks that email Bounced, like Brevo's reports do. */
@@ -324,15 +436,21 @@ export function applyBounces(rows: Sent[], bounces: { at: string; failed: string
 }
 
 /** Marks the whole thread replied and calls off its follow-ups (and any other pending follow-up to that company). */
-export async function recordReply(r: Sent, from: string, at: string, subject: string): Promise<number> {
+export async function recordReply(
+  r: Sent,
+  from: string,
+  at: string,
+  subject: string,
+  extra: { snippet?: string | null; kind?: string | null; messageId?: string | null } = {},
+): Promise<number> {
   const conn = db();
   const root = r.kind === "followup" && r.parent_id ? r.parent_id : r.id;
   conn
     .prepare(
-      `UPDATE drafts SET status = 'replied', reply_at = ?, reply_from = ?, reply_subject = ?, updated_at = ?
+      `UPDATE drafts SET status = 'replied', reply_at = ?, reply_from = ?, reply_subject = ?, reply_snippet = ?, reply_kind = ?, reply_message_id = ?, updated_at = ?
         WHERE (id = ? OR parent_id = ?) AND status = 'sent'`,
     )
-    .run(at, from, subject.slice(0, 300), now(), root, root);
+    .run(at, from, subject.slice(0, 300), extra.snippet ?? null, extra.kind ?? null, extra.messageId ?? null, now(), root, root);
   // follow-ups not sent yet, in this thread or to anyone else at the company
   const pending = conn
     .prepare(

@@ -1,0 +1,107 @@
+import Link from "next/link";
+import { markAllRepliesSeenAction } from "@/app/actions";
+import { LocalTime, ServerButton } from "@/components/Connections";
+import { RepliesList } from "@/components/RepliesList";
+import { Card, PageHeader, Pills } from "@/components/ui";
+import { replyStatus } from "@/lib/gmail";
+import { automaticAnswers, listReplies, outcomes, REPLY_KINDS, replyCounts, type ReplyFilter } from "@/lib/replies";
+import { requireUser } from "@/lib/session";
+
+export const metadata = { title: "Replies" };
+
+const FILTERS: { key: ReplyFilter; label: string }[] = [
+  { key: "all", label: "All" },
+  { key: "unread", label: "Unread" },
+  ...REPLY_KINDS.filter((k) => k.key !== "auto" && k.key !== "ooo").map((k) => ({ key: k.key as ReplyFilter, label: k.label })),
+  { key: "auto", label: "Automatic" },
+  { key: "ooo", label: "Out of office" },
+];
+
+function Metric({ label, value, note, href }: { label: string; value: string; note?: string; href?: string }) {
+  const body = (
+    <>
+      <p className="text-[12px] text-muted">{label}</p>
+      <p className="text-xl font-semibold tabular-nums">{value}</p>
+      {note && <p className="text-[12px] text-muted">{note}</p>}
+    </>
+  );
+  return href ? (
+    <Link href={href} className="rounded-2xl border border-line bg-white p-3.5 transition hover:border-brand-200">
+      {body}
+    </Link>
+  ) : (
+    <div className="rounded-2xl border border-line bg-white p-3.5">{body}</div>
+  );
+}
+
+export default async function RepliesPage({ searchParams }: { searchParams: Promise<{ filter?: string; q?: string }> }) {
+  await requireUser(); // this person's own data only
+  const sp = await searchParams;
+  const filter = (FILTERS.find((f) => f.key === sp.filter)?.key ?? "all") as ReplyFilter;
+  const q = (sp.q ?? "").slice(0, 80);
+  const o = outcomes();
+  const counts = replyCounts();
+  const rows = listReplies({ filter, q });
+  const gmail = replyStatus();
+  const auto = filter === "all" || filter === "auto" || filter === "ooo" ? automaticAnswers(20) : [];
+  const pct = (x: number) => `${Math.round(x * 100)}%`;
+  const href = (f: ReplyFilter) => `/replies?filter=${f}${q ? `&q=${encodeURIComponent(q)}` : ""}`;
+
+  return (
+    <div className="space-y-6">
+      <PageHeader
+        eyebrow="Replies"
+        title="What came back"
+        subtitle={
+          gmail.connected ? (
+            <>
+              Found in your Gmail ({gmail.address}) by the hourly run, read-only; last checked <LocalTime iso={gmail.okAt} empty="not yet" />. Only a short preview of each
+              reply is kept.
+            </>
+          ) : (
+            <>
+              Connect Gmail in <Link className="font-medium text-brand-600 hover:underline" href="/settings#connections">Settings</Link> (an app password, read-only use) so
+              replies are found. Signing in with Google doesn&apos;t give ColdDoor your mailbox.
+            </>
+          )
+        }
+        actions={counts.unread > 0 ? <ServerButton action={markAllRepliesSeenAction} label="Mark all read" busy="Marking…" className="btn btn-sm" /> : undefined}
+      />
+
+      <section className="grid grid-cols-2 gap-2 sm:grid-cols-4 lg:grid-cols-6">
+        <Metric label="Sent today" value={String(o.sentToday)} note={`${o.sentWeek} this week · ${o.sentMonth} in 30 days`} href="/outbox?tab=sent" />
+        <Metric label="Companies emailed" value={String(o.companies)} note={`${o.sentAll} emails in all`} />
+        <Metric label="Replied" value={String(o.replied)} note={`${pct(o.replyRate)} of companies`} />
+        <Metric label="Interviews" value={String(o.interviews)} note={`${o.positive} positive or asking`} href="/replies?filter=interview" />
+        <Metric label="Rejections" value={String(o.rejections)} href="/replies?filter=rejection" />
+        <Metric label="Bounced · failed" value={`${o.bounced} · ${o.failed}`} note={`${o.pending} waiting to go out`} href="/outbox?tab=sent" />
+      </section>
+      <p className="-mt-3 text-xs text-muted">&ldquo;Sent&rdquo; means Gmail (or Brevo) took the email; nobody can confirm it reached the inbox. Automatic answers don&apos;t count as replies.</p>
+
+      <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+        <Pills items={FILTERS.map((f) => ({ key: f.key, label: f.label, href: href(f.key), count: counts[f.key] }))} active={filter} />
+        <form action="/replies" className="flex gap-2">
+          {filter !== "all" && <input type="hidden" name="filter" value={filter} />}
+          <input name="q" defaultValue={q} placeholder="Search company, person, words" className="input h-9 w-56" aria-label="Search replies" />
+          <button className="btn btn-sm">Search</button>
+        </form>
+      </div>
+
+      <RepliesList rows={rows} mailbox={gmail.address} />
+
+      {auto.length > 0 && (
+        <Card className="p-5">
+          <h2 className="text-sm font-semibold">Automatic answers</h2>
+          <p className="mt-0.5 text-xs text-muted">Out of office and &ldquo;we got your email&rdquo; notes. Follow-ups still go out after these.</p>
+          <ul className="mt-3 divide-y divide-line text-sm">
+            {auto.map((a) => (
+              <li key={a.id} className="py-2">
+                <span className="font-medium">{a.company}</span> <span className="text-muted">· {a.note}</span>
+              </li>
+            ))}
+          </ul>
+        </Card>
+      )}
+    </div>
+  );
+}
