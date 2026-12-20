@@ -11,7 +11,13 @@
  * - sendDue (every 10 minutes): sends each email whose time has come, through the Gmail API
  *   as you; a follow-up is skipped if that person wrote to you since; one more than 90 minutes
  *   late is handed back to ColdDoor to be planned again instead of sent at an odd hour.
+ * - Version 2 (21 Dec 2026): right before sending, it looks in your Sent mail. An email already
+ *   there (a try Google reported as failed that went out after all) isn't sent again, and an
+ *   address that already has an email from you (two for a follow-up) is skipped as a repeat.
  */
+/** Bump when the script changes: Settings asks people with an older copy to paste the new one. */
+export const GAS_SCRIPT_VERSION = 2;
+
 export function appsScriptSource(token: string): string {
   return `/**
  * ColdDoor sender (runs in your Google account). It sends the emails ColdDoor schedules,
@@ -25,6 +31,7 @@ export function appsScriptSource(token: string): string {
  * The token below lets only ColdDoor use the web app address. Don't share this script.
  */
 const TOKEN = '${token}';
+const VERSION = ${GAS_SCRIPT_VERSION};
 const LATE_MS = 90 * 60 * 1000; // more than 90 minutes late: back to ColdDoor to plan again
 const PER_RUN = 4; // emails sent in one 10-minute run, at most
 
@@ -79,12 +86,13 @@ function doPost(e) {
       drop_(props, id);
       props.deleteProperty('r:' + id);
       const file = folder.createFile('founderline-' + id + '.eml.b64', m.raw, MimeType.PLAIN_TEXT);
-      props.setProperty('q:' + id, JSON.stringify({ at: m.at, file: file.getId(), to: m.to, kind: m.kind, after: m.after || null, inReplyTo: m.inReplyTo || null, tries: 0 }));
+      props.setProperty('q:' + id, JSON.stringify({ at: m.at, file: file.getId(), to: m.to, kind: m.kind, after: m.after || null, inReplyTo: m.inReplyTo || null, msgId: m.msgId || null, tries: 0 }));
     });
     const all = props.getProperties();
     const keys = Object.keys(all);
     return out_({
       ok: true,
+      version: VERSION,
       account: Session.getEffectiveUser().getEmail(),
       now: new Date().toISOString(),
       cancelled: cancelled,
@@ -115,11 +123,23 @@ function sendDue() {
       const x = due[i];
       if (sent >= PER_RUN) break;
       const r = { id: x.id, at: new Date().toISOString(), state: '' };
-      if (Date.now() - Date.parse(x.m.at) > LATE_MS) r.state = 'late';
+      const already = x.m.msgId ? sentAlready_(x.m.msgId) : null;
+      if (already) {
+        r.state = 'sent'; // it went out on an earlier try after all: never twice
+        r.gmailId = already;
+      } else if (Date.now() - Date.parse(x.m.at) > LATE_MS) r.state = 'late';
       else if (x.m.kind === 'followup' && x.m.after && replied_(x.m.to, x.m.after)) r.state = 'replied';
       else {
         if (sent > 0) Utilities.sleep(10000 + Math.floor(Math.random() * 20000)); // a person's pace
         try {
+          // one email per person: a first email only to an address your Sent mail doesn't have,
+          // a follow-up only after exactly one
+          if (x.m.to && sentTo_(x.m.to) >= (x.m.kind === 'followup' ? 2 : 1)) {
+            r.state = 'repeat';
+            props.setProperty('r:' + x.id, JSON.stringify(r));
+            drop_(props, x.id);
+            continue;
+          }
           const raw = DriveApp.getFileById(x.m.file).getBlob().getDataAsString();
           const req = { raw: raw };
           const thread = x.m.inReplyTo ? threadOf_(x.m.inReplyTo) : null;
@@ -145,6 +165,22 @@ function sendDue() {
   } finally {
     lock.releaseLock();
   }
+}
+
+/** The message with this Message-ID in your Sent mail, if it already went out. */
+function sentAlready_(msgId) {
+  try {
+    const r = Gmail.Users.Messages.list('me', { q: 'in:sent rfc822msgid:' + String(msgId).replace(/[<>]/g, ''), maxResults: 1 });
+    return r.messages && r.messages.length ? r.messages[0].id : null;
+  } catch (e) {
+    return null;
+  }
+}
+
+/** How many emails your Sent mail has to this address, any time (stops counting at 3). */
+function sentTo_(to) {
+  const r = Gmail.Users.Messages.list('me', { q: 'in:sent to:' + String(to).trim(), maxResults: 3 });
+  return (r.messages || []).length;
 }
 
 /** Did this person write to you since the given time? (a follow-up isn't sent then) */

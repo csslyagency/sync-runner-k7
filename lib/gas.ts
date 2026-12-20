@@ -9,6 +9,8 @@ import { deleteSetting, getSettings, putSetting, setting } from "./settings";
 import { cleanControl } from "./text";
 import { holdStaleEmails } from "./freshness";
 import type { DraftRow, Settings } from "./types";
+import { gmailSentFor, repeatProblem, sentIn } from "./repeat-guard";
+import { GAS_SCRIPT_VERSION } from "./gas-script";
 
 /**
  * Sending through Google (lib/gas-script.ts runs in your Google account): your emails go out
@@ -48,7 +50,7 @@ export function gasToken(): string {
 interface GasResult {
   id: string;
   at: string;
-  state: "sent" | "late" | "replied" | "failed";
+  state: "sent" | "late" | "replied" | "failed" | "repeat";
   gmailId?: string;
   error?: string;
 }
@@ -60,6 +62,8 @@ interface GasResponse {
   cancelled?: string[];
   queued?: string[];
   results?: GasResult[];
+  /** the script's version (missing before version 2) */
+  version?: number;
 }
 
 async function gasPost(body: Record<string, unknown>, url = setting("gas_url") ?? ""): Promise<GasResponse> {
@@ -151,13 +155,15 @@ export interface GasSync {
   replanned: number;
   skipped: number;
   failed: number;
+  /** not sent: the address already had an email from you */
+  repeats: number;
   waiting: number;
   note: string;
 }
 
 /** Uploads what's planned, applies what Google did, and plans again what ran late. */
 export async function syncGoogle(log: RunLogger = () => {}): Promise<GasSync> {
-  const none: GasSync = { uploaded: 0, sent: 0, replanned: 0, skipped: 0, failed: 0, waiting: 0, note: "" };
+  const none: GasSync = { uploaded: 0, sent: 0, replanned: 0, skipped: 0, failed: 0, repeats: 0, waiting: 0, note: "" };
   if (!gasReady()) return none;
   const conn = db();
   const s = getSettings();
@@ -176,10 +182,22 @@ export async function syncGoogle(log: RunLogger = () => {}): Promise<GasSync> {
     : (conn
         .prepare("SELECT * FROM drafts WHERE status = 'scheduled' AND provider = 'gmail' AND provider_ref IS NULL AND sent_at > ? AND sent_at <= ? ORDER BY sent_at")
         .all(soon, new Date(Date.now() + AHEAD_MS).toISOString()) as DraftRow[]);
+  // last look before Google gets them: ColdDoor's own records, then your Gmail's Sent mail
+  const inGmail = toUpload.length ? await gmailSentFor(toUpload, log) : null;
+  const uploadable: DraftRow[] = [];
+  for (const d of toUpload) {
+    const why = repeatProblem(d, sentIn(inGmail, d.to_email));
+    if (!why) {
+      uploadable.push(d);
+      continue;
+    }
+    out.repeats += conn.prepare("UPDATE drafts SET status = 'skipped', error = ?, updated_at = ? WHERE id = ? AND status = 'scheduled' AND provider_ref IS NULL").run(why, now(), d.id).changes;
+    log(`  Not sent #${d.id} (${d.to_email}): ${why}`);
+  }
   const ack = parseJson<string[]>(setting("gas_ack"), []);
   const cancel = parseJson<string[]>(setting("gas_cancel"), []);
   const batches: DraftRow[][] = [];
-  for (let i = 0; i < toUpload.length; i += BATCH) batches.push(toUpload.slice(i, i + BATCH));
+  for (let i = 0; i < uploadable.length; i += BATCH) batches.push(uploadable.slice(i, i + BATCH));
   if (!batches.length) batches.push([]);
   let res: GasResponse | null = null;
   try {
@@ -198,6 +216,7 @@ export async function syncGoogle(log: RunLogger = () => {}): Promise<GasSync> {
           kind: d.kind,
           after: d.kind === "followup" ? (parent?.sent_at ?? d.created_at) : null, // a follow-up isn't sent if they wrote since
           inReplyTo: parent?.message_id ?? null, // so it sits under the first email in your Sent mail
+          msgId: messageId, // the script (version 2) looks for it in your Sent mail first, so a retry never sends twice
           raw,
         });
         ids.set(d.id, messageId);
@@ -227,9 +246,9 @@ export async function syncGoogle(log: RunLogger = () => {}): Promise<GasSync> {
       out.sent += conn
         .prepare(
           `UPDATE drafts SET status = 'sent', sent_at = ?, provider_ref = ?, error = NULL, updated_at = ?
-           WHERE id = ? AND (status IN ('scheduled','approved','sending') OR (status IN ('draft','skipped') AND (error LIKE 'Held back%' OR error LIKE 'Not sent: the role%')))`,
+           WHERE id = ? AND status NOT IN ('sent','replied','interview','closed')`,
         )
-        .run(r.at, `gas:${r.gmailId ?? ""}`, now(), id).changes; // held back too late: Google had already sent it
+        .run(r.at, `gas:${r.gmailId ?? ""}`, now(), id).changes; // whatever happened here since (held back, cancelled, edited): it went out
     } else if (r.state === "late") {
       out.replanned += conn
         .prepare("UPDATE drafts SET status = 'approved', sent_at = NULL, provider_ref = NULL, message_id = NULL, updated_at = ? WHERE id = ? AND status = 'scheduled'")
@@ -238,6 +257,10 @@ export async function syncGoogle(log: RunLogger = () => {}): Promise<GasSync> {
       out.skipped += conn
         .prepare("UPDATE drafts SET status = 'skipped', provider_ref = NULL, error = ?, updated_at = ? WHERE id = ? AND status = 'scheduled'")
         .run("Not sent: they wrote to you after the first email", now(), id).changes;
+    } else if (r.state === "repeat") {
+      out.repeats += conn
+        .prepare("UPDATE drafts SET status = 'skipped', provider_ref = NULL, error = ?, updated_at = ? WHERE id = ? AND status = 'scheduled'")
+        .run("Not sent: your Gmail's Sent mail already had an email to this address when it was due", now(), id).changes;
     } else if (r.state === "failed") {
       out.failed += conn
         .prepare("UPDATE drafts SET status = 'failed', provider_ref = NULL, error = ?, updated_at = ? WHERE id = ? AND status = 'scheduled'")
@@ -280,6 +303,7 @@ export async function syncGoogle(log: RunLogger = () => {}): Promise<GasSync> {
   }
   out.waiting = queued.size;
   putSetting("gas_synced_at", now());
+  putSetting("gas_version", String(res?.version ?? 1));
   putSetting("gas_error", "");
   putSetting("gas_queued", String(queued.size));
   out.note = [
@@ -288,6 +312,7 @@ export async function syncGoogle(log: RunLogger = () => {}): Promise<GasSync> {
     out.skipped ? `${out.skipped} follow-ups skipped (they wrote to you)` : "",
     out.replanned ? `${out.replanned} given a new time` : "",
     out.failed ? `${out.failed} failed at Google` : "",
+    out.repeats ? `${out.repeats} not sent (you already emailed them)` : "",
     strayCancelled ? `${strayCancelled} cancelled at Google` : "",
     held ? `${held} about old or closed roles held back` : "",
   ]
@@ -298,8 +323,10 @@ export async function syncGoogle(log: RunLogger = () => {}): Promise<GasSync> {
 }
 
 /** What Settings shows about the Google sender. */
-export function gasStatus(): { connected: boolean; url: string; syncedAt: string | null; waiting: number; error: string | null } {
+export function gasStatus(): { connected: boolean; url: string; syncedAt: string | null; waiting: number; error: string | null; outdated: boolean } {
   return {
+    // the script in your Google account is older than the one ColdDoor gives out now
+    outdated: gasReady() && Boolean(setting("gas_synced_at")) && Number(setting("gas_version") || 1) < GAS_SCRIPT_VERSION,
     connected: gasReady(),
     url: setting("gas_url") ?? "",
     syncedAt: setting("gas_synced_at") || null,

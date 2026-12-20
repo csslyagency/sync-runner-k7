@@ -604,7 +604,7 @@ export default async function SettingsPage() {
                 at the sender, subject, date and reply headers of messages from people you emailed (and Gmail&apos;s bounce notices), never the message text, and changes
                 nothing in your mailbox. Sending uses the same app password through Gmail&apos;s own servers. You can revoke it at any time in your Google account.
               </p>
-              <GasSetup connected={gas.connected} syncedAt={gas.syncedAt} waiting={gas.waiting} error={gas.error} accounts={accounts} />
+              <GasSetup connected={gas.connected} syncedAt={gas.syncedAt} waiting={gas.waiting} error={gas.error} outdated={gas.outdated} accounts={accounts} />
               {gas.connected && (
                 <div className="flex flex-wrap gap-2">
                   <ServerButton action={syncGasAction} label="Sync with Google now" busy="Syncing…" className="btn btn-sm" />

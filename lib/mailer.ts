@@ -15,6 +15,7 @@ import { checkEmail } from "./email-check";
 import { pipelinePrefs, priorityRankSql } from "./pipeline";
 import type { DraftRow, PersonRow, Settings } from "./types";
 import { tenantBag } from "./tenant";
+import { gmailSentFor, repeatProblem, sentIn } from "./repeat-guard";
 
 /**
  * Sending rules (all enforced here, not just in the UI):
@@ -172,6 +173,12 @@ export function sendBlockers(): string[] {
   return out;
 }
 
+/** A repeat leaves the queue for good: approving it again wouldn't change the answer. */
+function skipRepeat(d: DraftRow, why: string, log: RunLogger) {
+  db().prepare("UPDATE drafts SET status = 'skipped', error = ?, updated_at = ? WHERE id = ?").run(why, now(), d.id);
+  log(`  Not sent #${d.id} (${d.to_email}): ${why}`);
+}
+
 /** Why this one draft must not go out (empty = fine). */
 function draftProblem(d: DraftRow): string | null {
   const s = getSettings();
@@ -186,11 +193,8 @@ function draftProblem(d: DraftRow): string | null {
     const p = conn.prepare("SELECT email, email_status FROM people WHERE id = ?").get(d.person_id) as Pick<PersonRow, "email" | "email_status"> | undefined;
     if (p && p.email === d.to_email && p.email_status === "guess" && !s.allow_guessed) return "Guessed address: allow guessed emails in Settings, or confirm it first";
   }
+  // the same address (or mailbox) is checked by repeatProblem (lib/repeat-guard.ts) first
   if (d.kind === "first") {
-    const dup = conn
-      .prepare(`SELECT 1 FROM drafts WHERE id != ? AND lower(to_email) = lower(?) AND kind = 'first' AND status IN ${SENT_LIKE.replace(")", ",'sending')")}`)
-      .get(d.id, d.to_email);
-    if (dup) return "You already emailed this address";
     const sameCompany = conn
       .prepare(`SELECT 1 FROM drafts WHERE id != ? AND company_id = ? AND kind = 'first' AND status IN ${SENT_LIKE.replace(")", ",'sending')")}`)
       .get(d.id, d.company_id);
@@ -368,10 +372,20 @@ export async function scheduleApproved(log: RunLogger, ids?: number[]): Promise<
   const started = Date.now();
   let scheduled = 0;
   let waiting = 0;
+  let repeats = 0;
+  // Brevo takes each email now, so your Gmail's Sent mail is asked now; with Gmail it's asked
+  // right before an email is handed to Google or sent (lib/gas.ts, sendDueGmail)
+  const inGmail = sendingProvider() === "brevo" ? await gmailSentFor(rows, log) : null;
   for (const d of rows) {
     if (isHosted() && (Date.now() - started) / 1000 > HOSTED_BUDGET_S) {
       log("Stopped near Vercel's time limit; the rest stay approved. Press Schedule again.");
       break;
+    }
+    const repeat = repeatProblem(d, sentIn(inGmail, d.to_email));
+    if (repeat) {
+      skipRepeat(d, repeat, log);
+      repeats++;
+      continue;
     }
     let problem = draftProblem(d);
     if (!problem && p.verifyEmails && d.kind === "first") {
@@ -433,7 +447,7 @@ export async function scheduleApproved(log: RunLogger, ids?: number[]): Promise<
       if (err instanceof BrevoError && (err.status === 401 || err.status === 403)) break;
     }
   }
-  return `${scheduled} scheduled${waiting ? `, ${waiting} wait for a free slot (they're scheduled on a later run)` : ""}`;
+  return `${scheduled} scheduled${waiting ? `, ${waiting} wait for a free slot (they're scheduled on a later run)` : ""}${repeats ? `, ${repeats} not sent (you already emailed them)` : ""}`;
 }
 
 /** Takes a scheduled email back before it goes out. */
@@ -460,6 +474,11 @@ async function sendSmtp(d: DraftRow, log: RunLogger): Promise<boolean> {
   const s = getSettings();
   const t = await transport();
   if (!t) throw new Error("SMTP not configured");
+  const repeat = repeatProblem(d, sentIn(await gmailSentFor([d], log), d.to_email));
+  if (repeat) {
+    skipRepeat(d, repeat, log);
+    return false;
+  }
   const problem = draftProblem(d);
   if (problem) {
     conn.prepare("UPDATE drafts SET status = 'draft', error = ?, updated_at = ? WHERE id = ?").run(problem, now(), d.id);
@@ -597,6 +616,7 @@ export async function sendDueGmail(
     .all(new Date(Date.now() + 5 * 60_000).toISOString(), max) as DraftRow[];
   if (!due.length) return none;
   log(`Sending ${due.length} due email${due.length === 1 ? "" : "s"} from your Gmail…`);
+  const inGmail = await gmailSentFor(due, log);
   const t: MailTransport = transport ?? ((await gmailTransport()) as unknown as MailTransport);
   let sent = 0;
   let replanned = 0;
@@ -608,6 +628,11 @@ export async function sendDueGmail(
       if (zone && !inWindow(Date.now(), zone, s)) {
         conn.prepare("UPDATE drafts SET status = 'approved', sent_at = NULL, updated_at = ? WHERE id = ?").run(now(), d.id);
         replanned++;
+        continue;
+      }
+      const repeat = repeatProblem(d, sentIn(inGmail, d.to_email));
+      if (repeat) {
+        skipRepeat(d, repeat, log);
         continue;
       }
       const problem = draftProblem(d);

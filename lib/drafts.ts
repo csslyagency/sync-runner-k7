@@ -1,4 +1,5 @@
 import { aiReady, draftEmail, draftFollowup, geminiReady, QuotaError, scoreBatch, writerModel, writerTag } from "./ai";
+import { addressUsed, mailboxKey } from "./repeat-guard";
 import { claudeModel, claudeReady } from "./claude";
 import { db, now, parseJson } from "./db";
 import { getProfile } from "./profile";
@@ -180,6 +181,8 @@ export async function createDraftsDetailed(
   let made = 0;
   let byClaude = 0;
   let skipped = 0;
+  let repeats = 0;
+  const claimed = new Set<string>(); // addresses taken by this run (two companies can share a founder)
   const ids: number[] = [];
   const started = Date.now();
   await pool(companyIds, 2, async (id) => {
@@ -191,7 +194,15 @@ export async function createDraftsDetailed(
       skipped++;
       return;
     }
-    const person = pickRecipient(b.people);
+    // one email per person: nobody you emailed before (for any company), nor twice in this run
+    const usable = b.people.filter((pp) => !pp.email || (!claimed.has(mailboxKey(pp.email)) && !addressUsed(pp.email)));
+    if (b.people.some((pp) => pp.email) && !usable.some((pp) => pp.email)) {
+      repeats++;
+      log(`  ${b.company.name}: skipped, you already emailed ${b.people.filter((pp) => pp.email).length === 1 ? "the person" : "everyone"} with an address there`);
+      return;
+    }
+    const person = pickRecipient(usable);
+    if (person?.email) claimed.add(mailboxKey(person.email));
     const job = bestJob(b.jobs);
     let draft: { subject: string; body: string };
     let by = "template";
@@ -254,7 +265,7 @@ export async function createDraftsDetailed(
   });
   const left = companyIds.length - made - skipped;
   return {
-    message: `${made} drafts written${byClaude ? ` (${byClaude} by Claude)` : ""}${skipped ? `, ${skipped} companies already had one` : ""}${waiting ? `, ${waiting} waiting for the AI` : ""}${quotaGone ? " (the AI's allowance is used up for now)" : ""}${left > 0 && isHosted() ? `; ${left} left for the next run (Vercel's time limit)` : ""}`,
+    message: `${made} drafts written${byClaude ? ` (${byClaude} by Claude)` : ""}${skipped ? `, ${skipped} companies already had one` : ""}${repeats ? `, ${repeats} skipped (you already emailed them)` : ""}${waiting ? `, ${waiting} waiting for the AI` : ""}${quotaGone ? " (the AI's allowance is used up for now)" : ""}${left > 0 && isHosted() ? `; ${left} left for the next run (Vercel's time limit)` : ""}`,
     ids,
   };
 }
@@ -286,7 +297,10 @@ export function nextCompaniesToDraft(count: number, { sendableOnly = false }: { 
        WHERE c.status != 'skipped'
          AND NOT EXISTS (SELECT 1 FROM drafts d WHERE d.company_id = c.id AND d.kind = 'first')
          AND EXISTS (SELECT 1 FROM people p WHERE p.company_id = c.id AND p.email IS NOT NULL
-                     ${sendableOnly ? `AND p.email_status IN (${trusted.map(() => "?").join(",")})` : ""})
+                     ${sendableOnly ? `AND p.email_status IN (${trusted.map(() => "?").join(",")})` : ""}
+                     -- one email per person: not someone you emailed (or are writing to) for another company
+                     AND lower(trim(p.email)) NOT IN (SELECT lower(trim(u.to_email)) FROM drafts u WHERE u.to_email IS NOT NULL
+                       AND (u.status IN ('draft','approved','scheduled','sending','sent','replied','interview','closed') OR u.provider_ref LIKE 'gas:%')))
          AND (
            (c.best_score IS NOT NULL AND EXISTS (SELECT 1 FROM jobs j WHERE j.company_id = c.id AND ${freshJobSql("j")}
               AND (j.rule_score >= ? OR c.ai_score >= ?)))
@@ -305,7 +319,7 @@ export function nextCompaniesToDraft(count: number, { sendableOnly = false }: { 
     if (out.length >= count) break;
     const b = companyBundle(id);
     if (!b) continue;
-    const person = pickRecipient(b.people);
+    const person = pickRecipient(b.people.filter((pp) => pp.email && !addressUsed(pp.email)));
     if (!person?.email || !trusted.includes(person.email_status ?? "") || bouncedAddress(person.email)) continue;
     const asks = postAsks(bestJob(b.jobs)?.text);
     if (asks.traps.length || asks.checks.length) continue;
@@ -419,6 +433,8 @@ export function dueFollowups(): (DraftRow & { company_name: string })[] {
        WHERE d.kind = 'first' AND d.status = 'sent' AND julianday(d.sent_at) <= julianday('now', ?)
          AND COALESCE(d.delivery, '') NOT IN ('bounced', 'blocked', 'spam')
          AND NOT EXISTS (SELECT 1 FROM drafts f WHERE f.parent_id = d.id)
+         AND NOT EXISTS (SELECT 1 FROM drafts o WHERE o.id != d.id AND o.to_email IS NOT NULL AND lower(trim(o.to_email)) = lower(trim(d.to_email))
+                         AND (o.status IN ('draft','approved','scheduled','sending','sent','replied','interview','closed') OR o.provider_ref LIKE 'gas:%'))
          AND NOT EXISTS (SELECT 1 FROM drafts r WHERE r.company_id = d.company_id AND r.status IN ('replied', 'interview', 'closed'))
        ORDER BY d.sent_at`,
     )
