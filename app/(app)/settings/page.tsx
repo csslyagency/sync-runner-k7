@@ -762,6 +762,7 @@ export default async function SettingsPage() {
           "warmup",
           "send_mode",
           "auto_drafts_per_day",
+          "send_timing",
           "send_window_start",
           "send_window_end",
           "weekdays_only",
@@ -879,6 +880,26 @@ export default async function SettingsPage() {
             <input type="number" name="followup_days" min={2} max={30} defaultValue={s.followup_days} className="input" />
           </label>
         </fieldset>
+
+        <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+          <label className="flex cursor-pointer items-start gap-3 rounded-xl border border-line p-3 transition hover:bg-canvas/60">
+            <input type="radio" name="send_timing" value="smart" defaultChecked={s.send_timing !== "immediate"} className="mt-0.5 accent-[#5b42f3]" />
+            <span>
+              <span className="block text-sm font-medium">Smart timing</span>
+              <span className="mt-0.5 block text-xs text-muted">
+                In the founder&apos;s working hours (the hours above) when the company or the role says where they are. When it doesn&apos;t, as soon as the day&apos;s
+                limit allows: ColdDoor doesn&apos;t guess a location.
+              </span>
+            </span>
+          </label>
+          <label className="flex cursor-pointer items-start gap-3 rounded-xl border border-line p-3 transition hover:bg-canvas/60">
+            <input type="radio" name="send_timing" value="immediate" defaultChecked={s.send_timing === "immediate"} className="mt-0.5 accent-[#5b42f3]" />
+            <span>
+              <span className="block text-sm font-medium">Send right away</span>
+              <span className="mt-0.5 block text-xs text-muted">Every approved email goes as soon as the day&apos;s limit and spacing allow, whatever the time where the founder is.</span>
+            </span>
+          </label>
+        </div>
 
         <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
           <Toggle name="warmup" checked={s.warmup} label="Warm up a new sender" hint="Starts at 30 a day and adds 30 each day up to your limit, so mailbox providers learn to trust you." />
@@ -1038,8 +1059,8 @@ export default async function SettingsPage() {
           </div>
           {accounts ? (
             <p className="text-muted">
-              ColdDoor checks for new jobs for everyone every hour (and reads every source in full at 6:00 India time), scores the new openings against your profile and looks up
-              founders&apos; emails for your best matches. Your autopilot runs right after
+              ColdDoor checks for new jobs every {s.fetch_minutes} minutes (and reads every source in full at 6:00 India time), scores the new openings against your profile and
+              looks up founders&apos; emails for your best matches. Your autopilot runs right after
               {s.auto_drafts_per_day > 0
                 ? `: it checks replies, writes up to ${s.auto_drafts_per_day} new emails${s.send_mode === "auto" ? " and plans the safe ones into each founder's working hours" : " for you to review"}`
                 : ""}
@@ -1095,9 +1116,29 @@ export default async function SettingsPage() {
           )}
           {lastRefresh && (
             <p className="text-xs text-muted">
-              Last refresh: {lastRefresh.status} · {new Date(lastRefresh.started_at).toLocaleString()}
+              Last refresh: {lastRefresh.status} · <LocalTime iso={lastRefresh.finished_at ?? lastRefresh.started_at} />
               {lastRefresh.message ? ` · ${lastRefresh.message}` : ""}
+              {accounts && " · next check within about " + s.fetch_minutes + " minutes"}
             </p>
+          )}
+          {accounts && owner && (
+            <form action={saveSettingsAction} className="flex flex-wrap items-end gap-2">
+              {fields("fetch_minutes")}
+              <label>
+                <span className="label">Check for new jobs every</span>
+                <select name="fetch_minutes" defaultValue={String(s.fetch_minutes)} className="input w-44">
+                  <option value="20">20 minutes</option>
+                  <option value="30">30 minutes</option>
+                  <option value="60">hour</option>
+                </select>
+              </label>
+              <SubmitButton label="Save" />
+              <p className="w-full text-xs text-muted">
+                Every account is updated when new jobs come in, and fully once an hour. Checking every 20 minutes reads about three times as many database rows as
+                hourly (roughly 200 million a month for one account; Turso&apos;s free plan allows about 500 million and stops past it), so the refresh falls back to
+                hourly by itself when a month&apos;s reads head past 300 million.
+              </p>
+            </form>
           )}
           <p className="text-xs text-muted">
             Your resume PDF and LinkedIn upload live on{" "}

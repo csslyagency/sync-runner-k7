@@ -475,6 +475,8 @@ export async function saveSettingsAction(form: FormData): Promise<void> {
   if (patch.resume_mode !== undefined && !["versions", "tailored", "default"].includes(String(patch.resume_mode))) patch.resume_mode = "versions";
   if (patch.claude_model !== undefined && !CLAUDE_MODELS.some((m) => m.id === patch.claude_model) && !claudeKeyModels().includes(String(patch.claude_model))) patch.claude_model = DEFAULT_CLAUDE_MODEL;
   if (patch.gemini_tier !== undefined && patch.gemini_tier !== "paid") patch.gemini_tier = "free";
+  if (typeof patch.fetch_minutes === "number") patch.fetch_minutes = [20, 30, 60].includes(patch.fetch_minutes) ? patch.fetch_minutes : 20;
+  if (patch.send_timing !== undefined && patch.send_timing !== "immediate") patch.send_timing = "smart";
   if (typeof patch.gemini_monthly_usd === "number") patch.gemini_monthly_usd = Math.max(0, Math.min(500, Math.round(patch.gemini_monthly_usd * 100) / 100));
   if (typeof patch.claude_monthly_usd === "number") patch.claude_monthly_usd = Math.max(0, Math.min(CLAUDE_MONTHLY_MAX, Math.round(patch.claude_monthly_usd * 100) / 100));
   if (typeof patch.claude_daily_usd === "number") patch.claude_daily_usd = Math.max(0.05, Math.min(CLAUDE_LIMIT_MAX, Math.round(patch.claude_daily_usd * 100) / 100));

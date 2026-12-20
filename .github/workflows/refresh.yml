@@ -10,11 +10,14 @@ on:
   schedule:
     # off-peak minutes: GitHub delays (and under load drops) scheduled runs at the top and quarters of the hour
     - cron: "37 0 * * *" # 06:07 IST: full refresh (every source), then the autopilot
-    - cron: "41 * * * *" # every hour at :41 UTC (:11 IST): quick refresh (new posts, a slice of the board directory), then the autopilot
+    # every 20 minutes (:01, :21, :41 UTC): new posts; accounts are updated when new jobs came in, and
+    # fully once an hour (board directory, funding news). The owner can slow this to 30 or 60 minutes
+    # in Settings: runs that come too soon after the last one stop at once.
+    - cron: "1,21,41 * * * *"
   workflow_dispatch:
     inputs:
       mode:
-        description: "full (every source, ~20 min) or quick (HN, boards, funding, directory)"
+        description: "full (every source, ~20 min) or quick (new posts; accounts when new jobs or hourly)"
         type: choice
         options: [quick, full]
         default: quick
@@ -60,12 +63,12 @@ jobs:
           mkdir -p data
           if [ "$ACCOUNTS" = "1" ]; then
             unset TURSO_DATABASE_URL TURSO_AUTH_TOKEN # never the old shared database
-            # an outside hourly trigger and GitHub's own schedule may both fire: skip if a refresh just finished
-            export FOUNDERLINE_SKIP_IF_RECENT_MIN=35
+            # an outside trigger and GitHub's own schedule may both fire: a quick run skips itself when
+            # another finished within the owner's interval (refresh-all.ts reads it from Settings)
             if [ "$MODE" = "full" ]; then
               npx tsx scripts/refresh-all.ts --autopilot --emails=80
             else
-              npx tsx scripts/refresh-all.ts hn boards apis funding directory --autopilot --emails=40
+              npx tsx scripts/refresh-all.ts --fast --autopilot --emails=40
             fi
           elif [ "$MODE" = "full" ]; then
             npx tsx scripts/ingest.ts --autopilot

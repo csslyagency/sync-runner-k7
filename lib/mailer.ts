@@ -221,9 +221,25 @@ const ZONES: [RegExp, string][] = [
 
 /** Best guess at the recipient's time zone from the company and post; US Central when unknown (most posts are US). */
 export function guessTimeZone(text: string): string {
-  for (const [re, tz] of ZONES) if (re.test(text)) return tz;
-  return "America/Chicago";
+  return knownTimeZone(text) ?? "America/Chicago";
 }
+
+/** The time zone the text names (a city, country or "Pacific time"), or null when it names none. */
+export function knownTimeZone(text: string): string | null {
+  for (const [re, tz] of ZONES) if (re.test(text)) return tz;
+  return null;
+}
+
+/**
+ * Whose working hours an email waits for: the founder's, when their location is known and you
+ * chose smart timing; otherwise none (it goes as soon as the day's limit and spacing allow). An
+ * unknown location is never assumed to be the US any more.
+ */
+export function planZone(text: string, s: Settings): string | null {
+  return s.send_timing === "immediate" ? null : knownTimeZone(text);
+}
+
+const zoneWords = (tz: string | null) => (tz ? `${tz.split("/")[1]?.replace("_", " ")} working hours` : "as soon as the limits allow");
 
 const fmtCache = new Map<string, Intl.DateTimeFormat>();
 function localParts(t: number, tz: string): { hour: number; minute: number; weekday: string } {
@@ -279,12 +295,12 @@ function nearestGapConflict(taken: number[], t: number): number | null {
 }
 
 /** Earliest send time for one email: recipient's working hours, under the day's cap, 90 s+ from any other. */
-function findSlot(slots: Slots, tz: string, s: Settings): number | null {
+function findSlot(slots: Slots, tz: string | null, s: Settings): number | null {
   const start = Date.now() + 3 * 60_000;
   const limit = Date.now() + HORIZON_MS;
   let t = start + Math.floor(Math.random() * 60_000);
   while (t < limit) {
-    if (!inWindow(t, tz, s)) {
+    if (tz && !inWindow(t, tz, s)) {
       t += STEP_MS;
       continue;
     }
@@ -368,7 +384,7 @@ export async function scheduleApproved(log: RunLogger, ids?: number[]): Promise<
       log(`  Back to review #${d.id} (${d.to_email ?? "no email"}): ${problem}`);
       continue;
     }
-    const tz = guessTimeZone((zoneText.get(d.job_id ?? -1, d.company_id) as { t: string } | undefined)?.t ?? "");
+    const tz = planZone((zoneText.get(d.job_id ?? -1, d.company_id) as { t: string } | undefined)?.t ?? "", s);
     const t = findSlot(slots, tz, s);
     if (t === null) {
       waiting++;
@@ -383,7 +399,7 @@ export async function scheduleApproved(log: RunLogger, ids?: number[]): Promise<
         )
         .run(new Date(t).toISOString(), from.email, from.name, now(), d.id);
       scheduled++;
-      log(`  ${new Date(t).toISOString().slice(5, 16).replace("T", " ")} UTC → ${d.to_email} (${tz.split("/")[1]?.replace("_", " ")} working hours, from your Gmail)`);
+      log(`  ${new Date(t).toISOString().slice(5, 16).replace("T", " ")} UTC → ${d.to_email} (${zoneWords(tz)}, from your Gmail)`);
       continue;
     }
     const batchId = crypto.randomUUID();
@@ -409,7 +425,7 @@ export async function scheduleApproved(log: RunLogger, ids?: number[]): Promise<
         )
         .run(new Date(t).toISOString(), messageId, batchId, from.email, from.name, now(), d.id);
       scheduled++;
-      log(`  ${new Date(t).toISOString().slice(5, 16).replace("T", " ")} UTC → ${d.to_email} (${tz.split("/")[1]?.replace("_", " ")} working hours)`);
+      log(`  ${new Date(t).toISOString().slice(5, 16).replace("T", " ")} UTC → ${d.to_email} (${zoneWords(tz)})`);
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
       conn.prepare("UPDATE drafts SET status = 'failed', error = ?, updated_at = ? WHERE id = ?").run(msg, now(), d.id);
@@ -532,15 +548,15 @@ export function startSendQueue(ids?: number[]): number {
 
 // ---------------------------------------------------------------- Gmail: send what's due
 
-/** The recipient's time zone, guessed from the company and the role. */
-function zoneOf(d: Pick<DraftRow, "job_id" | "company_id">): string {
+/** The recipient's time zone when the company or the role names one (and you chose smart timing), else null. */
+function zoneOf(d: Pick<DraftRow, "job_id" | "company_id">): string | null {
   const row = db()
     .prepare(
       `SELECT COALESCE(c.location, '') || ' ' || COALESCE(c.regions, '') || ' ' || COALESCE(j.location, '') || ' ' || COALESCE(j.remote, '') AS t
        FROM companies c LEFT JOIN jobs j ON j.id = ? WHERE c.id = ?`,
     )
     .get(d.job_id ?? -1, d.company_id) as { t: string } | undefined;
-  return guessTimeZone(row?.t ?? "");
+  return planZone(row?.t ?? "", getSettings());
 }
 
 async function gmailTransport() {
@@ -588,7 +604,8 @@ export async function sendDueGmail(
   let stopped = "";
   try {
     for (const [i, d] of due.entries()) {
-      if (!inWindow(Date.now(), zoneOf(d), s)) {
+      const zone = zoneOf(d);
+      if (zone && !inWindow(Date.now(), zone, s)) {
         conn.prepare("UPDATE drafts SET status = 'approved', sent_at = NULL, updated_at = ? WHERE id = ?").run(now(), d.id);
         replanned++;
         continue;
