@@ -3,6 +3,7 @@ import type { GenerateContentConfig, GoogleGenAI } from "@google/genai";
 import { checkNotes, humanize, POST_IS_DATA, postAsks, scrubTraps } from "./post-asks";
 import { z } from "zod";
 import { QuotaError, SpendLimitError } from "./ai-errors";
+import { logAiUse, markAiHealth, monthSpend } from "./ai-usage";
 import { claudeReady, claudeWrite } from "./claude";
 import { getJson, getText } from "./http";
 import { profileBrief } from "./profile";
@@ -22,6 +23,10 @@ export { QuotaError, SpendLimitError } from "./ai-errors";
  *   runs out the fallback model (a Flash-Lite with a much larger daily allowance) takes over
  *   until Google resets quotas at midnight Pacific.
  * - Free-tier prompts may be used by Google to improve its products.
+ * - Paid tier (Settings → Gemini → Paid, when billing is on in Google AI Studio): calls aren't
+ *   spaced out for the free limits, each call's cost is estimated from Google's list prices, and
+ *   Gemini stops for the month at the budget you set.
+ * - Every call's tokens are logged (lib/ai-usage.ts), and the latest good answer or error is kept.
  * - When Gemini can't answer at all (no key, both models' quota used up, Google refusing the key,
  *   errors), Claude writes instead if you connected it as the paid backup (lib/claude.ts), within
  *   its spending limit. Without Claude, Gemini's error goes to the caller as before.
@@ -36,6 +41,29 @@ export const FREE_MODELS: { id: string; label: string; rpm: number }[] = [
 ];
 
 export const MODEL = () => getSettings().gemini_model;
+
+/** "free": Google's free tier; "paid": billing is on for the key's project. */
+export const geminiTier = (): "free" | "paid" => (getSettings().gemini_tier === "paid" ? "paid" : "free");
+
+/**
+ * Google's paid-tier list prices in US dollars per million tokens (thinking counts as output), as
+ * of December 2026. 3.8/3.6 Flash are priced at their January 2027 rate (higher) so estimates
+ * don't come in low. A model not listed is priced like the dearest.
+ */
+export const GEMINI_PRICES: Record<string, { input: number; output: number }> = {
+  "gemini-4-hydrogen": { input: 1.5, output: 7.5 },
+  "gemini-3.8-flash": { input: 1.5, output: 7.5 },
+  "gemini-3.6-flash": { input: 1.5, output: 7.5 },
+  "gemini-3.5-flash-lite": { input: 0.3, output: 2.5 },
+  "gemini-3.1-flash-lite": { input: 0.25, output: 1.5 },
+};
+const geminiPrice = (model: string) => GEMINI_PRICES[model] ?? { input: 1.5, output: 7.5 };
+
+/** US dollars for one paid-tier call. */
+export function geminiCost(model: string, input: number, output: number): number {
+  const p = geminiPrice(model);
+  return (input * p.input + output * p.output) / 1e6;
+}
 const FALLBACK = () => getSettings().gemini_fallback_model;
 const isLite = (m: string) => /lite/i.test(m);
 
@@ -155,7 +183,8 @@ export function quotaState(): { model: string; until: string | null }[] {
 
 async function pace(model: string) {
   const rpm = FREE_MODELS.find((m) => m.id === model)?.rpm ?? (isLite(model) ? 10 : 5);
-  const gap = Math.ceil(60_000 / rpm) + 400;
+  // the paid tier allows hundreds of requests a minute: a short gap is enough
+  const gap = geminiTier() === "paid" ? 300 : Math.ceil(60_000 / rpm) + 400;
   const last = (bag().__flLastCall ??= new Map());
   const wait = (last.get(model) ?? 0) + gap - Date.now();
   last.set(model, Math.max(Date.now(), (last.get(model) ?? 0) + gap));
@@ -188,7 +217,13 @@ interface CallOptions {
 }
 
 /** One Gemini call with pacing, per-minute retries and the daily-quota fallback. Returns the text and the model that answered. */
-async function geminiCall({ system, prompt, model, json, urgent }: CallOptions): Promise<{ text: string; model: string }> {
+async function geminiCall({ system, prompt, model, json, urgent, purpose }: CallOptions): Promise<{ text: string; model: string }> {
+  const paid = geminiTier() === "paid";
+  if (paid) {
+    const budget = Number(getSettings().gemini_monthly_usd);
+    const spent = monthSpend("gemini").usd;
+    if (budget > 0 && spent >= budget) throw new QuotaError(`Gemini's monthly budget ($${budget.toFixed(2)}) is used up ($${spent.toFixed(2)} spent this month).`);
+  }
   const chain = [model ?? MODEL(), FALLBACK()].filter((m, i, a) => m && a.indexOf(m) === i);
   let lastErr: unknown = null;
   for (const m of chain) {
@@ -204,6 +239,10 @@ async function geminiCall({ system, prompt, model, json, urgent }: CallOptions):
       }
       try {
         const res = await (await client()).models.generateContent({ model: m, contents: prompt, config });
+        const u = res.usageMetadata;
+        const input = u?.promptTokenCount ?? 0;
+        const output = (u?.candidatesTokenCount ?? 0) + (u?.thoughtsTokenCount ?? 0);
+        logAiUse({ provider: "gemini", model: m, purpose: purpose ?? "writing", input, output, usd: paid ? geminiCost(m, input, output) : 0 });
         // House style: "resume", never the accented spelling.
         const text = (res.text ?? "").trim().replace(/Résumé/g, "Resume").replace(/résumé/g, "resume");
         if (!text) throw new Error(`Gemini returned nothing (${res.candidates?.[0]?.finishReason ?? "no candidates"})`);
@@ -287,9 +326,12 @@ async function call(opts: CallOptions): Promise<{ text: string; model: string }>
   let geminiErr: unknown = new Error("Gemini isn't connected");
   if (geminiReady()) {
     try {
-      return await geminiCall(opts);
+      const out = await geminiCall(opts);
+      markAiHealth("gemini", true);
+      return out;
     } catch (err) {
       geminiErr = err;
+      markAiHealth("gemini", false, errText(err));
     }
   }
   const { text, model } = await viaClaude(geminiErr, opts);
@@ -302,9 +344,12 @@ async function callJson<T>(schema: z.ZodType<T>, opts: Omit<CallOptions, "json">
   if (geminiReady()) {
     try {
       const { text, model } = await geminiCall({ ...opts, json: schema });
-      return { data: parseGeminiJson(schema, text), model };
+      const data = parseGeminiJson(schema, text);
+      markAiHealth("gemini", true);
+      return { data, model };
     } catch (err) {
       geminiErr = err;
+      markAiHealth("gemini", false, errText(err));
     }
   }
   const { parsed, model } = await viaClaude(geminiErr, { ...opts, json: schema });
@@ -834,4 +879,31 @@ Answer every question id above.`,
     answers[q.id] = fitLimit(v, q.max);
   }
   return { answers, model };
+}
+
+// ---------------------------------------------------------------- connection tests (Settings)
+
+/** One tiny Gemini call on the main model (costs a few tokens). */
+export async function testGemini(): Promise<{ ok: boolean; message: string }> {
+  if (!geminiReady()) return { ok: false, message: "Gemini isn't connected." };
+  const started = Date.now();
+  try {
+    const { text, model } = await geminiCall({ prompt: "Reply with the single word OK.", model: MODEL(), purpose: "connection test", urgent: true });
+    markAiHealth("gemini", true);
+    return { ok: true, message: `Gemini answered "${text.slice(0, 20)}" in ${((Date.now() - started) / 1000).toFixed(1)} s (${model}, ${geminiTier()} tier).` };
+  } catch (err) {
+    markAiHealth("gemini", false, errText(err));
+    return { ok: false, message: err instanceof QuotaError ? err.message : explainKeyError(err) };
+  }
+}
+
+/** One tiny Claude call on the chosen model (costs a fraction of a cent, counted in its limit). */
+export async function testClaude(): Promise<{ ok: boolean; message: string }> {
+  const started = Date.now();
+  try {
+    const { text, model } = await claudeWrite({ prompt: "Reply with the single word OK.", purpose: "connection test", reason: "test from Settings", urgent: true });
+    return { ok: true, message: `Claude answered "${text.slice(0, 20)}" in ${((Date.now() - started) / 1000).toFixed(1)} s (${model}).` };
+  } catch (err) {
+    return { ok: false, message: errText(err) };
+  }
 }

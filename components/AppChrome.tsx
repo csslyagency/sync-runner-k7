@@ -48,6 +48,7 @@ export function AppChrome({
   signOut,
   autopilot,
   account,
+  aiProblem = null,
 }: {
   children: ReactNode;
   ai: boolean;
@@ -58,6 +59,8 @@ export function AppChrome({
   /** accounts mode: who is signed in (owners also get the Admin page) */
   account?: { name: string; email: string; admin: boolean };
   autopilot: AutopilotState;
+  /** Gemini keeps failing and nothing covers for it: why */
+  aiProblem?: string | null;
 }) {
   const path = usePathname() ?? "/";
   const [menu, setMenu] = useState(false);
@@ -222,7 +225,15 @@ export function AppChrome({
             </div>
           </div>
         )}
-        <main className="safe-bottom mx-auto w-full max-w-6xl px-4 py-6 sm:px-6 sm:py-8 lg:px-10 lg:py-10">{children}</main>
+        <main className="safe-bottom mx-auto w-full max-w-6xl px-4 py-6 sm:px-6 sm:py-8 lg:px-10 lg:py-10">
+          {aiProblem && path !== "/settings" && (
+            <Link href="/settings#connections" className="mb-5 block rounded-2xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-900 transition hover:border-red-300" role="alert">
+              <span className="font-semibold">Gemini isn&apos;t writing:</span> {aiProblem.slice(0, 220)}{" "}
+              <span className="whitespace-nowrap font-medium underline">Fix it in Settings, or add Claude as backup →</span>
+            </Link>
+          )}
+          {children}
+        </main>
       </div>
 
       {/* phone tab bar: floating */}

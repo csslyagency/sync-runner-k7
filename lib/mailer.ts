@@ -36,7 +36,7 @@ const DAY = 86_400_000;
 const WARMUP_START = 30;
 const WARMUP_STEP = 30;
 /** A personal Gmail account allows ~500 a day; cold email from one stays far below that. */
-const GMAIL_MAX = 100;
+export const GMAIL_MAX = 100; // Google allows about 100 a day from a personal Gmail
 const GMAIL_WARMUP_START = 20;
 const GMAIL_WARMUP_STEP = 10;
 

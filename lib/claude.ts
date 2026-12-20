@@ -2,9 +2,10 @@
 import type Anthropic from "@anthropic-ai/sdk";
 import type { z } from "zod";
 import { SpendLimitError } from "./ai-errors";
-import { db, now } from "./db";
+import { aiSpend, logAiUse, markAiHealth, monthSpend, recentAiUse } from "./ai-usage";
+import { parseJson } from "./db";
 import { getSecret } from "./secrets";
-import { getSettings } from "./settings";
+import { getSettings, setting } from "./settings";
 import { tenantBag } from "./tenant";
 
 /**
@@ -17,6 +18,8 @@ import { tenantBag } from "./tenant";
  *   writing doesn't need deep thinking), and the long, unchanging instructions and profile are
  *   sent as a cached prefix, so a run of emails pays full price for them once.
  * - Every call is logged in ai_usage with its tokens, cost and why Claude was needed (Settings shows it).
+ * - A Claude.ai Pro or Max subscription doesn't pay for this: the API is billed on its own, from
+ *   credits bought at console.anthropic.com.
  */
 
 export interface ClaudeModel {
@@ -58,10 +61,25 @@ export function costOf(
 
 export const CLAUDE_LIMIT_DEFAULT = 1; // US dollars in any 24 hours
 export const CLAUDE_LIMIT_MAX = 50;
+export const CLAUDE_MONTHLY_MAX = 500;
+
+/** The models the saved key listed when it was connected (so a newer model can be picked too). */
+export function claudeKeyModels(): string[] {
+  return parseJson<string[]>(setting("claude_models"), []).filter((m) => /^claude-/.test(m));
+}
 
 export function claudeModel(): ClaudeModel {
   const id = getSettings().claude_model;
-  return CLAUDE_MODELS.find((m) => m.id === id) ?? CLAUDE_MODELS[0];
+  const known = CLAUDE_MODELS.find((m) => m.id === id);
+  if (known) return known;
+  if (claudeKeyModels().includes(id)) return { ...priceOf(id), id, label: id }; // unknown prices count high
+  return CLAUDE_MODELS[0];
+}
+
+/** The monthly budget in US dollars (0: no monthly budget, only the 24-hour limit). */
+export function claudeMonthlyLimit(): number {
+  const n = Number(getSettings().claude_monthly_usd);
+  return Number.isFinite(n) && n > 0 ? Math.min(CLAUDE_MONTHLY_MAX, n) : 0;
 }
 
 /** The spending limit for any 24 hours, in US dollars. */
@@ -89,14 +107,8 @@ export interface ClaudeSpend {
 
 /** Claude's calls and cost over the last `days` days. */
 export function claudeSpend(days = 1): ClaudeSpend {
-  try {
-    const r = db()
-      .prepare("SELECT COUNT(*) AS calls, COALESCE(SUM(usd), 0) AS usd FROM ai_usage WHERE provider = 'claude' AND julianday(created_at) > julianday('now', ?)")
-      .get(`-${days} days`) as { calls: number; usd: number };
-    return { calls: Number(r.calls), usd: Number(r.usd) };
-  } catch {
-    return { calls: 0, usd: 0 };
-  }
+  const { usd, calls } = aiSpend("claude", days);
+  return { usd, calls };
 }
 
 export interface ClaudeUse {
@@ -109,36 +121,21 @@ export interface ClaudeUse {
 
 /** The latest times Claude stepped in, newest first (Settings shows why). */
 export function recentClaudeUse(limit = 5): ClaudeUse[] {
-  try {
-    return db()
-      .prepare("SELECT created_at AS at, model, purpose, reason, usd FROM ai_usage WHERE provider = 'claude' ORDER BY id DESC LIMIT ?")
-      .all(limit) as ClaudeUse[];
-  } catch {
-    return [];
-  }
+  return recentAiUse("claude", limit) as ClaudeUse[];
 }
 
 function record(model: string, usage: Parameters<typeof costOf>[1], purpose: string, reason: string): void {
-  try {
-    db()
-      .prepare(
-        `INSERT INTO ai_usage (provider, model, purpose, reason, input_tokens, cache_write_tokens, cache_read_tokens, output_tokens, usd, created_at)
-         VALUES ('claude', ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-      )
-      .run(
-        model,
-        purpose,
-        reason.slice(0, 300),
-        usage.input_tokens,
-        usage.cache_creation_input_tokens ?? 0,
-        usage.cache_read_input_tokens ?? 0,
-        usage.output_tokens,
-        costOf(model, usage),
-        now(),
-      );
-  } catch (err) {
-    console.error("[claude] couldn't log the call's cost:", err instanceof Error ? err.message : err);
-  }
+  logAiUse({
+    provider: "claude",
+    model,
+    purpose,
+    reason,
+    input: usage.input_tokens,
+    cacheWrite: usage.cache_creation_input_tokens ?? 0,
+    cacheRead: usage.cache_read_input_tokens ?? 0,
+    output: usage.output_tokens,
+    usd: costOf(model, usage),
+  });
 }
 
 // ---------------------------------------------------------------- the client
@@ -241,6 +238,11 @@ export async function claudeWrite(req: ClaudeRequest): Promise<{ text: string; p
   if (spent + estimate(model, req) > limit) {
     throw new SpendLimitError(`Claude's spending limit ($${limit.toFixed(2)} in 24 hours) is used up ($${spent.toFixed(2)} spent).`);
   }
+  const monthly = claudeMonthlyLimit();
+  if (monthly > 0) {
+    const month = monthSpend("claude").usd;
+    if (month + estimate(model, req) > monthly) throw new SpendLimitError(`Claude's monthly budget ($${monthly.toFixed(2)}) is used up ($${month.toFixed(2)} spent this month).`);
+  }
   const c = await client(key);
   const format = req.schema ? (await import("@anthropic-ai/sdk/helpers/zod")).zodOutputFormat(req.schema) : undefined;
   let res;
@@ -260,12 +262,21 @@ export async function claudeWrite(req: ClaudeRequest): Promise<{ text: string; p
       { timeout: req.urgent ? 45_000 : 120_000, maxRetries: req.urgent ? 1 : 2 },
     );
   } catch (err) {
-    throw new Error(await explainClaudeError(err, model.id));
+    const why = await explainClaudeError(err, model.id);
+    markAiHealth("claude", false, why);
+    throw new Error(why);
   }
   const served = res.model || model.id;
   record(served, res.usage, req.purpose, req.reason); // billed even when the answer is no use
-  if (res.stop_reason === "refusal") throw new Error("Claude declined to write this one.");
-  if (res.stop_reason === "max_tokens") throw new Error("Claude's answer was cut off.");
+  if (res.stop_reason === "refusal") {
+    markAiHealth("claude", false, "Claude declined to write this one.");
+    throw new Error("Claude declined to write this one.");
+  }
+  if (res.stop_reason === "max_tokens") {
+    markAiHealth("claude", false, "Claude's answer was cut off.");
+    throw new Error("Claude's answer was cut off.");
+  }
+  markAiHealth("claude", true);
   // House style: "resume", never the accented spelling.
   const text = res.content
     .flatMap((b) => (b.type === "text" ? [b.text] : []))

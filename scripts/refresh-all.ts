@@ -51,6 +51,7 @@ async function main() {
   const { rescoreAll } = await import("../lib/score");
   const { mergeDuplicateCompanies } = await import("../lib/ingest/store");
   const { enrichCompanies, enrichmentCandidates } = await import("../lib/contacts");
+  const { domainCandidates, findDomains } = await import("../lib/domains");
   const { getSecret } = await import("../lib/secrets");
   const { getRun, pool, sleep, startRun } = await import("../lib/runner");
   const { runAutopilot } = await import("../lib/autopilot");
@@ -145,7 +146,7 @@ async function main() {
     log(`Changed this run: ${found1.companies.length} companies, ${found1.jobs.length} jobs, ${found1.people.length} contacts`);
 
     // ------------------------------------------------------------ 2. each person: their copy, scored
-    type Work = { u: UserRow; label: string; remote: Tenant; local: Tenant; client: Client; wanted: { key: string; score: number }[] };
+    type Work = { u: UserRow; label: string; remote: Tenant; local: Tenant; client: Client; wanted: { key: string; score: number }[]; noSite: { key: string; score: number }[] };
     const works: Work[] = [];
     const failed = new Set<number>();
     let masterCompanies = companiesOf();
@@ -157,14 +158,18 @@ async function main() {
         const client = createClient({ url: u.db_url, authToken: GROUP });
         const conn = runAs(local, () => db());
         await pullToWorkCopy(client, conn, () => {}, PERSONAL_TABLES);
-        const wanted = runAs(local, () => {
+        const { wanted, noSite } = runAs(local, () => {
           const copied = replayCatalog(found1, masterCompanies);
           mergeDuplicateCompanies();
           rescoreAll();
           log(`${label}: ${copied.jobs} job and ${copied.companies} company changes copied, matches scored`);
-          return enrichmentCandidates(perPerson).map((c) => ({ key: c.key, score: Number(c.ai_score ?? c.best_score ?? 0) }));
+          return {
+            wanted: enrichmentCandidates(perPerson).map((c) => ({ key: c.key, score: Number(c.ai_score ?? c.best_score ?? 0) })),
+            // good matches ColdDoor knows no website for: their founders can't be looked up until it does
+            noSite: domainCandidates(120),
+          };
         });
-        works.push({ u, label, remote, local, client, wanted });
+        works.push({ u, label, remote, local, client, wanted, noSite });
       } catch (err) {
         failed.add(u.id);
         log(`${label}: failed (${err instanceof Error ? err.message : err})`);
@@ -175,9 +180,27 @@ async function main() {
     const best = new Map<string, number>();
     for (const w of works) for (const c of w.wanted) best.set(c.key, Math.max(best.get(c.key) ?? 0, c.score));
     const keys = [...best.entries()].sort((a, b) => b[1] - a[1]).slice(0, Math.max(perPerson, 250)).map(([k]) => k);
-    const ids = keys.length
-      ? (master.prepare(`SELECT id FROM companies WHERE "key" IN (${keys.map(() => "?").join(",")})`).all(...keys) as { id: number }[]).map((r) => r.id)
-      : [];
+    // ids for these keys, in the same order (best match first)
+    const idsOf = (list: string[]) => {
+      if (!list.length) return [];
+      const rows = master.prepare(`SELECT id, "key" FROM companies WHERE "key" IN (${list.map(() => "?").join(",")})`).all(...list) as { id: number; key: string }[];
+      const byKey = new Map(rows.map((r) => [r.key, r.id]));
+      return list.map((k) => byKey.get(k)).filter((id): id is number => id !== undefined);
+    };
+    const ids = idsOf(keys);
+    // websites first, for the best matches that have none (40 a run; each is tried once a fortnight),
+    // so their founders can be looked up in this same run
+    const noSite = new Map<string, number>();
+    for (const w of works) for (const c of w.noSite) noSite.set(c.key, Math.max(noSite.get(c.key) ?? 0, c.score));
+    const siteKeys = [...noSite.entries()].sort((a, b) => b[1] - a[1]).map(([k]) => k);
+    if (siteKeys.length) {
+      try {
+        const sited = await runAs(catalogTenant, () => findDomains(log, idsOf(siteKeys.slice(0, 200)), { max: 40 }));
+        for (const id of sited) if (!ids.includes(id)) ids.push(id);
+      } catch (err) {
+        log(`Websites: failed (${err instanceof Error ? err.message.slice(0, 80) : "error"})`);
+      }
+    }
     const emails = ids.length ? await runAs(catalogTenant, () => enrichCompanies(log, ids)) : 0;
     const found2 = { companies: changedRows(master, "companies", after1.companies), jobs: [] as Row[], people: changedRows(master, "people", after1.people) };
     masterCompanies = companiesOf();

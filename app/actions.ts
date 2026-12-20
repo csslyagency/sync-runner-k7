@@ -152,6 +152,14 @@ export async function connectClaudeAction(...args: Parameters<typeof impl.connec
   return withUser(() => impl.connectClaudeAction(...args));
 }
 
+export async function testGeminiAction() {
+  return withUser(() => impl.testAiAction("gemini"));
+}
+
+export async function testClaudeAction() {
+  return withUser(() => impl.testAiAction("claude"));
+}
+
 export async function disconnectClaudeAction(...args: Parameters<typeof impl.disconnectClaudeAction>) {
   return withUser(() => impl.disconnectClaudeAction(...args));
 }

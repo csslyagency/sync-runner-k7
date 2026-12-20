@@ -4,11 +4,11 @@
  */
 
 import { revalidatePath } from "next/cache";
-import { aiReady, analyzeProfile, applyKit, FREE_MODELS, interviewPrep, listModelsFor, rewriteLinkedIn, type ApplyKit, type InterviewPrep, type LinkedInRewrite, explainKeyError } from "@/lib/ai";
+import { aiReady, analyzeProfile, applyKit, FREE_MODELS, interviewPrep, listModelsFor, rewriteLinkedIn, testClaude, testGemini, type ApplyKit, type InterviewPrep, type LinkedInRewrite, explainKeyError } from "@/lib/ai";
 import { ANSWER_LABELS, cachedAi, jobDetail, saveAi, saveAnswers, setJobMark, type ApplyAnswers, type JobMark } from "@/lib/jobs";
 import { cachedSenders, checkKey, clearBrevoCache, createSender, refreshBrevo, validateSender } from "@/lib/brevo";
 import { getSecret, setSecret } from "@/lib/secrets";
-import { checkClaudeKey, CLAUDE_LIMIT_MAX, CLAUDE_MODELS, DEFAULT_CLAUDE_MODEL } from "@/lib/claude";
+import { checkClaudeKey, CLAUDE_LIMIT_MAX, CLAUDE_MODELS, CLAUDE_MONTHLY_MAX, claudeKeyModels, DEFAULT_CLAUDE_MODEL } from "@/lib/claude";
 import { removeResumeVersion, saveResumeVersion, VERSION_LABELS, type ResumeChoice } from "@/lib/resume-versions";
 import type { Variant } from "@/lib/resume";
 import { testAdzuna, testJooble } from "@/lib/ingest/apis";
@@ -473,7 +473,10 @@ export async function saveSettingsAction(form: FormData): Promise<void> {
   if (patch.send_mode !== undefined && !["auto", "draft", "dryrun"].includes(String(patch.send_mode))) patch.send_mode = "review";
   if (patch.send_via !== undefined && patch.send_via !== "gmail") patch.send_via = "brevo";
   if (patch.resume_mode !== undefined && !["versions", "tailored", "default"].includes(String(patch.resume_mode))) patch.resume_mode = "versions";
-  if (patch.claude_model !== undefined && !CLAUDE_MODELS.some((m) => m.id === patch.claude_model)) patch.claude_model = DEFAULT_CLAUDE_MODEL;
+  if (patch.claude_model !== undefined && !CLAUDE_MODELS.some((m) => m.id === patch.claude_model) && !claudeKeyModels().includes(String(patch.claude_model))) patch.claude_model = DEFAULT_CLAUDE_MODEL;
+  if (patch.gemini_tier !== undefined && patch.gemini_tier !== "paid") patch.gemini_tier = "free";
+  if (typeof patch.gemini_monthly_usd === "number") patch.gemini_monthly_usd = Math.max(0, Math.min(500, Math.round(patch.gemini_monthly_usd * 100) / 100));
+  if (typeof patch.claude_monthly_usd === "number") patch.claude_monthly_usd = Math.max(0, Math.min(CLAUDE_MONTHLY_MAX, Math.round(patch.claude_monthly_usd * 100) / 100));
   if (typeof patch.claude_daily_usd === "number") patch.claude_daily_usd = Math.max(0.05, Math.min(CLAUDE_LIMIT_MAX, Math.round(patch.claude_daily_usd * 100) / 100));
   if (typeof patch.sender_email === "string") {
     patch.sender_email = (patch.sender_email as string).toLowerCase();
@@ -530,11 +533,19 @@ export async function connectClaudeAction(_prev: string | null, form: FormData):
     return err instanceof Error ? err.message : String(err);
   }
   setSecret("anthropic_api_key", key);
+  putSetting("claude_models", JSON.stringify(models.filter((m) => /^claude-/.test(m))));
   const s = getSettings();
   const usable = CLAUDE_MODELS.filter((m) => models.includes(m.id));
   if (usable.length && !usable.some((m) => m.id === s.claude_model)) saveSettings({ claude_model: usable[0].id });
   refreshAll();
   return `Connected. Claude steps in when Gemini can't write, up to $${s.claude_daily_usd.toFixed(2)} in any 24 hours.${usable.length ? "" : " (This key didn't list the usual models: check its workspace in the Anthropic Console.)"}`;
+}
+
+/** Settings → Test: one tiny call to the provider, and what came back. */
+export async function testAiAction(provider: "gemini" | "claude"): Promise<string> {
+  const r = provider === "claude" ? await testClaude() : await testGemini();
+  refreshAll();
+  return r.ok ? r.message : `Didn't work: ${r.message}`;
 }
 
 export async function disconnectClaudeAction(): Promise<void> {

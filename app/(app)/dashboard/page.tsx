@@ -1,3 +1,5 @@
+import { CapacityPanel } from "@/components/CapacityPanel";
+import { sendingCapacity } from "@/lib/capacity";
 import Link from "next/link";
 import { ActivityChart } from "@/components/ActivityChart";
 import { ApplyToday } from "@/components/ApplyToday";
@@ -143,6 +145,9 @@ export default async function DashboardPage() {
           <p className="text-xs text-muted">
             Today: {allowance.used} of {allowance.cap} sent{allowance.warming ? " (warming up)" : ""}
           </p>
+        </div>
+        <div className="mt-3">
+          <CapacityPanel c={sendingCapacity()} compact />
         </div>
         <div className="mt-4">
           <ActivityChart sent={d.sent} replies={d.replies} />
