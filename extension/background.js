@@ -1,8 +1,9 @@
 // The extension's background worker: does the work for the popup, the keyboard shortcut and the
-// box in the page, accepts the one-click connect from ColdDoor's Settings page, and fills a job's
-// form by itself when you opened that job from ColdDoor (Dashboard → Apply, or Next job). It never
-// submits anything: you check the form and press Submit.
-import { api, expectFill, fillTab, forgetFill, getConfig, lookAt, openNextJob, pendingFills, scanTab, setConfig, showNote, showProblem } from "./shared.js";
+// box in the page, accepts the one-click connect from ColdDoor's Settings page, fills a job's form
+// by itself when you opened that job from ColdDoor (Dashboard → Apply, or Next job), and fills your
+// whole apply list in background tabs when you press "Fill these for me". It submits an application
+// only when you press Submit for it in ColdDoor, after you've seen what goes out.
+import { api, expectFill, fillTab, forgetFill, getConfig, lookAt, openNextJob, pendingFills, scanTab, setConfig, setMissing, showNote, showProblem, submitTab } from "./shared.js";
 
 // Sites allowed to hand the extension a key (also listed under externally_connectable in the manifest)
 const COLDDOOR_ORIGINS = [/^https:\/\/colddoor\.vercel\.app$/, /^http:\/\/localhost(:\d+)?$/, /^http:\/\/127\.0\.0\.1(:\d+)?$/];
@@ -21,7 +22,7 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
   switch (msg?.type) {
     case "look":
       return reply(
-        chrome.tabs.get(msg.tabId).then(async (tab) => lookAt(tab, msg.job ?? (await pendingFills())[tab.id]?.job)),
+        chrome.tabs.get(msg.tabId).then(async (tab) => lookAt(tab, msg.job ?? (await pendingFills())[tab.id]?.job ?? Object.values((await getBatch()).items).find((i) => i.tabId === tab.id)?.job)),
         sendResponse,
       );
     case "fill":
@@ -30,7 +31,27 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
         sendResponse,
       );
     case "applied":
-      return reply(api("applied", { method: "POST", body: { job: msg.job, applied: msg.applied !== false } }), sendResponse);
+      return reply(
+        api("applied", { method: "POST", body: { job: msg.job, applied: msg.applied !== false } }).then(async (r) => {
+          if (msg.applied !== false && (await getBatch()).items[msg.job]) await patchItem(msg.job, { status: "submitted", message: "You submitted it" });
+          return r;
+        }),
+        sendResponse,
+      );
+    case "set-missing": {
+      // from the box in the page: what you typed for the questions ColdDoor didn't know
+      const tabId = msg.tabId ?? sender.tab?.id;
+      if (!tabId) return false;
+      return reply(
+        chrome.tabs.get(tabId).then(async (tab) => {
+          const r = await setMissing(tab, { answers: msg.answers ?? [], keep: msg.keep !== false });
+          const item = Object.values((await getBatch()).items).find((i) => i.tabId === tabId);
+          if (item) await patchItem(item.job, statusOf(r));
+          return { ok: true, failed: r.failed };
+        }),
+        sendResponse,
+      );
+    }
     case "next": {
       // from the popup (it says which tab) or from the box in the page (its own tab)
       const tabId = msg.tabId ?? sender.tab?.id;
@@ -86,10 +107,233 @@ chrome.runtime.onMessageExternal.addListener((msg, sender, sendResponse) => {
       sendResponse,
     );
   }
+  // Dashboard → "Fill these for me", and what you do there with each one
+  if (msg?.type === "colddoor-batch" || msg?.type === "colddoor-answers" || msg?.type === "colddoor-submit" || msg?.type === "colddoor-show" || msg?.type === "colddoor-drop" || msg?.type === "colddoor-state") {
+    return reply(
+      getConfig().then(async (c) => {
+        if (!c.key || c.server !== origin) return { error: "Connect the extension to this ColdDoor first." };
+        const job = Number.isInteger(msg.job) && msg.job > 0 ? msg.job : null;
+        if (msg.type === "colddoor-batch") return addToBatch(Array.isArray(msg.jobs) ? msg.jobs : []);
+        if (msg.type === "colddoor-state") return batchView();
+        if (!job) return { error: "Which job?" };
+        if (msg.type === "colddoor-show") return showItem(job);
+        if (msg.type === "colddoor-drop") return dropItem(job);
+        if (msg.type === "colddoor-answers") return answerItem(job, Array.isArray(msg.answers) ? msg.answers.slice(0, 60) : [], msg.keep !== false);
+        return submitItem(job);
+      }),
+      sendResponse,
+    );
+  }
   return false;
 });
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+// ------------------------------------------------------------ filling your whole list
+
+const TOGETHER = 2; // jobs filled at the same time
+const STUCK_MS = 3 * 60_000; // a fill that stopped (Chrome put the extension to sleep) is picked up again
+// their terms don't allow application tools: you apply there yourself
+const NOT_HERE = /(^|\.)(linkedin\.com|indeed\.[a-z.]+|naukri\.com|glassdoor\.[a-z.]+|seek\.com(\.au)?|jobstreet\.[a-z.]+|wellfound\.com|angel\.co|foundit\.in|monster\.[a-z.]+)$/i;
+const OPEN_STATES = new Set(["opening", "filling"]);
+
+async function getBatch() {
+  const { batch } = await chrome.storage.session.get("batch");
+  return batch ?? { order: [], items: {} };
+}
+let writing = Promise.resolve();
+/** Changes one item (one write at a time, so two fills never overwrite each other). */
+function patchItem(job, patch) {
+  writing = writing.then(async () => {
+    const b = await getBatch();
+    if (!b.items[job]) return;
+    b.items[job] = { ...b.items[job], ...patch, at: Date.now() };
+    await chrome.storage.session.set({ batch: b });
+  }, () => undefined);
+  return writing;
+}
+
+const statusOf = (r) => ({
+  missing: r.missing ?? [],
+  check: (r.check ?? []).slice(0, 30),
+  ai: (r.ai ?? []).slice(0, 30),
+  by: r.by ?? null,
+  filled: r.filled ?? 0,
+  resume: r.resume ?? "none",
+  captcha: Boolean(r.captcha),
+  note: r.note ?? null,
+  status: (r.missing ?? []).some((m) => m.required) || (r.resumeBox && !["attached", "kept"].includes(r.resume)) ? "needs" : "ready",
+  message: r.resumeBox && !["attached", "kept"].includes(r.resume) ? "Your résumé didn't go in: open the page and attach it." : null,
+});
+
+/** What ColdDoor shows: every job on the run, in order (no tab ids, nothing of the pages themselves). */
+async function batchView() {
+  const b = await getBatch();
+  return { items: b.order.map((id) => b.items[id]).filter(Boolean).map(({ tabId, ...i }) => ({ ...i, open: Boolean(tabId) })) };
+}
+
+async function addToBatch(jobs) {
+  const add = jobs
+    .slice(0, 25)
+    .filter((j) => j && Number.isInteger(j.job) && j.job > 0 && typeof j.url === "string" && openable(j.url))
+    .map((j) => ({ job: j.job, url: j.url, title: String(j.title ?? "").slice(0, 200), company: String(j.company ?? "").slice(0, 120) }));
+  writing = writing.then(async () => {
+    const b = await getBatch();
+    for (const j of add) {
+      const had = b.items[j.job];
+      if (had && !["failed", "closed", "blocked"].includes(had.status)) continue;
+      const blocked = NOT_HERE.test(new URL(j.url).hostname);
+      b.items[j.job] = { ...j, tabId: null, status: blocked ? "blocked" : "queued", reason: blocked ? "terms" : null, message: blocked ? "This site doesn't allow application tools: open it and apply there yourself." : null, missing: [], check: [], ai: [], filled: 0, at: Date.now() };
+      if (!b.order.includes(j.job)) b.order.push(j.job);
+    }
+    await chrome.storage.session.set({ batch: b });
+  }, () => undefined);
+  await writing;
+  await chrome.alarms.create("batch", { periodInMinutes: 0.5 });
+  void runBatch();
+  return batchView();
+}
+
+/** Starts the next queued jobs, a few at a time; picks up ones that stopped halfway. */
+async function runBatch() {
+  const list = async () => {
+    const b = await getBatch();
+    return b.order.map((id) => b.items[id]).filter(Boolean);
+  };
+  for (const i of await list()) if (OPEN_STATES.has(i.status) && Date.now() - i.at > STUCK_MS) await patchItem(i.job, { status: "queued" });
+  const items = await list();
+  const active = items.filter((i) => OPEN_STATES.has(i.status)).length;
+  const next = items.filter((i) => i.status === "queued").slice(0, Math.max(0, TOGETHER - active));
+  for (const i of next) void fillItem(i.job);
+  if (!active && !next.length) await chrome.alarms.clear("batch");
+}
+chrome.alarms?.onAlarm.addListener((a) => {
+  if (a.name === "batch") void runBatch();
+});
+
+/** Waits for a tab to finish loading (30 s at most). */
+async function loaded(tabId) {
+  for (let i = 0; i < 60; i++) {
+    const t = await chrome.tabs.get(tabId).catch(() => null);
+    if (!t) return null;
+    if (t.status === "complete") return t;
+    await sleep(500);
+  }
+  return chrome.tabs.get(tabId).catch(() => null);
+}
+
+/** On a job description page: opens its Apply step (one plain "Apply" link or button). */
+function pressApply() {
+  const text = (e) => (e.innerText || e.value || e.getAttribute("aria-label") || "").replace(/\s+/g, " ").trim().toLowerCase();
+  const ok = /^(apply|apply now|apply here|apply online|apply for (this )?(job|role|position)|apply to (this )?(job|role|position)|start (your )?application|i'?m interested|apply with resume)$/;
+  const e = [...document.querySelectorAll("a, button, [role='button'], input[type='button']")].find((x) => {
+    const r = x.getBoundingClientRect();
+    return ok.test(text(x)) && r.width > 5 && r.height > 5 && !/linkedin|indeed|google|facebook|seek/i.test(`${x.href ?? ""} ${x.className}`);
+  });
+  if (!e) return false;
+  if (e.tagName === "A") e.removeAttribute("target"); // stay in this tab
+  e.click();
+  return true;
+}
+
+async function fillItem(job) {
+  await patchItem(job, { status: "opening", message: null });
+  const item = (await getBatch()).items[job];
+  if (!item) return;
+  const fail = async (status, message, reason = null) => {
+    await patchItem(job, { status, message, reason });
+    void runBatch();
+  };
+  try {
+    let tab = item.tabId ? await chrome.tabs.get(item.tabId).catch(() => null) : null;
+    if (!tab) {
+      tab = await chrome.tabs.create({ url: item.url, active: false });
+      await patchItem(job, { tabId: tab.id });
+    }
+    tab = await loaded(tab.id);
+    if (!tab?.url) return fail("failed", "The page didn't open. Try again, or open it yourself.");
+    if (!(await chrome.permissions.contains({ origins: [`${new URL(tab.url).origin}/*`] })))
+      return fail("blocked", "Chrome doesn't let the extension fill this site yet: in the extension's settings, press “Allow on every site”. Or open it yourself.", "permission");
+    let form = null;
+    let pressed = false;
+    for (let i = 0; i < 12 && !form; i++) {
+      const scan = await scanTab(await chrome.tabs.get(tab.id)).catch(() => null);
+      if (scan && (scan.fields || scan.resumeInputs || scan.askable)) form = scan;
+      else if (i === 2 && !pressed) {
+        pressed = Boolean((await chrome.scripting.executeScript({ target: { tabId: tab.id }, func: pressApply }).catch(() => []))[0]?.result);
+        if (pressed) await loaded(tab.id);
+      } else await sleep(1500);
+    }
+    if (!form) return fail("failed", "No application form found on that page. Open it and press its Apply button; the extension fills the form there.");
+    await patchItem(job, { status: "filling" });
+    const r = await fillTab(await chrome.tabs.get(tab.id), { jobId: job });
+    if (r.error) return fail("failed", r.error);
+    await patchItem(job, statusOf(r));
+  } catch (e) {
+    await patchItem(job, { status: "failed", message: e?.message || "Couldn't fill this one. Open it and use the ColdDoor icon there." });
+  }
+  void runBatch();
+}
+
+async function withItem(job, fn) {
+  const item = (await getBatch()).items[job];
+  if (!item) return { error: "That job isn't on the list any more. Fill it again." };
+  const tab = item.tabId ? await chrome.tabs.get(item.tabId).catch(() => null) : null;
+  if (!tab) {
+    await patchItem(job, { status: "closed", message: "Its page was closed. Fill it again to reopen it." });
+    return { error: "Its page was closed. Fill it again to reopen it." };
+  }
+  return fn(tab, item);
+}
+
+const showItem = (job) =>
+  withItem(job, async (tab) => {
+    await chrome.tabs.update(tab.id, { active: true });
+    await chrome.windows.update(tab.windowId, { focused: true });
+    return { ok: true };
+  });
+
+async function dropItem(job) {
+  const item = (await getBatch()).items[job];
+  if (item?.tabId) await chrome.tabs.remove(item.tabId).catch(() => undefined);
+  writing = writing.then(async () => {
+    const b = await getBatch();
+    delete b.items[job];
+    b.order = b.order.filter((id) => id !== job);
+    await chrome.storage.session.set({ batch: b });
+  }, () => undefined);
+  await writing;
+  return batchView();
+}
+
+const answerItem = (job, answers, keep) =>
+  withItem(job, async (tab) => {
+    const clean = answers
+      .filter((a) => a && typeof a.id === "string" && typeof a.value === "string")
+      .map((a) => ({ id: a.id, question: String(a.question ?? "").slice(0, 700), type: String(a.type ?? "text"), value: a.value.slice(0, 5000) }));
+    const r = await setMissing(tab, { answers: clean, keep });
+    await patchItem(job, statusOf(r));
+    return { ...(await batchView()), failed: r.failed };
+  });
+
+const submitItem = (job) =>
+  withItem(job, async (tab, item) => {
+    await patchItem(job, { status: "submitting", message: null });
+    const r = await submitTab(tab);
+    if (r.state === "submitted") {
+      await patchItem(job, { status: "submitted", message: "Submitted: the site confirmed it" });
+      const mark = await api("applied", { method: "POST", body: { job, applied: true } }).catch(() => null);
+      return { ...(await batchView()), applied: mark?.applied ?? null };
+    }
+    const missing = r.missing?.length ? [...item.missing.filter((m) => !r.missing.some((x) => x.id === m.id)), ...r.missing] : item.missing;
+    await patchItem(job, { status: r.state === "missing" ? "needs" : "page", missing, message: r.message ?? "Open the page and finish it there." });
+    return batchView();
+  });
+
+chrome.tabs.onRemoved.addListener(async (tabId) => {
+  const item = Object.values((await getBatch()).items).find((i) => i.tabId === tabId);
+  if (item && item.status !== "submitted") await patchItem(item.job, { status: "closed", tabId: null, message: "Its page was closed." });
+});
 const filling = new Set(); // tabs being filled right now
 
 /**

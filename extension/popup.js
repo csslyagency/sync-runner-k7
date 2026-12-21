@@ -150,10 +150,17 @@ function resultBlock(r) {
   if (r.ai?.length)
     lines.push(
       h("p", { class: "ai-text strong" }, `${r.by ? `${r.by} wrote` : "The AI wrote"} ${r.ai.length} answer${r.ai.length === 1 ? "" : "s"} (marked blue). Read each one:`),
-      h("ul", { class: "small muted bullets" }, ...r.ai.slice(0, 5).map((a) => h("li", {}, `${a.label}: ${a.answer}`)), r.ai.length > 5 ? h("li", {}, `and ${r.ai.length - 5} more`) : null),
+      h("ul", { class: "small muted bullets" }, ...r.ai.slice(0, 5).map((a) => h("li", {}, `${a.label}${/[?:.]$/.test(a.label) ? "" : ":"} ${a.answer}`)), r.ai.length > 5 ? h("li", {}, `and ${r.ai.length - 5} more`) : null),
     );
   if (r.resume === "failed") lines.push(h("p", { class: "warn-text" }, "Couldn't attach the résumé here: drop it in yourself."));
   if (r.kept) lines.push(h("p", { class: "muted small" }, `${r.kept} field${r.kept === 1 ? " was" : "s were"} already filled; left as they were.`));
+  const typed = (r.missing ?? []).filter((m) => m.type !== "file");
+  if (typed.length)
+    lines.push(
+      h("p", { class: "warn-text strong" }, `${typed.length} thing${typed.length === 1 ? "" : "s"} ColdDoor doesn't know`),
+      h("p", { class: "muted small" }, "Type them in the ColdDoor box on the page (bottom right). They go into the form, and are remembered for the next ones."),
+    );
+  if (r.captcha) lines.push(h("p", { class: "warn-text small" }, "This form has a CAPTCHA: solve it on the page before you submit."));
   if (r.check?.length)
     lines.push(
       h("p", { class: "warn-text strong" }, `Left for you (marked amber): ${r.check.length}`),

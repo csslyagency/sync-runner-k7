@@ -248,6 +248,14 @@ export async function interviewPrepAction(...args: Parameters<typeof impl.interv
   return withUser(() => impl.interviewPrepAction(...args));
 }
 
+export async function updateSavedAnswerAction(...args: Parameters<typeof impl.updateSavedAnswerAction>) {
+  return withUser(() => impl.updateSavedAnswerAction(...args));
+}
+
+export async function deleteSavedAnswerAction(...args: Parameters<typeof impl.deleteSavedAnswerAction>) {
+  return withUser(() => impl.deleteSavedAnswerAction(...args));
+}
+
 export async function saveAnswersAction(...args: Parameters<typeof impl.saveAnswersAction>) {
   return withUser(() => impl.saveAnswersAction(...args));
 }

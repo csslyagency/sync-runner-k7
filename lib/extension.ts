@@ -7,6 +7,7 @@ import { boardsIn } from "./ingest/ats";
 import { ANSWER_LABELS, cachedAi, getAnswers, jobDetail, saveAi, setJobMark, type JobMark } from "./jobs";
 import { getProfile } from "./profile";
 import { resumeVersions, versionForRole, VERSION_LABELS, VERSIONS } from "./resume-versions";
+import { savedForAi } from "./saved-answers";
 import { getSettings, putSetting, setting } from "./settings";
 import { currentTenant, multiUser, NoTenantError, runAs } from "./tenant";
 
@@ -137,6 +138,38 @@ export interface FillValues {
   relocate: string;
   work_authorization: string;
   why_looking: string;
+  /** for forms with a separate middle-name box: "Asha Rao Iyer" → middle "Rao", last "Iyer" */
+  middle_name: string;
+  last_only: string;
+  /** for forms with a separate country-code list: "+91" and the number without it */
+  dial_code: string;
+  phone_national: string;
+  /** the currency your CTC is in, for lists next to salary boxes */
+  currency: string;
+}
+
+const DIAL: [RegExp, string][] = [
+  [/india/i, "+91"],
+  [/united arab|\buae\b|dubai/i, "+971"],
+  [/united kingdom|\buk\b|england/i, "+44"],
+  [/united states|\busa?\b|canada/i, "+1"],
+  [/singapore/i, "+65"],
+  [/australia/i, "+61"],
+  [/germany/i, "+49"],
+  [/netherlands/i, "+31"],
+  [/ireland/i, "+353"],
+  [/pakistan/i, "+92"],
+  [/bangladesh/i, "+880"],
+];
+
+/** "+91 98765 43210" → its code and the rest; no "+": the code of your country (from your location). */
+export function splitPhone(phone: string, country: string): { code: string; national: string } {
+  const p = phone.trim();
+  const m = /^\+\s*(\d{1,3}?)[\s-]*(\d[\d\s-]{6,})$/.exec(p) ?? null;
+  const known = DIAL.find(([, code]) => p.replace(/\s/g, "").startsWith(code));
+  if (known) return { code: known[1], national: p.replace(/\s/g, "").slice(known[1].length).replace(/\D/g, "") };
+  if (m) return { code: `+${m[1]}`, national: m[2].replace(/\D/g, "") };
+  return { code: DIAL.find(([re]) => re.test(country))?.[1] ?? "", national: p.replace(/[^\d]/g, "") };
 }
 
 export function fillValues(): FillValues {
@@ -146,6 +179,12 @@ export function fillValues(): FillValues {
   const parts = name.split(" ");
   const loc = p.location.split(",").map((x) => x.trim()).filter(Boolean);
   const years = a.years_experience || (p.analysis?.years_experience ? String(p.analysis.years_experience) : "");
+  const country = loc.length > 1 ? loc[loc.length - 1] : "";
+  const phone = splitPhone(a.phone, country || p.location);
+  const ctc = `${a.expected_ctc} ${a.current_ctc}`;
+  const currency = /₹|\binr\b|\blpa\b|\blakhs?\b|\brs\.?\b|crore/i.test(ctc)
+    ? "INR"
+    : (/\b(usd|eur|gbp|aed|sgd|aud|cad)\b/i.exec(ctc)?.[1]?.toUpperCase() ?? (/\$/.test(ctc) ? "USD" : /india/i.test(country) ? "INR" : ""));
   return {
     first_name: parts[0] ?? "",
     last_name: parts.length > 1 ? parts.slice(1).join(" ") : "",
@@ -167,6 +206,11 @@ export function fillValues(): FillValues {
     relocate: a.relocate,
     work_authorization: a.work_authorization,
     why_looking: a.why_looking,
+    middle_name: parts.length > 2 ? parts.slice(1, -1).join(" ") : "",
+    last_only: parts.length > 1 ? parts[parts.length - 1] : "",
+    dial_code: phone.code,
+    phone_national: phone.national,
+    currency,
   };
 }
 
@@ -499,7 +543,8 @@ export async function answersFor(
   if (!todo.length) return { answers, by: null, saved };
   if (!aiReady()) throw new Error("Connect Gemini (or Claude) in ColdDoor → Settings to have these answered.");
   const a = getAnswers();
-  const standard = Object.fromEntries((Object.keys(ANSWER_LABELS) as (keyof typeof ANSWER_LABELS)[]).map((k) => [ANSWER_LABELS[k], a[k]]));
+  // answers you typed on other forms count as facts too (personal ones never go to the AI)
+  const standard = { ...Object.fromEntries((Object.keys(ANSWER_LABELS) as (keyof typeof ANSWER_LABELS)[]).map((k) => [ANSWER_LABELS[k], a[k]])), ...savedForAi() };
   const j = jobId ? jobDetail(jobId) : null;
   const out = await formAnswers(getProfile(), standard, j, todo);
   for (const q of todo) {

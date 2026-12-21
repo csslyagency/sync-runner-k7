@@ -61,6 +61,7 @@ import { AUTH_COOKIE, SESSION_DAYS, signSession } from "@/lib/auth";
 import { currentTenant, multiUser } from "@/lib/tenant";
 import { newExtensionKey, removeExtensionKey } from "@/lib/extension";
 import { addToApplyToday, setApplyPerDay } from "@/lib/apply-list";
+import { deleteSavedAnswer, updateSavedAnswer } from "@/lib/saved-answers";
 
 const refreshAll = () => {
   revalidatePath("/", "layout");
@@ -788,6 +789,16 @@ export async function interviewPrepAction(jobId: number, fresh = false): Promise
   const { prep, model } = await interviewPrep(getProfile(), j);
   saveAi(jobId, "prep", JSON.stringify(prep), model);
   return { prep, model };
+}
+
+export async function updateSavedAnswerAction(id: number, value: string): Promise<void> {
+  updateSavedAnswer(Number(id), String(value));
+  refreshAll();
+}
+
+export async function deleteSavedAnswerAction(id: number): Promise<void> {
+  deleteSavedAnswer(Number(id));
+  refreshAll();
 }
 
 export async function saveAnswersAction(_prev: string | null, form: FormData): Promise<string> {

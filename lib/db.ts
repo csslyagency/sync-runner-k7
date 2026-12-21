@@ -122,7 +122,7 @@ CREATE INDEX IF NOT EXISTS idx_drafts_status ON drafts(status);
 type Conn = InstanceType<typeof Database>;
 
 // Bump when migrate() gains a step: hosted databases run it once, then skip the checks.
-const SCHEMA_VERSION = "13";
+const SCHEMA_VERSION = "14";
 type GlobalWithDb = typeof globalThis & {
   __founderlineDb?: Conn;
   __founderlineSyncedAt?: number;
@@ -216,6 +216,16 @@ function migrate(conn: Conn) {
     status TEXT,
     created_at TEXT NOT NULL,
     UNIQUE (source, ext_id)
+  )`);
+  // answers you typed on a form once and kept for the next ones (lib/saved-answers.ts)
+  conn.exec(`CREATE TABLE IF NOT EXISTS saved_answers (
+    id INTEGER PRIMARY KEY,
+    question_key TEXT NOT NULL UNIQUE,
+    question TEXT NOT NULL,
+    value TEXT NOT NULL,
+    personal INTEGER NOT NULL DEFAULT 0,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
   )`);
   conn.exec(`INSERT INTO settings ("key", value) VALUES ('schema_version', '${SCHEMA_VERSION}') ON CONFLICT("key") DO UPDATE SET value = excluded.value`);
 }

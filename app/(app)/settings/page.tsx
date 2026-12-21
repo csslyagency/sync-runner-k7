@@ -696,10 +696,11 @@ export default async function SettingsPage() {
           <div className="max-w-2xl">
             <h2 className="font-semibold">Browser extension: apply on careers pages faster</h2>
             <p className="mt-1 text-sm text-muted">
-              Fills application forms (Greenhouse, Lever, Ashby, Workable and most careers sites) with your Profile details and standard answers, writes the cover
-              letter and &ldquo;why us&rdquo; from the job&apos;s apply kit, answers the form&apos;s own questions in your voice (marked blue, from your profile and
-              résumé only), and attaches the résumé that fits the role. You check the form, answer what it leaves (marked amber) and press Submit yourself: it never
-              submits, never solves CAPTCHAs and never answers legal declarations or questions about gender, ethnicity, disability or the like.
+              Fills application forms (Greenhouse, Lever, Ashby, Keka, Workable and most careers sites) with your Profile details, attaches the résumé that fits the
+              role, writes the cover letter and answers the form&apos;s own questions in your voice. On the Dashboard, <strong>Fill these for me</strong> does your whole
+              list in background tabs: you read each one and submit it with one click. What it doesn&apos;t know, you type once and it&apos;s remembered (Profile →
+              Answers for application forms). It never submits on its own, never solves CAPTCHAs, never ticks consent boxes for you, and fills gender, date of birth
+              and the like only from what you typed yourself.
             </p>
           </div>
           <div className="flex flex-wrap gap-1.5">

@@ -129,6 +129,26 @@ A repeat is marked *Skipped* with the reason ("Not sent: you already emailed thi
 
 Tests only: `GMAIL_IMAP_HOST`, `GMAIL_IMAP_PORT` point the Gmail reader at a local stand-in. Tests: 36 checks on the rule, writing, planning, Google uploads, direct sends and follow-ups (stand-in Gmail, Google sender and mail transport), 10 on the script with mock Google services, and every earlier suite again.
 
+## Applying: the whole list filled, and answers typed once (21 Dec, extension 1.2.0)
+
+**Fields it missed before** (reported on a Keka form): "Middle Name" no longer gets the full name; a résumé box that says it fills the form from the file (Keka, Ashby-style) gets the résumé first, then the rest is filled once the site has read it; country codes in styled lists (Select2, Chosen), experience split into years and months, notice period in days, currency next to salary, and cities under their other name (Bengaluru/Bangalore) are recognised; searchable lists (country, city) are typed and picked.
+
+**Answers typed once.** What ColdDoor doesn't know shows in its box on the page and on the Dashboard; type it once and it goes into the form and is kept (Profile → Answers for application forms → *Answers saved from application forms*, editable). Every later form with the same question gets it, and the AI uses it for similar questions. Gender, date of birth and the like fill only from what you typed and are never sent to the AI. Consent and legal boxes are never kept or ticked for you.
+
+**Fill these for me** (Dashboard → Apply today). The extension opens each job on the list in the background, two at a time, fills it (details, résumé, AI answers, saved answers) and shows each one on the Dashboard with everything that goes out. You type what's missing, tick any consent, and press *Submit* for that application: the extension presses the form's own Submit, checks the site confirmed it, and marks the job applied. An error, another step, a sign-in or a CAPTCHA sends you to the page.
+
+**Why not fully automatic submitting.** Each application needs one click from you, after you've seen it:
+- Greenhouse's candidate agreement (MyGreenhouse) forbids using robots or other automated means on its service; SEEK/JobStreet forbid robots; Workable shows employers how to spot automated applications.
+- AI-written answers go out under your name: they should be read first.
+- Keka forms (like the one reported) have a CAPTCHA, which only you can solve.
+- LinkedIn, Indeed, Naukri, Glassdoor, SEEK, JobStreet, Wellfound, Foundit and Monster are never opened by it: their terms don't allow application tools.
+
+Company sites outside the usual careers services need *Allow on every site* once in the extension's settings.
+
+Database: schema 13 → 14 adds `saved_answers` (additive). Server: `POST /api/ext/save-answers`, and the form context includes saved answers.
+
+Tests: 22 checks of the form filler on a sample form built from a real Keka page's structure (résumé-first, code list, years/months, saved answers, consent, CAPTCHA, submit and confirmation), 28 of the background list (two at a time, blocked sites, typed answers, consent ticks, submit, errors, interrupted fills), 13 of saved answers and the API, a browser check of the Dashboard and Profile with a stand-in for the extension, and every earlier suite again. Not tested with the real extension on real employers' forms (nothing was submitted to any employer).
+
 ## Release (needs your approval)
 
 1. Merge the branch into `main` and push `main` to the public repository (the hourly runner uses it).
