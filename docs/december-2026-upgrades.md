@@ -135,6 +135,15 @@ Tests only: `GMAIL_IMAP_HOST`, `GMAIL_IMAP_PORT` point the Gmail reader at a loc
 
 **Answers typed once.** What ColdDoor doesn't know shows in its box on the page and on the Dashboard; type it once and it goes into the form and is kept (Profile → Answers for application forms → *Answers saved from application forms*, editable). Every later form with the same question gets it, and the AI uses it for similar questions. Gender, date of birth and the like fill only from what you typed and are never sent to the AI. Consent and legal boxes are never kept or ticked for you.
 
+**The AI's answers come in time.** On the live site these requests ran into the server's 60-second limit: Google's library has no time limit of its own, and when Gemini said its limit per minute was used up, ColdDoor waited it out, up to 65 seconds. A browser also stops an extension that waits longer than 30 seconds for a reply. For the extension nothing is waited out now (`geminiSoon`, `lib/ai.ts`):
+
+- Gemini busy or failing: the fallback model answers at once (Claude, when it's connected and Gemini asks to wait a minute).
+- Gemini slow: after 13 seconds the fallback model starts alongside it. The main model's answer still wins if it comes within 23 seconds.
+- The extension has a reply within 26 seconds (`inTime`, `app/api/ext/[op]/route.ts`). What isn't finished by then is written after the reply and saved, so *Fill again* on that page puts it in at once. The same form asked twice is written once.
+- When it took long, the server's log says why: models, error codes and seconds, nothing of the form or the profile.
+
+Cover letters and interview answers asked for on a job's page still wait for the main model. Every other AI request now gives up after two minutes instead of never.
+
 **Fill these for me** (Dashboard → Apply today). The extension opens each job on the list in the background, two at a time, fills it (details, résumé, AI answers, saved answers) and shows each one on the Dashboard with everything that goes out. You type what's missing, tick any consent, and press *Submit* for that application (or let it submit by itself, below): the extension presses the form's own Submit, checks the site confirmed it, and marks the job applied. An error, another step, a sign-in or a CAPTCHA sends you to the page.
 
 **Submit by itself** (Dashboard, off until switched on). A filled application is submitted without a click when nothing required is missing, the résumé went in and there's no CAPTCHA. Everything else waits on the Dashboard. It also waits when:
@@ -167,7 +176,7 @@ What made it slow, measured on real-size data (8,000 jobs, 700 emails) against a
 - **Nothing until all of it.** On a full load the menu and the page's outline now go first (`afterFrame`, `lib/tenant.ts`).
 - **Small buttons sent the whole page back.** Save, Hide, Not for me and Mark read save quietly, and the page refreshes once, 1.5 s after the last tap.
 - **Early taps.** On a first visit over slow internet, a tap before the scripts arrived was lost. It's remembered, shown, and carried out (`lib/early-taps.ts`).
-- **Waking up.** Vercel puts a server function to sleep after a few quiet minutes, and the next visit waits while all of it is loaded. Every function carried Chromium for résumé PDFs: 80 MB for the pages, 66 MB for "not found". On the live site (21 Dec, before this change) five functions that had been idle took 1.6–2.0 s for their first answer and 0.1 s after that. Chromium now ships with `/api/print` alone (`next.config.ts`, `lib/print-hosted.ts`), and the pages' function is about 7 MB. **Only `app/api/print/route.ts` may import `lib/print-hosted.ts`, and its `maxDuration` must stay different from every other route's: Vercel packs routes with the same limit into one function.** After a change there, `npx vercel inspect <deployment>` shows the sizes.
+- **Waking up.** Vercel puts a server function to sleep after a few quiet minutes, and the next visit waits while all of it is loaded. Every function carried Chromium for résumé PDFs: 80 MB for the pages, 66 MB for "not found". On the live site, functions that had been idle for about ten minutes took 1.6–2.6 s for their first answer (up to 4.6 s after some hours) and 0.1 s after that. Chromium now ships with `/api/print` alone (`next.config.ts`, `lib/print-hosted.ts`): the pages' function is 12 MB, and after 20 quiet minutes the first answer takes 0.8–1.1 s. **Only `app/api/print/route.ts` may import `lib/print-hosted.ts`, and its `maxDuration` must stay different from every other route's: Vercel packs routes with the same limit into one function.** After a change there, `npx vercel inspect <deployment>` shows the sizes.
 
 Timed with real taps, from finger down to the finished page, both versions side by side. "Slow" is 400 kbit/s with 0.4 s delay.
 
