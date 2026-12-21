@@ -1,6 +1,6 @@
 import crypto from "node:crypto";
 import { getUser, homeDb, tenantOf } from "./accounts";
-import { aiReady, applyKit, formAnswers, type ApplyKit, type FormQuestion } from "./ai";
+import { aiReady, applyKit, EXTENSION_WAIT_MS, formAnswers, type ApplyKit, type FormQuestion } from "./ai";
 import { db, now, parseJson } from "./db";
 import { getFile } from "./files";
 import { boardsIn } from "./ingest/ats";
@@ -9,7 +9,7 @@ import { getProfile } from "./profile";
 import { resumeVersions, versionForRole, VERSION_LABELS, VERSIONS } from "./resume-versions";
 import { savedForAi } from "./saved-answers";
 import { getSettings, putSetting, setting } from "./settings";
-import { currentTenant, multiUser, NoTenantError, runAs } from "./tenant";
+import { currentTenant, multiUser, NoTenantError, runAs, tenantBag } from "./tenant";
 
 /**
  * The browser extension ("Apply helper"): it fills a careers-page form from your ColdDoor
@@ -464,6 +464,19 @@ export function markApplied(jobId: number, applied: boolean): JobMark | null {
 /** Who wrote something, for the extension: "Gemini" or "Claude". */
 export const writerName = (model: string | null | undefined) => (!model ? null : model.startsWith("claude") ? "Claude" : "Gemini");
 
+/**
+ * What the AI is writing for this person right now. A form filled again before it's done waits for
+ * the same answer: it isn't written (or paid for) twice.
+ */
+function writing<T>(what: string, write: () => Promise<T>): Promise<T> {
+  const now = (tenantBag<{ __flWriting?: Map<string, Promise<unknown>> }>().__flWriting ??= new Map());
+  const same = now.get(what) as Promise<T> | undefined;
+  if (same) return same;
+  const work = write().finally(() => now.delete(what));
+  now.set(what, work);
+  return work;
+}
+
 /** The job's apply kit (cover letter, why this company, one-line pitch): cached, or written now (Gemini, or Claude when Gemini can't). */
 export async function kitForJob(jobId: number, fresh = false): Promise<ApplyKit & { by?: string | null }> {
   const cached = fresh ? null : cachedAi(jobId, "kit");
@@ -471,9 +484,11 @@ export async function kitForJob(jobId: number, fresh = false): Promise<ApplyKit 
   if (!aiReady()) throw new Error("Connect Gemini (or Claude) in ColdDoor → Settings first.");
   const j = jobDetail(jobId);
   if (!j) throw new Error("Job not found");
-  const { kit, model } = await applyKit(getProfile(), getSettings(), j);
-  saveAi(jobId, "kit", JSON.stringify(kit), model);
-  return { ...kit, by: writerName(model) };
+  return writing(`kit:${jobId}`, async () => {
+    const { kit, model } = await applyKit(getProfile(), getSettings(), j, EXTENSION_WAIT_MS);
+    saveAi(jobId, "kit", JSON.stringify(kit), model);
+    return { ...kit, by: writerName(model) };
+  });
 }
 
 export function cachedKit(jobId: number): ApplyKit | null {
@@ -546,12 +561,18 @@ export async function answersFor(
   // answers you typed on other forms count as facts too (personal ones never go to the AI)
   const standard = { ...Object.fromEntries((Object.keys(ANSWER_LABELS) as (keyof typeof ANSWER_LABELS)[]).map((k) => [ANSWER_LABELS[k], a[k]])), ...savedForAi() };
   const j = jobId ? jobDetail(jobId) : null;
-  const out = await formAnswers(getProfile(), standard, j, todo);
-  for (const q of todo) {
-    const answer = out.answers[q.id] ?? "";
-    answers[q.id] = answer;
-    if (jobId) saveAi(jobId, questionKey(q), JSON.stringify({ answer, question: q.label }), out.model);
-  }
+  // by question, not by the page's field ids: those can differ when the form is filled again
+  const out = await writing(`answers:${jobId}:${todo.map(questionKey).sort().join()}`, async () => {
+    const written = await formAnswers(getProfile(), standard, j, todo);
+    const byQuestion = new Map<string, string>();
+    for (const q of todo) {
+      const answer = written.answers[q.id] ?? "";
+      byQuestion.set(questionKey(q), answer);
+      if (jobId) saveAi(jobId, questionKey(q), JSON.stringify({ answer, question: q.label }), written.model);
+    }
+    return { byQuestion, model: written.model };
+  });
+  for (const q of todo) answers[q.id] = out.byQuestion.get(questionKey(q)) ?? "";
   return { answers, by: writerName(out.model), saved };
 }
 

@@ -1,3 +1,4 @@
+import { after } from "next/server";
 import { aiReady } from "@/lib/ai";
 import { appliedCounts, applyPerDay, nextOnApplyList } from "@/lib/apply-list";
 import { claudeReady } from "@/lib/claude";
@@ -40,9 +41,26 @@ import { listSavedAnswers, saveAnswer } from "@/lib/saved-answers";
  */
 
 export const dynamic = "force-dynamic";
-export const maxDuration = 60; // writing an apply kit takes Gemini a few seconds
+export const maxDuration = 120; // the AI may go on writing after the reply (inTime)
 
 type Ctx = { params: Promise<{ op: string }> };
+
+/** The browser stops an extension that waits longer than 30 seconds for a reply, so it always gets one before. */
+const REPLY_MS = 26_000;
+const STILL_WRITING = "Still writing. In a minute, open the page, press the ColdDoor icon and choose Fill again.";
+
+/** What the AI writes, or null when it needs longer: it then finishes after the reply, and is saved for the next try. */
+async function inTime<T extends object>(work: Promise<T>): Promise<T | null> {
+  let timer: NodeJS.Timeout | undefined;
+  const late = new Promise<null>((r) => (timer = setTimeout(() => r(null), REPLY_MS)));
+  try {
+    const done = await Promise.race([work, late]);
+    if (!done) after(() => work.then(() => undefined, () => undefined));
+    return done;
+  } finally {
+    clearTimeout(timer);
+  }
+}
 
 const idOf = (v: unknown): number | null => {
   const n = Number(v);
@@ -138,8 +156,8 @@ export async function POST(req: Request, { params }: Ctx) {
       const id = idOf(b.job);
       if (!id || !extJob(id)) return json({ error: "Pick the job first." }, 400);
       try {
-        const kit = await kitForJob(id, b.fresh === true);
-        return json({ kit });
+        const kit = await inTime(kitForJob(id, b.fresh === true));
+        return kit ? json({ kit }) : json({ error: STILL_WRITING }, 503);
       } catch (e) {
         return json({ error: (e as Error).message || "Gemini couldn't write it just now. Try again in a minute." }, 502);
       }
@@ -151,7 +169,8 @@ export async function POST(req: Request, { params }: Ctx) {
       const questions = cleanQuestions(b.questions);
       if (!questions.length) return json({ answers: {} });
       try {
-        return json(await answersFor(id, questions, b.fresh === true));
+        const out = await inTime(answersFor(id, questions, b.fresh === true));
+        return out ? json(out) : json({ error: STILL_WRITING }, 503);
       } catch (e) {
         return json({ error: (e as Error).message || "The AI couldn't answer just now. Try again in a minute." }, 502);
       }

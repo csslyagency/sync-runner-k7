@@ -259,7 +259,7 @@ export async function claudeWrite(req: ClaudeRequest): Promise<{ text: string; p
         betas: ["server-side-fallback-2026-07-01"],
         fallbacks: "default",
       },
-      { timeout: req.urgent ? 45_000 : 120_000, maxRetries: req.urgent ? 1 : 2 },
+      { timeout: req.urgent ? 40_000 : 120_000, maxRetries: req.urgent ? 1 : 2 },
     );
   } catch (err) {
     const why = await explainClaudeError(err, model.id);
