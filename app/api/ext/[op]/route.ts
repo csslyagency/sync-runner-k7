@@ -17,10 +17,13 @@ import {
   searchJobs,
   withCors,
   withExtensionKey,
+  claimApplication,
+  settleApplication,
 } from "@/lib/extension";
 import { getProfile } from "@/lib/profile";
 import { getSettings } from "@/lib/settings";
 import { currentTenant } from "@/lib/tenant";
+import { listSavedAnswers, saveAnswer } from "@/lib/saved-answers";
 
 /**
  * The browser extension's API. Every call carries the extension key (Authorization: Bearer …)
@@ -56,6 +59,8 @@ async function body(req: Request, max = 20_000): Promise<Record<string, unknown>
     return {};
   }
 }
+
+const savedList = () => listSavedAnswers().map((s) => ({ key: s.question_key, value: s.value }));
 
 export function OPTIONS() {
   return preflight();
@@ -102,7 +107,7 @@ export async function POST(req: Request, { params }: Ctx) {
   return withExtensionKey(req, async () => {
     let b: Record<string, unknown>;
     try {
-      b = await body(req, op === "answers" ? 80_000 : 20_000); // a long form's questions and options
+      b = await body(req, op === "answers" || op === "claim" || op === "save-answers" ? 80_000 : 20_000); // a long form's questions and options
     } catch (e) {
       return json({ error: (e as Error).message }, 413);
     }
@@ -119,6 +124,8 @@ export async function POST(req: Request, { params }: Ctx) {
         how: m.how,
         kit: m.job ? cachedKit(m.job.id) : null,
         history: m.job ? companyHistory(m.job.id) : null,
+        saved: savedList(),
+        autoConsent: getSettings().auto_submit && getSettings().auto_consent,
         gemini: aiReady(), // "an AI can write" (the name older extensions read)
         claude: claudeReady(),
         aiAnswers: getSettings().ai_form_answers && aiReady(),
@@ -148,6 +155,34 @@ export async function POST(req: Request, { params }: Ctx) {
       } catch (e) {
         return json({ error: (e as Error).message || "The AI couldn't answer just now. Try again in a minute." }, 502);
       }
+    }
+    if (op === "claim") {
+      // before Submit is pressed: may it go, and what goes out (kept as your record)
+      const id = idOf(b.job);
+      if (!id || !extJob(id)) return json({ error: "Pick the job first." }, 400);
+      const answers = (Array.isArray(b.answers) ? b.answers : []).slice(0, 60).flatMap((a) => {
+        const o = (a && typeof a === "object" ? a : {}) as Record<string, unknown>;
+        return typeof o.label === "string" && typeof o.answer === "string" ? [{ label: o.label.slice(0, 700), answer: o.answer.slice(0, 5000) }] : [];
+      });
+      return json(claimApplication(id, b.auto === true, answers, typeof b.by === "string" ? b.by.slice(0, 40) : null));
+    }
+    if (op === "settle") {
+      const id = idOf(b.job);
+      if (!id || !extJob(id)) return json({ error: "Pick the job first." }, 400);
+      const done = b.result === "submitted";
+      settleApplication(id, done ? "submitted" : "not-sent", typeof b.proof === "string" ? b.proof.slice(0, 300) : null);
+      if (done) markApplied(id, true);
+      return json({ ok: true, applied: appliedCounts(), perDay: applyPerDay() });
+    }
+    if (op === "save-answers") {
+      // what you typed for a form's questions, kept for the next forms (consent and legal ones never are)
+      const list = (Array.isArray(b.answers) ? b.answers : []).slice(0, 40);
+      let kept = 0;
+      for (const a of list) {
+        const o = (a && typeof a === "object" ? a : {}) as Record<string, unknown>;
+        if (typeof o.question === "string" && typeof o.value === "string" && saveAnswer(o.question.slice(0, 500), o.value.slice(0, 5000))) kept++;
+      }
+      return json({ kept, saved: savedList() });
     }
     if (op === "next") {
       const skip = (Array.isArray(b.skip) ? b.skip : []).map(idOf).filter((n): n is number => n !== null).slice(0, 200);

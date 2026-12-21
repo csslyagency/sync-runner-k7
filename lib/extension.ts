@@ -7,6 +7,7 @@ import { boardsIn } from "./ingest/ats";
 import { ANSWER_LABELS, cachedAi, getAnswers, jobDetail, saveAi, setJobMark, type JobMark } from "./jobs";
 import { getProfile } from "./profile";
 import { resumeVersions, versionForRole, VERSION_LABELS, VERSIONS } from "./resume-versions";
+import { savedForAi } from "./saved-answers";
 import { getSettings, putSetting, setting } from "./settings";
 import { currentTenant, multiUser, NoTenantError, runAs } from "./tenant";
 
@@ -137,6 +138,38 @@ export interface FillValues {
   relocate: string;
   work_authorization: string;
   why_looking: string;
+  /** for forms with a separate middle-name box: "Asha Rao Iyer" → middle "Rao", last "Iyer" */
+  middle_name: string;
+  last_only: string;
+  /** for forms with a separate country-code list: "+91" and the number without it */
+  dial_code: string;
+  phone_national: string;
+  /** the currency your CTC is in, for lists next to salary boxes */
+  currency: string;
+}
+
+const DIAL: [RegExp, string][] = [
+  [/india/i, "+91"],
+  [/united arab|\buae\b|dubai/i, "+971"],
+  [/united kingdom|\buk\b|england/i, "+44"],
+  [/united states|\busa?\b|canada/i, "+1"],
+  [/singapore/i, "+65"],
+  [/australia/i, "+61"],
+  [/germany/i, "+49"],
+  [/netherlands/i, "+31"],
+  [/ireland/i, "+353"],
+  [/pakistan/i, "+92"],
+  [/bangladesh/i, "+880"],
+];
+
+/** "+91 98765 43210" → its code and the rest; no "+": the code of your country (from your location). */
+export function splitPhone(phone: string, country: string): { code: string; national: string } {
+  const p = phone.trim();
+  const m = /^\+\s*(\d{1,3}?)[\s-]*(\d[\d\s-]{6,})$/.exec(p) ?? null;
+  const known = DIAL.find(([, code]) => p.replace(/\s/g, "").startsWith(code));
+  if (known) return { code: known[1], national: p.replace(/\s/g, "").slice(known[1].length).replace(/\D/g, "") };
+  if (m) return { code: `+${m[1]}`, national: m[2].replace(/\D/g, "") };
+  return { code: DIAL.find(([re]) => re.test(country))?.[1] ?? "", national: p.replace(/[^\d]/g, "") };
 }
 
 export function fillValues(): FillValues {
@@ -146,6 +179,12 @@ export function fillValues(): FillValues {
   const parts = name.split(" ");
   const loc = p.location.split(",").map((x) => x.trim()).filter(Boolean);
   const years = a.years_experience || (p.analysis?.years_experience ? String(p.analysis.years_experience) : "");
+  const country = loc.length > 1 ? loc[loc.length - 1] : "";
+  const phone = splitPhone(a.phone, country || p.location);
+  const ctc = `${a.expected_ctc} ${a.current_ctc}`;
+  const currency = /₹|\binr\b|\blpa\b|\blakhs?\b|\brs\.?\b|crore/i.test(ctc)
+    ? "INR"
+    : (/\b(usd|eur|gbp|aed|sgd|aud|cad)\b/i.exec(ctc)?.[1]?.toUpperCase() ?? (/\$/.test(ctc) ? "USD" : /india/i.test(country) ? "INR" : ""));
   return {
     first_name: parts[0] ?? "",
     last_name: parts.length > 1 ? parts.slice(1).join(" ") : "",
@@ -167,6 +206,11 @@ export function fillValues(): FillValues {
     relocate: a.relocate,
     work_authorization: a.work_authorization,
     why_looking: a.why_looking,
+    middle_name: parts.length > 2 ? parts.slice(1, -1).join(" ") : "",
+    last_only: parts.length > 1 ? parts[parts.length - 1] : "",
+    dial_code: phone.code,
+    phone_national: phone.national,
+    currency,
   };
 }
 
@@ -499,7 +543,8 @@ export async function answersFor(
   if (!todo.length) return { answers, by: null, saved };
   if (!aiReady()) throw new Error("Connect Gemini (or Claude) in ColdDoor → Settings to have these answered.");
   const a = getAnswers();
-  const standard = Object.fromEntries((Object.keys(ANSWER_LABELS) as (keyof typeof ANSWER_LABELS)[]).map((k) => [ANSWER_LABELS[k], a[k]]));
+  // answers you typed on other forms count as facts too (personal ones never go to the AI)
+  const standard = { ...Object.fromEntries((Object.keys(ANSWER_LABELS) as (keyof typeof ANSWER_LABELS)[]).map((k) => [ANSWER_LABELS[k], a[k]])), ...savedForAi() };
   const j = jobId ? jobDetail(jobId) : null;
   const out = await formAnswers(getProfile(), standard, j, todo);
   for (const q of todo) {
@@ -511,6 +556,61 @@ export async function answersFor(
 }
 
 // ---------------------------------------------------------------- what you already did at this company
+
+// ---------------------------------------------------------------- applications the extension submits
+
+/** What went out for a job: "pressed" (Submit was pressed, not confirmed yet) or "submitted" (the site confirmed it). */
+export interface SentApplication {
+  state: "pressed" | "submitted";
+  at: string;
+  auto: boolean; // sent by itself, not by your click
+  answers: { label: string; answer: string }[];
+  by: string | null;
+  proof: string | null; // the site's own words ("Thank you for applying")
+}
+
+export function sentApplication(jobId: number): SentApplication | null {
+  return parseJson<SentApplication | null>(cachedAi(jobId, "sent")?.content ?? null, null);
+}
+
+/**
+ * Asked before Submit is pressed. Written down first, so a job is never sent twice: not after a
+ * crash halfway, not from a second browser. Sending by itself needs your switch on, and stops when
+ * Submit was pressed for this job before or you already applied; your own click may go again.
+ */
+export function claimApplication(jobId: number, auto: boolean, answers: SentApplication["answers"], by: string | null): { ok: boolean; why?: string } {
+  if (auto) {
+    if (!getSettings().auto_submit) return { ok: false, why: "Submitting by itself is switched off in ColdDoor." };
+    const mark = extJob(jobId)?.mark;
+    if (mark && mark !== "saved") return { ok: false, why: "You already applied to this one." };
+    // the same role listed twice (two sources): sending one of them is enough
+    const twin = db()
+      .prepare(
+        `SELECT 1 FROM jobs a JOIN jobs b ON b.company_id = a.company_id AND b.id != a.id AND lower(trim(COALESCE(b.title, ''))) = lower(trim(COALESCE(a.title, '')))
+         LEFT JOIN job_marks m ON m.job_id = b.id LEFT JOIN job_ai s ON s.job_id = b.id AND s.kind = 'sent'
+         WHERE a.id = ? AND (m.status IN ('applied','interview','offer','rejected') OR s.job_id IS NOT NULL) LIMIT 1`,
+      )
+      .get(jobId);
+    if (twin) return { ok: false, why: "You already applied to this role through another listing." };
+    const row = JSON.stringify({ state: "pressed", at: now(), auto, answers, by, proof: null } satisfies SentApplication);
+    const took = db()
+      .prepare("INSERT INTO job_ai (job_id, kind, content, model, created_at) VALUES (?, 'sent', ?, NULL, ?) ON CONFLICT(job_id, kind) DO NOTHING")
+      .run(jobId, row, now()).changes;
+    return took ? { ok: true } : { ok: false, why: "Submit was already pressed once for this job. Check your email for a confirmation before you send it again." };
+  }
+  saveAi(jobId, "sent", JSON.stringify({ state: "pressed", at: now(), auto, answers, by, proof: null } satisfies SentApplication), null);
+  return { ok: true };
+}
+
+/** After Submit: the site confirmed it (kept as the record), or nothing was sent (the claim is given back). */
+export function settleApplication(jobId: number, result: "submitted" | "not-sent", proof: string | null): void {
+  if (result === "not-sent") {
+    db().prepare("DELETE FROM job_ai WHERE job_id = ? AND kind = 'sent'").run(jobId);
+    return;
+  }
+  const s = sentApplication(jobId);
+  saveAi(jobId, "sent", JSON.stringify({ ...(s ?? { at: now(), auto: false, answers: [], by: null }), state: "submitted", proof } satisfies SentApplication), null);
+}
 
 export interface CompanyHistory {
   /** your first email to the company, if any: when it went (or is planned), and whether they replied */

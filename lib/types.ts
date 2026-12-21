@@ -223,6 +223,8 @@ export interface Settings {
   claude_model: string; // which Claude model the backup uses
   claude_daily_usd: number; // Claude's spending limit for any 24 hours, in US dollars
   claude_monthly_usd: number; // Claude's budget for the calendar month, in US dollars (0 = only the 24-hour limit)
+  auto_submit: boolean; // "Fill these for me" also submits an application when nothing is missing and there's no CAPTCHA (off until you switch it on)
+  auto_consent: boolean; // …and ticks plain privacy / data-processing consent boxes, as you allowed once for all (never legal statements)
   ai_form_answers: boolean; // the browser extension asks the AI to answer an application form's own questions
   ai_classify_replies: boolean; // replies the rules can't sort are sorted by Gemini (a few tokens each, never Claude)
   fetch_minutes: number; // owner: how often the scheduled refresh checks for new jobs (20, 30 or 60)

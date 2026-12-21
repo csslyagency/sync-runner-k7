@@ -61,6 +61,7 @@ import { AUTH_COOKIE, SESSION_DAYS, signSession } from "@/lib/auth";
 import { currentTenant, multiUser } from "@/lib/tenant";
 import { newExtensionKey, removeExtensionKey } from "@/lib/extension";
 import { addToApplyToday, setApplyPerDay } from "@/lib/apply-list";
+import { deleteSavedAnswer, updateSavedAnswer } from "@/lib/saved-answers";
 
 const refreshAll = () => {
   revalidatePath("/", "layout");
@@ -788,6 +789,22 @@ export async function interviewPrepAction(jobId: number, fresh = false): Promise
   const { prep, model } = await interviewPrep(getProfile(), j);
   saveAi(jobId, "prep", JSON.stringify(prep), model);
   return { prep, model };
+}
+
+/** The Dashboard's switches for applications that submit themselves. */
+export async function setAutoApplyAction(submit: boolean, consent: boolean): Promise<void> {
+  saveSettings({ auto_submit: submit === true, auto_consent: submit === true && consent === true });
+  refreshAll();
+}
+
+export async function updateSavedAnswerAction(id: number, value: string): Promise<void> {
+  updateSavedAnswer(Number(id), String(value));
+  refreshAll();
+}
+
+export async function deleteSavedAnswerAction(id: number): Promise<void> {
+  deleteSavedAnswer(Number(id));
+  refreshAll();
 }
 
 export async function saveAnswersAction(_prev: string | null, form: FormData): Promise<string> {

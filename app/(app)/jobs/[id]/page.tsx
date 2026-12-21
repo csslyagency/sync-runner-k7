@@ -13,6 +13,8 @@ import { getProfile } from "@/lib/profile";
 import { versionForRole, VERSION_LABELS } from "@/lib/resume-versions";
 import { daysAgo, truncate } from "@/lib/text";
 import { requireUser } from "@/lib/session";
+import { LocalWhen } from "@/components/LocalWhen";
+import { sentApplication } from "@/lib/extension";
 
 export const metadata = { title: "Job" };
 
@@ -25,6 +27,7 @@ export default async function JobPage({ params }: { params: Promise<{ id: string
   const ready = aiReady();
   const kit = cachedAi(j.id, "kit");
   const prep = cachedAi(j.id, "prep");
+  const sent = sentApplication(j.id);
   const answers = getAnswers();
   const p = getProfile();
   const others = otherRoles(j.company_id, j.id);
@@ -146,6 +149,27 @@ export default async function JobPage({ params }: { params: Promise<{ id: string
           <ApplyKitPanel jobId={j.id} ready={ready} initial={kit ? { kit: JSON.parse(kit.content) as ApplyKit, model: kit.model } : null} />
         </Card>
       </div>
+
+      {sent && (
+        <Card className="p-5 sm:p-6">
+          <h2 className="font-semibold">What was sent</h2>
+          <p className="mt-1 text-sm text-muted">
+            {sent.state === "submitted" ? "Submitted" : "Submit was pressed, but the site didn't confirm it"} <LocalWhen iso={sent.at} />
+            {sent.auto ? ", by the extension on its own" : ", on your click"}.{sent.proof && <> The site said: &ldquo;{sent.proof}&rdquo;.</>}
+          </p>
+          {sent.answers.length > 0 && (
+            <dl className="mt-3 space-y-3 text-sm">
+              {sent.answers.map((a, i) => (
+                <div key={i}>
+                  <dt className="text-xs text-muted">{a.label}</dt>
+                  <dd className="whitespace-pre-line">{a.answer}</dd>
+                </div>
+              ))}
+            </dl>
+          )}
+          {sent.by && sent.answers.length > 0 && <p className="mt-3 text-xs text-faint">Answers written by {sent.by} from your profile and résumé.</p>}
+        </Card>
+      )}
 
       <Card className="p-5 sm:p-6">
         <h2 className="font-semibold">Interview prep</h2>

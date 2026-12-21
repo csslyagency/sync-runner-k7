@@ -33,6 +33,8 @@ export const DEFAULT_SETTINGS: Settings = {
   claude_model: "claude-opus-5-5",
   claude_daily_usd: 1,
   claude_monthly_usd: 10,
+  auto_submit: false,
+  auto_consent: false,
   ai_form_answers: true,
   ai_classify_replies: false,
   fetch_minutes: 20,

@@ -3,8 +3,10 @@ import { RunButton } from "@/components/RunButton";
 import { SubmitButton } from "@/components/SubmitButton";
 import { PageHeader } from "@/components/ui";
 import { AnswersForm } from "@/components/AnswersForm";
+import { SavedAnswers } from "@/components/SavedAnswers";
 import { aiReady } from "@/lib/ai";
 import { getAnswers } from "@/lib/jobs";
+import { listSavedAnswers } from "@/lib/saved-answers";
 import { getProfile } from "@/lib/profile";
 import { requireUser } from "@/lib/session";
 
@@ -21,8 +23,9 @@ export default async function ProfilePage() {
       <PageHeader eyebrow="Profile" title="Your profile" subtitle="Used for matching and for every email Gemini writes. Upload your LinkedIn or resume PDF on Best fit to see what to change." />
       <section id="answers" className="card scroll-mt-24 p-5 sm:p-6">
         <h2 className="font-semibold">Answers for application forms</h2>
-        <p className="mt-1 mb-4 text-sm text-muted">Fill these in once. Every job&apos;s apply kit shows them with a Copy button, so forms take a minute.</p>
+        <p className="mt-1 mb-4 text-sm text-muted">Fill these in once: the browser extension uses them on every application form, and every job&apos;s apply kit shows them with a Copy button.</p>
         <AnswersForm answers={answers} />
+        <SavedAnswers items={listSavedAnswers().map(({ id, question, value, personal }) => ({ id, question, value, personal }))} />
       </section>
     <div className="grid grid-cols-1 gap-6 lg:grid-cols-[minmax(0,1fr)_360px]">
       <form action={saveProfileAction} className="card space-y-4 p-5 sm:p-6">
