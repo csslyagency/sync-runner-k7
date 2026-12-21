@@ -1,6 +1,6 @@
 "use client";
 
-import Link from "next/link";
+import Link from "@/components/Link";
 import { useState, useTransition } from "react";
 import { applyKitAction, interviewPrepAction } from "@/app/actions";
 import type { ApplyKit, InterviewPrep } from "@/lib/ai";

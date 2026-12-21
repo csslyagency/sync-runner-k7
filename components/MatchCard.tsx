@@ -1,4 +1,4 @@
-import Link from "next/link";
+import Link from "@/components/Link";
 import { draftAction } from "@/app/actions";
 import type { MatchView } from "@/lib/queries";
 import { postLinkLabel, sourceLabel } from "@/lib/sources";

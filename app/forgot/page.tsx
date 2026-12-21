@@ -1,4 +1,4 @@
-import Link from "next/link";
+import Link from "@/components/Link";
 import { AuthShell, authCard, authInput } from "@/components/AuthShell";
 import { PendingButton } from "@/components/PendingButton";
 import { CODE_MINUTES } from "@/lib/password-reset";

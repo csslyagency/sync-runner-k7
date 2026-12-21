@@ -155,6 +155,41 @@ Database: schema 13 → 14 adds `saved_answers` (additive). Server: `POST /api/e
 
 Tests: 22 checks of the form filler on a sample form built from a real Keka page's structure (résumé-first, code list, years/months, saved answers, consent, CAPTCHA, submit and confirmation), 28 of the background list (two at a time, blocked sites, typed answers, consent ticks, submit, errors, interrupted fills), 13 of saved answers and the API, a browser check of the Dashboard and Profile with a stand-in for the extension, and every earlier suite again. For submitting by itself: 19 more of the background list, 10 of the submit-once rule on the server, 9 of consent and CAPTCHA handling on a page, and 12 end to end with the real extension in a separate browser cut off from the internet, against local sample employers. Not tested on real employers' forms.
 
+## Speed (21 Dec)
+
+What made it slow, measured on real-size data (8,000 jobs, 700 emails) against a stand-in for Turso:
+
+- **Background loading.** Every link on screen loaded its page in the background: 37 on the Dashboard. The server answers one at a time, so the page you tapped waited behind them: that was the "hang". Now none does. The six main pages are fetched one at a time, 0.7 s after a page opens and 2.5 s after your last tap (`useWarmPages`, `components/AppChrome.tsx`), never on data saver or 2G. Resting the mouse on a link fetches that page, but only when pages have been arriving quickly (`components/Link.tsx`): on a slow line it made the click slower.
+- **The menu.** Each page had its own `loading.tsx`. React showed it, then kept the finished page back for 0.3 s so it wouldn't flicker, on every tap. Now one outline, already in the browser, shows after 0.15 s if the page isn't here (`outline.tsx` files, `components/PageLoading.tsx`), and the page appears the moment it's complete. **Don't add `loading.tsx` files under `app/(app)`: they bring the 0.3 s back.**
+- **Two trips per question.** Every database question took two round trips (describe, then run). Prepared statements are kept with their connection: one trip. A page never asks the same thing twice (`readsThisRender`; each answer belongs to one person's database), and groups of counts are one question (Replies, Dashboard).
+- **Idle connections.** After 30 seconds without a click both connections were reopened, about 0.1 s each. Now they're checked with one small question and replaced only if Turso dropped them.
+- **Reading whole jobs.** When the database hadn't been used for a while, the Jobs list read 19,064 pages from disk, every job's full text included. New indexes (schema 15, additive) bring it to 732. Turso runs SQLite 3.45, which needs the plain `title` in `idx_jobs_same_role` for this; newer versions don't. The daily apply list and the pipeline counts read the index too, and long history lists come 40 at a time.
+- **Nothing until all of it.** On a full load the menu and the page's outline now go first (`afterFrame`, `lib/tenant.ts`).
+- **Small buttons sent the whole page back.** Save, Hide, Not for me and Mark read save quietly, and the page refreshes once, 1.5 s after the last tap.
+- **Early taps.** On a first visit over slow internet, a tap before the scripts arrived was lost. It's remembered, shown, and carried out (`lib/early-taps.ts`).
+
+Timed with real taps, from finger down to the finished page, both versions side by side. "Slow" is 400 kbit/s with 0.4 s delay.
+
+| | Before | After |
+|---|---|---|
+| Main tab, broadband | 0.46 s | 0.12 s |
+| Other tab, broadband | 0.39 s | 0.10 s |
+| Main tab, phone on 4G, tapped at once | 0.43 s | 0.33 s |
+| Main tab, slow internet, a few seconds after opening a page | 0.73 s | 0.12 s |
+| Main tab, slow internet, tapped at once | 0.78 s | 0.72 s |
+| Other tab, slow internet | 0.68 s | 0.62 s |
+| Save / Hide / Not for me, slow internet | 1.4–2.2 s | 0.4–0.5 s |
+| Approve / Skip in the Outbox, slow internet | 0.8–1.2 s | 0.6 s |
+| First visit, slow internet: readable | 3.9 s | 1.8 s |
+| First visit, slow internet: buttons work | 7.5 s | 5.8 s |
+| Dashboard opened again, slow internet | 2.4 s | 0.9 s |
+| Dashboard: database round trips | 66 | 21 |
+| All 15 pages, server time together | 3.0 s | 1.1 s |
+
+Limits: a tab that isn't kept ready still needs the internet, so on a very slow line it takes about as long as before, with its outline at once. The first visit after an update downloads about 170 KB of scripts; later visits don't. Pages kept ready can be up to 3 minutes old; anything done in the app refreshes them. The first page after this release builds the new indexes, once per account (1–2 s here).
+
+Checked: 25 result sets identical between the old and new code on the same data (14 job filters, Outbox, Replies, Dashboard, pipeline, today's apply list), all 15 suites, 8 of them again over the Turso stand-in, dropped connections, two people on one server, and 16 flows in a browser (early tap, saved job on other pages, approvals, back and forward, two quick taps, search, offline, every page). The numbers are from this Mac, not from the live site.
+
 ## Release (needs your approval)
 
 1. Merge the branch into `main` and push `main` to the public repository (the hourly runner uses it).

@@ -1,4 +1,4 @@
-import Link from "next/link";
+import Link from "@/components/Link";
 import type { JobListRow } from "@/lib/jobs";
 import { whyAndSkills, workMode } from "@/lib/jobs";
 import { daysAgo, truncate } from "@/lib/text";

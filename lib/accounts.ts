@@ -1,6 +1,7 @@
 import crypto from "node:crypto";
 import path from "node:path";
 import Database from "libsql";
+import { keepStatements, stillOpen, withPing } from "./db";
 import type { Tenant } from "./tenant";
 
 /**
@@ -97,17 +98,18 @@ export class AccountError extends Error {
 }
 const signupError = (code: SignupCode, message: string = SIGNUP_MESSAGES[code]) => new AccountError(message, code);
 
-type GlobalWithHome = typeof globalThis & { __flHome?: { conn: Conn; at: number }; __flUsers?: Map<number, { at: number; user: UserRow }> };
+type GlobalWithHome = typeof globalThis & { __flHome?: { conn: Conn; at: number }; __flHomeChecked?: string; __flUsers?: Map<number, { at: number; user: UserRow }> };
 const g = globalThis as GlobalWithHome;
 
 export function homeDb(): Conn {
   const url = process.env.FOUNDERLINE_HOME_DB_URL?.trim();
   const token = process.env.FOUNDERLINE_GROUP_TOKEN?.trim();
   if (!url || !token) throw new AccountError("Accounts aren't set up (FOUNDERLINE_HOME_DB_URL / FOUNDERLINE_GROUP_TOKEN).");
-  // a remote session idle for a while may have been dropped by Turso: start a fresh one
-  if (g.__flHome && Date.now() - g.__flHome.at > 30_000) g.__flHome = undefined;
+  // a remote session idle for a while may have been dropped by Turso: replace it only when it was
+  if (g.__flHome && Date.now() - g.__flHome.at > 30_000 && !stillOpen(g.__flHome.conn)) g.__flHome = undefined;
+  if (!g.__flHome && g.__flHomeChecked === url) g.__flHome = { conn: keepStatements(withPing(new Database(url, { authToken: token } as never))), at: Date.now() };
   if (!g.__flHome) {
-    const conn = new Database(url, { authToken: token } as never);
+    const conn = keepStatements(withPing(new Database(url, { authToken: token } as never)));
     conn.exec(HOME_SCHEMA);
     const cols = new Set((conn.prepare("PRAGMA table_info(users)").all() as { name: string }[]).map((c) => c.name));
     if (!cols.has("failed_logins")) conn.exec("ALTER TABLE users ADD COLUMN failed_logins INTEGER NOT NULL DEFAULT 0");
@@ -117,6 +119,7 @@ export function homeDb(): Conn {
     // one ColdDoor account per Google account (after the columns exist, so older databases work too)
     conn.exec("CREATE UNIQUE INDEX IF NOT EXISTS users_google_sub ON users (google_sub) WHERE google_sub IS NOT NULL");
     g.__flHome = { conn, at: Date.now() };
+    g.__flHomeChecked = url; // the tables are checked once per server
   }
   g.__flHome.at = Date.now();
   return g.__flHome.conn;

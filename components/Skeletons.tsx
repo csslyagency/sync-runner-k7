@@ -3,8 +3,8 @@ import { Skeleton } from "./ui";
 
 /**
  * Loading placeholders shaped like the real page parts (PageHeader, the dark hero, stat tiles, Pills,
- * match and job cards, tables, form cards, the emails-per-day chart), for the route-level loading.tsx
- * files. Built only from <Skeleton> and the `card` surface: server-safe, no data, no hooks.
+ * match and job cards, tables, form cards, the emails-per-day chart), for each page's outline.tsx
+ * (components/PageLoading.tsx). Built only from <Skeleton> and the `card` surface: server-safe, no data, no hooks.
  */
 
 /** The shimmer recoloured for dark surfaces (hero, brand panels): faint white bars that still sweep. */
@@ -18,7 +18,7 @@ export function DarkSkeleton({ className = "" }: { className?: string }) {
   return <Skeleton className={`${ON_DARK} ${className}`} />;
 }
 
-/** The root of every loading.tsx: marks the region busy; the blocks inside are hidden from screen readers. */
+/** The root of every outline.tsx: marks the region busy; the blocks inside are hidden from screen readers. */
 export function SkeletonPage({ children, className = "space-y-6" }: { children: ReactNode; className?: string }) {
   return (
     <div className={className} aria-busy="true" aria-label="Loading">

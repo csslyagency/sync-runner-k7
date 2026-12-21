@@ -78,13 +78,18 @@ function pick(n: number, except: Set<number>): number[] {
   if (n <= 0) return [];
   const rows = db()
     .prepare(
-      `SELECT j.id, j.company_id FROM jobs j JOIN companies c ON c.id = j.company_id LEFT JOIN job_marks m ON m.job_id = j.id
-       WHERE j.closed_at IS NULL AND c.status != 'skipped' AND COALESCE(j.apply_url, j.url) IS NOT NULL
-         AND (m.status IS NULL OR m.status = 'saved')
-         AND julianday(COALESCE(j.posted_at, j.created_at)) > julianday('now', '-30 days')
-         AND j.company_id NOT IN (SELECT j2.company_id FROM job_marks m2 JOIN jobs j2 ON j2.id = m2.job_id WHERE m2.status IN ('applied','interview','offer','rejected'))
-       ORDER BY m.status = 'saved' DESC, COALESCE(j.rule_score, 0) DESC, COALESCE(j.posted_at, j.created_at) DESC
-       LIMIT 400`,
+      // the best 400 from the index alone (idx_jobs_list), and only those are opened for their link
+      `WITH best AS (
+         SELECT j.id FROM jobs j JOIN companies c ON c.id = j.company_id LEFT JOIN job_marks m ON m.job_id = j.id
+         WHERE j.closed_at IS NULL AND c.status != 'skipped'
+           AND (m.status IS NULL OR m.status = 'saved')
+           AND julianday(COALESCE(j.posted_at, j.created_at)) > julianday('now', '-30 days')
+           AND j.company_id NOT IN (SELECT j2.company_id FROM job_marks m2 JOIN jobs j2 ON j2.id = m2.job_id WHERE m2.status IN ('applied','interview','offer','rejected'))
+         ORDER BY m.status = 'saved' DESC, COALESCE(j.rule_score, 0) DESC, COALESCE(j.posted_at, j.created_at) DESC
+         LIMIT 400)
+       SELECT j.id, j.company_id FROM best JOIN jobs j ON j.id = best.id LEFT JOIN job_marks m ON m.job_id = j.id
+       WHERE COALESCE(j.apply_url, j.url) IS NOT NULL
+       ORDER BY m.status = 'saved' DESC, COALESCE(j.rule_score, 0) DESC, COALESCE(j.posted_at, j.created_at) DESC`,
     )
     .all() as { id: number; company_id: number }[];
   const taken = new Set<number>(); // companies already on the list

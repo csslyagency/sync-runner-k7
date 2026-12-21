@@ -311,7 +311,7 @@ export async function rescoreAction(): Promise<void> {
 
 export async function setCompanyStatusAction(id: number, status: "new" | "shortlisted" | "skipped"): Promise<void> {
   db().prepare("UPDATE companies SET status = ?, updated_at = ? WHERE id = ?").run(status, now(), id);
-  refreshAll();
+  // the button already shows it; the page refreshes once after the last tap (components/refresh-soon.ts)
 }
 
 export async function setPersonEmailAction(personId: number, email: string, status: EmailStatus = "verified"): Promise<void> {
@@ -549,7 +549,7 @@ export async function connectClaudeAction(_prev: string | null, form: FormData):
 export async function markReplySeenAction(draftId: number, seen: boolean): Promise<void> {
   const { markReplySeen } = await import("@/lib/replies");
   markReplySeen(draftId, seen);
-  refreshAll();
+  // the button already shows it; the page refreshes once after the last tap (components/refresh-soon.ts)
 }
 
 export async function markAllRepliesSeenAction(): Promise<string> {
@@ -766,7 +766,7 @@ export async function runScheduledNowAction(): Promise<void> {
 
 export async function setJobMarkAction(jobId: number, status: JobMark | null): Promise<void> {
   setJobMark(jobId, status);
-  refreshAll();
+  // the button already shows it; the page refreshes once after the last tap (components/refresh-soon.ts)
 }
 
 export async function applyKitAction(jobId: number, fresh = false): Promise<{ kit: ApplyKit; model: string | null }> {

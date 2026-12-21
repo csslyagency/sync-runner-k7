@@ -1,4 +1,4 @@
-import Link from "next/link";
+import Link from "@/components/Link";
 import { Card, Icon, PageHeader } from "@/components/ui";
 import { setupSteps } from "@/lib/onboarding";
 import { requireUser } from "@/lib/session";

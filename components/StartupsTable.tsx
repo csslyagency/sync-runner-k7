@@ -1,6 +1,6 @@
 "use client";
 
-import Link from "next/link";
+import Link from "@/components/Link";
 import { useMemo, useState } from "react";
 import { draftAction, findEmailsAction } from "@/app/actions";
 import type { EmailStatus } from "@/lib/types";

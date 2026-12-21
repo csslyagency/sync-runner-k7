@@ -12,9 +12,9 @@ const nextConfig: NextConfig = {
   // LinkedIn and résumé PDFs are uploaded through server actions (default limit is 1 MB).
   experimental: {
     serverActions: { bodySizeLimit: "10mb" },
-    // Pages seen in the last 30 s open instantly from the browser's cache (actions still refresh them);
-    // loading skeletons are reused for 3 minutes, so a click shows the page's shape at once.
-    staleTimes: { dynamic: 30, static: 180 },
+    // Pages seen in the last 3 minutes open instantly from the browser's memory, with no internet
+    // needed. Anything you do (every button) clears it, and new jobs arrive every 20 minutes at most.
+    staleTimes: { dynamic: 180, static: 180 },
   },
 };
 

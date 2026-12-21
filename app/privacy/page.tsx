@@ -1,4 +1,4 @@
-import Link from "next/link";
+import Link from "@/components/Link";
 import { Logo } from "@/components/Logo";
 
 export const metadata = { title: "Privacy policy" };

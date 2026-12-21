@@ -1,4 +1,4 @@
-import Link from "next/link";
+import Link from "@/components/Link";
 import { InboxJobs } from "@/components/InboxJobs";
 import { LinkedInSearchForm } from "@/components/LinkedInSearchForm";
 import { Icon, PageHeader } from "@/components/ui";

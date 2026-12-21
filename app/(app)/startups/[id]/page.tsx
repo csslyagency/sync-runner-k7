@@ -1,4 +1,4 @@
-import Link from "next/link";
+import Link from "@/components/Link";
 import { notFound } from "next/navigation";
 import { draftAction, findEmailsAction } from "@/app/actions";
 import { EmailBadge, ScoreBadge } from "@/components/Badges";

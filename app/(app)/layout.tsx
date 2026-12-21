@@ -1,18 +1,21 @@
 import { AppChrome } from "@/components/AppChrome";
 import { authEnabled } from "@/lib/auth";
 import { chromeStatus } from "@/lib/secrets";
-import { requireUser } from "@/lib/session";
+import { signedIn } from "@/lib/session";
 import { smtpConfig } from "@/lib/settings";
+import { frameReady } from "@/lib/tenant";
 
 /** Everything behind sign-in: the person comes first, then their own data. */
 export default async function AppLayout({ children }: { children: React.ReactNode }) {
-  const me = await requireUser();
+  const me = await signedIn();
   // One small query: no network calls to AI or email services on every page view.
   const st = chromeStatus();
+  const smtp = Boolean(smtpConfig());
+  frameReady(); // the page's own queries can start
   return (
     <AppChrome
       ai={st.gemini}
-      mail={st.sender.via === "gmail" ? st.sender.ok : st.brevo || Boolean(smtpConfig())}
+      mail={st.sender.via === "gmail" ? st.sender.ok : st.brevo || smtp}
       mailLabel={st.sender.via === "gmail" ? "Gmail" : "Brevo"}
       toReview={st.toReview}
       signOut={authEnabled() || Boolean(me)}

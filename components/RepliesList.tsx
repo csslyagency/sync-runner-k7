@@ -1,11 +1,12 @@
 "use client";
 
-import Link from "next/link";
+import Link from "@/components/Link";
 import { useState, useTransition } from "react";
 import { markReplySeenAction, setJobMarkAction, setReplyKindAction } from "@/app/actions";
 import type { ReplyRow } from "@/lib/replies";
 import { LocalTime } from "./Connections";
 import { Icon, Spinner } from "./ui";
+import { useRefreshSoon } from "./refresh-soon";
 
 const KINDS: { key: string; label: string; chip: string }[] = [
   { key: "interview", label: "Interview", chip: "border-emerald-200 bg-emerald-50 text-emerald-700" },
@@ -30,10 +31,11 @@ function Reply({ r, mailbox }: { r: ReplyRow; mailbox: string }) {
   const [mark, setMark] = useState(r.job_mark);
   const [open, setOpen] = useState(false);
   const [pending, start] = useTransition();
+  const refreshSoon = useRefreshSoon();
   const k = KINDS.find((x) => x.key === kind) ?? KINDS[KINDS.length - 1];
   const read = (value: boolean) => {
     setSeen(value);
-    start(() => markReplySeenAction(r.id, value));
+    start(() => markReplySeenAction(r.id, value).then(refreshSoon));
   };
   const expand = () => {
     setOpen((o) => !o);
@@ -95,7 +97,7 @@ function Reply({ r, mailbox }: { r: ReplyRow; mailbox: string }) {
             disabled={pending}
             onClick={() => {
               setMark("interview");
-              start(() => setJobMarkAction(r.job_id!, "interview"));
+              start(() => setJobMarkAction(r.job_id!, "interview").then(refreshSoon));
             }}
           >
             Mark the job &ldquo;Interview&rdquo;

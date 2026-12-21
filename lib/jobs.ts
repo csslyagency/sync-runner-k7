@@ -151,13 +151,15 @@ export function listJobs(f: JobFilters): { rows: JobListRow[]; total: number } {
   const conn = db();
   const rows = conn
     .prepare(
-      `SELECT j.id, j.title, j.location, j.remote, j.visa, j.salary, j.experience, j.url, j.apply_url, j.posted_at, j.created_at,
+      // the 30 roles first, then what's shown about them (not every matching role's details)
+      `WITH page AS (
+         SELECT j.id FROM jobs j JOIN companies c ON c.id = j.company_id LEFT JOIN job_marks m ON m.job_id = j.id
+         WHERE ${w.sql} ORDER BY ${order} LIMIT ? OFFSET ?)
+       SELECT j.id, j.title, j.location, j.remote, j.visa, j.salary, j.experience, j.url, j.apply_url, j.posted_at, j.created_at,
               j.rule_score, j.rule_reasons, j.source, c.id AS company_id, c.name AS company, c.one_liner, c.batch, c.website, m.status AS mark,
               EXISTS (SELECT 1 FROM people p WHERE p.company_id = c.id AND p.email IS NOT NULL) AS has_contact
-       FROM jobs j JOIN companies c ON c.id = j.company_id LEFT JOIN job_marks m ON m.job_id = j.id
-       WHERE ${w.sql}
-       ORDER BY ${order}
-       LIMIT ? OFFSET ?`,
+       FROM page JOIN jobs j ON j.id = page.id JOIN companies c ON c.id = j.company_id LEFT JOIN job_marks m ON m.job_id = j.id
+       ORDER BY ${order}`,
     )
     .all(...w.args, JOBS_PAGE, (Math.max(1, f.page) - 1) * JOBS_PAGE) as JobListRow[];
   const total =

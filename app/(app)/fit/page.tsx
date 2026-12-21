@@ -1,4 +1,4 @@
-import Link from "next/link";
+import Link from "@/components/Link";
 import { CopyBlock } from "@/components/CopyBlock";
 import { LinkedInRewrite } from "@/components/LinkedInRewrite";
 import { ResumeEditor } from "@/components/ResumeEditor";

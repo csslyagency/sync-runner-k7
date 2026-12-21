@@ -1,4 +1,5 @@
-import Link from "next/link";
+import { FilterForm } from "@/components/FilterForm";
+import Link from "@/components/Link";
 import { StartupsTable, type StartupRow } from "@/components/StartupsTable";
 import { EmptyState, Icon, PageHeader, Pills } from "@/components/ui";
 import { countMatches, matches, type MatchFilter } from "@/lib/queries";
@@ -61,11 +62,11 @@ export default async function Startups({ searchParams }: { searchParams: Promise
         subtitle="Everything collected, scored against your profile. Tick several and write emails in one go."
       />
       <div className="flex flex-col gap-3">
-        <form action="/startups" className="relative">
+        <FilterForm action="/startups" className="relative">
           <input type="hidden" name="f" value={filter} />
           <Icon name="search" className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-faint" />
           <input name="q" defaultValue={q} placeholder="Search companies, roles, stack…" className="input pl-10" />
-        </form>
+        </FilterForm>
         <Pills items={FILTERS.map((f) => ({ key: f.key, label: f.label, href: `/startups?f=${f.key}${q ? `&q=${encodeURIComponent(q)}` : ""}` }))} active={filter} />
       </div>
 

@@ -1,4 +1,4 @@
-import Link from "next/link";
+import Link from "@/components/Link";
 import { FilterForm } from "@/components/FilterForm";
 import { JobCard } from "@/components/JobCard";
 import { EmptyState, Icon, PageHeader, Pills } from "@/components/ui";

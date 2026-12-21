@@ -1,18 +1,20 @@
 "use client";
 
-import Link from "next/link";
+import Link from "@/components/Link";
 import { useCallback, useEffect, useRef, useState, useTransition } from "react";
 import { addToApplyTodayAction, setAutoApplyAction, setJobMarkAction } from "@/app/actions";
 import type { ApplyItem } from "@/lib/apply-list";
 import type { JobMark } from "@/lib/jobs";
 import { BatchPanel, canBatch, StatusChip, useBatch, type BatchItem } from "./ApplyBatch";
 import { askExtension } from "./extension-bridge";
+import { useRefreshSoon } from "./refresh-soon";
 import { Avatar, Icon, Spinner } from "./ui";
 
 const done = (m: JobMark | null) => m === "applied" || m === "interview" || m === "offer" || m === "rejected";
 
 function Row({ item, onApplied, extReady, filled, send }: { item: ApplyItem; onApplied: (delta: number) => void; extReady: boolean; filled: BatchItem | null; send: ReturnType<typeof useBatch>["send"] }) {
   const [mark, setMark] = useState<JobMark | null>(item.mark);
+  const refreshSoon = useRefreshSoon();
   const [open, setOpen] = useState(false);
   // submitted from here (or on its page): it counts as applied, once
   const submitted = filled?.status === "submitted";
@@ -37,6 +39,7 @@ function Row({ item, onApplied, extReady, filled, send }: { item: ApplyItem; onA
     start(async () => {
       try {
         await setJobMarkAction(item.id, next);
+        refreshSoon();
       } catch {
         setMark(prev);
         if (done(next) !== done(prev)) onApplied(done(next) ? -1 : 1);
