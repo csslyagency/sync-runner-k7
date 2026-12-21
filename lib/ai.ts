@@ -338,7 +338,8 @@ function geminiSoon(chain: string[], opts: CallOptions, wait: number): Promise<{
       clearTimeout(slow);
       clearTimeout(hold);
       stop.abort();
-      if (story.length > 1 || !/ answered /.test(story[0] ?? "")) console.warn(`AI for ${opts.purpose ?? "writing"}: ${story.join("; ")}`);
+      for (const i of running) story.push(`${models[i]} no answer ${when()}`);
+      if (story.length > 1 || !/ answered /.test(story[0] ?? "") || Date.now() - began > SLOW_MS) console.warn(`AI for ${opts.purpose ?? "writing"}: ${story.join("; ")}`);
       finish();
     };
     const start = () => {
@@ -376,10 +377,7 @@ function geminiSoon(chain: string[], opts: CallOptions, wait: number): Promise<{
     const hold = setTimeout(() => {
       late = true;
       if (spare) end(() => resolve(spare!));
-      else if (claudeReady()) {
-        story.push(`no answer ${when()}`);
-        end(() => reject(new Error("Gemini is slow just now")));
-      }
+      else if (claudeReady()) end(() => reject(new Error("Gemini is slow just now")));
     }, wait);
     start();
   });

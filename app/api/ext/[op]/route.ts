@@ -47,7 +47,8 @@ type Ctx = { params: Promise<{ op: string }> };
 
 /** The browser stops an extension that waits longer than 30 seconds for a reply, so it always gets one before. */
 const REPLY_MS = 26_000;
-const STILL_WRITING = "Still writing. In a minute, open the page, press the ColdDoor icon and choose Fill again.";
+/** read after "the AI couldn't:" and "Cover letter not written:" */
+const STILL_WRITING = "it's still writing. In a minute, press the ColdDoor icon on the page and choose Fill again";
 
 /** What the AI writes, or null when it needs longer: it then finishes after the reply, and is saved for the next try. */
 async function inTime<T extends object>(work: Promise<T>): Promise<T | null> {
