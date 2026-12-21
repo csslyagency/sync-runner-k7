@@ -2,11 +2,12 @@ import { execFile } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { siteUrl } from "./hosted";
+import { PRINT_HEADER, PRINT_PATH, printKey } from "./print-key";
 
 /**
- * HTML → PDF. On your Mac: the installed Google Chrome, headless. On Vercel: a
- * serverless Chromium build. Vercel's servers have no Helvetica or Arial, so the
- * page gets Arimo (same letter widths as Arial), which keeps the one-page layout.
+ * HTML → PDF. On your Mac: the installed Google Chrome, headless. On Vercel: /api/print, the only
+ * function that carries a serverless Chromium (lib/print-hosted.ts).
  */
 
 const CHROME = "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome";
@@ -17,7 +18,7 @@ export function canPrintPdf(): boolean {
 }
 
 export async function printPdf(html: string): Promise<Uint8Array> {
-  return hosted() ? printServerless(html) : printWithChrome(html);
+  return hosted() ? printOnVercel(html) : printWithChrome(html);
 }
 
 function printWithChrome(html: string): Promise<Uint8Array> {
@@ -52,32 +53,18 @@ function printWithChrome(html: string): Promise<Uint8Array> {
   );
 }
 
-let fontCss: string | null = null;
-function arimoCss(): string {
-  if (fontCss !== null) return fontCss;
-  const dir = path.join(process.cwd(), "node_modules", "@fontsource", "arimo", "files");
-  const face = (weight: number, style: string) => {
-    const file = path.join(dir, `arimo-latin-${weight}-${style}.woff2`);
-    if (!fs.existsSync(file)) return "";
-    return `@font-face{font-family:"Arimo";font-style:${style};font-weight:${weight};src:url(data:font/woff2;base64,${fs.readFileSync(file).toString("base64")}) format("woff2");}`;
-  };
-  fontCss = [face(400, "normal"), face(400, "italic"), face(600, "normal"), face(700, "normal")].join("");
-  return fontCss;
-}
-
-async function printServerless(html: string): Promise<Uint8Array> {
-  const chromium = (await import("@sparticuz/chromium")).default;
-  const puppeteer = (await import("puppeteer-core")).default;
-  const withFont = html
-    .replace("<style>", `<style>${arimoCss()}`)
-    .replace(/font-family:\s*"Helvetica Neue", Helvetica, Arial, sans-serif/, 'font-family: "Helvetica Neue", Helvetica, Arial, Arimo, sans-serif');
-  const browser = await puppeteer.launch({ args: chromium.args, executablePath: await chromium.executablePath(), headless: true });
-  try {
-    const page = await browser.newPage();
-    await page.setContent(withFont, { waitUntil: "load" });
-    const pdf = await page.pdf({ preferCSSPageSize: true, printBackground: true });
-    return new Uint8Array(pdf);
-  } finally {
-    await browser.close();
-  }
+/** Vercel: Chromium lives in a function of its own, so the pages don't have to carry it. */
+async function printOnVercel(html: string): Promise<Uint8Array> {
+  const res = await fetch(`${siteUrl()}${PRINT_PATH}`, {
+    method: "POST",
+    headers: { "Content-Type": "text/html; charset=utf-8", [PRINT_HEADER]: printKey(html) },
+    body: html,
+    cache: "no-store",
+    redirect: "error",
+    signal: AbortSignal.timeout(90_000),
+  });
+  if (!res.ok) throw new Error(`The PDF couldn't be made (${res.status}${res.status === 500 ? `: ${(await res.text()).slice(0, 200)}` : ""})`);
+  const bytes = new Uint8Array(await res.arrayBuffer());
+  if (Buffer.from(bytes.subarray(0, 5)).toString("latin1") !== "%PDF-") throw new Error("The PDF couldn't be made (the answer wasn't a PDF)");
+  return bytes;
 }
