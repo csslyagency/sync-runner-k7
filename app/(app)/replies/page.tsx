@@ -1,4 +1,5 @@
-import Link from "next/link";
+import { FilterForm } from "@/components/FilterForm";
+import Link from "@/components/Link";
 import { markAllRepliesSeenAction } from "@/app/actions";
 import { LocalTime, ServerButton } from "@/components/Connections";
 import { RepliesList } from "@/components/RepliesList";
@@ -80,11 +81,11 @@ export default async function RepliesPage({ searchParams }: { searchParams: Prom
 
       <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
         <Pills items={FILTERS.map((f) => ({ key: f.key, label: f.label, href: href(f.key), count: counts[f.key] }))} active={filter} />
-        <form action="/replies" className="flex gap-2">
+        <FilterForm action="/replies" className="flex gap-2">
           {filter !== "all" && <input type="hidden" name="filter" value={filter} />}
           <input name="q" defaultValue={q} placeholder="Search company, person, words" className="input h-9 w-56" aria-label="Search replies" />
           <button className="btn btn-sm">Search</button>
-        </form>
+        </FilterForm>
       </div>
 
       <RepliesList rows={rows} mailbox={gmail.address} />

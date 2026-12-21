@@ -1,6 +1,6 @@
 import { CapacityPanel } from "@/components/CapacityPanel";
 import { sendingCapacity } from "@/lib/capacity";
-import Link from "next/link";
+import Link from "@/components/Link";
 import { ActivityChart } from "@/components/ActivityChart";
 import { ApplyToday } from "@/components/ApplyToday";
 import { LocalTime } from "@/components/Connections";

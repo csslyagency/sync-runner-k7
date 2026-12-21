@@ -118,6 +118,9 @@ h3 {
       0 1px 0 rgba(255, 255, 255, 0.6) inset;
   }
   .card-hover {
+    /* cards further down aren't drawn until you scroll near them: long lists stay smooth on a phone */
+    content-visibility: auto;
+    contain-intrinsic-size: auto 210px;
     transition:
       transform 0.25s var(--ease-out),
       box-shadow 0.25s var(--ease-out),
@@ -487,6 +490,30 @@ h3 {
   }
 }
 
+/* tapped before the page's scripts arrived: carried out in a moment */
+[data-early] {
+  opacity: 0.65;
+  cursor: progress;
+}
+
+/* a thin line across the top from the moment you tap a link until its page is here */
+.nav-progress {
+  position: fixed;
+  inset: 0 0 auto 0;
+  z-index: 60;
+  height: 3px;
+  background: linear-gradient(90deg, #7259ff, #22d3ee);
+  transform-origin: left;
+  animation: nav-progress 9s cubic-bezier(0.08, 0.7, 0.2, 1) both;
+}
+@keyframes nav-progress {
+  from {
+    transform: scaleX(0.04);
+  }
+  to {
+    transform: scaleX(0.96);
+  }
+}
 @keyframes float {
   0%,
   100% {

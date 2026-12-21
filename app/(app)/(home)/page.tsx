@@ -1,4 +1,5 @@
-import Link from "next/link";
+import { FilterForm } from "@/components/FilterForm";
+import Link from "@/components/Link";
 import { aiScoreAction, draftTopAction, findEmailsAction, refreshStartupsAction } from "@/app/actions";
 import { MatchCard } from "@/components/MatchCard";
 import { RunButton } from "@/components/RunButton";
@@ -132,11 +133,11 @@ export default async function Home({ searchParams }: { searchParams: Promise<{ f
       <div className="grid grid-cols-1 gap-6 lg:grid-cols-[minmax(0,1fr)_320px]">
         <section className="min-w-0 space-y-4">
           <div className="flex flex-col gap-3">
-            <form action="/" className="relative">
+            <FilterForm action="/" className="relative">
               <input type="hidden" name="f" value={filter} />
               <Icon name="search" className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-faint" />
               <input name="q" defaultValue={sp.q ?? ""} placeholder="Search companies, roles, stack…" className="input pl-10" />
-            </form>
+            </FilterForm>
             <Pills items={FILTERS.map((f) => ({ key: f.key, label: f.label, href: `/?f=${f.key}${q}` }))} active={filter} />
           </div>
 

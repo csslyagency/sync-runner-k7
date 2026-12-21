@@ -1,4 +1,4 @@
-import Link from "next/link";
+import Link from "@/components/Link";
 import { AuthShell, authCard, authInput } from "@/components/AuthShell";
 import { GoogleButton, OrLine } from "@/components/GoogleButton";
 import { PasswordInput } from "@/components/PasswordInput";

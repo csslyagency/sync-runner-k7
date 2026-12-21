@@ -146,3 +146,8 @@ html.dark .text-stone-700 { color: #c9c6da; }
 html.dark .bg-\[\#cce3fd\] { background-color: #23304a; }
 html.dark .bg-\[\#e8e4ff\] { background-color: #272149; }
 html.dark .border-\[\#d9d5e8\] { border-color: #3a3850; }
+
+/* the phone's tab bar */
+html.dark .bg-white\/\[0\.97\] {
+  background-color: rgba(23, 21, 32, 0.97);
+}

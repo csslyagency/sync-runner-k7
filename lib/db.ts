@@ -1,7 +1,7 @@
 import Database from "libsql";
 import fs from "node:fs";
 import path from "node:path";
-import { currentTenant, multiUser, NoTenantError } from "./tenant";
+import { currentTenant, multiUser, NoTenantError, readsThisRender } from "./tenant";
 
 // Turso rewrites unquoted keyword-like column names in CREATE TABLE to capitals (key → KEY),
 // and results then come back as row.KEY; the quotes around "key" below keep it lowercase.
@@ -122,13 +122,15 @@ CREATE INDEX IF NOT EXISTS idx_drafts_status ON drafts(status);
 type Conn = InstanceType<typeof Database>;
 
 // Bump when migrate() gains a step: hosted databases run it once, then skip the checks.
-const SCHEMA_VERSION = "14";
+const SCHEMA_VERSION = "15";
 type GlobalWithDb = typeof globalThis & {
   __founderlineDb?: Conn;
   __founderlineSyncedAt?: number;
   __founderlineUsedAt?: number;
   /** accounts mode: one connection per person's database (or local working copy) */
   __flTenantDbs?: Map<string, { conn: Conn; usedAt: number }>;
+  /** databases whose schema this server has already checked */
+  __flSchemaOk?: Set<string>;
 };
 
 /** Additive column changes for databases created by an earlier version. */
@@ -217,6 +219,16 @@ function migrate(conn: Conn) {
     created_at TEXT NOT NULL,
     UNIQUE (source, ext_id)
   )`);
+  // what the Jobs list, the Outbox and the repeat check look up row by row (each was a scan before)
+  // (the plain title is there too, or Turso's SQLite 3.45 opens every job to read it)
+  conn.exec("CREATE INDEX IF NOT EXISTS idx_jobs_same_role ON jobs(company_id, lower(trim(COALESCE(title, ''))), closed_at, posted_at, created_at, title)");
+  // everything the Jobs list filters, counts and sorts by, so it never opens each job's full text for it
+  conn.exec(
+    "CREATE INDEX IF NOT EXISTS idx_jobs_list ON jobs(closed_at, company_id, title, rule_score, posted_at, created_at, source, remote, location, experience)",
+  );
+  conn.exec("CREATE INDEX IF NOT EXISTS idx_drafts_parent ON drafts(parent_id)");
+  conn.exec("CREATE INDEX IF NOT EXISTS idx_drafts_address ON drafts(lower(trim(to_email)))");
+  conn.exec("CREATE INDEX IF NOT EXISTS idx_drafts_reply ON drafts(reply_at)");
   // answers you typed on a form once and kept for the next ones (lib/saved-answers.ts)
   conn.exec(`CREATE TABLE IF NOT EXISTS saved_answers (
     id INTEGER PRIMARY KEY,
@@ -287,6 +299,8 @@ export function toPositional(sql: string): Positional | null {
 // 11 Dec that failed a Schedule click halfway. A connection idle for a while is replaced, and a statement
 // that hits a dropped session is prepared again on a fresh connection and run once more (never inside
 // a transaction, where the earlier statements would be lost).
+// Opening a connection takes the server about a tenth of a second, so one that was idle is asked
+// a tiny question first and only replaced when it really was dropped.
 const REMOTE_IDLE_MS = 30_000;
 const STALE = /stream not found|stream expired|invalid baton|baton.*(expired|invalid)/i;
 
@@ -306,12 +320,67 @@ function freshConnection(): Conn {
   return db();
 }
 
+// Turso is asked to describe every new statement before it runs, a round trip of its own. A statement
+// is kept for as long as its connection, so from the second time on each query costs one trip, not two.
+const KEEP_STATEMENTS = 400;
+function keeper<T>(on: boolean) {
+  const kept = new Map<string, T>();
+  return {
+    get: (sql: string) => (on ? kept.get(sql) : undefined),
+    set: (sql: string, stmt: T) => {
+      if (!on) return stmt;
+      if (kept.size >= KEEP_STATEMENTS) kept.delete(kept.keys().next().value!);
+      kept.set(sql, stmt);
+      return stmt;
+    },
+  };
+}
+
+/** For a connection used as it is (the accounts database): keeps its prepared statements. */
+export function keepStatements(conn: Conn): Conn {
+  const prepare = conn.prepare.bind(conn);
+  const kept = keeper<ReturnType<Conn["prepare"]>>(true);
+  (conn as unknown as { prepare: (sql: string) => unknown }).prepare = (sql: string) => kept.get(sql) ?? kept.set(sql, prepare(sql));
+  return conn;
+}
+
+/** Is a connection that was idle still usable? (one small question; false when Turso dropped it) */
+export function stillOpen(conn: Conn): boolean {
+  try {
+    (conn as unknown as { __ping?: () => unknown }).__ping?.();
+    return true;
+  } catch {
+    return false;
+  }
+}
+export function withPing(conn: Conn): Conn {
+  const prepare = conn.prepare.bind(conn);
+  let stmt: { get(): unknown } | undefined;
+  (conn as unknown as { __ping: () => unknown }).__ping = () => (stmt ??= prepare("SELECT 1 AS ok") as unknown as { get(): unknown }).get();
+  return conn;
+}
+
+const READS = { test: (sql: string) => /^\s*(SELECT|WITH)\b/i.test(sql) && !/\b(INSERT|UPDATE|DELETE|REPLACE)\s+(INTO|OR|FROM|[a-z_]+\s+SET)\b/i.test(sql) };
+const copy = (v: unknown): unknown => (Array.isArray(v) ? v.map((r) => ({ ...(r as object) })) : v && typeof v === "object" ? { ...v } : v);
+
+let connections = 0;
+
 /** Exported for tests. */
 export function wrapConnection(conn: Conn, remote: boolean = Boolean(TURSO_URL && REMOTE)): Conn {
+  const id = ++connections; // part of what a render remembers: two people's databases never share an answer
   const prepare = conn.prepare.bind(conn) as (sql: string) => unknown;
   const canRetry = (err: unknown) => Boolean(remote && STALE.test(String(err)) && !inTransaction(conn));
+  const kept = keeper<Record<string, (...args: unknown[]) => unknown>>(remote);
+  const exec = conn.exec.bind(conn);
+  (conn as unknown as { exec: (sql: string) => unknown }).exec = (sql: string) => {
+    readsThisRender()?.clear();
+    return exec(sql);
+  };
   (conn as unknown as { prepare: (sql: string) => unknown }).prepare = (sql: string) => {
+    const known = kept.get(sql);
+    if (known) return known;
     const p = toPositional(sql);
+    const reads = READS.test(sql);
     let stmt: Record<string, (...args: unknown[]) => unknown>;
     try {
       stmt = prepare(p ? p.sql : sql) as typeof stmt;
@@ -328,15 +397,28 @@ export function wrapConnection(conn: Conn, remote: boolean = Boolean(TURSO_URL &
       const f = stmt[m]?.bind(stmt);
       if (!f) continue;
       stmt[m] = (...args: unknown[]) => {
+        // within one page render the same question is asked once; anything written starts afresh
+        const seen = readsThisRender();
+        let key: string | null = null;
+        if (reads && seen && (m === "get" || m === "all")) {
+          try {
+            key = `${id}|${m}|${sql}|${JSON.stringify(args)}`;
+          } catch {
+            key = null;
+          }
+          if (key && seen.has(key)) return copy(seen.get(key));
+        } else if (!reads) seen?.clear();
         try {
-          return f(...order(args));
+          const out = f(...order(args));
+          if (key) seen!.set(key, copy(out));
+          return out;
         } catch (err) {
           if (m !== "iterate" && canRetry(err)) return (freshConnection().prepare(sql) as unknown as typeof stmt)[m](...args);
           throw err;
         }
       };
     }
-    return stmt;
+    return kept.set(sql, stmt);
   };
   return conn;
 }
@@ -363,18 +445,22 @@ function tenantDb(): Conn {
   const conns = (g.__flTenantDbs ??= new Map());
   const key = t.localPath ? `file:${t.localPath}` : t.dbUrl;
   let e = conns.get(key);
-  if (e && !t.localPath && Date.now() - e.usedAt > REMOTE_IDLE_MS && !inTransaction(e.conn)) {
-    conns.delete(key); // idle a while: Turso may have dropped the session
+  if (e && !t.localPath && Date.now() - e.usedAt > REMOTE_IDLE_MS && !inTransaction(e.conn) && !stillOpen(e.conn)) {
+    conns.delete(key); // idle a while, and Turso dropped the session
     e = undefined;
   }
   if (!e) {
     let conn: Conn;
     if (t.localPath) conn = openLocal(t.localPath);
     else {
-      conn = new Database(t.dbUrl, { authToken: process.env.FOUNDERLINE_GROUP_TOKEN?.trim() ?? "" } as never);
-      if (!schemaCurrent(conn)) {
-        conn.exec(SCHEMA);
-        migrate(conn);
+      conn = withPing(new Database(t.dbUrl, { authToken: process.env.FOUNDERLINE_GROUP_TOKEN?.trim() ?? "" } as never));
+      const checked = (g.__flSchemaOk ??= new Set());
+      if (!checked.has(key)) {
+        if (!schemaCurrent(conn)) {
+          conn.exec(SCHEMA);
+          migrate(conn);
+        }
+        checked.add(key); // once per server: a new connection to the same database doesn't check again
       }
     }
     e = { conn: wrapConnection(conn, !t.localPath), usedAt: Date.now() };

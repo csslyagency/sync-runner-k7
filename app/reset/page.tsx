@@ -1,4 +1,4 @@
-import Link from "next/link";
+import Link from "@/components/Link";
 import { cookies } from "next/headers";
 import { redirect } from "next/navigation";
 import { AuthShell, authCard, authInput } from "@/components/AuthShell";

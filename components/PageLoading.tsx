@@ -1,0 +1,34 @@
+import type { ComponentType } from "react";
+import Matches from "@/app/(app)/(home)/outline";
+import Account from "@/app/(app)/account/outline";
+import Admin from "@/app/(app)/admin/outline";
+import Alerts from "@/app/(app)/alerts/outline";
+import Daily from "@/app/(app)/daily/outline";
+import Dashboard from "@/app/(app)/dashboard/outline";
+import Fit from "@/app/(app)/fit/outline";
+import Guides from "@/app/(app)/guides/outline";
+import Job from "@/app/(app)/jobs/[id]/outline";
+import Jobs from "@/app/(app)/jobs/outline";
+import Outbox from "@/app/(app)/outbox/outline";
+import Profile from "@/app/(app)/profile/outline";
+import Replies from "@/app/(app)/replies/outline";
+import Settings from "@/app/(app)/settings/outline";
+import Startup from "@/app/(app)/startups/[id]/outline";
+import Startups from "@/app/(app)/startups/outline";
+import Welcome from "@/app/(app)/welcome/outline";
+
+const PAGES: Record<string, ComponentType> = {
+  "/": Matches, "/account": Account, "/admin": Admin, "/alerts": Alerts, "/daily": Daily, "/dashboard": Dashboard, "/fit": Fit, "/guides": Guides,
+  "/jobs": Jobs, "/outbox": Outbox, "/profile": Profile, "/replies": Replies, "/settings": Settings, "/startups": Startups, "/welcome": Welcome,
+};
+
+/**
+ * The outline of a page (each page's outline.tsx), shown until the page is here: sent first on a full
+ * load, and already in the browser when you tap. They're deliberately not Next's loading.tsx: with
+ * those, React shows the outline a second time when the answer starts and then keeps the finished
+ * page back for 0.3 s so it doesn't flicker (see the Suspense in AppChrome).
+ */
+export function PageLoading({ path }: { path: string }) {
+  const Page = PAGES[path] ?? (path.startsWith("/jobs/") ? Job : path.startsWith("/startups/") ? Startup : Matches);
+  return <Page />;
+}

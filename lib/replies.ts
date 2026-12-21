@@ -191,28 +191,37 @@ export interface Outcomes {
 
 /** What went out and what came back. "Sent" means Gmail or Brevo took the email, not that it reached the inbox. */
 export function outcomes(): Outcomes {
-  const conn = db();
-  const n = (sql: string, ...args: unknown[]) => Number((conn.prepare(sql).get(...args) as { n: number }).n);
-  const sentSince = (modifier: string) =>
-    n(`SELECT COUNT(*) AS n FROM drafts WHERE status IN ${SENT_DONE} AND sent_at IS NOT NULL AND julianday(sent_at) >= julianday('now', ?) AND julianday(sent_at) <= julianday('now')`, modifier);
-  const companies = n(`SELECT COUNT(DISTINCT company_id) AS n FROM drafts WHERE status IN ${SENT_DONE} AND sent_at IS NOT NULL`);
-  const replied = n("SELECT COUNT(DISTINCT company_id) AS n FROM drafts WHERE reply_at IS NOT NULL AND COALESCE(reply_kind, 'other') NOT IN ('auto', 'ooo')");
-  const kind = (k: string) => n("SELECT COUNT(DISTINCT company_id) AS n FROM drafts WHERE reply_kind = ?", k);
-  const interviews = Math.max(kind("interview"), n("SELECT COUNT(*) AS n FROM job_marks WHERE status = 'interview'"));
+  const sent = `status IN ${SENT_DONE} AND sent_at IS NOT NULL`;
+  const since = (modifier: string) => `COALESCE(SUM(${sent} AND julianday(sent_at) >= julianday('now', '${modifier}') AND julianday(sent_at) <= julianday('now')), 0)`;
+  const companies = (cond: string) => `COUNT(DISTINCT CASE WHEN ${cond} THEN company_id END)`;
+  // one question for all of them: each number used to be its own trip to the database
+  const r = db()
+    .prepare(
+      `SELECT ${since("start of day")} AS day, ${since("-7 days")} AS week, ${since("-30 days")} AS month, COALESCE(SUM(${sent}), 0) AS sentAll,
+         ${companies(sent)} AS companies, ${companies("reply_at IS NOT NULL AND COALESCE(reply_kind, 'other') NOT IN ('auto', 'ooo')")} AS replied,
+         ${companies("reply_kind = 'interview'")} AS interview, ${companies("reply_kind = 'rejection'")} AS rejection,
+         ${companies("reply_kind = 'positive'")} AS positive, ${companies("reply_kind = 'info'")} AS info,
+         COALESCE(SUM(delivery = 'bounced'), 0) AS bounced, COALESCE(SUM(status = 'failed'), 0) AS failed,
+         COALESCE(SUM(status IN ('approved', 'scheduled')), 0) AS pending, COALESCE(SUM(reply_at IS NOT NULL AND reply_seen_at IS NULL), 0) AS unread,
+         (SELECT COUNT(*) FROM job_marks WHERE status = 'interview') AS marked
+       FROM drafts`,
+    )
+    .get() as Record<string, number>;
+  const n = (k: string) => Number(r[k] ?? 0);
   return {
-    sentToday: sentSince("start of day"),
-    sentWeek: sentSince("-7 days"),
-    sentMonth: sentSince("-30 days"),
-    sentAll: n(`SELECT COUNT(*) AS n FROM drafts WHERE status IN ${SENT_DONE} AND sent_at IS NOT NULL`),
-    companies,
-    replied,
-    replyRate: companies ? replied / companies : 0,
-    interviews,
-    rejections: kind("rejection"),
-    positive: kind("positive") + kind("info"),
-    bounced: n("SELECT COUNT(*) AS n FROM drafts WHERE delivery = 'bounced'"),
-    failed: n("SELECT COUNT(*) AS n FROM drafts WHERE status = 'failed'"),
-    pending: n("SELECT COUNT(*) AS n FROM drafts WHERE status IN ('approved', 'scheduled')"),
-    unread: unreadReplies(),
+    sentToday: n("day"),
+    sentWeek: n("week"),
+    sentMonth: n("month"),
+    sentAll: n("sentAll"),
+    companies: n("companies"),
+    replied: n("replied"),
+    replyRate: n("companies") ? n("replied") / n("companies") : 0,
+    interviews: Math.max(n("interview"), n("marked")),
+    rejections: n("rejection"),
+    positive: n("positive") + n("info"),
+    bounced: n("bounced"),
+    failed: n("failed"),
+    pending: n("pending"),
+    unread: n("unread"),
   };
 }

@@ -1,4 +1,4 @@
-import Link from "next/link";
+import Link from "@/components/Link";
 import { unlinkMyGoogleAction } from "@/app/actions";
 import { ChangePasswordForm } from "@/components/AccountForms";
 import { ServerButton } from "@/components/Connections";

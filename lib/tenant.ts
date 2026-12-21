@@ -27,7 +27,56 @@ export interface Tenant {
 export const multiUser = (): boolean => process.env.FOUNDERLINE_MULTI_USER === "1";
 
 const als = new AsyncLocalStorage<Tenant>();
-const requestHolder = cache((): { tenant: Tenant | null } => ({ tenant: null }));
+interface Render {
+  tenant: Tenant | null;
+  reads: Map<string, unknown>;
+  /** settles when the menu around the page is ready to be sent */
+  frame: Promise<void>;
+  frameReady: () => void;
+}
+const requestHolder = cache((): Render => {
+  let frameReady = () => {};
+  const frame = new Promise<void>((r) => (frameReady = r));
+  return { tenant: null, reads: new Map(), frame, frameReady };
+});
+
+/** The menu's own data is read: the page may start on its (often longer) queries. */
+export function frameReady(): void {
+  try {
+    requestHolder().frameReady();
+  } catch {
+    // not in a page render
+  }
+}
+
+/**
+ * On a full page load, lets the menu and the page's placeholder reach the browser before the page's
+ * queries start (they hold the server until they're done). The browser then loads its styles and
+ * scripts meanwhile, instead of waiting for the data first.
+ */
+export async function afterFrame(): Promise<void> {
+  let r: Render;
+  try {
+    r = requestHolder();
+  } catch {
+    return;
+  }
+  await Promise.race([r.frame, new Promise<void>((done) => setTimeout(done, 250))]);
+  for (let i = 0; i < 4; i++) await new Promise((done) => setTimeout(done, 2)); // the frame goes out in these gaps
+}
+
+/**
+ * What this page render has already read from the database, so the menu, the page and its parts
+ * don't ask for the same thing twice. Outside a page render (buttons, scripts, the hourly run) React
+ * hands out a new, empty one every time, so nothing is ever remembered there.
+ */
+export function readsThisRender(): Map<string, unknown> | null {
+  try {
+    return requestHolder().reads;
+  } catch {
+    return null;
+  }
+}
 
 function heldForRequest(): Tenant | null {
   try {

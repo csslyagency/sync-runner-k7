@@ -1,10 +1,12 @@
 "use client";
 
-import Link, { useLinkStatus } from "next/link";
+import { useLinkStatus } from "next/link";
 import { AutopilotSwitch, type AutopilotState } from "./AutopilotSwitch";
-import { usePathname } from "next/navigation";
-import { useEffect, useState, type ReactNode } from "react";
+import { usePathname, useSearchParams } from "next/navigation";
+import { Suspense, useEffect, useState, type ReactNode } from "react";
+import Link, { NAV_EVENT, spare } from "./Link";
 import { Logo } from "./Logo";
+import { PageLoading } from "./PageLoading";
 import { PendingButton } from "./PendingButton";
 import { Avatar, Icon, Spinner, type IconName } from "./ui";
 
@@ -27,6 +29,56 @@ const SECTION_START: Record<string, string> = { "/dashboard": "Workspace", "/fit
 // the phone tab bar has room for five; the rest are under the top bar's menu
 const TABS = ["/dashboard", "/", "/jobs", "/outbox", "/settings"];
 
+// the pages people move between: ready before you tap them
+const MAIN = ["/dashboard", "/", "/jobs", "/outbox", "/replies", "/settings"];
+
+/**
+ * Fetches the main pages in the background, one at a time, once you've been quiet for a moment. Any
+ * tap or key stops it, so it's never in the way of what you're doing. They stay ready for 3 minutes
+ * (next.config.ts, staleTimes), and one that's still ready isn't fetched again.
+ */
+function useWarmPages(path: string): Set<string> {
+  const [warm, setWarm] = useState<Set<string>>(new Set());
+  useEffect(() => {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const todo = MAIN.filter((h) => h !== path);
+    let stopWatching = () => {};
+    const next = (i: number) => {
+      if (i >= todo.length || document.hidden || !spare()) return;
+      // one at a time: the next starts when this one has arrived, so a tap never waits behind several
+      const seen = new PerformanceObserver((list) => {
+        const here = list.getEntriesByType("resource") as PerformanceResourceTiming[];
+        if (here.some((e) => e.name.includes("_rsc") && new URL(e.name).pathname === todo[i] && e.encodedBodySize > 1500)) go();
+      });
+      const go = () => {
+        stopWatching();
+        clearTimeout(timer);
+        timer = setTimeout(() => next(i + 1), 100);
+      };
+      stopWatching = () => seen.disconnect();
+      seen.observe({ type: "resource" });
+      setWarm((w) => new Set(w).add(todo[i]));
+      timer = setTimeout(go, 4000); // still ready from before (nothing to fetch), or lost
+    };
+    const wait = (ms: number) => {
+      stopWatching();
+      clearTimeout(timer);
+      setWarm((w) => (w.size ? new Set() : w));
+      timer = setTimeout(() => next(0), ms);
+    };
+    const quiet = () => wait(2500); // busy on this page (approving one after another, typing): not after every tap
+    wait(700); // just opened
+    const events = ["pointerdown", "keydown", "visibilitychange", NAV_EVENT];
+    for (const e of events) window.addEventListener(e, quiet, true);
+    return () => {
+      stopWatching();
+      clearTimeout(timer);
+      for (const e of events) window.removeEventListener(e, quiet, true);
+    };
+  }, [path]);
+  return warm;
+}
+
 function active(path: string, href: string) {
   return href === "/" ? path === "/" : path === href || path.startsWith(`${href}/`);
 }
@@ -38,6 +90,50 @@ function active(path: string, href: string) {
 function NavPending({ className = "" }: { className?: string }) {
   const { pending } = useLinkStatus();
   return <span className={`grid h-3.5 w-3.5 shrink-0 place-items-center ${className}`}>{pending && <Spinner className="h-3.5 w-3.5" />}</span>;
+}
+
+/**
+ * What was just tapped, until its page is here. The menu moves to it at once; if the page takes more
+ * than a blink, its placeholder shows (already in the browser, so it doesn't wait for the internet).
+ */
+function useGoing(here: string) {
+  const [going, setGoing] = useState<string | null>(null);
+  const [slow, setSlow] = useState(false);
+  const [was, setWas] = useState(here);
+  if (was !== here) {
+    setWas(here);
+    setGoing(null);
+    setSlow(false);
+  }
+  useEffect(() => {
+    const start = (e: Event) => {
+      const to = new URL(String((e as CustomEvent<string>).detail || "/"), location.href);
+      if (to.pathname === location.pathname && to.search === location.search) return;
+      setSlow(false);
+      setGoing(`${to.pathname}${to.search}`);
+    };
+    // back and forward: the address has already changed when this fires
+    const back = () => {
+      setSlow(false);
+      setGoing(`${location.pathname}${location.search}`);
+    };
+    window.addEventListener(NAV_EVENT, start);
+    window.addEventListener("popstate", back);
+    return () => {
+      window.removeEventListener(NAV_EVENT, start);
+      window.removeEventListener("popstate", back);
+    };
+  }, []);
+  useEffect(() => {
+    if (!going) return;
+    const show = setTimeout(() => setSlow(true), 150); // on a good connection the page is here before this: no flicker
+    const giveUp = setTimeout(() => setGoing(null), 25_000); // offline, or the browser went elsewhere
+    return () => {
+      clearTimeout(show);
+      clearTimeout(giveUp);
+    };
+  }, [going]);
+  return { going: going === here ? null : going, slow };
 }
 
 export function AppChrome({
@@ -66,7 +162,12 @@ export function AppChrome({
   /** replies you haven't read yet (Replies page) */
   unreadReplies?: number;
 }) {
-  const path = usePathname() ?? "/";
+  const current = usePathname() ?? "/";
+  const query = useSearchParams()?.toString() ?? "";
+  const { going, slow } = useGoing(`${current}${query ? `?${query}` : ""}`);
+  const path = going?.split("?")[0] ?? current; // the menu follows your tap, not the page's arrival
+  const elsewhere = going !== null && path !== current;
+  const warm = useWarmPages(current);
   const [menu, setMenu] = useState(false);
   useEffect(() => setMenu(false), [path]);
   useEffect(() => {
@@ -84,6 +185,7 @@ export function AppChrome({
 
   return (
     <div className="lg:flex">
+      {going && <div className="nav-progress" role="status" aria-label="Loading the page" />}
       {/* desktop sidebar */}
       <aside className="aurora-night sticky top-0 hidden h-screen w-[280px] shrink-0 flex-col overflow-hidden px-4 py-6 text-white lg:flex">
         <Link href="/dashboard" className="relative flex items-center gap-3 px-2">
@@ -97,6 +199,7 @@ export function AppChrome({
               <div key={n.href} className="contents">
                 {section && <p className={`mb-1.5 px-3 text-[11.5px] font-semibold uppercase tracking-[0.14em] text-white/35 ${n.href === "/dashboard" ? "" : "mt-5"}`}>{section}</p>}
               <Link
+                warm={warm.has(n.href)}
                 href={n.href}
                 className={`group relative flex h-10 items-center gap-3 rounded-xl px-3 text-[15.5px] font-medium transition-all duration-200 ${
                   on
@@ -241,7 +344,12 @@ export function AppChrome({
               <span className="whitespace-nowrap font-medium underline">Fix it in Settings, or add Claude as backup →</span>
             </Link>
           )}
-          {children}
+          {elsewhere && slow && <PageLoading path={path} />}
+          {/* kept in place (what you typed too) until the next page is here */}
+          <div className={elsewhere && slow ? "hidden" : going && slow ? "opacity-60 transition-opacity" : "contents"}>
+            {/* one boundary for all pages, not one each: on a full load the outline goes first; after a tap React swaps in the finished page at once */}
+            <Suspense fallback={<PageLoading path={current} />}>{children}</Suspense>
+          </div>
         </main>
       </div>
 
@@ -252,6 +360,7 @@ export function AppChrome({
             const on = active(path, n.href);
             return (
               <Link
+                warm={warm.has(n.href)}
                 key={n.href}
                 href={n.href}
                 className={`relative flex flex-col items-center gap-1 rounded-xl py-2 text-[11.5px] font-semibold transition ${on ? "bg-brand-50 text-brand-700" : "text-faint"}`}

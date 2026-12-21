@@ -292,7 +292,10 @@ export type OutboxDraft = DraftRow & {
   attach_href?: string | null;
 };
 
-export function outbox(tab: OutboxTab, dueIds: number[]): OutboxDraft[] {
+/** Sent and skipped emails are shown this many at a time; the tabs you work through come whole. */
+export const HISTORY_PAGE = 40;
+
+export function outbox(tab: OutboxTab, dueIds: number[], show = HISTORY_PAGE): OutboxDraft[] {
   const due = new Set(dueIds);
   const cond: Record<OutboxTab, string> = {
     drafts: "d.status IN ('draft','failed')",
@@ -319,9 +322,9 @@ export function outbox(tab: OutboxTab, dueIds: number[]): OutboxDraft[] {
        FROM drafts d JOIN companies c ON c.id = d.company_id
        WHERE ${cond[tab]}
        ORDER BY ${order[tab]}
-       LIMIT 300`,
+       LIMIT ?`,
     )
-    .all() as Omit<OutboxDraft, "followup_due">[];
+    .all(tab === "sent" || tab === "skipped" ? Math.min(2000, Math.max(HISTORY_PAGE, show)) : 300) as Omit<OutboxDraft, "followup_due">[];
   return rows.map((r) => {
     const plan = r.kind === "first" ? attachmentPlan(r) : { label: "", href: null };
     return { ...r, followup_due: due.has(r.id), attach_label: plan.label, attach_href: plan.href, job_text: null };

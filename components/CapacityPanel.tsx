@@ -1,4 +1,4 @@
-import Link from "next/link";
+import Link from "@/components/Link";
 import type { Capacity } from "@/lib/capacity";
 
 const TONE: Record<Capacity["binding"], string> = {

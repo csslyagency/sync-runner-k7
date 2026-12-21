@@ -1,4 +1,4 @@
-import Link from "next/link";
+import Link from "@/components/Link";
 import { after } from "next/server";
 import { checkDeliveryAction, checkRepliesAction, rewriteTemplateDraftsAction, startSendingAction, stopSendingAction, tailorAllAction } from "@/app/actions";
 import { gmailReady } from "@/lib/gmail";
@@ -11,7 +11,7 @@ import { OutboxList } from "@/components/OutboxList";
 import { RunButton } from "@/components/RunButton";
 import { EmptyState, Icon, PageHeader, Pills } from "@/components/ui";
 import { dailyAllowance, sendBlockers, sendingProvider, senderOptions } from "@/lib/mailer";
-import { dueFollowups, outbox, outboxCounts, settleScheduled, type OutboxTab } from "@/lib/queries";
+import { dueFollowups, HISTORY_PAGE, outbox, outboxCounts, settleScheduled, type OutboxTab } from "@/lib/queries";
 import { isRunning } from "@/lib/runner";
 import { getSettings } from "@/lib/settings";
 import { aiReady } from "@/lib/ai";
@@ -30,7 +30,7 @@ const TABS: { key: OutboxTab; label: string }[] = [
   { key: "skipped", label: "Skipped" },
 ];
 
-export default async function Outbox({ searchParams }: { searchParams: Promise<{ tab?: string }> }) {
+export default async function Outbox({ searchParams }: { searchParams: Promise<{ tab?: string; show?: string }> }) {
   await requireUser(); // this person's own data only
   const sp = await searchParams;
   const tab = (TABS.find((t) => t.key === sp.tab)?.key ?? "drafts") as OutboxTab;
@@ -41,7 +41,9 @@ export default async function Outbox({ searchParams }: { searchParams: Promise<{
     settleScheduled();
     counts = outboxCounts(due.length);
   }
-  const drafts = outbox(tab, due);
+  const show = Math.max(HISTORY_PAGE, Math.round(Number(sp.show)) || 0);
+  const drafts = outbox(tab, due, show);
+  const older = (tab === "sent" || tab === "skipped") && drafts.length >= show ? Math.max(0, counts[tab] - drafts.length) : 0;
   const provider = sendingProvider();
   // what Brevo knows about sent emails (delivered, bounced…), at most every 10 minutes, after the page is sent
   if (provider === "brevo" && deliveryDue()) after(() => syncDeliveries().then(() => undefined, () => undefined));
@@ -186,6 +188,13 @@ export default async function Outbox({ searchParams }: { searchParams: Promise<{
         </EmptyState>
       ) : (
         <OutboxList drafts={drafts} senders={senders} defaultSender={s.sender_email} tab={tab} canCancel={plans} aiOn={aiOn} />
+      )}
+      {older > 0 && (
+        <div className="text-center">
+          <Link href={`/outbox?tab=${tab}&show=${show + HISTORY_PAGE}`} scroll={false} className="btn">
+            Show {Math.min(HISTORY_PAGE, older)} more ({older} older)
+          </Link>
+        </div>
       )}
     </div>
   );

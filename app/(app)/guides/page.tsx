@@ -1,4 +1,4 @@
-import Link from "next/link";
+import Link from "@/components/Link";
 import type { ReactNode } from "react";
 import { Card, Icon, PageHeader, type IconName } from "@/components/ui";
 import { requireUser } from "@/lib/session";

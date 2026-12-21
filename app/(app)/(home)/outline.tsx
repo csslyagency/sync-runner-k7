@@ -3,8 +3,8 @@ import { Skeleton } from "@/components/ui";
 
 /**
  * Shown at once while a page's data loads. Shaped like Matches, the home page: the dark hero with its
- * tiles, search and filter pills, match cards, and the outreach column on wide screens. Pages with a
- * loading.tsx of their own use that one; any other route under (app) falls back to this.
+ * tiles, search and filter pills, match cards, and the outreach column on wide screens. Pages with an
+ * outline.tsx of their own use that one (components/PageLoading.tsx); any other falls back to this.
  */
 export default function Loading() {
   return (

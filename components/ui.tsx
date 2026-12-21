@@ -1,4 +1,4 @@
-import Link from "next/link";
+import Link from "@/components/Link";
 import type { ReactNode } from "react";
 
 /** Small design system: icons, page header, cards, stats, empty states. Server-safe (no hooks). */

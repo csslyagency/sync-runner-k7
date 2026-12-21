@@ -1,4 +1,4 @@
-import Link from "next/link";
+import Link from "@/components/Link";
 import { Logo, LogoMark } from "@/components/Logo";
 import { Icon, type IconName } from "@/components/ui";
 

@@ -1,4 +1,4 @@
-import Link from "next/link";
+import Link from "@/components/Link";
 import { notFound } from "next/navigation";
 import { JobActions, OutcomeButtons } from "@/components/JobActions";
 import { ApplyKitPanel, CopyLine, PrepPanel } from "@/components/JobAi";

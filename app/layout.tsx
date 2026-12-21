@@ -2,10 +2,13 @@ import type { Metadata } from "next";
 import { Geist, Geist_Mono } from "next/font/google";
 import "./globals.css";
 import "./theme-dark.css";
+import { EarlyTaps } from "@/components/EarlyTaps";
+import { EARLY_TAPS_SCRIPT } from "@/lib/early-taps";
 import { THEME_SCRIPT } from "@/lib/theme";
 
 const geist = Geist({ subsets: ["latin"], display: "swap", variable: "--font-geist" });
-const geistMono = Geist_Mono({ subsets: ["latin"], display: "swap", variable: "--font-geist-mono" });
+// used for keys and addresses only: fetched when a page shows one, not before every page
+const geistMono = Geist_Mono({ subsets: ["latin"], display: "swap", variable: "--font-geist-mono", preload: false });
 
 export const metadata: Metadata = {
   title: { default: "ColdDoor · startups hiring now, and the founder to write to", template: "%s · ColdDoor" },
@@ -26,9 +29,12 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
     // the theme script sets html's class before React hydrates, so React shouldn't warn about it
     <html lang="en" suppressHydrationWarning>
       <head>
-        <script dangerouslySetInnerHTML={{ __html: THEME_SCRIPT }} />
+        <script dangerouslySetInnerHTML={{ __html: `${THEME_SCRIPT};${EARLY_TAPS_SCRIPT}` }} />
       </head>
-      <body className={`${geist.variable} ${geistMono.variable} min-h-screen font-sans`}>{children}</body>
+      <body className={`${geist.variable} ${geistMono.variable} min-h-screen font-sans`}>
+        {children}
+        <EarlyTaps />
+      </body>
     </html>
   );
 }
