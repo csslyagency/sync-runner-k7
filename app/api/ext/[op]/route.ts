@@ -17,6 +17,8 @@ import {
   searchJobs,
   withCors,
   withExtensionKey,
+  claimApplication,
+  settleApplication,
 } from "@/lib/extension";
 import { getProfile } from "@/lib/profile";
 import { getSettings } from "@/lib/settings";
@@ -105,7 +107,7 @@ export async function POST(req: Request, { params }: Ctx) {
   return withExtensionKey(req, async () => {
     let b: Record<string, unknown>;
     try {
-      b = await body(req, op === "answers" ? 80_000 : 20_000); // a long form's questions and options
+      b = await body(req, op === "answers" || op === "claim" || op === "save-answers" ? 80_000 : 20_000); // a long form's questions and options
     } catch (e) {
       return json({ error: (e as Error).message }, 413);
     }
@@ -123,6 +125,7 @@ export async function POST(req: Request, { params }: Ctx) {
         kit: m.job ? cachedKit(m.job.id) : null,
         history: m.job ? companyHistory(m.job.id) : null,
         saved: savedList(),
+        autoConsent: getSettings().auto_submit && getSettings().auto_consent,
         gemini: aiReady(), // "an AI can write" (the name older extensions read)
         claude: claudeReady(),
         aiAnswers: getSettings().ai_form_answers && aiReady(),
@@ -152,6 +155,24 @@ export async function POST(req: Request, { params }: Ctx) {
       } catch (e) {
         return json({ error: (e as Error).message || "The AI couldn't answer just now. Try again in a minute." }, 502);
       }
+    }
+    if (op === "claim") {
+      // before Submit is pressed: may it go, and what goes out (kept as your record)
+      const id = idOf(b.job);
+      if (!id || !extJob(id)) return json({ error: "Pick the job first." }, 400);
+      const answers = (Array.isArray(b.answers) ? b.answers : []).slice(0, 60).flatMap((a) => {
+        const o = (a && typeof a === "object" ? a : {}) as Record<string, unknown>;
+        return typeof o.label === "string" && typeof o.answer === "string" ? [{ label: o.label.slice(0, 700), answer: o.answer.slice(0, 5000) }] : [];
+      });
+      return json(claimApplication(id, b.auto === true, answers, typeof b.by === "string" ? b.by.slice(0, 40) : null));
+    }
+    if (op === "settle") {
+      const id = idOf(b.job);
+      if (!id || !extJob(id)) return json({ error: "Pick the job first." }, 400);
+      const done = b.result === "submitted";
+      settleApplication(id, done ? "submitted" : "not-sent", typeof b.proof === "string" ? b.proof.slice(0, 300) : null);
+      if (done) markApplied(id, true);
+      return json({ ok: true, applied: appliedCounts(), perDay: applyPerDay() });
     }
     if (op === "save-answers") {
       // what you typed for a form's questions, kept for the next forms (consent and legal ones never are)

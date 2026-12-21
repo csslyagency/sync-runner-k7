@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { useCallback, useEffect, useRef, useState, useTransition } from "react";
-import { addToApplyTodayAction, setJobMarkAction } from "@/app/actions";
+import { addToApplyTodayAction, setAutoApplyAction, setJobMarkAction } from "@/app/actions";
 import type { ApplyItem } from "@/lib/apply-list";
 import type { JobMark } from "@/lib/jobs";
 import { BatchPanel, canBatch, StatusChip, useBatch, type BatchItem } from "./ApplyBatch";
@@ -131,6 +131,15 @@ function Row({ item, onApplied, extReady, filled, send }: { item: ApplyItem; onA
         )}
       </div>
     </div>
+    {filled && submitted && (
+      <p className="-mt-1 mb-2 pl-2 text-xs text-muted sm:pl-12">
+        {filled.sentByItself ? "Submitted by itself. " : "Submitted. "}
+        {filled.message}{" "}
+        <Link href={`/jobs/${item.id}`} className="font-medium text-brand-600 hover:underline">
+          What was sent
+        </Link>
+      </p>
+    )}
     {filled && !applied && (
       <div className="-mt-1 mb-2 flex items-center gap-2 pl-2 sm:pl-12">
         <StatusChip item={filled} />
@@ -141,7 +150,36 @@ function Row({ item, onApplied, extReady, filled, send }: { item: ApplyItem; onA
   );
 }
 
-export function ApplyToday({ items, target, appliedToday, appliedTotal, extension }: { items: ApplyItem[]; target: number; appliedToday: number; appliedTotal: number; extension: boolean }) {
+export function ApplyToday({
+  items,
+  target,
+  appliedToday,
+  appliedTotal,
+  extension,
+  autoSubmit,
+  autoConsent,
+}: {
+  items: ApplyItem[];
+  target: number;
+  appliedToday: number;
+  appliedTotal: number;
+  extension: boolean;
+  /** submit by itself when nothing is missing and there's no CAPTCHA (your switch) */
+  autoSubmit: boolean;
+  autoConsent: boolean;
+}) {
+  const [auto, setAuto] = useState(autoSubmit);
+  const [consent, setConsent] = useState(autoConsent);
+  const saveAuto = (submit: boolean, tick: boolean) => {
+    const was = [auto, consent] as const;
+    setAuto(submit);
+    setConsent(submit && tick);
+    void setAutoApplyAction(submit, tick).catch(() => {
+      setAuto(was[0]);
+      setConsent(was[1]);
+      setNote("Couldn't save that switch. Try again.");
+    });
+  };
   const [today, setToday] = useState(appliedToday);
   const [pending, start] = useTransition();
   const [note, setNote] = useState<string | null>(null);
@@ -169,7 +207,7 @@ export function ApplyToday({ items, target, appliedToday, appliedTotal, extensio
   const fillAll = async () => {
     setStarting(true);
     try {
-      const r = await batch.send({ type: "colddoor-batch", jobs: toFill.map((i) => ({ job: i.id, url: i.apply, title: i.title, company: i.company })) });
+      const r = await batch.send({ type: "colddoor-batch", submit: auto, jobs: toFill.map((i) => ({ job: i.id, url: i.apply, title: i.title, company: i.company })) });
       if (!r || r.error) setNote(r?.error ?? "The extension didn't answer. Check it's switched on in this browser.");
     } finally {
       setStarting(false);
@@ -218,13 +256,15 @@ export function ApplyToday({ items, target, appliedToday, appliedTotal, extensio
         <div className="mt-4 rounded-xl border border-brand-100 bg-brand-50/60 px-4 py-3.5">
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div className="min-w-0 flex-1">
-              <p className="text-sm font-semibold">Fill them all, without opening each page</p>
+              <p className="text-sm font-semibold">Apply without opening each page</p>
               <p className="mt-0.5 text-xs leading-relaxed text-muted">
                 {batch.busy
-                  ? "The extension is opening the pages in the background and filling them: details, résumé and answers. You can keep working."
+                  ? `The extension is opening the pages in the background and filling them: details, résumé and answers.${auto ? " Complete ones without a CAPTCHA are submitted." : ""} You can keep working.`
                   : ready || needs
-                    ? `${ready ? `${ready} filled and ready to check` : ""}${ready && needs ? ", " : ""}${needs ? `${needs} need${needs === 1 ? "s" : ""} something from you` : ""}. Read each one below, then submit it with one click.`
-                    : "The extension opens each page in the background, fills your details, attaches your résumé and answers the questions. You check each one here and submit it with one click."}
+                    ? `${ready ? `${ready} filled and ready to check` : ""}${ready && needs ? ", " : ""}${needs ? `${needs} need${needs === 1 ? "s" : ""} something from you` : ""}. ${auto ? "These wait for you: a CAPTCHA, an answer only you know, or something to check." : "Read each one below, then submit it with one click."}`
+                    : auto
+                      ? "The extension opens each page in the background, fills your details, attaches your résumé, answers the questions and submits it. Ones with a CAPTCHA or a missing answer wait for you here."
+                      : "The extension opens each page in the background, fills your details, attaches your résumé and answers the questions. You check each one here and submit it with one click."}
               </p>
             </div>
             {!extReady ? (
@@ -238,10 +278,35 @@ export function ApplyToday({ items, target, appliedToday, appliedTotal, extensio
             ) : (
               <button type="button" className="btn btn-sm btn-primary" disabled={!toFill.length || starting} aria-busy={starting || undefined} onClick={() => void fillAll()}>
                 {starting || batch.busy ? <Spinner /> : <Icon name="bolt" className="h-3.5 w-3.5" />}
-                {toFill.length ? `Fill ${toFill.length === 1 ? "it" : `these ${toFill.length}`} for me` : batch.busy ? "Filling…" : "All filled"}
+                {toFill.length ? `${auto ? "Fill and submit" : "Fill"} ${toFill.length === 1 ? "it" : `these ${toFill.length}`} for me` : batch.busy ? "Working…" : "All done"}
+              </button>
+            )}
+            {batchOk && batch.busy && (
+              <button type="button" className="btn btn-sm" onClick={() => void batch.send({ type: "colddoor-stop" })}>
+                Stop
               </button>
             )}
           </div>
+          {batchOk && (
+            <div className="mt-3 space-y-1.5 border-t border-brand-100 pt-3 text-xs">
+              <label className="flex items-start gap-2">
+                <input type="checkbox" className="mt-0.5 accent-brand-600" checked={auto} onChange={(e) => saveAuto(e.target.checked, consent)} />
+                <span>
+                  <strong>Submit by itself</strong> when nothing is missing and there&apos;s no CAPTCHA. AI answers go out without you reading them first; each job keeps a
+                  copy of what was sent.
+                </span>
+              </label>
+              {auto && (
+                <label className="flex items-start gap-2 pl-6">
+                  <input type="checkbox" className="mt-0.5 accent-brand-600" checked={consent} onChange={(e) => saveAuto(true, e.target.checked)} />
+                  <span>
+                    Also tick privacy boxes for me (the ones about handling my data for the application). Legal statements always wait for me. Without this, forms with a
+                    privacy box wait too.
+                  </span>
+                </label>
+              )}
+            </div>
+          )}
         </div>
       )}
 

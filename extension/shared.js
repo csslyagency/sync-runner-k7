@@ -73,7 +73,7 @@ export async function lookAt(tab, jobId) {
   const fields = scans.reduce((n, s) => n + s.fields, 0);
   const resumeInputs = scans.reduce((n, s) => n + s.resumeInputs, 0);
   const askable = scans.reduce((n, s) => n + (s.askable ?? 0), 0);
-  return { ctx, fields, resumeInputs, askable, needsKit: scans.some((s) => s.needsKit), autofillBox: scans.some((s) => s.autofillBox), captcha: scans.some((s) => s.captcha) };
+  return { ctx, pageTitle: title, fields, resumeInputs, askable, needsKit: scans.some((s) => s.needsKit), autofillBox: scans.some((s) => s.autofillBox), captcha: scans.some((s) => s.captcha) };
 }
 
 /** Whether the page has a form yet, without asking ColdDoor (for filling as soon as it appears). */
@@ -171,7 +171,7 @@ export async function fillTab(tab, { jobId, profileOnly = false, onStep } = {}) 
   const kitLater = Boolean(look.needsKit && job && (ctx.kit || ctx.gemini));
   const kitWhy = !job ? "Pick the job in the ColdDoor popup to have it written" : "Connect Gemini in ColdDoor → Settings to have it written";
   const ask = Boolean(ctx.aiAnswers); // the form's own questions go to the AI (ColdDoor → Settings → Browser extension)
-  const first = (await inFrames(tab.id, colddoorPage, ["fill", { values: ctx.values, saved: ctx.saved ?? [], resume, kitLater, kitWhy, ask }])).map((r) => r.result).filter(Boolean);
+  const first = (await inFrames(tab.id, colddoorPage, ["fill", { values: ctx.values, saved: ctx.saved ?? [], resume, kitLater, kitWhy, ask, consent: ctx.autoConsent === true }])).map((r) => r.result).filter(Boolean);
   let result = sum(first);
   if (result.combos) {
     const p = await pickLists(tab);
@@ -230,7 +230,7 @@ export async function fillTab(tab, { jobId, profileOnly = false, onStep } = {}) 
   const note = [resumeNote && `Résumé: ${resumeNote}`, kitNote, aiNote].filter(Boolean).join(" ") || null;
   const seen = new Set();
   const missing = result.missing.filter((m) => !seen.has(m.id) && seen.add(m.id));
-  const summary = { job, ...result, missing, captcha: look.captcha, resumeBox: Boolean(look.resumeInputs), by, resumeWanted: Boolean(ctx.resume), note, done: true, applied: Boolean(job?.mark && job.mark !== "saved") };
+  const summary = { job, ...result, missing, captcha: look.captcha, resumeBox: Boolean(look.resumeInputs), pageTitle: look.pageTitle, ticked: first.flatMap((r) => r.ticked ?? []), idNumber: first.some((r) => r.idNumber), by, resumeWanted: Boolean(ctx.resume), note, done: true, applied: Boolean(job?.mark && job.mark !== "saved") };
   await panel(tab.id, summary);
   await keepSummary(tab.id, summary);
   return { ...summary, ctx };
@@ -298,9 +298,10 @@ const oneFrame = async (tabId, frameId, args) =>
   (await chrome.scripting.executeScript({ target: { tabId, frameIds: [frameId] }, func: colddoorPage, args, world: "ISOLATED" }))[0]?.result ?? null;
 
 /**
- * Presses the form's own Submit once, for one application, because you pressed Submit for it in
- * ColdDoor. Nothing required may be empty and no CAPTCHA may wait. Then watches (up to 25 s) for
- * the site to confirm it. Anything else (an error, another step, a sign-in) comes back to you.
+ * Presses the form's own Submit once, for one application: because you pressed Submit for it in
+ * ColdDoor, or by itself when you switched that on. Nothing required may be empty and no CAPTCHA may
+ * wait. Then watches (up to 25 s) for the site to confirm it. Anything else (an error, another step,
+ * a sign-in, a CAPTCHA that shows up now) comes back to you. `pressed`: something may have gone out.
  */
 export async function submitTab(tab) {
   const frameId = await formFrame(tab.id);
@@ -324,14 +325,14 @@ export async function submitTab(tab) {
     if (!now.length) continue; // the page is changing
     const scan = await scanTab(await chrome.tabs.get(tab.id)).catch(() => null);
     const formGone = scan && !scan.fields && !scan.resumeInputs;
-    if (now.some((c) => c.confirmed) && (!before?.confirmed || formGone)) return { state: "submitted", button: r.button };
+    if (now.some((c) => c.confirmed) && (!before?.confirmed || formGone)) return { state: "submitted", pressed: true, button: r.button, proof: now.find((c) => c.proof)?.proof ?? null };
     if (i < 2) continue;
     const wrong = now.flatMap((c) => [...c.invalid.map((l) => `${l}`), ...c.errors]);
-    if (wrong.length) return { state: "errors", message: `The site asks to fix: ${[...new Set(wrong)].slice(0, 4).join("; ")}` };
-    if (now.some((c) => c.captcha)) return { state: "captcha", message: "The site wants a CAPTCHA solved. Open the page to finish." };
-    if (now.some((c) => c.signIn) && formGone) return { state: "sign-in", message: "The site wants you to sign in. Open the page to finish." };
+    if (wrong.length) return { state: "errors", pressed: true, message: `The site asks to fix: ${[...new Set(wrong)].slice(0, 4).join("; ")}` };
+    if (now.some((c) => c.captcha)) return { state: "captcha", pressed: true, message: "The site wants a CAPTCHA solved. Open the page to finish." };
+    if (now.some((c) => c.signIn) && formGone) return { state: "sign-in", pressed: true, message: "The site wants you to sign in. Open the page to finish." };
   }
-  return { state: "unsure", message: "Pressed Submit, but the site didn't say it went through. Open the page to check." };
+  return { state: "unsure", pressed: true, message: "Pressed Submit, but the site didn't say it went through. Open the page to check." };
 }
 
 export async function closePanel(tabId) {

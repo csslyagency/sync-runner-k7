@@ -557,6 +557,61 @@ export async function answersFor(
 
 // ---------------------------------------------------------------- what you already did at this company
 
+// ---------------------------------------------------------------- applications the extension submits
+
+/** What went out for a job: "pressed" (Submit was pressed, not confirmed yet) or "submitted" (the site confirmed it). */
+export interface SentApplication {
+  state: "pressed" | "submitted";
+  at: string;
+  auto: boolean; // sent by itself, not by your click
+  answers: { label: string; answer: string }[];
+  by: string | null;
+  proof: string | null; // the site's own words ("Thank you for applying")
+}
+
+export function sentApplication(jobId: number): SentApplication | null {
+  return parseJson<SentApplication | null>(cachedAi(jobId, "sent")?.content ?? null, null);
+}
+
+/**
+ * Asked before Submit is pressed. Written down first, so a job is never sent twice: not after a
+ * crash halfway, not from a second browser. Sending by itself needs your switch on, and stops when
+ * Submit was pressed for this job before or you already applied; your own click may go again.
+ */
+export function claimApplication(jobId: number, auto: boolean, answers: SentApplication["answers"], by: string | null): { ok: boolean; why?: string } {
+  if (auto) {
+    if (!getSettings().auto_submit) return { ok: false, why: "Submitting by itself is switched off in ColdDoor." };
+    const mark = extJob(jobId)?.mark;
+    if (mark && mark !== "saved") return { ok: false, why: "You already applied to this one." };
+    // the same role listed twice (two sources): sending one of them is enough
+    const twin = db()
+      .prepare(
+        `SELECT 1 FROM jobs a JOIN jobs b ON b.company_id = a.company_id AND b.id != a.id AND lower(trim(COALESCE(b.title, ''))) = lower(trim(COALESCE(a.title, '')))
+         LEFT JOIN job_marks m ON m.job_id = b.id LEFT JOIN job_ai s ON s.job_id = b.id AND s.kind = 'sent'
+         WHERE a.id = ? AND (m.status IN ('applied','interview','offer','rejected') OR s.job_id IS NOT NULL) LIMIT 1`,
+      )
+      .get(jobId);
+    if (twin) return { ok: false, why: "You already applied to this role through another listing." };
+    const row = JSON.stringify({ state: "pressed", at: now(), auto, answers, by, proof: null } satisfies SentApplication);
+    const took = db()
+      .prepare("INSERT INTO job_ai (job_id, kind, content, model, created_at) VALUES (?, 'sent', ?, NULL, ?) ON CONFLICT(job_id, kind) DO NOTHING")
+      .run(jobId, row, now()).changes;
+    return took ? { ok: true } : { ok: false, why: "Submit was already pressed once for this job. Check your email for a confirmation before you send it again." };
+  }
+  saveAi(jobId, "sent", JSON.stringify({ state: "pressed", at: now(), auto, answers, by, proof: null } satisfies SentApplication), null);
+  return { ok: true };
+}
+
+/** After Submit: the site confirmed it (kept as the record), or nothing was sent (the claim is given back). */
+export function settleApplication(jobId: number, result: "submitted" | "not-sent", proof: string | null): void {
+  if (result === "not-sent") {
+    db().prepare("DELETE FROM job_ai WHERE job_id = ? AND kind = 'sent'").run(jobId);
+    return;
+  }
+  const s = sentApplication(jobId);
+  saveAi(jobId, "sent", JSON.stringify({ ...(s ?? { at: now(), auto: false, answers: [], by: null }), state: "submitted", proof } satisfies SentApplication), null);
+}
+
 export interface CompanyHistory {
   /** your first email to the company, if any: when it went (or is planned), and whether they replied */
   emailed: { at: string | null; status: string; replied: boolean } | null;

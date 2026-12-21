@@ -699,8 +699,8 @@ export default async function SettingsPage() {
               Fills application forms (Greenhouse, Lever, Ashby, Keka, Workable and most careers sites) with your Profile details, attaches the résumé that fits the
               role, writes the cover letter and answers the form&apos;s own questions in your voice. On the Dashboard, <strong>Fill these for me</strong> does your whole
               list in background tabs: you read each one and submit it with one click. What it doesn&apos;t know, you type once and it&apos;s remembered (Profile →
-              Answers for application forms). It never submits on its own, never solves CAPTCHAs, never ticks consent boxes for you, and fills gender, date of birth
-              and the like only from what you typed yourself.
+              Answers for application forms). You can let it submit complete forms by itself there; ones with a CAPTCHA always wait for you. It never solves
+              CAPTCHAs, never agrees to legal statements for you, and fills gender, date of birth and the like only from what you typed yourself.
             </p>
           </div>
           <div className="flex flex-wrap gap-1.5">

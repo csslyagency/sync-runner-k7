@@ -32,6 +32,11 @@ export interface BatchItem {
   resume?: string;
   captcha?: boolean;
   open?: boolean;
+  /** submits itself once it's filled (your switch was on when it started) */
+  auto?: boolean;
+  sentByItself?: boolean;
+  /** privacy boxes ticked because you allowed it once for all */
+  ticked?: string[];
 }
 
 const WORKING = new Set<BatchItem["status"]>(["queued", "opening", "filling", "submitting"]);
@@ -78,7 +83,7 @@ export function StatusChip({ item }: { item: BatchItem }) {
             : item.status === "submitted"
               ? ["Submitted ✓", "good"]
               : item.status === "ready"
-                ? [item.captcha ? "Filled: CAPTCHA to solve" : "Filled: check and submit", item.captcha ? "warn" : "good"]
+                ? [item.captcha ? "Filled: solve the CAPTCHA" : "Filled: check and submit", item.captcha ? "warn" : "good"]
                 : item.status === "needs"
                   ? [need ? `Needs ${need} answer${need === 1 ? "" : "s"}` : "Needs you", "warn"]
                   : item.status === "page"

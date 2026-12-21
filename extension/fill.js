@@ -15,12 +15,13 @@
 //                                    the ones it couldn't answer (amber)
 // colddoorPage("set", payload)    → puts what you typed for the missing ones into the form
 // colddoorPage("tick", payload)   → ticks the consent boxes you ticked in ColdDoor for this application
-// colddoorPage("submit")          → presses the form's Submit, only when you pressed Submit in ColdDoor
-//                                    for this application, and only when nothing required is empty
+// colddoorPage("submit")          → presses the form's Submit once: when you pressed Submit in ColdDoor
+//                                    for this application, or by itself if you switched that on; only
+//                                    when nothing required is empty and no CAPTCHA waits
 // colddoorPage("check")           → after submitting: did the site confirm it, or ask for something?
 //
-// It never presses Submit on its own, never touches CAPTCHAs, never ticks consent boxes you didn't
-// tick for that application, never sends questions about gender, ethnicity, disability, veteran
+// It never submits by itself unless you switched that on, never touches CAPTCHAs, never ticks legal
+// statements (a plain privacy box only if you allowed it, or ticked it yourself), never sends questions about gender, ethnicity, disability, veteran
 // status, age or the like to the AI (they fill only from what you typed yourself), and never
 // overwrites something you typed. Hidden fields (often bot traps) are left alone.
 
@@ -100,6 +101,11 @@ export function colddoorPage(mode, payload) {
   const SELECT_OK = new Set(["country", "years_experience", "dial_code", "currency", "experience_months", "notice_period", "city", "location"]); // lists ColdDoor may pick from; yes/no questions stay yours
   const CONSENT = /\b(consent|agree|acknowledge|accept|certify|declar\w*|attest\w*|terms|privacy|data processing|gdpr)\b/;
   const MARKETING = /\b(marketing|newsletter|promotion\w*|job alerts?|updates|talent (pool|community|network)|future (opportunities|openings|roles|positions)|similar (jobs|roles)|contact me about|keep me)\b/;
+  // what "tick privacy boxes for me" covers: handling your data for this application, and nothing else
+  const PRIVACY = /\b(privacy|data (processing|protection)|process(ing)? (of )?(my|your|the) (personal )?(data|information)|personal (data|information)|gdpr)\b/;
+  const LEGAL = /\b(certify|declar\w*|attest\w*|true|accurate|truthful|misrepresent\w*|background check|criminal|arbitrat\w*|terms (of|and|&)|non-? ?compete|drug|authori[sz]e|employment|at-will|third part(y|ies)|sell|share)\b/;
+  // numbers that identify you: never sent to a site without you looking first
+  const ID_NUMBER = /\b(aadhaa?r|pan (card|number|no)|passport|national id|identity (card|number)|driv(er'?s?|ing) licen[cs]e|social security|ssn|bank|ifsc|account (number|no)|uan|tax (id|number))\b/;
   const mustTick = (el, parts, hint) => required(el, parts) || !MARKETING.test(hint);
   // the same city under two names (forms use either)
   const CITY_NAMES = [["bengaluru", "bangalore"], ["gurugram", "gurgaon"], ["mumbai", "bombay"], ["chennai", "madras"], ["kolkata", "calcutta"], ["pune", "poona"], ["thiruvananthapuram", "trivandrum"], ["kochi", "cochin"], ["new delhi", "delhi", "delhi ncr"]];
@@ -684,7 +690,7 @@ export function colddoorPage(mode, payload) {
     return report;
   }
 
-  const CAPTCHA_BOX = ".g-recaptcha:not([data-size='invisible']), .h-captcha:not([data-size='invisible']), .cf-turnstile, iframe[src*='recaptcha/api2/anchor'], iframe[src*='recaptcha/enterprise/anchor'], iframe[src*='hcaptcha.com'][src*='checkbox'], iframe[src*='challenges.cloudflare.com'], input[name*='captcha' i], input[id*='captcha' i]";
+  const CAPTCHA_BOX = ".g-recaptcha:not([data-size='invisible']), .h-captcha:not([data-size='invisible']), .cf-turnstile, iframe[src*='recaptcha/api2/anchor'], iframe[src*='recaptcha/enterprise/anchor'], iframe[src*='hcaptcha.com'][src*='checkbox'], iframe[src*='api2/bframe'], iframe[src*='enterprise/bframe'], iframe[src*='hcaptcha.com'][src*='challenge'], iframe[src*='challenges.cloudflare.com'], input[name*='captcha' i], input[id*='captcha' i]";
   const hasCaptcha = () =>
     [...document.querySelectorAll(CAPTCHA_BOX)].some((e) => seen(e) && !e.closest(".grecaptcha-badge") && !(e.tagName === "INPUT" && (e.type === "hidden" || norm(e.value))));
 
@@ -753,9 +759,12 @@ export function colddoorPage(mode, payload) {
       .filter(seen)
       .map((e) => norm(e.innerText))
       .filter((t) => t && t.length < 160 && /\b(required|invalid|please|must|can't be (blank|empty)|cannot be|missing|too (long|short)|error|failed)\b/i.test(t));
+    const said = CONFIRMED.exec(text);
     return {
       ...report,
-      confirmed: CONFIRMED.test(text) || /\/(thanks|thank-you|thank_you|thankyou|confirmation|success|submitted|applied)(\/|\?|#|$)/i.test(location.pathname + location.search),
+      // the site's own sentence, for your record
+      proof: said ? norm(String(document.body?.innerText).split(/\n|(?<=[.!])\s/).find((l) => CONFIRMED.test(l)) ?? said[0]).slice(0, 200) : null,
+      confirmed: Boolean(said) || /\/(thanks|thank-you|thank_you|thankyou|confirmation|success|submitted|applied)(\/|\?|#|$)/i.test(location.pathname + location.search),
       invalid: [...new Set(invalid)].slice(0, 8),
       errors: [...new Set(errors)].slice(0, 5),
       captcha: hasCaptcha(),
@@ -780,6 +789,8 @@ export function colddoorPage(mode, payload) {
     kept: 0,
     combos: 0, // searchable lists waiting for the "pick" step
     missing: [], // for you to type: here, in the box on the page, or in ColdDoor
+    ticked: [], // privacy boxes ticked because you allowed it once for all
+    idNumber: false, // it filled an ID or bank number you saved
     done: [], // answers put in (set)
     failed: [], // answers that didn't fit their field (set)
     autofillBox: false, // the only résumé box is one that fills the form from the file
@@ -885,6 +896,15 @@ export function colddoorPage(mode, payload) {
       // consent is yours to give, each time: ColdDoor shows it and ticks it only when you did
       if (!only && isEmpty(el)) {
         const must = mustTick(el, parts, hint);
+        const text = questionText(parts);
+        if (must && payload?.consent === true && PRIVACY.test(low(text)) && !LEGAL.test(low(text))) {
+          el.click();
+          if (el.checked) {
+            report.ticked.push(text.slice(0, 700)); // you allowed plain privacy boxes once for all
+            mark(el, PURPLE);
+            continue;
+          }
+        }
         if (must) {
           report.check.push({ label, why: "Tick it yourself if you agree" });
           mark(el, AMBER);
@@ -901,6 +921,7 @@ export function colddoorPage(mode, payload) {
           continue;
         }
         if (put(el, known)) {
+          if (ID_NUMBER.test(low(questionText(parts)))) report.idNumber = true;
           if (el.dataset.colddoorPick) report.combos++;
           else {
             report.filled.push({ kind: "saved", label });

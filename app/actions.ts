@@ -248,6 +248,10 @@ export async function interviewPrepAction(...args: Parameters<typeof impl.interv
   return withUser(() => impl.interviewPrepAction(...args));
 }
 
+export async function setAutoApplyAction(...args: Parameters<typeof impl.setAutoApplyAction>) {
+  return withUser(() => impl.setAutoApplyAction(...args));
+}
+
 export async function updateSavedAnswerAction(...args: Parameters<typeof impl.updateSavedAnswerAction>) {
   return withUser(() => impl.updateSavedAnswerAction(...args));
 }

@@ -15,6 +15,7 @@ import { dailyAllowance } from "@/lib/mailer";
 import { setupSteps } from "@/lib/onboarding";
 import { chromeStatus } from "@/lib/secrets";
 import { requireUser } from "@/lib/session";
+import { getSettings } from "@/lib/settings";
 
 export const metadata = { title: "Dashboard" };
 
@@ -137,7 +138,7 @@ export default async function DashboardPage() {
       )}
 
 
-      {apply.target > 0 && <ApplyToday items={apply.items} target={apply.target} appliedToday={apply.counts.today} appliedTotal={apply.counts.total} extension={extensionOn} />}
+      {apply.target > 0 && <ApplyToday items={apply.items} target={apply.target} appliedToday={apply.counts.today} appliedTotal={apply.counts.total} extension={extensionOn} autoSubmit={getSettings().auto_submit} autoConsent={getSettings().auto_consent} />}
 
       <Card className="p-5 sm:p-6">
         <div className="flex flex-wrap items-baseline justify-between gap-2">

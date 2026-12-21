@@ -791,6 +791,12 @@ export async function interviewPrepAction(jobId: number, fresh = false): Promise
   return { prep, model };
 }
 
+/** The Dashboard's switches for applications that submit themselves. */
+export async function setAutoApplyAction(submit: boolean, consent: boolean): Promise<void> {
+  saveSettings({ auto_submit: submit === true, auto_consent: submit === true && consent === true });
+  refreshAll();
+}
+
 export async function updateSavedAnswerAction(id: number, value: string): Promise<void> {
   updateSavedAnswer(Number(id), String(value));
   refreshAll();
