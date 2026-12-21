@@ -1,4 +1,5 @@
 import { db, now, parseJson } from "./db";
+import { siteUrl } from "./hosted";
 import { getText } from "./http";
 import { boardsIn, fetchBoard, NOT_ROLE, place, readBoard, ROLE, type Provider } from "./ingest/ats";
 import type { RunLogger } from "./runner";
@@ -425,8 +426,6 @@ export function removeWatched(id: number): void {
 
 // ---------------------------------------------------------------- the alert run
 
-const SITE = () => process.env.COLDDOOR_URL?.trim() || "https://colddoor.vercel.app";
-
 interface Candidate extends AlertJob {
   company: string;
   company_id: number;
@@ -459,7 +458,7 @@ function format(group: Candidate[], m: ReturnType<typeof matchJob>, watched: Set
     `Where: ${esc(where)}`,
     `Experience: ${esc(yearsLabel(m.years))}`,
     `Posted: ${esc(posted)} · ${esc(providerName(j.source))} · ${esc(why)}`,
-    [apply ? `<a href="${esc(apply)}">Apply</a>` : "", `<a href="${SITE()}/jobs/${j.id}">Open in ColdDoor</a>`].filter(Boolean).join(" · "),
+    [apply ? `<a href="${esc(apply)}">Apply</a>` : "", `<a href="${siteUrl()}/jobs/${j.id}">Open in ColdDoor</a>`].filter(Boolean).join(" · "),
   ].join("\n");
 }
 

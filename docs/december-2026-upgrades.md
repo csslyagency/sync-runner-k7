@@ -167,6 +167,7 @@ What made it slow, measured on real-size data (8,000 jobs, 700 emails) against a
 - **Nothing until all of it.** On a full load the menu and the page's outline now go first (`afterFrame`, `lib/tenant.ts`).
 - **Small buttons sent the whole page back.** Save, Hide, Not for me and Mark read save quietly, and the page refreshes once, 1.5 s after the last tap.
 - **Early taps.** On a first visit over slow internet, a tap before the scripts arrived was lost. It's remembered, shown, and carried out (`lib/early-taps.ts`).
+- **Waking up.** Vercel puts a server function to sleep after a few quiet minutes, and the next visit waits while all of it is loaded. Every function carried Chromium for résumé PDFs: 80 MB for the pages, 66 MB for "not found". On the live site (21 Dec, before this change) five functions that had been idle took 1.6–2.0 s for their first answer and 0.1 s after that. Chromium now ships with `/api/print` alone (`next.config.ts`, `lib/print-hosted.ts`), and the pages' function is about 7 MB. **Only `app/api/print/route.ts` may import `lib/print-hosted.ts`, and its `maxDuration` must stay different from every other route's: Vercel packs routes with the same limit into one function.** After a change there, `npx vercel inspect <deployment>` shows the sizes.
 
 Timed with real taps, from finger down to the finished page, both versions side by side. "Slow" is 400 kbit/s with 0.4 s delay.
 
@@ -189,6 +190,8 @@ Timed with real taps, from finger down to the finished page, both versions side 
 Limits: a tab that isn't kept ready still needs the internet, so on a very slow line it takes about as long as before, with its outline at once. The first visit after an update downloads about 170 KB of scripts; later visits don't. Pages kept ready can be up to 3 minutes old; anything done in the app refreshes them. The first page after this release builds the new indexes, once per account (1–2 s here).
 
 Checked: 25 result sets identical between the old and new code on the same data (14 job filters, Outbox, Replies, Dashboard, pipeline, today's apply list), all 15 suites, 8 of them again over the Turso stand-in, dropped connections, two people on one server, and 16 flows in a browser (early tap, saved job on other pages, approvals, back and forward, two quick taps, search, offline, every page). The numbers are from this Mac, not from the live site.
+
+**Résumé PDFs on Vercel** are made by `/api/print`. The app calls it with an HMAC of the HTML it sends (`lib/print-key.ts`, made with `FOUNDERLINE_SESSION_SECRET`, or `APP_PASSWORD` without accounts), good for two minutes; anything else gets a 401. The first PDF after a quiet spell takes a little longer than before, because that function has to wake up too. `COLDDOOR_URL` sets the address the app calls (default: the live site).
 
 ## Release (needs your approval)
 

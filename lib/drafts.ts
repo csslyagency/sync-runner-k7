@@ -263,7 +263,7 @@ export async function createDraftsDetailed(
     if (by.startsWith("claude:")) byClaude++;
     log(`  Drafted ${b.company.name}${person?.email ? ` → ${person.email}` : " (no email yet)"}`);
   });
-  const left = companyIds.length - made - skipped;
+  const left = quotaGone ? 0 : companyIds.length - made - skipped - repeats - waiting; // not reached in time
   return {
     message: `${made} drafts written${byClaude ? ` (${byClaude} by Claude)` : ""}${skipped ? `, ${skipped} companies already had one` : ""}${repeats ? `, ${repeats} skipped (you already emailed them)` : ""}${waiting ? `, ${waiting} waiting for the AI` : ""}${quotaGone ? " (the AI's allowance is used up for now)" : ""}${left > 0 && isHosted() ? `; ${left} left for the next run (Vercel's time limit)` : ""}`,
     ids,
