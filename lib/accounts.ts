@@ -222,7 +222,8 @@ export function recordLogin(id: number): void {
 
 const LOCK_AFTER = 8; // wrong passwords in a row
 const LOCK_MINUTES = 15;
-const DUMMY_HASH = hashPassword(crypto.randomBytes(12).toString("hex")); // same work for unknown emails
+/** Same work for unknown emails. Random bytes instead of a real hash: nothing to calculate each time a server starts. */
+const DUMMY_HASH = `scrypt$${SCRYPT.N}$${SCRYPT.r}$${SCRYPT.p}$${crypto.randomBytes(16).toString("base64")}$${crypto.randomBytes(SCRYPT.keylen).toString("base64")}`;
 
 /** Checks a sign-in. Eight wrong passwords in a row lock the account for 15 minutes. */
 export function checkLogin(email: string, password: string): { user: UserRow } | { error: "invalid" | "disabled" | "locked" } {

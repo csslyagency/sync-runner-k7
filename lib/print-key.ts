@@ -8,6 +8,7 @@ import { safeEqual } from "./auth";
 export const PRINT_PATH = "/api/print";
 export const PRINT_HEADER = "x-colddoor-print";
 const GOOD_FOR_S = 120;
+const CLOCKS_DIFFER_S = 30; // two servers' clocks are never exactly equal
 
 const secret = () => process.env.FOUNDERLINE_SESSION_SECRET?.trim() || process.env.APP_PASSWORD || "";
 const seconds = () => Math.floor(Date.now() / 1000);
@@ -24,7 +25,7 @@ export function printKeyTime(key: string | null): number | null {
   const until = /^(\d{10})\.[\w-]{43}$/.exec(key ?? "")?.[1];
   if (!until || !secret()) return null;
   const left = Number(until) - seconds();
-  return left > 0 && left <= GOOD_FOR_S ? Number(until) : null;
+  return left > 0 && left <= GOOD_FOR_S + CLOCKS_DIFFER_S ? Number(until) : null;
 }
 
 export function printKeyFits(key: string | null, html: string): boolean {
