@@ -82,6 +82,8 @@ Nothing is dropped or rewritten, so the previous code runs fine on the new schem
 
 ## Limits and costs
 
+As they were that month; `docs/ai.md` and `docs/sending.md` have today's.
+
 - Gmail: about 100 a day (personal), the autopilot writes 30 a day unless you raise it.
 - Gemini paid (per million tokens): Hydrogen $1.50 in / $7.50 out (about 1 cent an email), 3.5 Flash-Lite $0.30 / $2.50.
 - Claude (per million tokens): Opus 5.5 $4 / $20 (2–3 cents an email), Sonnet 5.5 $2 / $10, Haiku 5.5 $0.10 / $0.50.
