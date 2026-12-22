@@ -791,9 +791,15 @@ export async function interviewPrepAction(jobId: number, fresh = false): Promise
   return { prep, model };
 }
 
-/** The Dashboard's switches for applications that submit themselves. */
-export async function setAutoApplyAction(submit: boolean, consent: boolean): Promise<void> {
-  saveSettings({ auto_submit: submit === true, auto_consent: submit === true && consent === true });
+/** The Dashboard's switches for the extension: submit by itself, choose for me, Claude answers, apply every day. */
+export async function setAutoApplyAction(submit: boolean, consent: boolean, more: { claude?: boolean; daily?: boolean; hour?: number } = {}): Promise<void> {
+  saveSettings({
+    auto_submit: submit === true,
+    auto_consent: consent === true,
+    ...(more.claude !== undefined ? { forms_by_claude: more.claude === true } : {}),
+    ...(more.daily !== undefined ? { apply_daily: more.daily === true } : {}),
+    ...(Number.isInteger(more.hour) && more.hour! >= 0 && more.hour! <= 23 ? { apply_daily_hour: more.hour } : {}),
+  });
   refreshAll();
 }
 
@@ -1008,10 +1014,13 @@ export async function savePipelineAction(_prev: string | null, form: FormData): 
     minConfidence: num("minConfidence", 0, 100, cur.minConfidence),
   };
   savePipelinePrefs(next);
+  const days = num("jobMaxAgeDays", 0, 365, getSettings().job_max_age_days);
+  saveSettings({ job_max_age_days: days });
   refreshAll();
-  return next.maxAgeHours
+  const hidden = days ? ` Jobs posted more than ${days} day${days === 1 ? "" : "s"} ago are hidden.` : " Jobs of every age are shown.";
+  return (next.maxAgeHours
     ? `Saved. Only roles posted in the last ${next.maxAgeHours} hours are written about and sent; newest first.`
-    : "Saved. Newest roles go first; the standard age rule applies.";
+    : "Saved. Newest roles go first; the standard age rule applies.") + hidden;
 }
 
 export async function saveLinkedInSearchesAction(_prev: string | null, form: FormData): Promise<string> {

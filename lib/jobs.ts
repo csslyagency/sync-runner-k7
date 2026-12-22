@@ -1,3 +1,4 @@
+import { recentJobSql } from "./freshness";
 import { db, now, parseJson } from "./db";
 import { putSetting, setting } from "./settings";
 import { ATS_SOURCE_LIST, BOARD_SOURCES } from "./sources";
@@ -81,6 +82,7 @@ function where(f: JobFilters): { sql: string; args: (string | number)[] } {
   else {
     parts.push("(m.status IS NULL OR m.status NOT IN ('hidden','applied','interview','offer','rejected'))");
     parts.push(NOT_A_REPEAT); // one copy of each role
+    parts.push(recentJobSql("j")); // older ones are hidden (Settings), saved and applied stay in their tabs
   }
   const q = f.q.trim().toLowerCase().replace(/[%_]/g, "");
   if (q) {

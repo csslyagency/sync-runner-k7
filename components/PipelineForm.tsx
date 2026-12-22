@@ -8,7 +8,7 @@ import { Spinner } from "./ui";
 const TIERS = ["Critical", "High", "Normal", "Low", "Optional"];
 
 /** Settings → Latest jobs first: freshness bands, an optional hour limit, and email checks. */
-export function PipelineForm({ prefs, minScore }: { prefs: PipelinePrefs; minScore: number }) {
+export function PipelineForm({ prefs, minScore, maxDays }: { prefs: PipelinePrefs; minScore: number; maxDays: number }) {
   const [message, action, pending] = useActionState(savePipelineAction, null);
   return (
     <form action={action} className="space-y-5">
@@ -28,11 +28,19 @@ export function PipelineForm({ prefs, minScore }: { prefs: PipelinePrefs; minSco
         </span>
       </div>
       <label className="block max-w-md">
+        <span className="label">Hide jobs posted more than (days) ago</span>
+        <input name="jobMaxAgeDays" type="number" min={0} max={365} defaultValue={maxDays} className="input w-32" />
+        <span className="mt-1 block text-xs text-muted">
+          Older ones leave the Jobs list and today&apos;s apply list, and no new email is written about them. Saved and applied jobs stay, follow-ups in a running
+          thread still go, and nothing is deleted: raise the number and they come back. 0 shows every age.
+        </span>
+      </label>
+      <label className="block max-w-md">
         <span className="label">Only roles posted within (hours)</span>
         <input name="maxAgeHours" type="number" min={0} max={2160} defaultValue={prefs.maxAgeHours} className="input w-32" />
         <span className="mt-1 block text-xs text-muted">
-          0 keeps the standard rule (3 weeks for Hacker News, YC and job boards; 45 days for a company&apos;s own careers page). 72 sends only the newest roles, which is
-          far fewer emails.
+          0 keeps the standard rule (3 weeks for Hacker News, YC and job boards; 45 days for a company&apos;s own careers page), within the days above. 72 sends only
+          the newest roles, which is far fewer emails.
         </span>
       </label>
       <div className="grid gap-3 sm:grid-cols-2">

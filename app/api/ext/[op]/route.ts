@@ -1,7 +1,7 @@
 import { after } from "next/server";
 import { aiReady } from "@/lib/ai";
-import { appliedCounts, applyPerDay, nextOnApplyList } from "@/lib/apply-list";
-import { claudeReady } from "@/lib/claude";
+import { appliedCounts, applyPerDay, applyToday, nextOnApplyList } from "@/lib/apply-list";
+import { claudeConnected, claudeReady } from "@/lib/claude";
 import {
   answersFor,
   cachedKit,
@@ -102,6 +102,16 @@ export async function GET(req: Request, { params }: Ctx) {
       });
     }
     if (op === "search") return json({ jobs: searchJobs(q.get("q") ?? "") });
+    if (op === "daily") {
+      // "Apply every day": the extension asks now and then; it starts the list once a day, from your hour
+      const s = getSettings();
+      if (!s.apply_daily) return json({ on: false });
+      const t = applyToday();
+      const jobs = t.items
+        .filter((i) => i.apply && /^https?:\/\//i.test(i.apply) && (!i.mark || i.mark === "saved"))
+        .map((i) => ({ job: i.id, url: i.apply, title: i.title, company: i.company }));
+      return json({ on: true, day: t.day, hour: s.apply_daily_hour, submit: s.auto_submit, jobs });
+    }
     if (op === "resume") {
       const pick = resumeFor(idOf(q.get("job")));
       if (!pick) return json({ error: "No résumé yet. Upload one on the Best fit page." }, 404);
@@ -144,10 +154,11 @@ export async function POST(req: Request, { params }: Ctx) {
         kit: m.job ? cachedKit(m.job.id) : null,
         history: m.job ? companyHistory(m.job.id) : null,
         saved: savedList(),
-        autoConsent: getSettings().auto_submit && getSettings().auto_consent,
+        autoConsent: getSettings().auto_consent, // "choose for me": privacy boxes, "I confirm", "prefer not to say"
+        claudeForms: getSettings().forms_by_claude && claudeConnected(),
         gemini: aiReady(), // "an AI can write" (the name older extensions read)
         claude: claudeReady(),
-        aiAnswers: getSettings().ai_form_answers && aiReady(),
+        aiAnswers: getSettings().ai_form_answers && (aiReady() || (getSettings().forms_by_claude && claudeConnected())),
         resume: resume ? { filename: resume.filename, label: resume.label } : null,
         applied: appliedCounts(),
         perDay: applyPerDay(),

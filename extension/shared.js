@@ -1,6 +1,7 @@
 // Settings, the ColdDoor API, and one fill from start to finish. Used by the background worker
 // (popup clicks, the keyboard shortcut) and the options page.
-import { colddoorPage, colddoorPanel } from "./fill.js";
+import { colddoorPage } from "./form.js";
+import { colddoorPanel } from "./panel.js";
 
 export const DEFAULT_SERVER = "https://colddoor.vercel.app";
 
@@ -103,11 +104,6 @@ async function settled(tab) {
   }
 }
 
-/** Types into searchable lists and picks the matching choice (they load their choices a moment later). */
-async function pickLists(tab) {
-  return sum((await inFrames(tab.id, colddoorPage, ["pick"])).map((r) => r.result).filter(Boolean));
-}
-
 async function resumeBase64(jobId) {
   const res = await api(`resume${jobId ? `?job=${jobId}` : ""}`, { raw: true });
   const buf = new Uint8Array(await res.arrayBuffer());
@@ -123,18 +119,49 @@ async function resumeBase64(jobId) {
 const sum = (reports) => ({
   filled: reports.reduce((n, r) => n + r.filled.length, 0),
   missing: reports.flatMap((r) => r.missing ?? []),
-  combos: reports.reduce((n, r) => n + (r.combos ?? 0), 0),
-  check: reports.flatMap((r) => r.check),
+  check: reports.flatMap((r) => r.check ?? []),
   ai: reports.flatMap((r) => r.ai ?? []),
+  ticked: reports.flatMap((r) => r.ticked ?? []),
+  questions: reports.flatMap((r) => r.questions ?? []),
+  idNumber: reports.some((r) => r.idNumber),
   resume: reports.find((r) => r.resume === "attached")?.resume ?? reports.find((r) => r.resume === "failed")?.resume ?? reports.find((r) => r.resume === "kept")?.resume ?? "none",
-  kept: reports.reduce((n, r) => n + r.kept, 0),
+  kept: reports.reduce((n, r) => n + (r.kept ?? 0), 0),
 });
+/**
+ * A page that shows its own pop-up message (Keka does when it can't read a résumé) stops everything
+ * on it until the message is closed: wait that long at most, then say so and go on with the next job.
+ */
+const PAGE_WAIT_MS = 100_000;
+const inTime = (job, ms = PAGE_WAIT_MS) => {
+  let timer;
+  const late = new Promise((_, no) => {
+    timer = setTimeout(() => no(new Error("The page stopped answering. It may be showing a message: open that tab, close the message, then use the ColdDoor icon there.")), ms);
+  });
+  return Promise.race([job, late]).finally(() => clearTimeout(timer));
+};
+const run = async (tab, mode, payload) => (await inTime(inFrames(tab.id, colddoorPage, [mode, payload]))).map((r) => r.result).filter(Boolean);
 
 /**
- * One fill: look at the page, get your details and the right résumé, fill every frame, then (if the
- * form asks for a cover letter or "why us") get the job's apply kit and fill those too, then (if
- * it's switched on in ColdDoor) have the AI answer the form's own questions in one go. Progress is
- * shown in the page's corner box, so it carries on if the popup closes. Nothing is submitted.
+ * Asks ColdDoor for something the AI writes. ColdDoor answers within 26 seconds; when the AI needs
+ * longer it says so (503) and finishes on its own, so asking again a little later gets the result.
+ */
+async function written(path, body, { tries = 4, wait = 7000, onWait } = {}) {
+  for (let i = 0; ; i++) {
+    try {
+      return await api(path, { method: "POST", body });
+    } catch (e) {
+      if (e.status !== 503 || i >= tries - 1) throw e;
+      onWait?.(i);
+      await sleep(wait);
+    }
+  }
+}
+
+/**
+ * One fill: look at the page, fill what ColdDoor knows for sure, have the AI answer everything else in
+ * one go (Claude or Gemini, as chosen in ColdDoor), then the questions that only appear once others are
+ * answered, then the résumé. Progress shows in the page's corner box, so it carries on if the popup
+ * closes. Nothing is submitted here.
  */
 export async function fillTab(tab, { jobId, profileOnly = false, onStep } = {}) {
   const step = (s) => onStep?.(s);
@@ -145,8 +172,10 @@ export async function fillTab(tab, { jobId, profileOnly = false, onStep } = {}) 
   if (!look.fields && !look.resumeInputs && !look.askable) {
     return { error: "No application form on this page yet. Open the Apply step (the page with the form), then try again.", ctx };
   }
+  const writer = ctx.claudeForms ? "Claude" : ctx.gemini ? "the AI" : "ColdDoor";
+  const show = (busy, r = {}) => panel(tab.id, { job, filled: r.filled, resume: r.resume, check: r.check, busy });
   step("Filling the form…");
-  await panel(tab.id, { job, busy: "Filling the form…" });
+  await show("Filling the form…");
 
   let resume = null;
   let resumeNote = null;
@@ -159,78 +188,76 @@ export async function fillTab(tab, { jobId, profileOnly = false, onStep } = {}) 
   }
   // "Upload your resume and we'll fill the form" is the only résumé box: it goes first, and the rest
   // is filled once the site has read it (what the site filled in stays)
+  let resumeDone = "none";
   if (resume && look.autofillBox) {
     step("Attaching your résumé…");
-    await panel(tab.id, { job, busy: "Attaching your résumé, and letting the site read it…" });
-    const attached = (await inFrames(tab.id, colddoorPage, ["attach", { resume }])).some((r) => r.result?.resume === "attached");
-    if (attached) await settled(tab);
-    resume = null;
+    await show("Attaching your résumé, and letting the site read it…");
+    resumeDone = sum(await run(tab, "attach", { resume, first: true })).resume;
+    if (resumeDone === "attached") await settled(tab);
   }
-  // cover letter, "why us", short pitch come from the job's apply kit (Gemini writes it once per job)
-  const KIT = ["cover_letter", "why_company", "pitch"];
-  const kitLater = Boolean(look.needsKit && job && (ctx.kit || ctx.gemini));
-  const kitWhy = !job ? "Pick the job in the ColdDoor popup to have it written" : "Connect Gemini in ColdDoor → Settings to have it written";
+  const kitLater = Boolean(look.needsKit && job && (ctx.kit || ctx.gemini || ctx.claudeForms));
+  const kitWhy = !job ? "Pick the job in the ColdDoor popup to have it written" : "Connect Gemini or Claude in ColdDoor → Settings to have it written";
   const ask = Boolean(ctx.aiAnswers); // the form's own questions go to the AI (ColdDoor → Settings → Browser extension)
-  const first = (await inFrames(tab.id, colddoorPage, ["fill", { values: ctx.values, saved: ctx.saved ?? [], resume, kitLater, kitWhy, ask, consent: ctx.autoConsent === true }])).map((r) => r.result).filter(Boolean);
-  let result = sum(first);
-  if (result.combos) {
-    const p = await pickLists(tab);
-    result = { ...result, filled: result.filled + p.filled, check: [...result.check, ...p.check], missing: [...result.missing, ...p.missing] };
-  }
-  const questions = first.flatMap((r) => r.questions ?? []);
-
-  let kitNote = null;
-  if (kitLater) {
-    let kit = ctx.kit;
-    if (!kit) {
-      step("Writing your cover letter and answers (about 15 seconds)…");
-      await panel(tab.id, { job, filled: result.filled, resume: result.resume, check: result.check, busy: "Writing your cover letter and answers with Gemini (about 15 seconds)…" });
-      try {
-        kit = (await api("kit", { method: "POST", body: { job: job.id } })).kit;
-      } catch (e) {
-        kitNote = `Cover letter not written: ${e.message}`;
-      }
-    }
-    const payload = kit
-      ? { values: { cover_letter: kit.cover_letter, why_company: kit.why_company, pitch: kit.pitch }, only: KIT }
-      : { values: {}, only: KIT, flagMissing: true, kitWhy: "Gemini couldn't write it: write it yourself" };
-    const second = sum((await inFrames(tab.id, colddoorPage, ["fill", payload])).map((r) => r.result).filter(Boolean));
-    result = { ...result, filled: result.filled + second.filled, check: [...result.check, ...second.check], missing: [...result.missing, ...second.missing] };
-  } else if (look.needsKit && job) kitNote = "Connect Gemini in ColdDoor → Settings to have the cover letter and answers written for you.";
-  else if (look.needsKit) kitNote = "Pick the job in the ColdDoor popup to have its cover letter written.";
-
-  if (kitNote && result.check.some((c) => c.why === kitWhy)) kitNote = null; // the list already says why
-
-  // the form's own questions: one AI call for all of them (answers are saved per job in ColdDoor)
+  const base = { values: ctx.values, saved: ctx.saved ?? [], choose: ctx.autoConsent === true, kitLater, kitWhy, ask };
+  const all = { filled: 0, missing: [], check: [], ai: [], ticked: [], kept: 0, idNumber: false };
+  const merge = (r) => {
+    all.filled += r.filled;
+    all.missing.push(...r.missing);
+    all.check.push(...r.check);
+    all.ai.push(...r.ai);
+    all.ticked.push(...r.ticked);
+    all.kept += r.kept;
+    all.idNumber ||= r.idNumber;
+  };
   let by = null;
   let aiNote = null;
-  if (questions.length) {
-    const n = questions.length;
+  let kitNote = null;
+  // the cover letter is written alongside the first answers (Claude or Gemini, once per job)
+  const kitJob = kitLater && !ctx.kit ? written("kit", { job: job.id }, { tries: 3 }).then((r) => r.kit, (e) => ((kitNote = `Cover letter not written: ${e.message}`), null)) : Promise.resolve(ctx.kit ?? null);
+  for (let round = 0; round < 3; round++) {
+    const r = sum(await run(tab, "fill", { ...base, again: round > 0 }));
+    merge(r);
+    if (!r.questions.length) break;
+    const n = r.questions.length;
     step(`Answering ${n} of the form's questions…`);
-    await panel(tab.id, { job, filled: result.filled, resume: result.resume, check: result.check, busy: `Writing answers to ${n} of the form's question${n === 1 ? "" : "s"} (about 15 seconds)…` });
+    await show(`${writer === "ColdDoor" ? "The AI" : writer} is answering ${n} of the form's question${n === 1 ? "" : "s"} (about 15 seconds)…`, { filled: all.filled, check: all.check });
     let answers = {};
+    let basis = {};
     let error = null;
     try {
-      const r = await api("answers", { method: "POST", body: { job: job?.id, questions } });
-      answers = r.answers ?? {};
-      by = r.by ?? null;
+      const a = await written("answers", { job: job?.id, questions: r.questions }, { onWait: () => void show("Still writing the answers, a few more seconds…", { filled: all.filled, check: all.check }) });
+      answers = a.answers ?? {};
+      basis = a.basis ?? {};
+      by = a.by ?? by;
     } catch (e) {
       error = e.message || "no answer";
       aiNote = `The AI couldn't answer the form's questions: ${error}`;
     }
-    const third = sum((await inFrames(tab.id, colddoorPage, ["answer", { answers, error: error ? error.slice(0, 120) : null }])).map((r) => r.result).filter(Boolean));
-    result = { ...result, kept: result.kept + third.kept, check: [...result.check, ...third.check], missing: [...result.missing, ...third.missing], ai: third.ai };
-    if (third.combos) {
-      const p = await pickLists(tab);
-      result = { ...result, check: [...result.check, ...p.check], missing: [...result.missing, ...p.missing], ai: [...result.ai, ...p.ai] };
-    }
-    if (error && third.check.length) aiNote = null; // each question already says why
+    const t = sum(await run(tab, "answer", { answers, basis, error: error ? error.slice(0, 120) : null, values: ctx.values }));
+    merge(t);
+    // each question in the list says why, but one you can type into here shows as a box without it
+    if (error && t.check.length && !t.missing.some((m) => m.required)) aiNote = null;
+    if (error) break;
+  }
+  if (kitLater) {
+    const kit = await kitJob;
+    const k = sum(await run(tab, "fill", kit ? { values: { cover_letter: kit.cover_letter }, only: ["cover_letter"] } : { values: {}, only: ["cover_letter"], flagMissing: true, kitWhy: "It couldn't be written: write it yourself" }));
+    merge(k);
+  } else if (look.needsKit) kitNote = job ? "Connect Gemini or Claude in ColdDoor → Settings to have the cover letter written for you." : "Pick the job in the ColdDoor popup to have its cover letter written.";
+  if (kitNote && all.check.some((c) => c.why === kitWhy)) kitNote = null; // the list already says why
+  // the résumé last: the page has had time to get ready for uploads
+  if (resume && resumeDone !== "attached") {
+    step("Attaching your résumé…");
+    resumeDone = sum(await run(tab, "attach", { resume })).resume;
   }
 
-  const note = [resumeNote && `Résumé: ${resumeNote}`, kitNote, aiNote].filter(Boolean).join(" ") || null;
+  const note = [resumeNote && `Résumé: ${resumeNote}`, resumeDone === "failed" && "The résumé didn't go in: drop it into its box yourself.", kitNote, aiNote].filter(Boolean).join(" ") || null;
   const seen = new Set();
-  const missing = result.missing.filter((m) => !seen.has(m.id) && seen.add(m.id));
-  const summary = { job, ...result, missing, captcha: look.captcha, resumeBox: Boolean(look.resumeInputs), pageTitle: look.pageTitle, ticked: first.flatMap((r) => r.ticked ?? []), idNumber: first.some((r) => r.idNumber), by, resumeWanted: Boolean(ctx.resume), note, done: true, applied: Boolean(job?.mark && job.mark !== "saved") };
+  const answered = new Set(all.ai.map((x) => x.label));
+  const missing = all.missing.filter((m) => !seen.has(m.id) && seen.add(m.id) && !(answered.has(m.label) && !m.suggested));
+  const checkSeen = new Set();
+  const check = all.check.filter((c) => !checkSeen.has(`${c.label}|${c.why}`) && checkSeen.add(`${c.label}|${c.why}`) && (missing.some((m) => m.label === c.label) || !answered.has(c.label)));
+  const summary = { job, filled: all.filled, missing, check, ai: all.ai, kept: all.kept, resume: resumeDone, captcha: look.captcha, resumeBox: Boolean(look.resumeInputs), pageTitle: look.pageTitle, ticked: all.ticked, idNumber: all.idNumber, by, resumeWanted: Boolean(ctx.resume), note, done: true, applied: Boolean(job?.mark && job.mark !== "saved") };
   await panel(tab.id, summary);
   await keepSummary(tab.id, summary);
   return { ...summary, ctx };
@@ -272,13 +299,8 @@ export async function setMissing(tab, { answers = [], keep = true }) {
   ].map((r) => r.result).filter(Boolean);
   const done = new Set(reports.flatMap((r) => r.done ?? []));
   const failed = reports.flatMap((r) => r.failed ?? []).length;
-  let left = [];
-  if (reports.some((r) => r.combos)) {
-    const p = await pickLists(tab);
-    left = p.missing;
-  }
   const before = (await summaryOf(tab.id)) ?? { missing: [], filled: 0, check: [] };
-  const missing = [...before.missing.filter((m) => !done.has(m.id)), ...left.filter((m) => !before.missing.some((b) => b.id === m.id))];
+  const missing = before.missing.filter((m) => !done.has(m.id));
   const stillLabels = new Set(missing.map((m) => m.label));
   const summary = { ...before, missing, filled: before.filled + done.size, check: before.check.filter((c) => stillLabels.has(c.label) || !before.missing.some((m) => m.label === c.label)), note: note ?? before.note, done: true };
   await panel(tab.id, summary);

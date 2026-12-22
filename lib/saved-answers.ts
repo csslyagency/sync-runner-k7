@@ -22,7 +22,7 @@ const MAX_ANSWERS = 300;
 
 /**
  * A question's key: its words only, so "Available To Join (in days) *" and "available to join in
- * days" are one question. The extension makes the same key (extension/fill.js): keep them in step.
+ * days" are one question. The extension makes the same key (extension/form.js): keep them in step.
  */
 export function questionKey(q: string): string {
   return q

@@ -90,12 +90,13 @@ async function main() {
   const fetchMinutes = Math.max(10, Math.min(120, Number(owner0 ? runAs(tenantOf(owner0), () => setting("fetch_minutes")) : null) || 20));
   const skipMin = Number(process.env.FOUNDERLINE_SKIP_IF_RECENT_MIN || (fast ? Math.max(5, fetchMinutes - 5) : 0));
   if (skipMin > 0) {
+    // counted from when the last one started: one that took 12 minutes mustn't push the next 20-minute run out
     const recent = await catalog.execute({
-      sql: `SELECT finished_at FROM runs WHERE kind = 'ingest' AND status = 'done' AND julianday(finished_at) > julianday('now', ?)${full ? " AND message LIKE 'full%'" : ""} ORDER BY id DESC LIMIT 1`,
+      sql: `SELECT started_at FROM runs WHERE kind = 'ingest' AND status = 'done' AND julianday(started_at) > julianday('now', ?)${full ? " AND message LIKE 'full%'" : ""} ORDER BY id DESC LIMIT 1`,
       args: [`-${full ? Math.max(skipMin, 180) : skipMin} minutes`],
     });
     if (recent.rows.length) {
-      console.log(`Skipped: a ${full ? "full " : ""}refresh finished at ${recent.rows[0][0]}, a short while ago.`);
+      console.log(`Skipped: a ${full ? "full " : ""}refresh started at ${recent.rows[0][0]}, a short while ago.`);
       return;
     }
   }
