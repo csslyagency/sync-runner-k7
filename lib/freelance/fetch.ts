@@ -360,7 +360,76 @@ export async function fromHackerNews(): Promise<Found[]> {
   return out;
 }
 
+// ---------------------------------------------------------------- company job boards (ColdDoor's own catalogue)
+
+/**
+ * Contract, freelance and part-time roles on the ~56,000 company job boards ColdDoor already reads
+ * for Regular Jobs (Greenhouse, Lever, Ashby, Workable…): read from the scheduled run's local copy
+ * of the job catalogue, so it costs no database reads. A role counts when its board labels it
+ * ("Employment type: Contract") or its title says so; everything else on a board is full-time.
+ */
+export async function fromCompanyBoards(): Promise<Found[]> {
+  const file = process.env.FOUNDERLINE_CATALOG_WORK?.trim() || `${process.cwd()}/data/catalog-work.db`;
+  const fs = await import("node:fs");
+  if (!fs.existsSync(file)) throw new Error("the job catalogue's copy isn't here this run (the refresh skipped)");
+  const { default: Database } = await import("libsql");
+  const { ATS_SOURCE_LIST } = await import("../sources");
+  const conn = new Database(file, { readonly: true } as never);
+  try {
+    const since = new Date(Date.now() - 14 * 86_400_000).toISOString();
+    const sources = ATS_SOURCE_LIST.map(() => "?").join(",");
+    const rows = conn
+      .prepare(
+        `SELECT j.source, j.source_id, j.title, j.location, j.remote, j.url, j.apply_url, substr(COALESCE(j.text, ''), 1, 4000) AS text, j.posted_at, j.created_at, c.name AS company
+         FROM jobs j JOIN companies c ON c.id = j.company_id
+         WHERE j.closed_at IS NULL AND j.source IN (${sources}) AND COALESCE(j.posted_at, j.created_at) > ?
+           AND (lower(j.title) GLOB '*contract*' OR lower(j.title) GLOB '*freelanc*' OR lower(j.title) GLOB '*part-time*' OR lower(j.title) GLOB '*part time*'
+                OR lower(j.title) GLOB '*fractional*' OR lower(j.title) GLOB '*temporary*'
+                OR (j.text GLOB 'Employment type: *' AND j.text NOT GLOB 'Employment type: Full*' AND j.text NOT GLOB 'Employment type: Intern*'))
+         ORDER BY COALESCE(j.posted_at, j.created_at) DESC LIMIT 3000`,
+      )
+      .all(...ATS_SOURCE_LIST, since) as {
+      source: string;
+      source_id: string;
+      title: string | null;
+      location: string | null;
+      remote: string | null;
+      url: string | null;
+      apply_url: string | null;
+      text: string;
+      posted_at: string | null;
+      created_at: string;
+      company: string;
+    }[];
+    return rows.flatMap((r) => {
+      const url = httpUrl(r.url) ?? httpUrl(r.apply_url);
+      if (!url || !r.title) return [];
+      const label = /^Employment type: ([^\n]+)/.exec(r.text)?.[1]?.trim() ?? "";
+      return [
+        {
+          source: "boards",
+          externalId: `${r.source}:${r.source_id}`,
+          url,
+          applyUrl: httpUrl(r.apply_url),
+          title: plainText(r.title, 200),
+          client: plainText(r.company ?? "", 120),
+          text: plainText(r.text.replace(/^Employment type: [^\n]+\n*/, "")),
+          postedAt: r.posted_at ?? r.created_at,
+          expiresAt: null,
+          employment: label,
+          tags: [],
+          location: [r.remote, r.location].filter(Boolean).join(" · "),
+          budget: null,
+        },
+      ];
+    });
+  } finally {
+    conn.close();
+  }
+}
+
 export const READERS: Record<string, () => Promise<Found[]>> = {
+  boards: fromCompanyBoards,
   himalayas: fromHimalayas,
   jobicy: fromJobicy,
   remoteok: fromRemoteOk,

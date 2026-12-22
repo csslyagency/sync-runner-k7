@@ -33,6 +33,17 @@ export const SOURCE_STATUS_LABEL: Record<SourceStatus, string> = {
 export const SOURCES: SourceInfo[] = [
   // ---- read automatically: free public feeds whose terms allow it
   {
+    id: "boards",
+    name: "Company job boards",
+    site: "https://colddoor.vercel.app/jobs",
+    offers: "Contract, freelance and part-time roles on companies' own careers pages (Greenhouse, Lever, Ashby, Workable and others)",
+    status: "integrated",
+    access: "The ~56,000 company boards ColdDoor already reads for Regular Jobs; a role counts when the board labels it contract, freelance or part-time, or its title says so.",
+    apply: "The company's own job page",
+    everyMinutes: 60,
+    credit: "the company's careers page",
+  },
+  {
     id: "himalayas",
     name: "Himalayas",
     site: "https://himalayas.app",

@@ -6,7 +6,7 @@ import { CLASS_LABEL, FRESHNESS_LABEL } from "@/lib/freelance/classify";
 import type { Opportunity } from "@/lib/freelance/store";
 import { Icon, Spinner } from "./ui";
 
-const SOURCE_NAME: Record<string, string> = { himalayas: "Himalayas", jobicy: "Jobicy", remoteok: "Remote OK", weworkremotely: "We Work Remotely", hn: "Hacker News" };
+const SOURCE_NAME: Record<string, string> = { boards: "the company's careers page", himalayas: "Himalayas", jobicy: "Jobicy", remoteok: "Remote OK", weworkremotely: "We Work Remotely", hn: "Hacker News" };
 
 function age(iso: string | null): string {
   const t = Date.parse(iso ?? "");
