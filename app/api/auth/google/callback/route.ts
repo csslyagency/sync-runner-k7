@@ -28,7 +28,7 @@ export async function GET(req: Request) {
     res = go("/account?google=connected");
   } else {
     recordLogin(out.user.id);
-    res = go(out.created ? "/welcome" : out.from === "signup" ? "/dashboard" : out.next);
+    res = go(out.created ? "/welcome" : out.from === "signup" ? "/start" : out.next);
     res.cookies.set(AUTH_COOKIE, await signSession(out.user.id, out.user.session_version), {
       httpOnly: true,
       secure: url.protocol === "https:",

@@ -22,7 +22,16 @@ export interface Tenant {
   secretMaterial: string;
   /** a local working copy of their database (refreshes on the Mac / GitHub), instead of dbUrl */
   localPath?: string;
+  /**
+   * The workspace this is (lib/workspaces.ts). Absent: the person's Regular Jobs workspace, their own
+   * database, as before workspaces existed. A Freelance & Contractor workspace has a database of its
+   * own (dbUrl and secretMaterial above are that one's), so nothing is shared between the two.
+   */
+  workspace?: { id: number; kind: "freelance"; name: string; profileType: string | null };
 }
+
+/** Which product the current work belongs to. */
+export const workspaceKind = (t: Tenant | null = currentTenant()): "jobs" | "freelance" => t?.workspace?.kind ?? "jobs";
 
 export const multiUser = (): boolean => process.env.FOUNDERLINE_MULTI_USER === "1";
 

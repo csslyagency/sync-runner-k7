@@ -1,0 +1,102 @@
+# Workspaces: Regular Jobs and Freelance & Contractor
+
+The brief: one ColdDoor, two separate products. *Regular Jobs* is today's personal job search. *Freelance & Contractor* finds projects, contracts, consulting and agency work, writes proposals from a business profile, sends from a business mailbox and tracks clients. Any account can have both; nothing passes between them.
+
+## Audit (22 Dec 2026, before this work)
+
+What exists and is reused:
+
+- **Accounts:** a home database (`FOUNDERLINE_HOME_DB_URL`) with users, Google sign-in links, extension keys and password resets. Every account has its **own database** in one Turso group (`fl-u-…`), opened with the group key; `lib/db.ts` refuses to run without a tenant, and every in-memory cache is keyed by database (`tenantBag`). That gives the strongest isolation available here, so workspaces build on it.
+- **Discovery:** a shared job catalogue (`FOUNDERLINE_CATALOG_DB_URL`) filled every 20 minutes on GitHub Actions (`scripts/refresh-all.ts`) from Hacker News, YC, ~56,000 company boards (Greenhouse, Lever, Ashby, Workable, SmartRecruiters, Recruitee, Teamtailor and others), job APIs and funding news; then each account's database gets the new jobs, scored against that account's profile. Freshness bands, deduplication of the same role across sources, and the one-email-per-person rule already exist.
+- **AI:** Gemini (free or paid, per account) with Claude as an optional backup, budgets, structured outputs, a timeout ladder for the extension.
+- **Email:** the account's own Gmail through a Google Apps Script sender (or Brevo), with checks before sending, freshness holds, daily caps, Telegram/Gmail reply tracking. The "about 50 emails" question was diagnosed in `docs/december-2026-upgrades.md` (Gmail's per-day limits and the sender script's quota, not a code cap).
+- **Extension:** keys per account in the home database; fills forms, attaches the résumé, answers questions, submits when allowed (1.3.0).
+- **Baseline:** 15 suites pass, `tsc` clean, production build passes, real-extension end-to-end passes (see `docs/december-2026-upgrades.md`). There's no ESLint config in the repository.
+
+Risks found: everything assumed one product per database (pages, actions, scheduled runs, the extension); a freelance flow on the same database would have mixed history, senders and AI budgets. Hence one database per workspace.
+
+## Architecture
+
+- **Regular Jobs** is the account's own database, unchanged and with no migration: id 0, no row anywhere. Existing data, URLs, APIs, the extension and the scheduled runs keep working exactly as before.
+- **A Freelance & Contractor workspace** is a new database (`fl-w-…`, created empty through Turso's API, as accounts are) plus a row in `workspaces` and its people in `workspace_members` (home database, additive tables). Up to 3 per account.
+- **Which workspace a request runs in** comes from the `cd_ws` cookie, but only as a hint: `lib/session.ts` opens it only if `openableWorkspace(user, id)` says this person is a member and it isn't archived; anything else falls back to Regular Jobs. The browser never chooses data it isn't allowed.
+- **Pages and actions belong to one kind.** Regular Jobs pages redirect to `/f` inside a freelance workspace; freelance pages (`/f/…`) redirect to the chooser elsewhere. Server actions default to Regular Jobs and refuse the other kind (`withUser(fn, { workspace })`); account-level ones (password, Google, admin) run anywhere, and so do the AI key forms, which save into the current workspace's own database.
+- **Keys, sender, settings, budgets, caches:** per database, so per workspace by construction. A Gemini key added in a freelance workspace is never used by the job search and the other way round.
+- **Scheduled runs:** `refresh-all.ts` still updates accounts (Regular Jobs). Freelance workspaces get their own pass when their pipeline exists (`allFreelanceWorkspaces()` is there for it); archived ones are skipped.
+
+## Built and tested (phases 1–4 of the brief)
+
+- Chooser after sign-in (`/start`), with *Enter Regular Jobs* and *Set up / Enter Freelance & Contractor*; remembers the last one per browser, opens it straight away only when asked; the menu carries a switch and shows which workspace you're in.
+- Freelance pages: Overview (an honest set-up checklist: what's done, what isn't running yet), Business profile (only what you type; links and amounts checked), Settings (its own Gemini/Claude keys, name and business type, archive).
+- Tests: 29 checks of workspaces on throwaway local accounts (own database, settings and keys apart, strangers and archived workspaces refused, owners and members, limits, the profile form), all 15 earlier suites again, and 19 in a real browser against the built app (chooser, set-up, guards both ways, profile saved, switching back, a forged workspace id, sign-in).
+
+## Next phases (in this order)
+
+5. **Freelance discovery from the shared engine.** The catalogue already holds contract and part-time roles from company boards and Hacker News; add sources that are free and allow automated reading (see the capability matrix below), keep their raw posts in the shared catalogue, and give each freelance workspace its own matches.
+6. **Classification:** rules first (contract, freelance, part-time, B2B, agency, consulting, retainer, staff augmentation, potential client, irrelevant), the AI only when the rules can't tell; confidence and the reason stored; uncertain ones flagged.
+7. **Adapters** per source, behind one registry with each source's status, limits and terms; **8.** Reddit, Discord, X and LinkedIn only through their official, permitted access (see below: most need your credentials or a paid plan).
+9. Profiles (done above, extended with documents). **10. Independent email:** the workspace connects its own mailbox (the same Apps Script sender, set up from the business account), checked again just before every send; nothing ever falls back to the Regular Jobs sender.
+11. **Proposals:** a separate prompt pipeline from the business profile and the opportunity, draft only by default, never inventing experience, prices or dates. **12.** Channel routing: email when the post asks for it, the official link otherwise, marketplace proposals prepared for you to submit there.
+13. **Automation control** per workspace: off until you switch it on, draft-only and dry-run modes, approval, caps, pause and emergency stop. **14.** Client CRM (kanban and table), replies with freelance classifications, analytics that separate estimates from confirmed revenue.
+15. **Extension:** keys per workspace, a workspace selector, saving opportunities; personal résumés never offered in a freelance workspace. **16–18.** UI and speed, security and cost review, regression, docs, deployment notes.
+
+## Decisions that need you
+
+- **Credentials:** a Reddit app (client id and secret) for Reddit discovery; a Discord bot that server admins invite; an Upwork API key (Upwork reviews applications). None are needed for the free public sources.
+- **Paid services:** X's search API is paid; nothing paid is switched on without your yes.
+- **Release:** this branch isn't deployed. It needs the Turso platform token on Vercel (already there for sign-ups) and nothing else.
+
+## Platform capability matrix (checked 22 Dec 2026)
+
+Checked against each platform's own developer pages and terms, with a few read-only requests to the public feeds (no sign-ups, no credentials). The same list is in the app (*Job sources*, `lib/freelance/sources.ts`).
+
+| Platform | What's there | Access | Status |
+|---|---|---|---|
+| Himalayas | Remote contractor and part-time roles | Public jobs API; keep its application link, link to Himalayas, remove expired roles | **Read automatically** (hourly) |
+| Jobicy | Remote contract roles | Public API, at most hourly; credit with a link, Apply goes to Jobicy's job page | **Read automatically** (hourly) |
+| Remote OK | Remote roles, a few contract or part-time | Public API; link back (followed) and name Remote OK; no logo | **Read automatically** (hourly) |
+| We Work Remotely | Remote roles, about a fifth contract | Public RSS; listings link back to WWR (its API is partner-only) | **Read automatically** (hourly) |
+| Hacker News | Contract, freelance, part-time and consulting posts in *Who is hiring?*; *SEEKING FREELANCER* posts | Official Firebase and Algolia APIs | **Read automatically** (every 6 h) |
+| Upwork | Projects | GraphQL API with a key Upwork approves after review; job RSS ended in 2024; personal use, no caching over 24 h; proposals cost Connects | Needs your credentials |
+| Freelancer.com | Projects, contests | API with an app token, and its user agreement wants written permission for automated access; bids limited, extras paid | Needs credentials and permission |
+| Discord | Job channels | A bot each server's admins add; message text needs a privileged setting | Needs credentials |
+| X | Hiring posts | Search API paid per post read; commercial use needs the enterprise plan | Needs credentials, paid: not switched on |
+| Product Hunt | Launches (possible clients), no jobs | Developer token, non-commercial by default | Needs credentials |
+| Fiverr, Guru, Malt, Workana, Truelancer, Twine, Flexiple, Lemon.io, Gun.io, Indie Hackers, Instahyre | Projects, vetted roles, posts | No public feed (or a licence needed) | Manual only |
+| Reddit | [Hiring] posts (r/forhire and others) | No new API access since late 2026, RSS ended, public API closing in 2027 | Not possible |
+| LinkedIn, Toptal, Contra, PeoplePerHour, Arc.dev, Braintrust, Wellfound, Indeed, Naukri, Cutshort | Jobs, projects | Their terms forbid scrapers, robots or automated access | Not allowed |
+| Remotive | Remote roles | Its free API may not be shown behind a sign-in (ColdDoor needs one), and listed only 13 roles | Not used |
+| GitHub issue job boards | Mostly Brazilian roles (PJ = contractor) | Public API | Possible later (narrow audience) |
+
+Other findings:
+
+- **Hacker News's freelancer thread** is posted by a regular member now and had no *SEEKING FREELANCER* posts in December 2026; the monthly *Who is hiring?* thread is the better source (20 of its 228 posts said contract, freelance, part-time or consulting in their first line).
+- **Reference resources:** `akhilsiraswal/job-monitor` (a GitHub Actions bot reading ATS boards every 20 minutes) has no licence, so its code isn't reused; ColdDoor already reads the same boards. The mindcase.co list is gathered from LinkedIn and its terms make the reuser responsible for LinkedIn's rules, so it isn't used. monid.ai is a people-search and email-lookup API (a key, 30 free calls a day; its terms page wasn't reachable), not a jobs source; not used.
+- **Polling:** the integrated sources are read hourly at most (Hacker News every 6 hours), each by itself: more often gains nothing (their feeds update hourly) and some ask for no more.
+
+## Freelance discovery (built 22 Dec, phases 5–7 in part)
+
+- `lib/freelance/fetch.ts`: one reader per integrated source, keeping the source's own link on every listing; their text is third-party content, kept as plain text and never followed as an instruction.
+- `lib/freelance/classify.ts`: the kind of work by rules (the source's own label first, then the title, then clear words in the text), with a confidence and a reason; full-time roles and internships stay out; posts that contradict their label are kept as *Unclear* for you to judge. Warning signs (a fee from you, crypto pay, chat-app-only contact, requests for documents or bank details) are shown on the listing. Freshness from the posting time (just posted, within the hour, … older). Fit against the business profile's skills and services, with the reasons.
+- `lib/freelance/store.ts`: each workspace's listings in its own database (`opportunities`, made only in freelance databases); the same role from another source is kept once with both links; expired ones and ones older than 30 days go unless saved or applied.
+- `scripts/freelance-pass.ts`, its own step in the scheduled workflow (`continue-on-error`, so it can't fail the job refresh): reads the sources that are due once and gives every open freelance workspace the new listings; logs counts only.
+- Pages: *Opportunities* (to look at, saved, applied, not for me; by kind and source; the last 3 days or up to 30), *Job sources* (this matrix), and the Overview's counts.
+- Tests: 44 checks (classifier, the five readers against saved samples, the pass on two workspaces, a failing source, isolation, duplicates, retention, ranking), and the browser test (26 checks) now covers the Opportunities and Job sources pages.
+
+## Proposals and the client CRM (built 22 Dec, phases 11, 12 and 14 in part)
+
+- **Proposals** (`lib/freelance/proposals.ts`, *Proposals* pages): *Write a proposal* on an opportunity has the workspace's own AI (Gemini, Claude as its backup there) write one from the business profile and the project only. It won't write until the profile has a name, a description, services, skills and some proof of work, and says what's missing. The project post is treated as data: a code word it plants for AI writers is removed (now also unquoted ones like BANANA, which helps the job search's emails too), and checks it asks applicants to pass become a note for you. Figures in the draft that are in neither your profile nor the post ("12 years", "$95") are flagged before you send, and again after every edit. Every proposal ends with your full signature.
+- **Where it goes:** by email when the post gives an address (*Open in your email app* fills in the subject and text, and you press send), otherwise on the project's own page (*Copy the text*, *Open the project's page*). ColdDoor never sends a proposal itself; *I sent it* records that you did.
+- **Client CRM** (`lib/freelance/crm.ts`, *Clients* pages): one card per client or project, at New, Qualified, Proposal drafted, Awaiting approval, Submitted, Client replied, Meeting scheduled, Negotiation, Won, Lost or Archived. Cards appear when you write a proposal or press *I applied*, and move forward by themselves (never back: a meeting stays a meeting); you can add clients yourself. Board (drag a card, or pick its stage) and table views; each card has its contact, requirements, tags, the amount quoted and the amount confirmed, the next step, a reminder date, notes and a timeline of everything that happened.
+- **Money:** quotes on open cards count as estimates; only amounts confirmed on cards marked Won count as confirmed. The Overview and the board show them apart, per currency, and nothing is converted or guessed.
+- Tables `clients`, `client_events` and `proposals` exist only in freelance databases (`lib/freelance/schema.ts`), like `opportunities`.
+- Tests: 31 checks (where proposals go, the profile gate, made-up figures flagged, planted code words removed, edits re-checked, signatures, sent proposals locked, stages never moving back, the CRM's checks, quotes apart from confirmed money, reminders, archiving, and nothing reaching Regular Jobs or another workspace), all 17 earlier suites, and the browser test (35 checks) now writes a proposal, sends it, moves its card to Won and confirms the amount.
+
+Not built yet: the business mailbox (sending from the workspace's own email, and syncing client replies), automation, analytics charts, and the extension's workspace selector (phases 10, 13–15).
+
+## Release notes (22 Dec)
+
+- After signing in, everyone now sees the workspace chooser (*Regular Jobs* or *Freelance & Contractor*); *Next time, open the workspace I was in* skips it. Regular Jobs is unchanged.
+- A freelance workspace needs the Turso platform token on Vercel (`TURSO_PLATFORM_TOKEN`, `TURSO_ORG`), as sign-ups do; its database is made when it's set up.
+- The scheduled workflow gets a *Freelance & Contractor workspaces* step after the job refresh; it does nothing until a freelance workspace exists, and a problem in it never fails the refresh.
+- Rollback: redeploy the previous Vercel deployment (`founderline-51syg46q8`, main `5ce46ca`) and push that `main`. The new tables are additive and only in new databases, so the old code ignores them.

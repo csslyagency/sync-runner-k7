@@ -32,16 +32,30 @@ const TABS = ["/dashboard", "/", "/jobs", "/outbox", "/settings"];
 // the pages people move between: ready before you tap them
 const MAIN = ["/dashboard", "/", "/jobs", "/outbox", "/replies", "/settings"];
 
+// a Freelance & Contractor workspace (lib/workspaces.ts) has its own pages under /f: only the ones built so far
+const FREELANCE_NAV: typeof NAV = [
+  { href: "/f", label: "Overview", short: "Overview", icon: "chart" },
+  { href: "/f/opportunities", label: "Opportunities", short: "Work", icon: "briefcase" },
+  { href: "/f/proposals", label: "Proposals", short: "Proposals", icon: "send" },
+  { href: "/f/clients", label: "Clients", short: "Clients", icon: "list" },
+  { href: "/f/sources", label: "Job sources", short: "Sources", icon: "globe" },
+  { href: "/f/profile", label: "Business profile", short: "Profile", icon: "user" },
+  { href: "/f/settings", label: "Settings", short: "Settings", icon: "settings" },
+];
+const FREELANCE_SECTIONS: Record<string, string> = { "/f": "Freelance & Contractor", "/f/profile": "You" };
+const FREELANCE_TABS = ["/f", "/f/opportunities", "/f/proposals", "/f/clients", "/f/settings"];
+const FREELANCE_MAIN = ["/f", "/f/opportunities", "/f/proposals", "/f/clients"];
+
 /**
  * Fetches the main pages in the background, one at a time, once you've been quiet for a moment. Any
  * tap or key stops it, so it's never in the way of what you're doing. They stay ready for 3 minutes
  * (next.config.ts, staleTimes), and one that's still ready isn't fetched again.
  */
-function useWarmPages(path: string): Set<string> {
+function useWarmPages(path: string, main: string[] = MAIN): Set<string> {
   const [warm, setWarm] = useState<Set<string>>(new Set());
   useEffect(() => {
     let timer: ReturnType<typeof setTimeout> | undefined;
-    const todo = MAIN.filter((h) => h !== path);
+    const todo = main.filter((h) => h !== path);
     let stopWatching = () => {};
     const next = (i: number) => {
       if (i >= todo.length || document.hidden || !spare()) return;
@@ -75,12 +89,13 @@ function useWarmPages(path: string): Set<string> {
       clearTimeout(timer);
       for (const e of events) window.removeEventListener(e, quiet, true);
     };
-  }, [path]);
+  }, [path, main]);
   return warm;
 }
 
 function active(path: string, href: string) {
-  return href === "/" ? path === "/" : path === href || path.startsWith(`${href}/`);
+  // a workspace's start page is active only on itself, not on every page below it
+  return href === "/" || href === "/f" ? path === href : path === href || path.startsWith(`${href}/`);
 }
 
 /**
@@ -147,6 +162,7 @@ export function AppChrome({
   account,
   aiProblem = null,
   unreadReplies = 0,
+  workspace,
 }: {
   children: ReactNode;
   ai: boolean;
@@ -161,13 +177,21 @@ export function AppChrome({
   aiProblem?: string | null;
   /** replies you haven't read yet (Replies page) */
   unreadReplies?: number;
+  /** accounts mode: the workspace this is (lib/workspaces.ts); its menu and its switch */
+  workspace?: { kind: "jobs" | "freelance"; name: string };
 }) {
+  const free = workspace?.kind === "freelance";
+  const nav = free ? FREELANCE_NAV : NAV;
+  const tabs = free ? FREELANCE_TABS : TABS;
+  const sections = free ? FREELANCE_SECTIONS : SECTION_START;
+  const home = free ? "/f" : "/dashboard";
+  const settingsHref = free ? "/f/settings" : "/settings";
   const current = usePathname() ?? "/";
   const query = useSearchParams()?.toString() ?? "";
   const { going, slow } = useGoing(`${current}${query ? `?${query}` : ""}`);
   const path = going?.split("?")[0] ?? current; // the menu follows your tap, not the page's arrival
   const elsewhere = going !== null && path !== current;
-  const warm = useWarmPages(current);
+  const warm = useWarmPages(current, free ? FREELANCE_MAIN : MAIN);
   const [menu, setMenu] = useState(false);
   useEffect(() => setMenu(false), [path]);
   useEffect(() => {
@@ -178,7 +202,7 @@ export function AppChrome({
   }, [menu]);
   if (path === "/login") return <main className="min-h-screen">{children}</main>;
   const more = [
-    ...NAV.filter((n) => !TABS.includes(n.href)),
+    ...nav.filter((n) => !tabs.includes(n.href)),
     ...(account ? [{ href: "/account", label: "Account", short: "Account", icon: "user" as const }] : []),
     ...(account?.admin ? [{ href: "/admin", label: "Admin", short: "Admin", icon: "shield" as const }] : []),
   ];
@@ -188,16 +212,30 @@ export function AppChrome({
       {going && <div className="nav-progress" role="status" aria-label="Loading the page" />}
       {/* desktop sidebar */}
       <aside className="aurora-night sticky top-0 hidden h-screen w-[280px] shrink-0 flex-col overflow-hidden px-4 py-6 text-white lg:flex">
-        <Link href="/dashboard" className="relative flex items-center gap-3 px-2">
+        <Link href={home} className="relative flex items-center gap-3 px-2">
           <Logo dark size={36} />
         </Link>
+        {workspace && (
+          <Link
+            href="/start?choose=1"
+            title="Switch workspace"
+            className="group/ws relative mt-5 flex items-center gap-2.5 rounded-xl border border-white/10 bg-white/[0.05] px-3 py-2 transition hover:border-white/20 hover:bg-white/[0.08]"
+          >
+            <Icon name={free ? "briefcase" : "target"} className={`h-4 w-4 shrink-0 ${free ? "text-[#a5f3fc]" : "text-[#c4b8ff]"}`} />
+            <span className="min-w-0 flex-1">
+              <span className="block truncate text-[13.5px] font-semibold text-white/90">{workspace.name}</span>
+              <span className="block text-[11.5px] text-white/40">{free ? "Freelance & Contractor" : "Your job search"} · Switch</span>
+            </span>
+            <Icon name="chevron" className="h-3.5 w-3.5 text-white/40 transition group-hover/ws:translate-x-0.5" />
+          </Link>
+        )}
         <nav className="scroll-thin relative mt-7 flex min-h-0 flex-1 flex-col gap-0.5 overflow-y-auto pb-4 pr-1" aria-label="Main">
-          {[...NAV, ...(account?.admin ? [{ href: "/admin", label: "Admin", short: "Admin", icon: "shield" as const }] : [])].map((n) => {
+          {[...nav, ...(account?.admin ? [{ href: "/admin", label: "Admin", short: "Admin", icon: "shield" as const }] : [])].map((n) => {
             const on = active(path, n.href);
-            const section = SECTION_START[n.href];
+            const section = sections[n.href];
             return (
               <div key={n.href} className="contents">
-                {section && <p className={`mb-1.5 px-3 text-[11.5px] font-semibold uppercase tracking-[0.14em] text-white/35 ${n.href === "/dashboard" ? "" : "mt-5"}`}>{section}</p>}
+                {section && <p className={`mb-1.5 px-3 text-[11.5px] font-semibold uppercase tracking-[0.14em] text-white/35 ${n.href === home ? "" : "mt-5"}`}>{section}</p>}
               <Link
                 warm={warm.has(n.href)}
                 href={n.href}
@@ -230,15 +268,15 @@ export function AppChrome({
           })}
         </nav>
         <div className="relative shrink-0 rounded-2xl border border-white/10 bg-white/[0.05] p-3 backdrop-blur-sm">
-          <AutopilotSwitch state={autopilot} dark compact />
+          {!free && <AutopilotSwitch state={autopilot} dark compact />}
           <Link
-            href="/settings#connections"
+            href={`${settingsHref}#connections`}
             title="Connections in Settings"
             className="group/conn mt-2 flex items-center gap-3 rounded-lg px-1.5 py-1 text-[12.5px] text-white/55 transition hover:bg-white/[0.07] hover:text-white/85"
           >
             {[
-              [ai, "Gemini"],
-              [mail, mailLabel],
+              [ai, free ? "AI" : "Gemini"],
+              [mail, free ? "Email" : mailLabel],
             ].map(([ok, name]) => (
               <span key={String(name)} className="inline-flex items-center gap-1.5">
                 <span className={`h-1.5 w-1.5 rounded-full ${ok ? "bg-emerald-400 shadow-[0_0_0_3px_rgba(52,211,153,0.18)]" : "bg-white/25"}`} />
@@ -276,14 +314,18 @@ export function AppChrome({
       <div className="min-w-0 flex-1">
         {/* phone top bar */}
         <header className="glass sticky top-0 z-30 flex h-14 items-center justify-between border-b border-line/80 px-4 lg:hidden">
-          <Link href="/" className="flex items-center gap-2.5">
+          <Link href={free ? "/f" : "/"} className="flex items-center gap-2.5">
             <Logo size={32} />
           </Link>
           <div className="-mr-1.5 flex items-center">
-            {[
-              { href: "/fit", icon: "sparkles" as const, label: "Best fit" },
-              { href: "/profile", icon: "user" as const, label: "Profile" },
-            ].map((l) => (
+            {(free
+              ? [{ href: "/start?choose=1", icon: "briefcase" as const, label: "Switch workspace" }]
+              : [
+                  ...(workspace ? [{ href: "/start?choose=1", icon: "target" as const, label: "Switch workspace" }] : []),
+                  { href: "/fit", icon: "sparkles" as const, label: "Best fit" },
+                  { href: "/profile", icon: "user" as const, label: "Profile" },
+                ]
+            ).map((l) => (
               <Link
                 key={l.href}
                 href={l.href}
@@ -338,8 +380,8 @@ export function AppChrome({
           </div>
         )}
         <main className="safe-bottom mx-auto w-full max-w-6xl px-4 py-6 sm:px-6 sm:py-8 lg:px-10 lg:py-10">
-          {aiProblem && path !== "/settings" && (
-            <Link href="/settings#connections" className="mb-5 block rounded-2xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-900 transition hover:border-red-300" role="alert">
+          {aiProblem && path !== settingsHref && (
+            <Link href={`${settingsHref}#connections`} className="mb-5 block rounded-2xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-900 transition hover:border-red-300" role="alert">
               <span className="font-semibold">Gemini isn&apos;t writing:</span> {aiProblem.slice(0, 220)}{" "}
               <span className="whitespace-nowrap font-medium underline">Fix it in Settings, or add Claude as backup →</span>
             </Link>
@@ -355,8 +397,11 @@ export function AppChrome({
 
       {/* phone tab bar: floating */}
       <nav className="fixed inset-x-3 bottom-[calc(env(safe-area-inset-bottom)+0.75rem)] z-40 lg:hidden" aria-label="Main">
-        <div className="mx-auto grid max-w-md grid-cols-5 rounded-2xl border border-line/80 bg-white/[0.97] p-1.5 shadow-[0_16px_40px_-12px_rgba(18,17,26,0.3)] backdrop-blur-xl">
-          {NAV.filter((n) => TABS.includes(n.href)).map((n) => {
+        <div
+          className="mx-auto grid max-w-md rounded-2xl border border-line/80 bg-white/[0.97] p-1.5 shadow-[0_16px_40px_-12px_rgba(18,17,26,0.3)] backdrop-blur-xl"
+          style={{ gridTemplateColumns: `repeat(${tabs.length}, minmax(0, 1fr))` }}
+        >
+          {nav.filter((n) => tabs.includes(n.href)).map((n) => {
             const on = active(path, n.href);
             return (
               <Link

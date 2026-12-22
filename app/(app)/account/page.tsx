@@ -12,7 +12,7 @@ import { requireUser } from "@/lib/session";
 export const metadata = { title: "Account" };
 
 export default async function AccountPage({ searchParams }: { searchParams: Promise<{ google?: string }> }) {
-  const me = await requireUser();
+  const me = await requireUser({ workspace: "any" }); // the account: from either workspace
   const sp = await searchParams;
   const u = me ? getUser(me.userId) : undefined;
   const pw = u ? hasPassword(u) : true;

@@ -1,0 +1,135 @@
+import { revalidatePath } from "next/cache";
+import { redirect } from "next/navigation";
+import { addNote, advanceTo, clientForOpportunity, createClient, CrmError, isStage, setStage, updateClient, type ClientInput } from "./crm";
+import { profileFromForm, saveBusinessProfile } from "./profile";
+import { archiveProposal, getProposal, markProposalSent, ProposalError, saveProposal, writeProposal } from "./proposals";
+import { getOpportunity, rescoreOpportunities, setOpportunityStatus, type OpportunityStatus } from "./store";
+
+/** Freelance & Contractor actions: app/actions.ts runs them only inside such a workspace. */
+
+const refresh = () => revalidatePath("/f", "layout");
+const id = (v: unknown) => (Number.isInteger(Number(v)) && Number(v) > 0 ? Number(v) : 0);
+const explain = (e: unknown) => (e instanceof ProposalError || e instanceof CrmError ? e.message : null);
+
+export async function saveBusinessProfileAction(_prev: string | null, form: FormData): Promise<string> {
+  const r = profileFromForm(form);
+  if ("error" in r) return r.error;
+  saveBusinessProfile(r.profile);
+  rescoreOpportunities(); // ranked again by the new skills and services
+  refresh();
+  return "Saved. Proposals are written from this, and only this.";
+}
+
+const STATUSES: OpportunityStatus[] = ["new", "saved", "dismissed", "applied"];
+
+/** Save, Not for me, I applied (on the source's site: its client card moves to Submitted), or back. */
+export async function setOpportunityStatusAction(oppId: number, status: string): Promise<void> {
+  const o = getOpportunity(id(oppId));
+  if (!o || !STATUSES.includes(status as OpportunityStatus)) return;
+  setOpportunityStatus(o.id, status as OpportunityStatus);
+  if (status === "applied") advanceTo(clientForOpportunity(o).id, "submitted", "you applied on the project's page");
+  refresh();
+}
+
+/** The AI writes a proposal for this opportunity; then its editor opens. */
+export async function writeProposalAction(oppId: number): Promise<string> {
+  let pid: number;
+  try {
+    pid = (await writeProposal(id(oppId))).id;
+  } catch (e) {
+    const why = explain(e);
+    if (why) return why;
+    console.error("Proposal:", e instanceof Error ? e.message.slice(0, 200) : e);
+    return `The AI couldn't write it just now: ${e instanceof Error ? e.message.slice(0, 160) : "try again in a minute"}. Check this workspace's AI key in Settings.`;
+  }
+  refresh();
+  redirect(`/f/proposals/${pid}`);
+}
+
+/** Write it again (the old draft is put away). */
+export async function rewriteProposalAction(proposalId: number): Promise<string> {
+  const pr = getProposal(id(proposalId));
+  if (!pr?.opportunityId) return "This one wasn't written from an opportunity: edit it instead.";
+  let next: number;
+  try {
+    next = (await writeProposal(pr.opportunityId)).id;
+  } catch (e) {
+    return explain(e) ?? `The AI couldn't write it just now: ${e instanceof Error ? e.message.slice(0, 160) : "try again in a minute"}.`;
+  }
+  if (pr.status === "draft") archiveProposal(pr.id);
+  refresh();
+  redirect(`/f/proposals/${next}`);
+}
+
+export async function saveProposalAction(proposalId: number, _prev: string | null, form: FormData): Promise<string> {
+  try {
+    const pr = saveProposal(id(proposalId), { subject: String(form.get("subject") ?? ""), body: String(form.get("body") ?? "") });
+    refresh();
+    return pr.unchecked.length ? `Saved. Check these figures before you send it: ${pr.unchecked.join(", ")}.` : "Saved.";
+  } catch (e) {
+    return explain(e) ?? "Couldn't save it. Try again.";
+  }
+}
+
+/** You sent it yourself (email app or the project's page). */
+export async function markProposalSentAction(proposalId: number): Promise<string | null> {
+  try {
+    markProposalSent(id(proposalId));
+  } catch (e) {
+    return explain(e) ?? "Couldn't mark it. Try again.";
+  }
+  refresh();
+  return null;
+}
+
+export async function archiveProposalAction(proposalId: number): Promise<void> {
+  archiveProposal(id(proposalId));
+  refresh();
+  redirect("/f/proposals");
+}
+
+const clientInput = (form: FormData): ClientInput => {
+  const o: Record<string, unknown> = {};
+  for (const k of ["name", "contactName", "contactEmail", "stage", "project", "url", "requirements", "tags", "proposedValue", "confirmedValue", "currency", "nextStep", "remindOn"])
+    if (form.has(k)) o[k] = form.get(k);
+  return o as ClientInput;
+};
+
+/** A client card you add yourself; its page opens. */
+export async function createClientAction(_prev: string | null, form: FormData): Promise<string> {
+  let cid: number;
+  try {
+    cid = createClient(clientInput(form)).id;
+  } catch (e) {
+    return explain(e) ?? "Couldn't add it. Try again.";
+  }
+  refresh();
+  redirect(`/f/clients/${cid}`);
+}
+
+export async function updateClientAction(clientId: number, _prev: string | null, form: FormData): Promise<string> {
+  try {
+    updateClient(id(clientId), clientInput(form));
+  } catch (e) {
+    return explain(e) ?? "Couldn't save it. Try again.";
+  }
+  refresh();
+  return "Saved.";
+}
+
+/** The board: a card dropped on another stage. */
+export async function setClientStageAction(clientId: number, stage: string): Promise<void> {
+  if (!isStage(stage)) return;
+  setStage(id(clientId), stage);
+  refresh();
+}
+
+export async function addClientNoteAction(clientId: number, _prev: string | null, form: FormData): Promise<string> {
+  try {
+    addNote(id(clientId), String(form.get("note") ?? ""));
+  } catch (e) {
+    return explain(e) ?? "Couldn't add it. Try again.";
+  }
+  refresh();
+  return "Added.";
+}

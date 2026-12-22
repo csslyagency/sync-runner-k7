@@ -23,6 +23,7 @@ export default async function AppLayout({ children }: { children: React.ReactNod
       aiProblem={st.aiProblem}
       unreadReplies={st.unreadReplies}
       account={me ? { name: me.name, email: me.email, admin: me.role === "admin" } : undefined}
+      workspace={me ? { kind: me.workspace?.kind ?? "jobs", name: me.workspace?.name ?? "Regular Jobs" } : undefined}
     >
       {children}
     </AppChrome>
