@@ -30,15 +30,15 @@ html.dark ::selection { background: #3a3172; }
 html.dark .card { background: #16151f; box-shadow: 0 1px 2px rgba(0, 0, 0, 0.4), 0 10px 28px -18px rgba(0, 0, 0, 0.7); }
 html.dark .card-hover:hover { background: linear-gradient(#16151f, #16151f) padding-box, linear-gradient(135deg, rgba(143, 125, 255, 0.55), rgba(103, 232, 249, 0.55)) border-box; }
 html.dark .glass { background: rgba(22, 21, 31, 0.88); }
-html.dark .btn { background: #1b1a26; color: var(--color-ink); box-shadow: none; }
-html.dark .btn:hover { background: #232233; border-color: #3a3850; }
-html.dark .btn-primary, html.dark .btn-primary:hover { color: #fff; }
+/* the main button and the glass one keep their own look (:where adds no weight, so .btn-ghost still wins) */
+html.dark .btn:where(:not(.btn-primary, .btn-glass)) { background: #1b1a26; color: var(--color-ink); box-shadow: none; }
+html.dark .btn:where(:not(.btn-primary, .btn-glass)):hover { background: #232233; border-color: #3a3850; }
 html.dark .btn-ghost { background: transparent; }
 html.dark .btn-ghost:hover { background: rgba(255, 255, 255, 0.06); }
 html.dark .btn-danger { color: #f87171; }
 html.dark .btn-light { background: #ecebf5; color: #12111a; }
-html.dark .input { background: #12111a; color: var(--color-ink); box-shadow: none; }
-html.dark .input:disabled { background: #1a1924; }
+html.dark .input { background-color: #12111a; color: var(--color-ink); box-shadow: none; } /* -color: a list keeps its arrow */
+html.dark .input:disabled { background-color: #1a1924; }
 html.dark .chip { background: #1f1d2b; color: #c9c6da; }
 html.dark .skeleton { background: linear-gradient(90deg, #1b1a26 25%, #23222f 37%, #1b1a26 63%); background-size: 400% 100%; }
 html.dark * { scrollbar-color: #3a3850 transparent; }
@@ -54,6 +54,13 @@ html.dark .to-white { --tw-gradient-to: #16151f; }
 /* brand text */
 html.dark .text-brand-500, html.dark .text-brand-600 { color: #a594ff; }
 html.dark .text-brand-700, html.dark .eyebrow { color: #b9adff; }
+html.dark .has-\[\:checked\]\:text-brand-700:has(:checked) { color: #b9adff; }
+@media (hover: hover) {
+  html.dark .hover\:text-brand-700:hover { color: #b9adff; }
+  html.dark .hover\:bg-white:hover { background-color: #232233; }
+  html.dark .hover\:border-red-300:hover { border-color: rgb(239 68 68 / 0.6); }
+  html.dark .hover\:border-amber-300:hover { border-color: rgb(245 158 11 / 0.6); }
+}
 html.dark .border-brand-100, html.dark .border-brand-200 { border-color: rgba(114, 89, 255, 0.35); }
 html.dark .bg-brand-50\/40, html.dark .bg-brand-50\/50, html.dark .bg-brand-50\/60 { background-color: rgba(114, 89, 255, 0.12); }
 html.dark .bg-indigo-50\/50 { background-color: rgba(99, 102, 241, 0.12); }

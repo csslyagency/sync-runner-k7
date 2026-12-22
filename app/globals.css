@@ -374,7 +374,7 @@ h3 {
     box-shadow: 0 0 0 4px var(--color-brand-100);
   }
   .input:disabled {
-    background: #faf9fd;
+    background-color: #faf9fd;
     color: var(--color-muted);
   }
   .label {

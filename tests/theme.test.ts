@@ -18,3 +18,20 @@ test("every light-only colour the pages use has a dark version", () => {
     for (const c of fs.readFileSync(f, "utf8").match(pale) ?? []) if (!css.includes(`.${c.replace("/", "\\/")}`)) missing.add(`${c} (${f})`);
   assert.deepEqual([...missing], []);
 });
+
+test("so do the ones that only show on hover, or when something is ticked", () => {
+  const css = fs.readFileSync("app/theme-dark.css", "utf8");
+  // brand-50 to 200, ink, muted and canvas change with the theme by themselves; these don't
+  const fixed = /(?<![\w:-])((?:hover|group-hover|focus|has-\[:checked\]):(?:bg-white|text-brand-(?:600|700|800)|(?:bg|border)-(?:red|amber|emerald|sky|rose|orange|violet|indigo|teal|stone|blue)-(?:50|100|200|300)|text-(?:red|amber|emerald|sky|rose|orange|violet|indigo|teal|stone|blue)-(?:700|800|900)))(?![\w/])/g;
+  const missing = new Set<string>();
+  for (const f of [...files("app"), ...files("components")].filter((x) => !/app\/(start|login|forgot|reset|welcome|signup)\//.test(x)))
+    for (const [, c] of fs.readFileSync(f, "utf8").matchAll(fixed)) if (!css.includes(`.${c.replace(/[[\]:]/g, "\\$&")}`)) missing.add(`${c} (${f})`);
+  assert.deepEqual([...missing], []);
+});
+
+test("the main button keeps its colour in the dark, and a list keeps its arrow", () => {
+  const css = fs.readFileSync("app/theme-dark.css", "utf8");
+  // a plain "html.dark .btn { background }" is stronger than .btn-primary's own colour
+  assert.ok(!/html\.dark \.btn(?::hover)? \{[^}]*background/.test(css), "html.dark .btn sets a background for every button");
+  assert.ok(!/html\.dark \.input(?::disabled)? \{[^}]*background:/.test(css), "background: on .input takes the arrow off every list");
+});
