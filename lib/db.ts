@@ -122,7 +122,7 @@ CREATE INDEX IF NOT EXISTS idx_drafts_status ON drafts(status);
 type Conn = InstanceType<typeof Database>;
 
 // Bump when migrate() gains a step: hosted databases run it once, then skip the checks.
-const SCHEMA_VERSION = "17";
+const SCHEMA_VERSION = "18";
 type GlobalWithDb = typeof globalThis & {
   __founderlineDb?: Conn;
   __founderlineSyncedAt?: number;
@@ -209,6 +209,24 @@ function migrate(conn: Conn) {
     created_at TEXT NOT NULL
   )`);
   conn.exec("CREATE INDEX IF NOT EXISTS idx_ai_usage_created ON ai_usage(created_at)");
+  // answers the AI already gave, so the same question isn't asked twice (lib/ai-cache.ts)
+  conn.exec(`CREATE TABLE IF NOT EXISTS ai_cache (
+    id TEXT PRIMARY KEY,
+    purpose TEXT NOT NULL,
+    model TEXT NOT NULL,
+    answer TEXT NOT NULL,
+    uses INTEGER NOT NULL DEFAULT 0,
+    used_at TEXT,
+    created_at TEXT NOT NULL
+  )`);
+  // who changed the AI's plan, models, limits, keys or the paid backup, and to what (lib/ai-usage.ts)
+  conn.exec(`CREATE TABLE IF NOT EXISTS ai_changes (
+    id INTEGER PRIMARY KEY,
+    by_user INTEGER,
+    by_name TEXT,
+    what TEXT NOT NULL,
+    created_at TEXT NOT NULL
+  )`);
   // jobs from your LinkedIn job-alert emails (read from your Gmail when you switch it on)
   conn.exec(`CREATE TABLE IF NOT EXISTS inbox_jobs (
     id INTEGER PRIMARY KEY,

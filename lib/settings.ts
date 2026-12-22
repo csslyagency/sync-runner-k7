@@ -30,6 +30,7 @@ export const DEFAULT_SETTINGS: Settings = {
   gemini_fallback_model: "gemini-3.5-flash-lite",
   gemini_tier: "free",
   gemini_monthly_usd: 5,
+  gemini_daily_usd: 0,
   claude_backup: true,
   claude_model: "claude-opus-5-5",
   claude_daily_usd: 1,

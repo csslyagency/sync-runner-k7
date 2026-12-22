@@ -235,6 +235,7 @@ export interface Settings {
   gemini_fallback_model: string; // used when the main model's free daily quota runs out
   gemini_tier: string; // "free" (Google's free tier: spaced out, no cost) or "paid" (billing on: faster, priced, monthly budget)
   gemini_monthly_usd: number; // paid tier: stop using Gemini for the month past this many US dollars (0 = no budget)
+  gemini_daily_usd: number; // paid tier: the most Gemini may cost in any 24 hours, in US dollars (0 = only the monthly budget)
   claude_backup: boolean; // Claude writes when Gemini can't (needs a Claude key in Settings)
   claude_model: string; // which Claude model the backup uses
   claude_daily_usd: number; // Claude's spending limit for any 24 hours, in US dollars

@@ -172,6 +172,9 @@ export function daysAgo(iso: string | null | undefined): number | null {
   return Number.isFinite(t) ? (Date.now() - t) / 86_400_000 : null;
 }
 
+/** Takes anything that looks like a service's key out of a text before it's shown, logged or stored. */
+export const hideKeys = (text: string): string => text.replace(/\b(?:AIza|AQ\.|sk-ant-|sk-|xkeysib-|xsmtpsib-|ya29\.|ghp_|github_pat_)[\w.-]{12,}/g, "(key)");
+
 /**
  * Removes control characters (a model sometimes writes U+0007 where the signature has "·").
  * One between two spaces becomes " · " again; tabs and line breaks stay.

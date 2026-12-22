@@ -141,7 +141,7 @@ function aiProblem(rows: Map<string, string>): string | null {
   if (claude) return null;
   const h = aiHealth("gemini");
   if (!aiFailing(h) || !h.errorAt || !h.error) return null;
-  if (/quota is used up|resets at midnight|monthly budget/i.test(h.error)) return null;
+  if (/quota is used up|resets at midnight|monthly budget|limit for 24 hours/i.test(h.error)) return null; // your own limits, or one that ends by itself
   const since = h.okAt ? Date.parse(h.errorAt) - Date.parse(h.okAt) : Infinity;
   return since >= 30 * 60_000 ? h.error : null;
 }

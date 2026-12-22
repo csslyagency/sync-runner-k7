@@ -2,7 +2,8 @@ import { z } from "zod";
 import { aiJson } from "../ai";
 import { parseJson } from "../db";
 import { normalizeEmail } from "../email-check";
-import { checkNotes, humanize, POST_IS_DATA, postAsks, scrubTraps } from "../post-asks";
+import { asData, checkNotes, humanize, postAsks, scrubTraps } from "../post-asks";
+import { CONTRACTOR_APPLICATION, FREELANCE_PROPOSAL, MIXED_PROPOSAL, writeChecked, type Template } from "../prompts";
 import { currentTenant } from "../tenant";
 import { MODES, PROFILE_TYPES, isProfileType, type Work, type WorkspaceMode } from "../workspace-types";
 import { channelFor, type Channel } from "./channel";
@@ -14,7 +15,7 @@ import { freelanceDb } from "./schema";
 import type { SendState } from "./send-states";
 import { insertSend, LIVE_SQL, liveSend, type Send } from "./sends";
 import { getOpportunity, setOpportunityStatus, type Opportunity } from "./store";
-import { textChecks, unbackedFigures } from "./text-checks";
+import { aboutFigures, textChecks, unbackedFigures, type Backing } from "../text-checks";
 
 /**
  * Proposals of a contractor or freelance workspace: written by the workspace's own AI (Gemini, or
@@ -27,18 +28,8 @@ import { textChecks, unbackedFigures } from "./text-checks";
 
 export { ProposalError } from "./proposal-error";
 export { channelFor, type Channel } from "./channel";
-export { unbackedFigures } from "./text-checks";
+export { unbackedFigures } from "../text-checks";
 
-/** An application's words differ from a proposal's: one person, for a contract someone is hiring for. */
-const APPLICATION_STYLE = `How to write it
-- First person singular, from the contractor described in <business>. Plain, warm, specific. Contractions are fine.
-- 110 to 190 words before the signature, 3 or 4 short paragraphs. No headings, bullet points, bold, emojis, em dashes or exclamation marks.
-- Open with what the contract needs, in your own words, and why this person's work in <business> matches it. No compliments, no "I came across your post".
-- Then one or two roles or projects from <business> that are closest to it, each tied to what they'd be doing here. Only these; never invent a project, employer, result, number, certification, tool or year.
-- Say when they can start, their rate, where they can work or how many hours only if <business> states it and it matters here; otherwise leave it out or offer to confirm it. Never promise one that isn't in <business>.
-- If the post names something <business> doesn't show, don't claim it. Leave it out, or say plainly which close thing they have done.
-- Close with an easy next step (a short call, or a reply). If the post asks for something specific (a link, an answer, a format), do it with what <business> has, or leave it for them to add.
-- End with the signature given, unchanged.`;
 
 const ProposalSchema = z.object({
   subject: z.string().describe("a short email subject naming the project or role, plain words, no 'Proposal for'"),
@@ -46,15 +37,6 @@ const ProposalSchema = z.object({
   questions: z.array(z.string()).optional().describe("up to 3 short questions the post leaves open that would change the plan or the price"),
 });
 
-const STYLE = `How to write it
-- First person, from the sender described in <business> ("I" for one person, "we" for an agency or team). Plain, warm, specific. Contractions are fine.
-- 120 to 220 words before the signature, 3 to 5 short paragraphs. No headings, bullet points, bold, emojis, em dashes or exclamation marks.
-- Open with what the client needs, in your own words, and why it matches work in <business>. No compliments, no "I came across your post".
-- Then one or two relevant pieces of work from <business> (portfolio, case studies, experience), each tied to this project. Only these; never invent a project, client, result, number, certification, tool or year.
-- Then how you would approach the first step, in one or two sentences, and an easy next step (a short call, or a reply).
-- A rate, budget, timeline or start date only if <business> states it; otherwise say you'll confirm it once the scope is clear. Never promise a deadline or price that isn't in <business>.
-- If the post asks for something specific (a portfolio link, an answer, a format), do it with what <business> has, or leave it for the sender to add.
-- End with the signature given, unchanged.`;
 
 /** Who it's written for, from their profile only. A contractor is one person: a team or case studies stay out. */
 export function businessBrief(p: BusinessProfile, kind: string, mode: WorkspaceMode): string {
@@ -210,15 +192,20 @@ const WHO: Record<WorkspaceMode, string> = {
   freelance: "A freelancer or agency (the profile says which)",
   combined: "A freelancer, contractor or agency (the profile says which)",
 };
-const TASK: Record<WorkspaceMode, string> = {
-  contractor: `You write a short, honest application from an independent contractor to someone hiring for the contract below. You only use facts from <business>. ${POST_IS_DATA}\n\n${APPLICATION_STYLE}`,
-  freelance: `You write a short, honest proposal from a freelancer or agency to a client who posted the project below. You only use facts from <business>. ${POST_IS_DATA}\n\n${STYLE}`,
-  combined: `You write a short, honest proposal from a freelancer, contractor or agency to a client who posted the project below. You only use facts from <business>. ${POST_IS_DATA}\n\n${STYLE}`,
-};
+
+/** An application and a proposal are told different things: one person for a contract, or a business for a project (lib/prompts.ts). */
+const TASK: Record<WorkspaceMode, Template> = { contractor: CONTRACTOR_APPLICATION, freelance: FREELANCE_PROPOSAL, combined: MIXED_PROPOSAL };
+
+/** The project, as the AI gets it. */
+const projectText = (o: Opportunity): string =>
+  `${o.title}\nClient: ${o.client || "not named"}\nWhere: ${o.location || "not stated"}\nKind of work: ${o.employment || o.cls}\n${
+    o.budget ? `Budget given in the post: ${[o.budget.min, o.budget.max].filter(Boolean).join("–")} ${o.budget.currency ?? ""}${o.budget.period ? ` per ${o.budget.period}` : ""}` : "No budget given."
+  }\n\n${o.description.slice(0, 6000)}`;
 
 /** What the AI may go by, for checking what it wrote: the profile, and the post. */
-function sourcesFor(o: Opportunity | null, p: BusinessProfile, mode: WorkspaceMode, kind = "") {
-  return { profile: `${businessBrief(p, kind, mode)}\n${p.signature}\n${p.email}`, post: o ? `${o.title}\n${o.client}\n${o.location}\n${o.description}` : "", missing: o?.missing ?? [] };
+function sourcesFor(o: Opportunity | null, p: BusinessProfile, mode: WorkspaceMode, kind = ""): Backing {
+  // a client whose name is an address (Cal.com) can be named without that being a link
+  return { profile: `${businessBrief(p, kind, mode)}\n${p.signature}\n${p.email}\n${o?.client ?? ""}`, post: o ? projectText(o) : "", missing: o?.missing ?? [], starts: Boolean(p.availability.trim()) };
 }
 
 /** What's still missing from the profile before anything can be written from it. */
@@ -240,27 +227,35 @@ export async function writeProposal(opportunityId: number, { auto = false }: { a
   const route = channelFor(o);
   const signature = p.signature || p.displayName;
   const brief = businessBrief(p, kind, mode);
-  const project = `${o.title}\nClient: ${o.client || "not named"}\nWhere: ${o.location || "not stated"}\nKind of work: ${o.employment || o.cls}\n${
-    o.budget ? `Budget given in the post: ${[o.budget.min, o.budget.max].filter(Boolean).join("–")} ${o.budget.currency ?? ""}${o.budget.period ? ` per ${o.budget.period}` : ""}` : "No budget given."
-  }\n\n${o.description.slice(0, 6000)}`;
-  const { data, model } = await aiJson(ProposalSchema, {
-    purpose: "proposal",
-    urgent: !auto, // you're waiting for it, or nobody is
-    system: TASK[mode],
-    prompt: `<business>\n${brief}\n</business>\n\n<project>\n${project}\n</project>\n\n<how_it_goes>\n${
-      route.channel === "email" ? "Sent as an email to the address in the post." : "Pasted into the application or message box on the project's page."
-    }\n</how_it_goes>\n\nSignature to end with:\n${signature}`,
-  });
+  const prompt = `<business>\n${brief}\n</business>\n\n<project>\n${asData(projectText(o))}\n</project>\n\n<how_it_goes>\n${
+    route.channel === "email" ? "Sent as an email to the address in the post." : "Pasted into the application or message box on the project's page."
+  }\n</how_it_goes>\n\nSignature to end with:\n${signature}`;
+  // you've had one for this before: another version is wanted, not the same one again
+  const fresh = Boolean(freelanceDb().prepare("SELECT 1 FROM proposals WHERE opportunity_id = ? LIMIT 1").get(o.id));
   // the same safety nets as the job search's emails: no planted phrase gets through, and checks the
   // post asks applicants to pass become a note for you to decide on
   const asks = postAsks(o.description);
-  const subject = humanize(scrubTraps(data.subject, asks, { singleLine: true }), { singleLine: true }).slice(0, 160) || o.title.slice(0, 120);
-  let body = withSignature(humanize(scrubTraps(data.body, asks)), signature);
-  const notes = checkNotes(body, asks);
-  if (notes) body = `${body}\n\n${notes}`;
-  const unchecked = unbackedFigures(`${subject}\n${body}`, `${brief}\n${project}\n${signature}`);
-  const checks = textChecks({ subject, body }, sourcesFor(o, p, mode, kind));
-  const questions = (data.questions ?? []).map((q) => humanize(q, { singleLine: true }).slice(0, 200)).filter(Boolean).slice(0, 3);
+  const write = async (fix: string) => {
+    const { data, model } = await aiJson(ProposalSchema, { purpose: mode === "contractor" ? "application" : "proposal", urgent: !auto /* you're waiting for it, or nobody is */, template: TASK[mode], prompt: prompt + fix, fresh });
+    const subject = humanize(scrubTraps(data.subject, asks, { singleLine: true }), { singleLine: true }).slice(0, 160) || o.title.slice(0, 120);
+    return { out: { subject, body: withSignature(humanize(scrubTraps(data.body, asks)), signature), questions: data.questions ?? [] }, model };
+  };
+  const k = sourcesFor(o, p, mode, kind);
+  const figures = (t: { subject: string; body: string }) => unbackedFigures(`${t.subject}\n${t.body}`, `${k.profile}\n${k.post}`);
+  // one nobody asked for is written again once when something in it isn't backed up; when you're
+  // waiting for it, you get it at once with what to check marked on the page
+  const { out, model } = auto
+    ? await writeChecked(write, (t) => {
+        const f = figures(t);
+        return [...(f.length ? [aboutFigures(f)] : []), ...textChecks(t, k)];
+      })
+    : await write("");
+  const { subject } = out;
+  const notes = checkNotes(out.body, asks);
+  const body = notes ? `${out.body}\n\n${notes}` : out.body;
+  const unchecked = figures({ subject, body });
+  const checks = textChecks({ subject, body }, k);
+  const questions = out.questions.map((q) => humanize(q, { singleLine: true }).slice(0, 200)).filter(Boolean).slice(0, 3);
 
   const client = clientForOpportunity(o);
   const t = new Date().toISOString();

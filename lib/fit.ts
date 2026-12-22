@@ -8,6 +8,10 @@ import { getSettings } from "./settings";
  * LinkedIn already show, and ready-to-paste LinkedIn text built only from facts you have.
  */
 
+/** Go the language, not the verb: "Golang", among other technologies, before "developer" or "services", or "in Go". */
+const GO =
+  /\b[Gg]olang\b|(?<![\w-])[Gg]o(?= (?:developer|engineer|services|microservices|backend)\b)|(?<![\w-])G[oO](?=\s?[,/)&+]|\s(?:and|or)\s[A-Z]|\s(?:programmer|code|codebase|APIs?|modules?)\b)|(?<=\b(?:in|with|using|use|uses|used|know|knows|write|writes|wrote|written|some|and|or)\s)Go\b(?!\s(?:to|ahead|back|live|on|over|through|out|up|deep|from|beyond|big|fast|further|see|get|and (?:see|get|find))\b)/;
+
 const KEYWORDS: [string, RegExp][] = [
   ["TypeScript", /\btypescript\b|\bts\b(?=[\s,/])/i],
   ["JavaScript", /\bjavascript\b|\bes6\b/i],
@@ -19,7 +23,7 @@ const KEYWORDS: [string, RegExp][] = [
   ["Python", /\bpython\b/i],
   ["FastAPI", /\bfastapi\b/i],
   ["Django", /\bdjango\b/i],
-  ["Go", /\bgolang\b|\bgo\b(?= (developer|engineer|services|microservices|backend))/i],
+  ["Go", GO],
   ["Java", /\bjava\b(?!script)/i],
   ["Ruby on Rails", /\brails\b|\bruby\b/i],
   ["PostgreSQL", /\bpostgres(ql)?\b/i],
@@ -79,6 +83,14 @@ const EVIDENCE: Record<string, RegExp> = {
   "AI agents": /\b(built|building|shipped|designed)\b[^.]{0,60}\bagents?\b(?! ?\(claude code)|agentic (system|workflow|product)/i,
   "Machine learning": /\b(trained|training|built)\b[^.]{0,40}\b(model|ml)\b|machine learning/i,
 };
+/** The ones that are a named thing to know, not a field or a way of working ("payments", "real-time"): naming one is a claim. */
+const NAMED = new Set(
+  "TypeScript|JavaScript|React|Next.js|Node.js|Express|NestJS|Python|FastAPI|Django|Go|Java|Ruby on Rails|PostgreSQL|MySQL|MongoDB|Redis|GraphQL|Supabase|Firebase|Prisma / Drizzle|AWS|GCP|Azure|Docker|Kubernetes|Terraform|Tailwind CSS|Redux|React Native|Vue|Angular|Svelte|LangChain / LlamaIndex|Strapi / headless CMS|Medusa.js".split("|"),
+);
+
+/** What a post asks for by name that isn't anywhere in your own texts, to see that an email doesn't claim it. */
+export const skillsAsked = (post: string, mine: string): { name: string; re: RegExp }[] => KEYWORDS.filter(([name, re]) => NAMED.has(name) && re.test(post) && !re.test(mine)).map(([name, re]) => ({ name, re }));
+
 /** Not skills you list: useful to know, wrong for a headline or skills section. */
 const SOFT = /^(product ownership|startup \/ early-stage|saas \/ b2b|open source|e-commerce)$/i;
 const CORE_STACK = /^(react|typescript|next\.js|node\.js|python|postgresql|javascript|express|supabase|graphql)$/i;
@@ -139,8 +151,12 @@ export function linkedinKit(rows: KeywordRow[]): LinkedInKit {
   // headline: the most-asked skills you have, without near-duplicates (TypeScript covers JavaScript)
   const HEADLINE_OK = /^(react|typescript|next\.js|node\.js|python|postgresql|rest apis|graphql|llm features|claude \/ anthropic api|aws|supabase|stripe \/ payments|react native|fastapi)$/i;
   const top = have.filter((k) => HEADLINE_OK.test(k)).slice(0, 6);
-  let headline = `Full-Stack Developer | ${top.join(" · ")} | Open to remote`;
-  if (headline.length > 220) headline = headline.slice(0, 217).replace(/ · [^·]*$/, "") + " | Open to remote";
+  // what you call yourself: your own headline, the kind of role your read-out names, or your latest title
+  const short = (s: string | undefined) => (s ?? "").split(/\s*[|·•,]\s*|\s+at\s+/)[0].trim();
+  const role = [short(p.headline), short(p.analysis?.target_roles?.[0]), short(r?.experience?.[0]?.title)].find((x) => x && x.length <= 60) || "Software Developer";
+  const remote = p.preferences.remote_ok ? " | Open to remote" : "";
+  let headline = `${role}${top.length ? ` | ${top.join(" · ")}` : ""}${remote}`;
+  if (headline.length > 220) headline = headline.slice(0, 217 - remote.length).replace(/ · [^·]*$/, "") + remote;
 
   // proof points ranked by how many in-demand keywords they show
   const proofs = p.proof_points
@@ -150,17 +166,21 @@ export function linkedinKit(rows: KeywordRow[]): LinkedInKit {
   const demand = rows.slice(0, 20);
   const aiDemand = Math.max(0, ...rows.filter((r) => /llm|claude|openai|ai agents|prompt/i.test(r.keyword)).map((r) => r.share));
   const rank = (line: string) =>
-    demand.reduce((n, k) => n + (KEYWORDS.find(([kw]) => kw === k.keyword)?.[1].test(line) ? k.share : 0), 0) + (aiDemand >= 20 && /claude|ai interview|llm/i.test(line) ? 60 : 0);
+    demand.reduce((n, k) => n + (KEYWORDS.find(([kw]) => kw === k.keyword)?.[1].test(line) ? k.share : 0), 0) + (aiDemand >= 20 && /\bllms?\b|\bai\b|\bagents?\b/i.test(line) ? 60 : 0);
   const best = [...proofs].sort((a, b) => rank(b) - rank(a)).slice(0, 3);
-  const years = p.analysis?.years_experience ?? 2.5;
+  const years = p.analysis?.years_experience ?? null;
   const stack = have.filter((k) => CORE_STACK.test(k) && !(k === "JavaScript" && have.includes("TypeScript"))).slice(0, 4);
-  const stackText = stack.length > 1 ? `${stack.slice(0, -1).join(", ")} and ${stack[stack.length - 1]}` : stack[0] ?? "TypeScript, React and Node.js";
+  const stackText = stack.length > 1 ? `${stack.slice(0, -1).join(", ")} and ${stack[stack.length - 1]}` : stack[0];
+  const wanted = (p.analysis?.target_roles ?? []).slice(0, 2).map((t) => t.trim()).filter(Boolean);
+  const ways = [p.preferences.remote_ok && "remote", p.preferences.relocate_ok && "relocation with visa sponsorship"].filter(Boolean).join(", or ");
   const about = [
-    `I build production web apps end to end in ${stackText}, about ${years} years so far.`,
+    `I'm ${/^[aeiou]/i.test(role) ? "an" : "a"} ${role}${stackText ? ` working in ${stackText}` : ""}${years ? `, with about ${years} years of experience so far` : ""}.`,
     ...best,
-    `Skills: ${have.slice(0, 14).join(", ")}.`,
-    `Open to full-stack and AI-product roles: remote, or relocation with visa sponsorship. ${p.email ? `Reach me at ${p.email}.` : ""}`.trim(),
-  ].join("\n\n");
+    have.length ? `Skills: ${have.slice(0, 14).join(", ")}.` : "",
+    `${wanted.length ? `Open to ${wanted.join(" and ")} roles` : "Open to new roles"}${ways ? `: ${ways}` : ""}. ${p.email ? `Reach me at ${p.email}.` : ""}`.trim(),
+  ]
+    .filter(Boolean)
+    .join("\n\n");
 
   const experience = (r?.experience ?? []).map((e) => ({
     title: e.title,

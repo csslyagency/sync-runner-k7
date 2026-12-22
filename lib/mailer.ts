@@ -21,6 +21,7 @@ import { gmailSentFor, repeatProblem, sentIn } from "./repeat-guard";
 import { noteDay } from "./send-days";
 import { claimDraft, markUnsure, neverLeft, notReached, oneAtATime, settleClaim, settleUnsure } from "./send-state";
 import { STOPPED_NOTE, stoppedForAll } from "./stop";
+import { CHECK_FIRST } from "./text-checks";
 
 /**
  * Sending rules (all enforced here, not just in the UI):
@@ -200,7 +201,8 @@ export function approveDrafts(ids: number[], from: string[] = ["draft"]): number
   const sender = approvalSender();
   const keep = sendingProvider() === "gmail" ? "COALESCE(?, sender_email)" : "COALESCE(NULLIF(sender_email, ''), ?)";
   return db()
-    .prepare(`UPDATE drafts SET status = 'approved', sender_email = ${keep}, delivery = NULL, delivery_at = NULL, delivery_note = NULL, updated_at = ? WHERE id IN (${ids.map(() => "?").join(",")}) AND status IN (${from.map(() => "?").join(",")})`)
+    // a note about what to check first has done its work: you looked, and it goes
+    .prepare(`UPDATE drafts SET status = 'approved', sender_email = ${keep}, delivery = NULL, delivery_at = NULL, delivery_note = NULL, error = CASE WHEN error LIKE '${CHECK_FIRST}%' THEN NULL ELSE error END, updated_at = ? WHERE id IN (${ids.map(() => "?").join(",")}) AND status IN (${from.map(() => "?").join(",")})`)
     .run(sender, now(), ...ids, ...from).changes;
 }
 

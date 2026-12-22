@@ -6,6 +6,7 @@
  * Generated from lib/actions-impl.ts (keep the names in step when adding an action).
  */
 import * as impl from "@/lib/actions-impl";
+import * as ai from "@/lib/ai-settings";
 import { withUser } from "@/lib/session";
 import * as ws from "@/lib/workspace-actions";
 import * as freelance from "@/lib/freelance/actions";
@@ -153,16 +154,30 @@ export async function saveSettingsAction(...args: Parameters<typeof impl.saveSet
   return withUser(() => impl.saveSettingsAction(...args));
 }
 
-export async function connectGeminiAction(page: number, ...args: Parameters<typeof impl.connectGeminiAction>) {
-  return withUser(() => impl.connectGeminiAction(...args), { workspace: "any", page: page ?? null }); // saved in that workspace's own database
+// The AI's key, plan and limits: each account and each workspace has its own, in its own database
+
+export async function connectGeminiAction(page: number, ...args: Parameters<typeof ai.connectGeminiAction>) {
+  return withUser(() => ai.connectGeminiAction(...args), { workspace: "any", page: page ?? null });
 }
 
-export async function disconnectGeminiAction(...args: Parameters<typeof impl.disconnectGeminiAction>) {
-  return withUser(() => impl.disconnectGeminiAction(...args));
+export async function saveGeminiAction(page: number, ...args: Parameters<typeof ai.saveGeminiAction>) {
+  return withUser(() => ai.saveGeminiAction(...args), { workspace: "any", page: page ?? null });
 }
 
-export async function connectClaudeAction(page: number, ...args: Parameters<typeof impl.connectClaudeAction>) {
-  return withUser(() => impl.connectClaudeAction(...args), { workspace: "any", page: page ?? null }); // saved in that workspace's own database
+export async function connectClaudeAction(page: number, ...args: Parameters<typeof ai.connectClaudeAction>) {
+  return withUser(() => ai.connectClaudeAction(...args), { workspace: "any", page: page ?? null });
+}
+
+export async function saveClaudeAction(page: number, ...args: Parameters<typeof ai.saveClaudeAction>) {
+  return withUser(() => ai.saveClaudeAction(...args), { workspace: "any", page: page ?? null });
+}
+
+export async function testAiAction(page: number, provider: "gemini" | "claude") {
+  return withUser(() => ai.testAiAction(provider), { workspace: "any", page: page ?? null });
+}
+
+export async function disconnectAiAction(page: number, provider: "gemini" | "claude") {
+  return withUser(() => ai.disconnectAiAction(provider), { workspace: "any", page: page ?? null });
 }
 
 export async function markReplySeenAction(...args: Parameters<typeof impl.markReplySeenAction>) {
@@ -179,18 +194,6 @@ export async function setReplyKindAction(...args: Parameters<typeof impl.setRepl
 
 export async function markInboxJobAction(...args: Parameters<typeof impl.markInboxJobAction>) {
   return withUser(() => impl.markInboxJobAction(...args));
-}
-
-export async function testGeminiAction() {
-  return withUser(() => impl.testAiAction("gemini"));
-}
-
-export async function testClaudeAction() {
-  return withUser(() => impl.testAiAction("claude"));
-}
-
-export async function disconnectClaudeAction(...args: Parameters<typeof impl.disconnectClaudeAction>) {
-  return withUser(() => impl.disconnectClaudeAction(...args));
 }
 
 export async function connectBrevoAction(...args: Parameters<typeof impl.connectBrevoAction>) {

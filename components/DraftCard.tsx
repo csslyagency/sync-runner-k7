@@ -196,7 +196,9 @@ export function DraftCard({
           This address is a guess (first@domain). Check it on LinkedIn or the company site first. Sending skips guessed addresses unless you allow them in Settings.
         </p>
       )}
-      {draft.error && <p className={`mt-2 rounded-xl px-3 py-2 text-xs ${unsure ? "bg-amber-50 text-amber-900" : "bg-red-50 text-red-800"}`}>{draft.error}</p>}
+      {draft.error && (
+        <p className={`mt-2 rounded-xl px-3 py-2 text-xs leading-relaxed ${unsure || /^(Check this first|Held for your review):/.test(draft.error) ? "bg-amber-50 text-amber-900" : "bg-red-50 text-red-800"}`}>{draft.error}</p>
+      )}
       {draft.reply_at && (
         <p className="mt-2 rounded-xl bg-emerald-50 px-3 py-2 text-xs leading-relaxed text-emerald-900">
           <strong>They replied</strong>

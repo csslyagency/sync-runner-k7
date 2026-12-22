@@ -17,7 +17,7 @@ import { freelanceDb } from "./schema";
 import { getWorkSearch } from "./search";
 import { claimSend, getSend, insertSend, liveSend, lookedFor, moveSend, sendFromRow, settleSend, type Send, type SendRow } from "./sends";
 import { getOpportunity, type Opportunity } from "./store";
-import { leftNote } from "./text-checks";
+import { leftNote } from "../text-checks";
 import { touchWork } from "./work-next";
 import { noteWorkDay } from "./work-days";
 import { approvedFile, workFile } from "./work-file";

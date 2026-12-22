@@ -27,7 +27,7 @@ export class GeminiStandIn {
           res.writeHead(status, { "content-type": "application/json" });
           res.end(JSON.stringify(body));
         };
-        if (/\/models$/.test(req.url ?? "")) return send(200, { models: ["gemini-4-hydrogen", "gemini-3.5-flash-lite"].map((n) => ({ name: `models/${n}`, displayName: n, supportedGenerationMethods: ["generateContent"] })) });
+        if (/\/models(\?|$)/.test(req.url ?? "")) return send(200, { models: ["gemini-4-hydrogen", "gemini-3.5-flash-lite"].map((n) => ({ name: `models/${n}`, displayName: n, supportedGenerationMethods: ["generateContent"] })) });
         const body = JSON.parse(raw || "{}") as { contents?: { parts?: { text?: string }[] }[]; systemInstruction?: { parts?: { text?: string }[] }; generationConfig?: { responseJsonSchema?: { properties?: object } } };
         const q: Asked = {
           fields: Object.keys(body.generationConfig?.responseJsonSchema?.properties ?? {}),

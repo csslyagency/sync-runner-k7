@@ -2,8 +2,6 @@ import Link from "@/components/Link";
 import {
   checkRepliesAction,
   disconnectBrevoAction,
-  disconnectClaudeAction,
-  disconnectGeminiAction,
   disconnectGasAction,
   disconnectGmailAction,
   syncGasAction,
@@ -12,11 +10,11 @@ import {
   saveSettingsAction,
   setHourlyAction,
   setScheduleAction,
-  testClaudeAction,
-  testGeminiAction,
 } from "@/app/actions";
+import { AiSettings } from "@/components/AiSettings";
 import { AddSenderForm, ConnectGmailForm, ConnectKeyForm, LocalTime, MakeDefaultButton, ServerButton, VerifySenderForm } from "@/components/Connections";
 import { LocalWhen } from "@/components/LocalWhen";
+import { Select } from "@/components/Select";
 import { SourceKeyForm } from "@/components/SourceKeys";
 import { GasSetup } from "@/components/GasSetup";
 import { ExtensionSetup } from "@/components/ExtensionSetup";
@@ -30,11 +28,7 @@ import { PipelineForm } from "@/components/PipelineForm";
 import { CapacityPanel } from "@/components/CapacityPanel";
 import { sendingCapacity } from "@/lib/capacity";
 import { pipelinePrefs } from "@/lib/pipeline";
-import { FREE_MODELS, quotaState } from "@/lib/ai";
-import { CLAUDE_MODELS, claudeKeyModels, claudeLimit, claudeMonthlyLimit, claudeSpend, recentClaudeUse } from "@/lib/claude";
-import { aiFailing, aiHealth, aiSpend, monthSpend, type AiHealth } from "@/lib/ai-usage";
 import { cachedAccount, cachedSenders } from "@/lib/brevo";
-import { parseJson } from "@/lib/db";
 import { fileExists } from "@/lib/files";
 import { isHosted } from "@/lib/hosted";
 import { dailyAllowance, sendingProvider } from "@/lib/mailer";
@@ -48,32 +42,6 @@ import { requireUser } from "@/lib/session";
 import { WorkspaceSwitch } from "@/components/WorkspaceSwitch";
 
 export const metadata = { title: "Settings" };
-
-const tokens = (n: number) => (n >= 1e6 ? `${(n / 1e6).toFixed(1)}M tokens` : n >= 1e3 ? `${Math.round(n / 1e3)}k tokens` : `${n} tokens`);
-
-/** How an AI provider is doing: its latest good answer, or its latest error. */
-function HealthLine({ h, name }: { h: AiHealth; name: string }) {
-  if (!h.okAt && !h.errorAt) return <p className="text-xs text-muted">No {name} calls yet.</p>;
-  const failing = aiFailing(h);
-  return (
-    <p className={`rounded-xl px-3 py-2 text-xs ${failing ? "bg-red-50 text-red-800" : "bg-emerald-50 text-emerald-800"}`} role="status">
-      {failing ? (
-        <>
-          Last {name} call failed <LocalTime iso={h.errorAt} />: {h.error}
-        </>
-      ) : (
-        <>
-          {name} is working: last answer <LocalTime iso={h.okAt} />.
-        </>
-      )}
-      {!failing && h.errorAt && (
-        <span className="mt-0.5 block opacity-75">
-          Last error <LocalTime iso={h.errorAt} />: {h.error}
-        </span>
-      )}
-    </p>
-  );
-}
 
 function fields(...keys: string[]) {
   return <input type="hidden" name="_fields" value={keys.join(",")} />;
@@ -103,28 +71,11 @@ export default async function SettingsPage() {
   const lastRefresh = runs.find((r) => r.kind === "ingest");
   const resumeOk = fileExists(s.resume_path);
 
-  const gemini = { source: secretSource("gemini_api_key"), hint: secretHint("gemini_api_key") };
   const brevo = { source: secretSource("brevo_api_key"), hint: secretHint("brevo_api_key") };
-  const claude = { source: secretSource("anthropic_api_key"), hint: secretHint("anthropic_api_key") };
-  const claudeOn = claude.source === "app" || claude.source === "environment";
-  const claudeDay = claudeOn ? claudeSpend(1) : { usd: 0, calls: 0 };
-  const claudeMonth = claudeOn ? claudeSpend(30) : { usd: 0, calls: 0 };
-  const claudeRecent = claudeOn ? recentClaudeUse(5) : [];
-  const claudeMonth30 = claudeOn ? claudeMonthlyLimit() : 0;
-  const claudeThisMonth = claudeOn ? monthSpend("claude") : { usd: 0, calls: 0, tokens: 0 };
-  const claudeExtraModels = claudeKeyModels().filter((m) => !CLAUDE_MODELS.some((k) => k.id === m));
-  const gDay = aiSpend("gemini", 1);
-  const gMonth = monthSpend("gemini");
-  const gPaid = s.gemini_tier === "paid";
-  const usd = (n: number) => `$${n < 0.1 && n > 0 ? n.toFixed(3) : n.toFixed(2)}`;
   const gmail = { ...replyStatus(), source: secretSource("gmail_app_password") };
   const gmailGuess = /@(gmail|googlemail)\.com$/i.test(s.sender_email) ? s.sender_email : "";
   const adzunaOn = secretSource("adzuna_app_id") !== null && secretSource("adzuna_app_id") !== "unreadable";
   const joobleOn = secretSource("jooble_api_key") !== null && secretSource("jooble_api_key") !== "unreadable";
-  const models = parseJson<string[]>(setting("gemini_models"), []);
-  const modelChoices = [...FREE_MODELS.map((m) => m.id), ...models.filter((m) => !FREE_MODELS.some((f) => f.id === m))];
-  const labelOf = (id: string) => FREE_MODELS.find((m) => m.id === id)?.label ?? id;
-  const quota = gemini.source === "app" || gemini.source === "environment" ? quotaState() : [];
   const account = cachedAccount();
   const senders = cachedSenders();
   const provider = sendingProvider();
@@ -142,288 +93,7 @@ export default async function SettingsPage() {
       {me && <WorkspaceSwitch me={me} />}
 
       <div id="connections" className="grid scroll-mt-24 grid-cols-1 gap-4 lg:grid-cols-2">
-        {/* Gemini */}
-        <Card className="p-5 sm:p-6">
-          <div className="flex items-start gap-3">
-            <span className="grid h-11 w-11 shrink-0 place-items-center rounded-2xl bg-gradient-to-br from-sky-500 to-indigo-600 text-white shadow-lg shadow-indigo-500/20">
-              <Icon name="sparkles" className="h-5 w-5" />
-            </span>
-            <div className="min-w-0 flex-1">
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <h2 className="font-semibold">Google Gemini</h2>
-                <Dot ok={gemini.source === "app" || gemini.source === "environment"} label={gemini.source === "app" || gemini.source === "environment" ? "Connected" : "Not connected"} />
-              </div>
-              <p className="mt-0.5 text-sm text-muted">
-                Writes every email, ranks startups, reads your profile. Free plan.{" "}
-                <Link className="font-medium text-brand-600 hover:underline" href="/guides#gemini">
-                  Step-by-step guide
-                </Link>
-              </p>
-            </div>
-          </div>
-
-          {gemini.source === "unreadable" && (
-            <p className="mt-4 rounded-xl bg-amber-50 px-3 py-2 text-xs text-amber-900">A saved key can&apos;t be read here (it was saved for a different database). Paste it again.</p>
-          )}
-          {gemini.source && gemini.source !== "unreadable" ? (
-            <div className="mt-5 space-y-4">
-              <p className="text-sm">
-                Key <code className="rounded-md bg-canvas px-1.5 py-0.5 font-mono text-xs">{gemini.hint}</code>
-                {gemini.source === "environment" ? " (from the server's environment)" : ""}
-              </p>
-              <form action={saveSettingsAction} className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-                {fields("gemini_model", "gemini_fallback_model", "gemini_tier", "gemini_monthly_usd")}
-                <label>
-                  <span className="label">Main model (emails, read-outs)</span>
-                  <select name="gemini_model" defaultValue={s.gemini_model} className="input">
-                    {modelChoices.map((m) => (
-                      <option key={m} value={m}>
-                        {labelOf(m)}
-                      </option>
-                    ))}
-                  </select>
-                </label>
-                <label>
-                  <span className="label">When its free daily quota runs out</span>
-                  <select name="gemini_fallback_model" defaultValue={s.gemini_fallback_model} className="input">
-                    {modelChoices.map((m) => (
-                      <option key={m} value={m}>
-                        {labelOf(m)}
-                      </option>
-                    ))}
-                  </select>
-                </label>
-                <label>
-                  <span className="label">Your Gemini plan</span>
-                  <select name="gemini_tier" defaultValue={gPaid ? "paid" : "free"} className="input">
-                    <option value="free">Free tier (no cost, small limits)</option>
-                    <option value="paid">Paid (billing on in Google AI Studio)</option>
-                  </select>
-                </label>
-                <label>
-                  <span className="label">Monthly budget on the paid plan (US$, 0 = none)</span>
-                  <input name="gemini_monthly_usd" type="number" min={0} max={500} step={0.5} defaultValue={s.gemini_monthly_usd} className="input" />
-                </label>
-                <div className="sm:col-span-2">
-                  <SubmitButton label="Save Gemini settings" />
-                </div>
-              </form>
-              <div className="grid grid-cols-2 gap-2 text-sm">
-                <div className="rounded-xl bg-canvas p-3">
-                  <p className="text-[12px] text-muted">Last 24 hours</p>
-                  <p className="font-medium tabular-nums">
-                    {gDay.calls} call{gDay.calls === 1 ? "" : "s"} · {tokens(gDay.tokens)}
-                  </p>
-                  <p className="text-[12px] text-muted">{gPaid ? `about ${usd(gDay.usd)}` : "free tier: no cost"}</p>
-                </div>
-                <div className="rounded-xl bg-canvas p-3">
-                  <p className="text-[12px] text-muted">This month</p>
-                  <p className="font-medium tabular-nums">
-                    {gMonth.calls} call{gMonth.calls === 1 ? "" : "s"} · {tokens(gMonth.tokens)}
-                  </p>
-                  <p className="text-[12px] text-muted">
-                    {gPaid ? `about ${usd(gMonth.usd)}${s.gemini_monthly_usd > 0 ? ` of ${usd(s.gemini_monthly_usd)}` : ""}` : "free tier: no cost"}
-                  </p>
-                </div>
-              </div>
-              <HealthLine h={aiHealth("gemini")} name="Gemini" />
-              <ServerButton action={testGeminiAction} label="Test Gemini" busy="Testing…" className="btn btn-sm" />
-              <details className="rounded-xl border border-line p-3 text-xs leading-relaxed text-muted">
-                <summary className="cursor-pointer font-medium text-ink">Free or paid: what changes</summary>
-                <div className="mt-2 grid gap-3 sm:grid-cols-2">
-                  <div>
-                    <p className="font-semibold text-ink">Free tier</p>
-                    <ul className="mt-1 list-disc space-y-0.5 pl-4">
-                      <li>No cost: fine for trying things out and a few dozen emails a day.</li>
-                      <li>Small limits per model, a minute and a day. They change, and Google can switch a project off the free tier (it happened on 16 Dec).</li>
-                      <li>ColdDoor spaces calls out and moves to Flash-Lite when a model&apos;s daily quota runs out.</li>
-                      <li>Google may use what&apos;s sent to improve its products.</li>
-                    </ul>
-                  </div>
-                  <div>
-                    <p className="font-semibold text-ink">Paid (billing on)</p>
-                    <ul className="mt-1 list-disc space-y-0.5 pl-4">
-                      <li>Much higher limits and every model, so calls run without waiting.</li>
-                      <li>Billed per use by Google: about 1 US cent an email on Gemini 4 Hydrogen, a quarter of that on 3.5 Flash-Lite.</li>
-                      <li>Google&apos;s quotas still apply, and paying doesn&apos;t make emails land in the inbox.</li>
-                      <li>ColdDoor estimates each call&apos;s cost from Google&apos;s list prices and stops Gemini for the month at your budget.</li>
-                    </ul>
-                  </div>
-                </div>
-              </details>
-              {quota.some((q) => q.until) && (
-                <p className="rounded-xl bg-amber-50 px-3 py-2 text-xs text-amber-800">
-                  {quota
-                    .filter((q) => q.until)
-                    .map((q, i) => (
-                      <span key={q.model}>
-                        {i > 0 && " · "}
-                        {q.model}: free quota used up until <LocalWhen iso={q.until!} />
-                      </span>
-                    ))}
-                </p>
-              )}
-              <p className="text-xs leading-relaxed text-muted">
-                Free-tier limits are per model and per day (see yours at{" "}
-                <a className="text-brand-600 hover:underline" href="https://aistudio.google.com/rate-limit" target="_blank" rel="noreferrer">
-                  AI Studio
-                </a>
-                ). The main model writes your best matches first; Flash-Lite takes over when the day&apos;s quota runs out. On the free tier Google may use what the app
-                sends (your profile, founders&apos; names and posts) to improve its products.
-              </p>
-              {gemini.source === "app" && (
-                <ServerButton action={disconnectGeminiAction} label="Disconnect Gemini" className="btn btn-ghost btn-danger" confirmText="Remove the Gemini key? Emails will use the template until you connect again." />
-              )}
-            </div>
-          ) : (
-            <div className="mt-5 space-y-4">
-              <ol className="space-y-2 text-sm">
-                <li className="flex gap-2">
-                  <span className="grid h-5 w-5 shrink-0 place-items-center rounded-full bg-brand-50 text-[12px] font-bold text-brand-700">1</span>
-                  <span>
-                    Open{" "}
-                    <a className="font-medium text-brand-600 hover:underline" href="https://aistudio.google.com/apikey" target="_blank" rel="noreferrer">
-                      Google AI Studio → API keys
-                    </a>{" "}
-                    and create a key (free, no card).
-                  </span>
-                </li>
-                <li className="flex gap-2">
-                  <span className="grid h-5 w-5 shrink-0 place-items-center rounded-full bg-brand-50 text-[12px] font-bold text-brand-700">2</span>
-                  <span>Paste it here. It&apos;s checked with Google, then saved encrypted.</span>
-                </li>
-              </ol>
-              <ConnectKeyForm service="gemini" placeholder="Paste your Gemini API key" />
-            </div>
-          )}
-        </Card>
-
-        {/* Claude: the paid backup writer */}
-        <Card className="p-5 sm:p-6">
-          <div className="flex items-start gap-3">
-            <span className="grid h-11 w-11 shrink-0 place-items-center rounded-2xl bg-gradient-to-br from-amber-500 to-orange-600 text-white shadow-lg shadow-orange-500/20">
-              <Icon name="sparkles" className="h-5 w-5" />
-            </span>
-            <div className="min-w-0 flex-1">
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <h2 className="font-semibold">Claude (backup)</h2>
-                <Dot ok={claudeOn && s.claude_backup} label={claudeOn ? (s.claude_backup ? "Ready as backup" : "Switched off") : "Not connected"} />
-              </div>
-              <p className="mt-0.5 text-sm text-muted">
-                Writes only when Gemini can&apos;t (no key, free quota used up, Google refusing the key), so your emails and the extension&apos;s answers keep coming.
-                Paid by use on your own Anthropic account, never past the limit you set here.
-              </p>
-            </div>
-          </div>
-
-          {claude.source === "unreadable" && (
-            <p className="mt-4 rounded-xl bg-amber-50 px-3 py-2 text-xs text-amber-900">A saved key can&apos;t be read here (it was saved for a different database). Paste it again.</p>
-          )}
-          {claudeOn ? (
-            <div className="mt-5 space-y-4">
-              <p className="text-sm">
-                Key <code className="rounded-md bg-canvas px-1.5 py-0.5 font-mono text-xs">{claude.hint}</code>
-                {claude.source === "environment" ? " (from the server's environment)" : ""}
-              </p>
-              <div className="grid grid-cols-2 gap-2 text-sm">
-                <div className="rounded-xl bg-canvas p-3">
-                  <p className="text-[12px] text-muted">Last 24 hours</p>
-                  <p className="font-medium tabular-nums">
-                    {usd(claudeDay.usd)} of {usd(claudeLimit())}
-                  </p>
-                  <p className="text-[12px] text-muted">
-                    {claudeDay.calls} call{claudeDay.calls === 1 ? "" : "s"}
-                  </p>
-                </div>
-                <div className="rounded-xl bg-canvas p-3">
-                  <p className="text-[12px] text-muted">This month</p>
-                  <p className="font-medium tabular-nums">
-                    {usd(claudeThisMonth.usd)}
-                    {claudeMonth30 > 0 ? ` of ${usd(claudeMonth30)}` : ""}
-                  </p>
-                  <p className="text-[12px] text-muted">
-                    {claudeThisMonth.calls} call{claudeThisMonth.calls === 1 ? "" : "s"} · {claudeMonth.calls} in 30 days
-                  </p>
-                </div>
-              </div>
-              <form action={saveSettingsAction} className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-                {fields("claude_backup", "claude_model", "claude_daily_usd", "claude_monthly_usd")}
-                <label className="sm:col-span-2">
-                  <span className="label">Model</span>
-                  <select name="claude_model" defaultValue={s.claude_model} className="input">
-                    {CLAUDE_MODELS.map((m) => (
-                      <option key={m.id} value={m.id}>
-                        {m.label}
-                      </option>
-                    ))}
-                    {claudeExtraModels.map((m) => (
-                      <option key={m} value={m}>
-                        {m} (other model your key can use; cost estimated high)
-                      </option>
-                    ))}
-                  </select>
-                </label>
-                <label>
-                  <span className="label">Spending limit (US$ in any 24 hours)</span>
-                  <input name="claude_daily_usd" type="number" min={0.05} max={50} step={0.05} defaultValue={s.claude_daily_usd} className="input" />
-                </label>
-                <label>
-                  <span className="label">Monthly budget (US$, 0 = none)</span>
-                  <input name="claude_monthly_usd" type="number" min={0} max={500} step={0.5} defaultValue={s.claude_monthly_usd} className="input" />
-                </label>
-                <div className="sm:col-span-2">
-                  <Toggle name="claude_backup" checked={s.claude_backup} label="Write with Claude when Gemini can't" hint="Off: Claude is never used, even with the key saved." />
-                </div>
-                <div className="sm:col-span-2">
-                  <SubmitButton label="Save Claude settings" />
-                </div>
-              </form>
-              <HealthLine h={aiHealth("claude")} name="Claude" />
-              <ServerButton action={testClaudeAction} label="Test Claude" busy="Testing…" className="btn btn-sm" />
-              {claudeRecent.length > 0 && (
-                <div>
-                  <h3 className="text-sm font-semibold">When Claude stepped in</h3>
-                  <ul className="mt-2 space-y-1.5 text-xs text-muted">
-                    {claudeRecent.map((u, i) => (
-                      <li key={i}>
-                        <LocalTime iso={u.at} /> · {u.purpose ?? "writing"} · {usd(u.usd)}
-                        {u.reason ? <span className="block text-faint">Why: {u.reason}</span> : null}
-                      </li>
-                    ))}
-                  </ul>
-                </div>
-              )}
-              <p className="text-xs leading-relaxed text-muted">
-                Claude thinks briefly (low effort) and reads the long, unchanging instructions from a cache, so a run of emails pays full price for them once.
-                Match scores and funding news never use Claude: they wait for Gemini. The limits count every Claude call, tests included. A Claude.ai Pro or
-                Max subscription doesn&apos;t cover this: the API is paid from credits on console.anthropic.com.
-              </p>
-              {claude.source === "app" && (
-                <ServerButton action={disconnectClaudeAction} label="Disconnect Claude" className="btn btn-ghost btn-danger" confirmText="Take the Claude key out? Gemini keeps writing; nothing steps in when it can't." />
-              )}
-            </div>
-          ) : (
-            <div className="mt-5 space-y-4">
-              <ol className="space-y-2 text-sm">
-                <li className="flex gap-2">
-                  <span className="grid h-5 w-5 shrink-0 place-items-center rounded-full bg-brand-50 text-[12px] font-bold text-brand-700">1</span>
-                  <span>
-                    Open{" "}
-                    <a className="font-medium text-brand-600 hover:underline" href="https://console.anthropic.com/settings/keys" target="_blank" rel="noreferrer">
-                      Anthropic Console → API keys
-                    </a>{" "}
-                    and create a key. Add some credit under Billing: the API is paid by use, apart from any Claude.ai Pro or Max subscription.
-                  </span>
-                </li>
-                <li className="flex gap-2">
-                  <span className="grid h-5 w-5 shrink-0 place-items-center rounded-full bg-brand-50 text-[12px] font-bold text-brand-700">2</span>
-                  <span>Paste it here. It&apos;s checked with Anthropic (free), then saved encrypted. The spending limit starts at $1 in any 24 hours.</span>
-                </li>
-              </ol>
-              <ConnectKeyForm service="claude" placeholder="Paste your Claude API key (sk-ant-…)" />
-            </div>
-          )}
-        </Card>
+        <AiSettings does="Writes every email, ranks startups and reads your profile." />
 
         {/* Brevo */}
         <Card className="p-5 sm:p-6">
@@ -817,13 +487,13 @@ export default async function SettingsPage() {
           <label>
             <span className="label">Send from (default)</span>
             {senderChoices.length ? (
-              <select name="sender_email" defaultValue={senderChoices.includes(s.sender_email) ? s.sender_email : senderChoices[0]} className="input">
+              <Select name="sender_email" defaultValue={senderChoices.includes(s.sender_email) ? s.sender_email : senderChoices[0]} className="input">
                 {senderChoices.map((e) => (
                   <option key={e} value={e}>
                     {e}
                   </option>
                 ))}
-              </select>
+              </Select>
             ) : (
               <input name="sender_email" defaultValue={s.sender_email} className="input" placeholder="you@gmail.com" />
             )}
@@ -1146,11 +816,11 @@ export default async function SettingsPage() {
               {fields("fetch_minutes")}
               <label>
                 <span className="label">Check for new jobs every</span>
-                <select name="fetch_minutes" defaultValue={String(s.fetch_minutes)} className="input w-44">
+                <Select name="fetch_minutes" defaultValue={String(s.fetch_minutes)} className="input w-44">
                   <option value="20">20 minutes</option>
                   <option value="30">30 minutes</option>
                   <option value="60">hour</option>
-                </select>
+                </Select>
               </label>
               <SubmitButton label="Save" />
               <p className="w-full text-xs text-muted">

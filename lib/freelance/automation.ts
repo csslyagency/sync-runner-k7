@@ -17,7 +17,7 @@ import { getProposal, holdProposal, writeProposal, writingGaps, type Proposal } 
 import { freelanceDb } from "./schema";
 import { insertSend, type Send } from "./sends";
 import { getOpportunity, type Opportunity } from "./store";
-import { leftNote } from "./text-checks";
+import { leftNote } from "../text-checks";
 import { noteWorkDay, today } from "./work-days";
 import { workFile } from "./work-file";
 import { touchWork } from "./work-next";

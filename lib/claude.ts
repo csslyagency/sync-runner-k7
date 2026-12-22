@@ -1,6 +1,7 @@
 // The Anthropic SDK is loaded on first use, like Gemini's, so pages that only ask "is Claude set up?" stay light.
 import type Anthropic from "@anthropic-ai/sdk";
 import type { z } from "zod";
+import { holdBack, onItsWay } from "./ai-budget";
 import { SpendLimitError } from "./ai-errors";
 import { aiSpend, logAiUse, markAiHealth, monthSpend, recentAiUse } from "./ai-usage";
 import { parseJson } from "./db";
@@ -18,8 +19,8 @@ import { tenantBag } from "./tenant";
  *   writing doesn't need deep thinking), and the long, unchanging instructions and profile are
  *   sent as a cached prefix, so a run of emails pays full price for them once.
  * - Every call is logged in ai_usage with its tokens, cost and why Claude was needed (Settings shows it).
- * - A Claude.ai Pro or Max subscription doesn't pay for this: the API is billed on its own, from
- *   credits bought at console.anthropic.com.
+ * - A claude.ai plan and the API are billed separately: this uses the credits of the Anthropic Console
+ *   organization the key belongs to.
  */
 
 export interface ClaudeModel {
@@ -34,7 +35,9 @@ export interface ClaudeModel {
 /** The models you can pick in Settings, with Anthropic's list prices (cache writes cost 1.25× input). */
 export const CLAUDE_MODELS: ClaudeModel[] = [
   { id: "claude-opus-5-5", label: "Claude Opus 5.5 · best writing · about 2–3 US cents an email", input: 4, output: 20, cacheRead: 0.2 },
+  { id: "claude-opus-5-6", label: "Claude Opus 5.6 · newer, at the same price", input: 4, output: 20, cacheRead: 0.2 },
   { id: "claude-sonnet-5-5", label: "Claude Sonnet 5.5 · about 1 cent an email", input: 2, output: 10, cacheRead: 0.1 },
+  { id: "claude-sonnet-5-6", label: "Claude Sonnet 5.6 · newer, at the same price", input: 2, output: 10, cacheRead: 0.1 },
   { id: "claude-haiku-5-5", label: "Claude Haiku 5.5 · cheapest · about 0.1 cent an email", input: 0.1, output: 0.5, cacheRead: 0.01 },
 ];
 export const DEFAULT_CLAUDE_MODEL = CLAUDE_MODELS[0].id;
@@ -235,29 +238,40 @@ export async function claudeWrite(req: ClaudeRequest): Promise<{ text: string; p
   const model = claudeModel();
   const limit = claudeLimit();
   const spent = claudeSpend(1).usd;
-  if (spent + estimate(model, req) > limit) {
+  // calls on their way right now aren't in the log yet: they count too
+  const cost = onItsWay("claude") + estimate(model, req);
+  if (spent + cost > limit) {
     throw new SpendLimitError(`Claude's spending limit ($${limit.toFixed(2)} in 24 hours) is used up ($${spent.toFixed(2)} spent).`);
   }
   const monthly = claudeMonthlyLimit();
   if (monthly > 0) {
     const month = monthSpend("claude").usd;
-    if (month + estimate(model, req) > monthly) throw new SpendLimitError(`Claude's monthly budget ($${monthly.toFixed(2)}) is used up ($${month.toFixed(2)} spent this month).`);
+    if (month + cost > monthly) throw new SpendLimitError(`Claude's monthly budget ($${monthly.toFixed(2)}) is used up ($${month.toFixed(2)} spent this month).`);
   }
-  const c = await client(key);
+  const giveBack = holdBack("claude", estimate(model, req));
+  try {
+    return await ask(await client(key), model, req);
+  } finally {
+    giveBack();
+  }
+}
+
+/** The call itself, once it's within the limits. */
+async function ask(c: Anthropic, model: ClaudeModel, req: ClaudeRequest): Promise<{ text: string; parsed: unknown; model: string }> {
   const format = req.schema ? (await import("@anthropic-ai/sdk/helpers/zod")).zodOutputFormat(req.schema) : undefined;
   let res;
   try {
-    res = await c.beta.messages.parse(
+    // create(), not parse(): parse() throws away an answer that doesn't fit the shape, and its cost with it
+    res = await c.beta.messages.create(
       {
         model: model.id,
         max_tokens: 16000, // a ceiling, not a cost: only the tokens written are billed
         ...(req.system ? { system: [{ type: "text" as const, text: req.system, cache_control: { type: "ephemeral" as const } }] } : {}),
         messages: [{ role: "user", content: userContent(req.prompt) }],
         // short emails and answers don't need deep thinking: low effort keeps the thinking (billed as output) small
-        output_config: { effort: "low", ...(format ? { format } : {}) },
-        // a request declined by a safety check is retried on Anthropic's default fallback model
-        betas: ["server-side-fallback-2026-07-01"],
-        fallbacks: "default",
+        output_config: { effort: "low", ...(format ? { format: { type: format.type, schema: format.schema } } : {}) },
+        // a request declined by a safety check is retried on Anthropic's default fallback model (Haiku has none)
+        ...(/haiku/.test(model.id) ? {} : { betas: ["server-side-fallback-2026-07-01"], fallbacks: "default" as const }),
       },
       { timeout: req.urgent ? 40_000 : 120_000, maxRetries: req.urgent ? 1 : 2 },
     );
@@ -276,7 +290,12 @@ export async function claudeWrite(req: ClaudeRequest): Promise<{ text: string; p
     markAiHealth("claude", false, "Claude's answer was cut off.");
     throw new Error("Claude's answer was cut off.");
   }
-  markAiHealth("claude", true);
+  const WRONG_SHAPE = "Claude's answer wasn't in the expected shape.";
+  // the 5.6 models can end this way (a 200): what came back is of no use. The SDK's types don't name it yet
+  if ((res.stop_reason as string) === "schema_enforcement_failed") {
+    markAiHealth("claude", false, WRONG_SHAPE);
+    throw new Error(WRONG_SHAPE);
+  }
   // House style: "resume", never the accented spelling.
   const text = res.content
     .flatMap((b) => (b.type === "text" ? [b.text] : []))
@@ -284,16 +303,15 @@ export async function claudeWrite(req: ClaudeRequest): Promise<{ text: string; p
     .trim()
     .replace(/Résumé/g, "Resume")
     .replace(/résumé/g, "resume");
+  let parsed: unknown = null;
   if (req.schema) {
-    if (res.parsed_output === null || res.parsed_output === undefined) throw new Error("Claude's answer wasn't in the expected shape.");
-    let parsed: unknown = res.parsed_output;
     try {
-      parsed = req.schema.parse(JSON.parse(text)); // the same answer with the house spelling
+      parsed = req.schema.parse(JSON.parse(text));
     } catch {
-      // keep the SDK's parse
+      markAiHealth("claude", false, WRONG_SHAPE);
+      throw new Error(WRONG_SHAPE);
     }
-    return { text, parsed, model: served };
-  }
-  if (!text) throw new Error("Claude returned nothing.");
-  return { text, parsed: null, model: served };
+  } else if (!text) throw new Error("Claude returned nothing.");
+  markAiHealth("claude", true);
+  return { text, parsed, model: served };
 }

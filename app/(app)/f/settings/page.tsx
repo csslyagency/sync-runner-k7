@@ -1,4 +1,5 @@
-import { ConnectGmailForm, ConnectKeyForm, LocalTime } from "@/components/Connections";
+import { AiSettings } from "@/components/AiSettings";
+import { ConnectGmailForm, LocalTime } from "@/components/Connections";
 import { JSearchForm } from "@/components/JSearchForm";
 import { LocalWhen } from "@/components/LocalWhen";
 import { JSEARCH_COUNTRIES, jsearchSettings, jsearchUsage } from "@/lib/freelance/jsearch";
@@ -41,15 +42,12 @@ export default async function WorkspaceSettingsPage({ searchParams }: { searchPa
   const w = me.workspace;
   const words = MODES[w.mode];
   const owner = openableWorkspace(me.userId, w.id)?.role === "owner";
-  const key = (name: "gemini_api_key" | "anthropic_api_key") => ({ on: Boolean(secretSource(name)), hint: secretHint(name) });
-  const gemini = key("gemini_api_key");
   const box = mailboxes();
   const who = identity();
   const file = workFile();
   const auto = getAutomation();
   const byItself = auto.mode === "auto" && !auto.stoppedAt;
   const from = box.chosen && !box.someoneElses ? (box[box.chosen]?.address ?? null) : null;
-  const claude = key("anthropic_api_key");
   const js = { on: Boolean(secretSource("jsearch_api_key")), hint: secretHint("jsearch_api_key"), usage: jsearchUsage(), search: jsearchSettings() };
   return (
     <WorkspacePage w={w} title="Settings" subtitle="Everything here belongs to this workspace only: its keys and limits are never used by your other workspaces, and theirs are never used here.">
@@ -92,22 +90,15 @@ export default async function WorkspaceSettingsPage({ searchParams }: { searchPa
         </div>
       </section>
 
-      <section id="connections" className="card space-y-5 p-5 sm:p-6">
+      <section id="connections" className="scroll-mt-24 space-y-4">
         <div>
           <h2 className="font-semibold">AI for {words.pieces}</h2>
           <p className="mt-1 text-sm text-muted">
-            This workspace&apos;s own keys. A key you added in another workspace isn&apos;t used here, so each one&apos;s AI costs stay apart. Keys are stored
-            encrypted and never shown again in full.
+            This workspace&apos;s own keys, plan and limits. A key you added in another workspace isn&apos;t used here, so each one&apos;s AI costs stay apart. Keys are stored encrypted and never shown again in full.
           </p>
         </div>
-        <div className="space-y-2">
-          <Dot ok={gemini.on} label={gemini.on ? `Gemini connected${gemini.hint ? ` (${gemini.hint})` : ""}` : "Gemini not connected"} />
-          <ConnectKeyForm service="gemini" placeholder={gemini.on ? "Paste a new Gemini key to replace it" : "Paste your Gemini API key"} />
-          <p className="text-xs text-muted">Free keys come from Google AI Studio (aistudio.google.com → Get API key). A paid key is used only if its project has billing on.</p>
-        </div>
-        <div className="space-y-2 border-t border-line pt-4">
-          <Dot ok={claude.on} label={claude.on ? `Claude connected${claude.hint ? ` (${claude.hint})` : ""}` : "Claude not connected (optional, paid by use)"} />
-          <ConnectKeyForm service="claude" placeholder="Paste your Claude API key (sk-ant-…)" />
+        <div className="grid grid-cols-1 items-start gap-4 lg:grid-cols-2">
+          <AiSettings does={`Writes this workspace's ${words.pieces}.`} />
         </div>
       </section>
 

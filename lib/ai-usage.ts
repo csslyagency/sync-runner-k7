@@ -1,5 +1,8 @@
+import { dropOldAnswers } from "./ai-cache";
 import { db, now } from "./db";
 import { putSetting, setting } from "./settings";
+import { currentTenant } from "./tenant";
+import { hideKeys } from "./text";
 
 /**
  * What the AI has done and cost, per person (their own database): every Gemini and Claude call is
@@ -38,6 +41,7 @@ export function logAiUse(u: AiUse): void {
     const today = new Date().toISOString().slice(0, 10);
     if (setting("ai_usage_pruned") !== today) {
       conn.prepare("DELETE FROM ai_usage WHERE julianday(created_at) < julianday('now', ?)").run(`-${KEEP_DAYS} days`);
+      dropOldAnswers();
       putSetting("ai_usage_pruned", today);
     }
   } catch (err) {
@@ -78,6 +82,22 @@ export function monthSpend(provider: AiProvider): AiSpend {
   return spendWhere(provider, "created_at >= ?", `${new Date().toISOString().slice(0, 7)}-01`);
 }
 
+/** This calendar month's calls by what they were for, the most used first. */
+export function monthByPurpose(provider: AiProvider): (AiSpend & { purpose: string })[] {
+  try {
+    const rows = db()
+      .prepare(
+        `SELECT COALESCE(purpose, 'writing') AS purpose, COUNT(*) AS calls, COALESCE(SUM(usd), 0) AS usd,
+                COALESCE(SUM(input_tokens + output_tokens + cache_write_tokens + cache_read_tokens), 0) AS tokens
+         FROM ai_usage WHERE provider = ? AND created_at >= ? GROUP BY 1 ORDER BY 2 DESC LIMIT 20`,
+      )
+      .all(provider, `${new Date().toISOString().slice(0, 7)}-01`) as { purpose: string; calls: number; usd: number; tokens: number }[];
+    return rows.map((r) => ({ purpose: r.purpose, calls: Number(r.calls), usd: Number(r.usd), tokens: Number(r.tokens) }));
+  } catch {
+    return [];
+  }
+}
+
 export interface AiUseRow {
   at: string;
   model: string;
@@ -97,6 +117,31 @@ export function recentAiUse(provider: AiProvider, limit = 5): AiUseRow[] {
   }
 }
 
+// ---------------------------------------------------------------- who changed what
+
+/**
+ * Writes down a change to the AI's plan, models, limits, keys or paid backup: anything that can cost
+ * money, or send your text somewhere else. Shown in Settings; never holds a key.
+ */
+export function noteAiChange(what: string): void {
+  const t = currentTenant();
+  try {
+    db()
+      .prepare("INSERT INTO ai_changes (by_user, by_name, what, created_at) VALUES (?, ?, ?, ?)")
+      .run(t?.userId ?? null, t?.name || null, hideKeys(what).slice(0, 300), now());
+  } catch (err) {
+    console.error("[ai] couldn't note a change:", err instanceof Error ? err.message : err);
+  }
+}
+
+export function recentAiChanges(limit = 8): { at: string; who: string | null; what: string }[] {
+  try {
+    return db().prepare("SELECT created_at AS at, by_name AS who, what FROM ai_changes ORDER BY id DESC LIMIT ?").all(limit) as { at: string; who: string | null; what: string }[];
+  } catch {
+    return [];
+  }
+}
+
 // ---------------------------------------------------------------- health
 
 export interface AiHealth {
@@ -109,7 +154,7 @@ export interface AiHealth {
 export function markAiHealth(provider: AiProvider, ok: boolean, error?: string): void {
   try {
     if (ok) putSetting(`ai_ok_at:${provider}`, now());
-    else putSetting(`ai_error:${provider}`, JSON.stringify({ at: now(), error: (error ?? "error").replace(/\s+/g, " ").slice(0, 300) }));
+    else putSetting(`ai_error:${provider}`, JSON.stringify({ at: now(), error: hideKeys(error ?? "error").replace(/\s+/g, " ").slice(0, 300) }));
   } catch {
     // health is a hint, never a reason to fail
   }
