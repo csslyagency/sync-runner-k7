@@ -14,6 +14,7 @@ import { approve, fileFor, inTheWay, lookInSent, OFFICE_HOURS, planTime, sendDue
 import { getBusinessProfile } from "./profile";
 import { ProposalError } from "./proposal-error";
 import { getProposal, holdProposal, writeProposal, writingGaps, type Proposal } from "./proposals";
+import { readDue } from "./replies";
 import { freelanceDb } from "./schema";
 import { insertSend, type Send } from "./sends";
 import { getOpportunity, type Opportunity } from "./store";
@@ -213,24 +214,28 @@ export interface Worked {
   unsure: number;
   /** written, but a mail server or Gmail didn't answer: checked again on the next turn */
   later: number;
+  /** new answers found, from people */
+  answers: number;
   /** why it stopped early or did nothing, in words for its owner */
   note: string | null;
 }
-const nothing = (note: string | null = null): Worked => ({ written: 0, ready: 0, held: 0, planned: 0, trial: 0, sent: 0, back: 0, unsure: 0, later: 0, note });
+const nothing = (note: string | null = null): Worked => ({ written: 0, ready: 0, held: 0, planned: 0, trial: 0, sent: 0, back: 0, unsure: 0, later: 0, answers: 0, note });
 
 const hoursOf = (a: Automation): Hours => ({ start: a.start, end: a.end, weekdays: a.weekdays });
 /** Stopped by you or by ColdDoor's owner: asked before each thing it does, so a run at work hears it too. */
 const halted = (): boolean => Boolean(stoppedForAll() || getAutomation().stoppedAt);
 
 /**
- * One turn of this workspace's own work: settle what isn't sure, send what's due, then write, check
- * and plan. One process at a time; `until`: nothing new is begun after this.
+ * One turn of this workspace's own work: settle what isn't sure, look for answers (and for what came
+ * back) where that's allowed, send what's due, then write, check and plan. One process at a time; `until`: nothing new is begun after this.
  */
 export async function workOn({ log = () => {}, until = Infinity, gapMs }: { log?: RunLogger; until?: number; gapMs?: () => number } = {}): Promise<Worked> {
   if (stoppedForAll()) return nothing("Everything automatic is stopped by ColdDoor's owner.");
   if (getAutomation().stoppedAt) {
+    // looking for answers writes and sends nothing, so it goes on where you allowed it
+    const read = await readDue(log);
     touchWork();
-    return nothing("Stopped here, by you.");
+    return { ...nothing("Stopped here, by you."), answers: read?.answers ?? 0 };
   }
   const r = await oneAtATime("work", 12 * 60_000, () => turn(log, until, gapMs));
   return r ?? nothing("Another run is on it.");
@@ -241,6 +246,13 @@ async function turn(log: RunLogger, until: number, gapMs?: () => number): Promis
   const a = getAutomation();
   const looked = await lookInSent(log);
   if (looked.went || looked.didnt) log(`Not sure from last time: ${looked.went} did go out, ${looked.didnt} didn't`);
+
+  const read = await readDue(log); // before anything goes: a limit notice in there stops the mailbox
+  if (read) {
+    r.answers = read.answers;
+    const n = [read.answers && `${read.answers} from people`, read.automatic && `${read.automatic} automatic`, read.unsure && `${read.unsure} to sort`, read.bounced && `${read.bounced} came back`, read.limited && `${read.limited} over Gmail's limit`].filter(Boolean);
+    if (n.length) log(`Answers: ${n.join(", ")}`);
+  }
 
   const box = a.mode === "auto" ? allowedBox(a) : null;
   const own = typeof box === "object" && box ? null : a.mode === "auto" ? (box as string) : "Sending by itself was switched off before this went.";

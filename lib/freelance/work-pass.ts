@@ -9,7 +9,8 @@ import { workOn } from "./automation";
 
 /**
  * The second half of a scheduled freelance run: what workspaces do by themselves (send what's
- * planned, settle what isn't sure, write and check when their owner switched that on). Apart from
+ * planned, settle what isn't sure, look for answers where that's allowed, write and check when their
+ * owner switched that on). Apart from
  * the listings (lib/freelance/pass.ts), so neither can hold up or fail the other: its own lease, its
  * own time, its own line on the Health page.
  *
@@ -29,6 +30,8 @@ export interface WorkPassResult {
   planned: number;
   sent: number;
   unsure: number;
+  /** new answers from people, in the mailboxes their owners allowed */
+  answers: number;
 }
 
 export interface WorkPassOptions {
@@ -45,7 +48,7 @@ const LEASE = "freelance-work";
 const MINUTE = 60_000;
 
 export async function workPass({ log = () => {}, budgetMs = 6 * MINUTE, trigger, fresh = [], gapMs }: WorkPassOptions = {}): Promise<WorkPassResult> {
-  const r: WorkPassResult = { status: null, opened: 0, failed: 0, left: 0, written: 0, held: 0, planned: 0, sent: 0, unsure: 0 };
+  const r: WorkPassResult = { status: null, opened: 0, failed: 0, left: 0, written: 0, held: 0, planned: 0, sent: 0, unsure: 0, answers: 0 };
   if (stoppedForAll()) {
     log("Freelance: working by itself is stopped for every workspace");
     return r;
@@ -82,7 +85,8 @@ export async function workPass({ log = () => {}, budgetMs = 6 * MINUTE, trigger,
         r.planned += x.planned;
         r.sent += x.sent;
         r.unsure += x.unsure;
-        const said = [x.written && `${x.written} written`, x.held + x.back && `${x.held + x.back} waiting for its owner`, x.planned && `${x.planned} planned`, x.trial && `${x.trial} in a trial run`, x.sent && `${x.sent} sent`, x.unsure && `${x.unsure} not sure`].filter(Boolean);
+        r.answers += x.answers;
+        const said = [x.written && `${x.written} written`, x.held + x.back && `${x.held + x.back} waiting for its owner`, x.planned && `${x.planned} planned`, x.trial && `${x.trial} in a trial run`, x.sent && `${x.sent} sent`, x.unsure && `${x.unsure} not sure`, x.answers && `${x.answers} ${x.answers === 1 ? "answer" : "answers"} found`].filter(Boolean);
         log(`${line}: ${said.join(", ") || "nothing to do"}`);
       } catch (err) {
         r.failed++;
@@ -99,7 +103,7 @@ export async function workPass({ log = () => {}, budgetMs = 6 * MINUTE, trigger,
     throw err;
   } finally {
     try {
-      endRun(run, r.status, { workspaces: r.opened, failedWorkspaces: r.failed, left: r.left, written: r.written, held: r.held, planned: r.planned, sent: r.sent, unsure: r.unsure, ms: Date.now() - started }, r.status === "failed" ? "error" : null);
+      endRun(run, r.status, { workspaces: r.opened, failedWorkspaces: r.failed, left: r.left, written: r.written, held: r.held, planned: r.planned, sent: r.sent, unsure: r.unsure, answers: r.answers, ms: Date.now() - started }, r.status === "failed" ? "error" : null);
     } finally {
       lease.release();
     }

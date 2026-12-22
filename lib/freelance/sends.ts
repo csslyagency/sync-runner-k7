@@ -41,6 +41,8 @@ export interface Send {
   confirmedAt: string | null;
   lookedAt: string | null;
   repliedAt: string | null;
+  /** Gmail's number for the conversation it began; "" when it was looked for and isn't known */
+  thread: string | null;
   createdAt: string;
   updatedAt: string;
 }
@@ -75,6 +77,7 @@ export interface SendRow {
   confirmed_at: string | null;
   looked_at: string | null;
   replied_at: string | null;
+  thread_ref: string | null;
   created_at: string;
   updated_at: string;
 }
@@ -107,6 +110,7 @@ export const sendFromRow = (r: SendRow): Send => ({
   confirmedAt: r.confirmed_at,
   lookedAt: r.looked_at,
   repliedAt: r.replied_at,
+  thread: r.thread_ref,
   createdAt: r.created_at,
   updatedAt: r.updated_at,
 });
@@ -213,6 +217,10 @@ export function moveSend(id: number, from: SendState[], to: SendState, o: Outcom
       .run(to, o.error ?? null, o.sentAt ?? null, o.confirmedAt ?? null, o.dueAt ?? null, now(), id, ...from).changes === 1
   );
 }
+
+/** Gmail's number for a letter's conversation, so answers in it are found whoever writes them ("": looked for, and not found). One you sent yourself gets its Message-ID here too. */
+export const noteThread = (id: number, thread: string, messageId: string | null = null): void =>
+  void freelanceDb().prepare("UPDATE proposal_sends SET thread_ref = ?, message_id = COALESCE(message_id, ?) WHERE id = ? AND COALESCE(thread_ref, '') = ''").run(thread, messageId, id);
 
 export const noteSend = (id: number, error: string | null): void => void freelanceDb().prepare("UPDATE proposal_sends SET error = ?, updated_at = ? WHERE id = ?").run(error, now(), id);
 export const lookedFor = (ids: number[]): void => void freelanceDb().prepare("UPDATE proposal_sends SET looked_at = ? WHERE id IN (SELECT value FROM json_each(?))").run(now(), JSON.stringify(ids));

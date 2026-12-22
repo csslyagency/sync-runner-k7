@@ -42,6 +42,12 @@ const ADDED: Record<string, Record<string, string>> = {
     sure: "TEXT",
   },
   clients: { work: "TEXT", work_at: "TEXT" },
+  proposal_sends: {
+    // 23 Dec (answers): Gmail's number for its conversation ('' once looked for in vain), and since
+    // when answers to it are looked for
+    thread_ref: "TEXT",
+    watched_at: "TEXT",
+  },
 };
 
 const more = (table: string) => Object.entries(ADDED[table]).map(([name, type]) => `${name} ${type},`).join(" ");
@@ -174,6 +180,7 @@ CREATE TABLE IF NOT EXISTS proposal_sends (
   looked_at TEXT,
   replied_at TEXT,
   created_at TEXT NOT NULL,
+  ${more("proposal_sends")}
   updated_at TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS proposal_sends_queue ON proposal_sends (state, due_at);
@@ -183,6 +190,34 @@ CREATE UNIQUE INDEX IF NOT EXISTS proposal_sends_live ON proposal_sends (proposa
   WHERE state IN ('scheduled', 'sending', 'unknown', 'accepted', 'confirmed', 'manual', 'submitted');
 CREATE UNIQUE INDEX IF NOT EXISTS proposal_sends_person ON proposal_sends (to_key)
   WHERE to_key IS NOT NULL AND state IN ('scheduled', 'sending', 'unknown', 'accepted', 'confirmed', 'manual', 'submitted', 'bounced');
+
+-- answers to what was sent (lib/freelance/replies.ts): a short preview of each, never a mailbox. One that
+-- isn't an answer after all, or that you removed, keeps only its key, so it isn't taken in again.
+CREATE TABLE IF NOT EXISTS work_replies (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  message_key TEXT NOT NULL UNIQUE,
+  message_id TEXT,
+  send_id INTEGER,
+  found_in TEXT,
+  matched_by TEXT NOT NULL,
+  maybe TEXT NOT NULL DEFAULT '[]',
+  from_email TEXT NOT NULL DEFAULT '',
+  from_name TEXT NOT NULL DEFAULT '',
+  subject TEXT NOT NULL DEFAULT '',
+  snippet TEXT,
+  kind TEXT NOT NULL,
+  kind_by TEXT NOT NULL DEFAULT 'rules',
+  at TEXT NOT NULL,
+  seen_at TEXT,
+  answered_at TEXT,
+  moved_from TEXT,
+  trimmed_at TEXT,
+  dropped_at TEXT,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS work_replies_at ON work_replies (at);
+CREATE INDEX IF NOT EXISTS work_replies_send ON work_replies (send_id);
 
 -- what the automation did each day (UTC), for its page
 CREATE TABLE IF NOT EXISTS work_days (
@@ -216,22 +251,23 @@ function fillSends(c: ReturnType<typeof db>): void {
            CASE WHEN instr(p.sent_via, ':') > 0 THEN substr(p.sent_via, instr(p.sent_via, ':') + 1) END,
            p.to_email, p.subject, p.body, p.message_id, p.sent_at, p.sent_at, COALESCE(p.sent_at, p.updated_at), p.updated_at
       FROM proposals p WHERE p.status = 'sent' AND NOT EXISTS (SELECT 1 FROM proposal_sends s WHERE s.proposal_id = p.id)`);
-  const open = c.prepare("SELECT id, from_email, to_email, sent_at FROM proposal_sends WHERE to_key IS NULL AND to_email IS NOT NULL AND channel = 'email' AND state <> 'dryrun' ORDER BY id").all() as {
+  const open = c.prepare("SELECT id, from_email, to_email, sent_at, message_id FROM proposal_sends WHERE to_key IS NULL AND to_email IS NOT NULL AND channel = 'email' AND state <> 'dryrun' ORDER BY id").all() as {
     id: number;
     from_email: string | null;
     to_email: string;
     sent_at: string | null;
+    message_id: string | null;
   }[];
   const space = currentTenant()?.workspace?.id ?? 0;
   for (const r of open) {
     // the first email to a person carries their key; a second one from before this rule keeps none
     c.prepare("UPDATE OR IGNORE proposal_sends SET to_key = ? WHERE id = ?").run(mailboxKey(r.to_email), r.id);
-    if (r.from_email && r.sent_at) noteMailboxSend(`w${space}:${r.id}`, { from: r.from_email, to: r.to_email, at: r.sent_at, state: "sent" });
+    if (r.from_email && r.sent_at) noteMailboxSend(`w${space}:${r.id}`, { from: r.from_email, to: r.to_email, at: r.sent_at, state: "sent", messageId: r.message_id });
   }
 }
 
 /** Bump when SCHEMA, ADDED or INDEXES change: a workspace that has this version skips the checks. */
-const FREELANCE_SCHEMA_VERSION = "5";
+const FREELANCE_SCHEMA_VERSION = "6";
 
 type Bag = { __flFreelanceReady?: boolean };
 

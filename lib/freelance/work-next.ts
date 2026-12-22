@@ -1,6 +1,7 @@
 import { homeDb } from "../accounts";
 import { currentTenant, multiUser } from "../tenant";
 import { freelanceDb } from "./schema";
+import { nextRead, nextTidy } from "./reply-settings";
 import { getAutomation, resting } from "./work-settings";
 
 /**
@@ -16,9 +17,10 @@ const DAY = 24 * HOUR;
 /** The next moment, or null when nothing here happens by itself. `idle`: the last look found nothing to write to. `soon`: the next run should look (it was just switched on). */
 export function nextWork(at = Date.now(), { idle = false, soon = false }: { idle?: boolean; soon?: boolean } = {}): number | null {
   const a = getAutomation();
-  if (a.stoppedAt) return null;
+  // looking for answers and deleting old previews sends nothing and writes nothing: a stop doesn't end it, as in the job search
+  const times = [nextRead(at), nextTidy()].filter((t): t is number => t !== null);
+  if (a.stoppedAt) return times.length ? Math.max(at, Math.min(...times)) : null;
   const c = freelanceDb();
-  const times: number[] = [];
   const due = (c.prepare("SELECT MIN(due_at) AS t FROM proposal_sends WHERE state = 'scheduled'").get() as { t: string | null }).t;
   if (due) times.push(Date.parse(due));
   if (c.prepare("SELECT 1 AS ok FROM proposal_sends WHERE state IN ('sending', 'unknown') LIMIT 1").get()) times.push(at + 15 * MINUTE);

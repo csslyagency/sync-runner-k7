@@ -1,5 +1,6 @@
 import { normalizeEmail } from "../email-check";
-import { findSent, GmailError, sentCounts } from "../gmail-imap";
+import { rememberBounce } from "../delivery";
+import { findSentCopies, GmailError, sentCounts, type SentCopy } from "../gmail-imap";
 import { LIMIT_PAUSE_MS, noticeKind } from "../gmail-limit";
 import { mailboxKey } from "../mailbox-key";
 import { forgetMailboxSend, noteMailboxSend, type LedgerState } from "../mailbox-ledger";
@@ -12,10 +13,10 @@ import { cleanControl } from "../text";
 import type { Client } from "./crm";
 import { bouncedFor, boxOf, fullNote, identity, mailboxChoice, noteLimit, pausedNote, readyBox, sendTimes, wroteFrom, type Box } from "./mailbox";
 import { ProposalError } from "./proposal-error";
-import { getProposal, holdProposal, proposalEvent, recordSent, type Proposal } from "./proposals";
+import { getProposal, holdProposal, proposalEvent, recordCameBack, recordSent, type Proposal } from "./proposals";
 import { freelanceDb } from "./schema";
 import { getWorkSearch } from "./search";
-import { claimSend, getSend, insertSend, liveSend, lookedFor, moveSend, sendFromRow, settleSend, type Send, type SendRow } from "./sends";
+import { claimSend, getSend, insertSend, liveSend, lookedFor, moveSend, noteThread, sendFromRow, settleSend, type Send, type SendRow } from "./sends";
 import { getOpportunity, type Opportunity } from "./store";
 import { leftNote } from "../text-checks";
 import { touchWork } from "./work-next";
@@ -53,8 +54,8 @@ export const refOf = (sendId: number): string => `w${currentTenant()?.workspace?
 const now = () => new Date().toISOString();
 const oneLine = (err: unknown) => (err instanceof Error ? err.message : String(err)).replace(/\s+/g, " ").trim().slice(0, 200);
 
-const ledger = (s: Pick<Send, "id" | "from" | "to">, at: string, state: LedgerState) => {
-  if (s.from && s.to) noteMailboxSend(refOf(s.id), { from: s.from, to: s.to, at, state });
+const ledger = (s: Pick<Send, "id" | "from" | "to">, at: string, state: LedgerState, messageId: string | null = null) => {
+  if (s.from && s.to) noteMailboxSend(refOf(s.id), { from: s.from, to: s.to, at, state, messageId });
 };
 
 // ---------------------------------------------------------------- when
@@ -329,7 +330,7 @@ async function dispatch(id: number, hand: boolean, log: RunLogger, { checked = f
   if (!claim) return { did: "waits", line: "It's being sent right now.", send: getSend(s.id) ?? s };
   const t = await transportFor(b);
   try {
-    ledger(s, now(), "sending");
+    ledger(s, now(), "sending", messageId);
     const info = await t.sendMail({
       from: { name: s.fromName || b.address, address: b.address },
       to: s.to,
@@ -481,17 +482,19 @@ export async function lookInSent(log: RunLogger = () => {}, { force = false }: {
   for (const list of boxes.values()) {
     const [{ mailbox, mailboxUser, from }] = list;
     const b = mailbox ? boxOf(mailbox, mailboxUser ?? currentTenant()?.userId ?? 0) : null;
-    let found: Map<string, string> | null = null;
+    let found: Map<string, SentCopy> | null = null;
     if (b?.password && b.address === from) {
       try {
-        found = await findSent(list.filter((s) => s.to).map((s) => ({ key: String(s.id), messageId: s.messageId, to: s.to!, since: s.claimedAt ?? s.sentAt ?? s.createdAt })), { address: b.address, password: b.password });
+        found = await findSentCopies(list.filter((s) => s.to).map((s) => ({ key: String(s.id), messageId: s.messageId, to: s.to!, since: s.claimedAt ?? s.sentAt ?? s.createdAt })), { address: b.address, password: b.password });
         lookedFor(list.map((s) => s.id));
       } catch (err) {
         log(`Couldn't look in Sent mail: ${err instanceof GmailError ? err.message : oneLine(err)}`);
       }
     }
     for (const s of list) {
-      const at = found?.get(String(s.id));
+      const copy = found?.get(String(s.id));
+      const at = copy?.at;
+      if (copy?.thread) noteThread(s.id, copy.thread);
       if (s.state === "accepted") {
         if (at && moveSend(s.id, ["accepted"], "confirmed", { confirmedAt: at })) r.confirmed++;
       } else if (at) {
@@ -508,6 +511,36 @@ export async function lookInSent(log: RunLogger = () => {}, { force = false }: {
     }
   }
   return r;
+}
+
+/**
+ * Gmail's notice about one that had gone. "bounce": the address refused it, so it's never written to
+ * again. "limit": the mailbox had sent too much, the address is fine. Either way it didn't arrive:
+ * the proposal is a draft again, and it's yours to decide what next.
+ */
+export function cameBack(s: Send, kind: "bounce" | "limit", at: string): boolean {
+  const from: Send["state"][] = ["accepted", "confirmed", "unknown", "sending", "manual"];
+  const mailbox = s.from ?? "your Gmail";
+  if (kind === "limit") {
+    const why = `It didn't go out: Gmail's sending limit was reached on ${mailbox} (the address is fine). Send it again after the pause.`;
+    if (!moveSend(s.id, from, "failed", { error: why })) return false;
+    forgetMailboxSend(refOf(s.id));
+    recordCameBack(s.proposalId, why, `Not delivered: Gmail's sending limit was reached on ${mailbox}`);
+  } else {
+    const why = `It came back: ${s.to} doesn't exist or takes no email. It isn't written to again; find another address, or apply another way.`;
+    if (!moveSend(s.id, from, "bounced", { error: why })) return false;
+    ledger(s, at, "bounced");
+    if (s.to) rememberBounce(s.to, at, "Gmail bounce notice", "gmail");
+    recordCameBack(s.proposalId, why, `Came back: ${s.to} doesn't take email`);
+  }
+  noteWorkDay({ failed: 1 });
+  return true;
+}
+
+/** Someone answered it, so it did go out, whatever became of the mail server's own answer. */
+export function answeredSo(s: Send): void {
+  const at = s.claimedAt ?? s.createdAt;
+  if (moveSend(s.id, ["unknown", "sending"], "confirmed", { sentAt: at, confirmedAt: now() })) arrived(s, at, s.messageId);
 }
 
 /** You looked yourself: it's in your Sent mail, or it isn't. */

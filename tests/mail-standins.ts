@@ -3,8 +3,8 @@ import net from "node:net";
 /**
  * A mail server for tests, inside the test's own process: an IMAP mailbox to read from and an SMTP
  * server to send to, both on 127.0.0.1 with made-up messages. The IMAP side knows Gmail's search
- * words ColdDoor uses (in:sent, to:, from:, after:, rfc822msgid:) and the plain ones other
- * mailboxes have. The SMTP side can refuse, or drop the line after it has the message, which is
+ * words ColdDoor uses (in:sent, to:, from: with one address or a list, after:, rfc822msgid:), its
+ * conversations and labels, UID ranges, OR, and the plain ones other mailboxes have. The SMTP side can refuse, or drop the line after it has the message, which is
  * the case nobody can tell apart from "it never arrived".
  */
 
@@ -13,6 +13,8 @@ export interface Mail {
   at: string;
   raw: string;
   sent: boolean;
+  /** Gmail's number for the conversation */
+  thread: string;
 }
 
 export interface NewMail {
@@ -26,6 +28,8 @@ export interface NewMail {
   references?: string;
   sent?: boolean;
   headers?: Record<string, string>;
+  /** the conversation; otherwise the one of the message it answers, or a new one */
+  thread?: string;
 }
 
 const months = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
@@ -82,11 +86,14 @@ export class MailboxStandIn {
       "Content-Type: text/plain; charset=utf-8",
       "Content-Transfer-Encoding: 7bit",
     ];
-    return this.addRaw(`${head.join("\r\n")}\r\n\r\n${(m.text ?? "Hello there.").replace(/\r?\n/g, "\r\n")}`, { at, sent: m.sent });
+    return this.addRaw(`${head.join("\r\n")}\r\n\r\n${(m.text ?? "Hello there.").replace(/\r?\n/g, "\r\n")}`, { at, sent: m.sent, thread: m.thread });
   }
 
-  addRaw(raw: string, { at = new Date().toISOString(), sent = false }: { at?: string; sent?: boolean } = {}): Mail {
-    const mail = { uid: Math.max(0, ...this.mails.map((x) => x.uid), this.lastUid) + 1, at, raw, sent };
+  addRaw(raw: string, { at = new Date().toISOString(), sent = false, thread }: { at?: string; sent?: boolean; thread?: string } = {}): Mail {
+    const refs: string[] = `${headerOf(raw, "In-Reply-To")} ${headerOf(raw, "References")}`.match(/<[^<>\s]+>/g) ?? [];
+    const answers = this.mails.find((x) => refs.includes(headerOf(x.raw, "Message-ID")));
+    const uid = Math.max(0, ...this.mails.map((x) => x.uid), this.lastUid) + 1;
+    const mail = { uid, at, raw, sent, thread: thread ?? answers?.thread ?? String(1_700_000_000_000_000_000n + BigInt(uid)) };
     this.lastUid = mail.uid;
     this.mails.push(mail);
     return mail;
@@ -108,30 +115,38 @@ export class MailboxStandIn {
   private find(query: string): Mail[] {
     this.searches.push(query);
     if (this.findsEverything) return this.mails;
-    const raw = /X-GM-RAW\s+"((?:[^"\\]|\\.)*)"/i.exec(query)?.[1]?.replace(/\\(.)/g, "$1");
+    // one word goes over the wire without quotes, several with them
+    const said = /X-GM-RAW\s+(?:"((?:[^"\\]|\\.)*)"|([^\s"]+))/i.exec(query);
+    const raw = said?.[1]?.replace(/\\(.)/g, "$1") ?? said?.[2];
+    // conversations: one, or several with OR between them
+    const threads = [...query.matchAll(/X-GM-THRID\s+"?(\d+)"?/gi)].map((m) => m[1]);
+    const range = /\bUID\s+(\d+):(\d+|\*)/i.exec(query);
+    const top = Math.max(0, ...this.mails.map((m) => m.uid));
+    // "n:*" always holds the newest message, even when n is past it (RFC 3501)
+    const inRange = (m: Mail) => !range || (m.uid >= Number(range[1]) && (range[2] === "*" || m.uid <= Number(range[2]))) || (range[2] === "*" && m.uid === top);
     if (raw !== undefined) {
       const word = (re: RegExp) => re.exec(raw)?.[1]?.toLowerCase();
       const id = word(/rfc822msgid:(\S+)/i);
       const to = word(/\bto:(\S+)/i);
-      const from = word(/\bfrom:(\S+)/i);
-      const after = Number(word(/\bafter:(\d+)/i) ?? 0) * 1000;
+      const some = word(/\bfrom:\(([^)]*)\)/i)?.split(/\s+or\s+/) ?? (word(/\bfrom:([^\s(]+)/i) ? [word(/\bfrom:([^\s(]+)/i)!] : []);
+      const day = /\bafter:(\d{4})\/(\d{1,2})\/(\d{1,2})\b/i.exec(raw);
+      const after = day ? Date.UTC(Number(day[1]), Number(day[2]) - 1, Number(day[3])) : Number(word(/\bafter:(\d+)/i) ?? 0) * 1000;
       return this.mails.filter(
         (m) =>
+          inRange(m) &&
           (!/\bin:sent\b/i.test(raw) || m.sent) &&
           (!id || headerOf(m.raw, "Message-ID").toLowerCase() === `<${id}>`) &&
           (!to || headerOf(m.raw, "To").toLowerCase().includes(to)) &&
-          (!from || headerOf(m.raw, "From").toLowerCase().includes(from)) &&
+          (!some.length || some.some((x) => headerOf(m.raw, "From").toLowerCase().includes(x.trim()))) &&
           (!after || Date.parse(m.at) >= after),
       );
     }
-    const range = /\bUID\s+(\d+):(\d+|\*)/i.exec(query);
     const since = /\bSINCE\s+"?(\d{1,2}-[A-Za-z]{3}-\d{4})"?/i.exec(query);
     const from = /\bFROM\s+"?([^"\s)]+)"?/i.exec(query)?.[1]?.toLowerCase();
-    const top = Math.max(0, ...this.mails.map((m) => m.uid));
     return this.mails.filter(
       (m) =>
-        // "n:*" always holds the newest message, even when n is past it (RFC 3501)
-        (!range || (m.uid >= Number(range[1]) && (range[2] === "*" || m.uid <= Number(range[2]))) || (range[2] === "*" && m.uid === top)) &&
+        inRange(m) &&
+        (!threads.length || threads.includes(m.thread)) &&
         (!since || Date.parse(m.at) >= Date.parse(`${since[1]} 00:00:00 +0000`)) &&
         (!from || headerOf(m.raw, "From").toLowerCase().includes(from)),
     );
@@ -155,6 +170,8 @@ export class MailboxStandIn {
     const out: Buffer[] = [Buffer.from(`* ${seq} FETCH (UID ${m.uid}`)];
     const say = (s: string) => out.push(Buffer.from(s));
     if (/\bFLAGS\b/i.test(items)) say(" FLAGS ()");
+    if (/\bX-GM-THRID\b/i.test(items)) say(` X-GM-THRID ${m.thread}`);
+    if (/\bX-GM-LABELS\b/i.test(items)) say(` X-GM-LABELS (${m.sent ? '"\\\\Sent"' : '"\\\\Inbox"'})`);
     if (/\bINTERNALDATE\b/i.test(items)) say(` INTERNALDATE "${imapDate(m.at)}"`);
     if (/\bENVELOPE\b/i.test(items)) {
       const from = addressList(headerOf(m.raw, "From"));

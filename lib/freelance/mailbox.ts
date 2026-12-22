@@ -4,9 +4,9 @@ import { gmailAddress, gmailPassword } from "../gmail-account";
 import { gmailLimitUntil, noteGmailLimit } from "../gmail-limit";
 import { normalizeEmail } from "../email-check";
 import { mailboxKey } from "../mailbox-key";
-import { mailboxTimes, mailboxWroteTo } from "../mailbox-ledger";
+import { mailboxLetters, mailboxTimes, mailboxWroteTo, othersWroteTo } from "../mailbox-ledger";
 import { GMAIL_MAX, gmailSendTimes } from "../mailer";
-import { wroteTo } from "../repeat-guard";
+import { lettersAmong, wroteTo } from "../repeat-guard";
 import { isWorkAddress, setting } from "../settings";
 import { currentTenant, runAs } from "../tenant";
 import { cleanControl } from "../text";
@@ -144,6 +144,18 @@ export const bouncedFor = (b: Pick<Box, "address" | "userId">, to: string): bool
 export function wroteFrom(b: Pick<Box, "address" | "userId">, to: string, ref: string): boolean {
   if (mailboxWroteTo(b.address, [to], ref).size) return true;
   return Boolean(inJobs(b.userId, () => mailboxKey(gmailAddress()) === mailboxKey(b.address) && wroteTo(to)));
+}
+
+/** Did anything but this workspace write to them from this mailbox: another workspace, or the job search? An answer from them may be to that. */
+export const wroteElsewhere = (b: Pick<Box, "address" | "userId">, to: string): boolean =>
+  othersWroteTo(b.address, to, `w${currentTenant()?.workspace?.id ?? 0}:`) || Boolean(inJobs(b.userId, () => mailboxKey(gmailAddress()) === mailboxKey(b.address) && wroteTo(to)));
+
+/** Of these Message-IDs, the ones another workspace or the job search sent from this mailbox: an answer to one of them belongs there. */
+export function sentElsewhere(b: Pick<Box, "address" | "userId">, messageIds: string[]): Set<string> {
+  if (!messageIds.length) return new Set();
+  const out = mailboxLetters(b.address, messageIds, `w${currentTenant()?.workspace?.id ?? 0}:`);
+  for (const id of inJobs(b.userId, () => (mailboxKey(gmailAddress()) === mailboxKey(b.address) ? lettersAmong(messageIds) : [])) ?? []) out.add(id);
+  return out;
 }
 
 // ---------------------------------------------------------------- who it's from, as the reader sees it

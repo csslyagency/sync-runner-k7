@@ -7,7 +7,7 @@ import { CONTRACTOR_APPLICATION, FREELANCE_PROPOSAL, MIXED_PROPOSAL, writeChecke
 import { currentTenant } from "../tenant";
 import { MODES, PROFILE_TYPES, isProfileType, type Work, type WorkspaceMode } from "../workspace-types";
 import { channelFor, type Channel } from "./channel";
-import { advanceTo, clientForOpportunity, LISTING_KIND, listingBelongs, type Client } from "./crm";
+import { advanceTo, clientForOpportunity, getClient, LISTING_KIND, listingBelongs, setStage, type Client } from "./crm";
 import { belongsWith, type Belongs } from "./kinds";
 import { getBusinessProfile, profileGaps, type BusinessProfile } from "./profile";
 import { ProposalError } from "./proposal-error";
@@ -335,6 +335,19 @@ export function recordSent(id: number, o: { at?: string | null; via?: string | n
   if (!pr.clientId) return null;
   proposalEvent(pr.clientId, o.line);
   return advanceTo(pr.clientId, "submitted", o.why);
+}
+
+/** It had gone, and came back: a draft again with the reason on it, and the client isn't "submitted to" any more. */
+export function recordCameBack(id: number, why: string, line: string): void {
+  const pr = getProposal(id);
+  if (!pr) return;
+  const t = new Date().toISOString();
+  freelanceDb().prepare("UPDATE proposals SET status = 'draft', sent_at = NULL, sent_via = NULL, message_id = NULL, held = ?, updated_at = ? WHERE id = ? AND status = 'sent'").run(why.slice(0, 1000), t, id);
+  if (pr.opportunityId) setOpportunityStatus(pr.opportunityId, "saved");
+  if (!pr.clientId) return;
+  proposalEvent(pr.clientId, line);
+  const others = freelanceDb().prepare(`SELECT 1 AS ok FROM proposal_sends WHERE client_id = ? AND proposal_id <> ? AND state IN ${LIVE_SQL} LIMIT 1`).get(pr.clientId, id);
+  if (!others && getClient(pr.clientId)?.stage === "submitted") setStage(pr.clientId, "proposal_drafted", "the email came back");
 }
 
 /**

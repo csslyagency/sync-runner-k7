@@ -14,11 +14,11 @@ import { getJson, getText } from "./http";
 import { getAnswers } from "./jobs";
 import { countryName, placesIn } from "./places";
 import { profileBrief } from "./profile";
-import { formAnswersTemplate, FUNDING_NEWS, matchTemplate, PERSONAL_APPLICATION, PERSONAL_FOLLOW_UP, REPLY_KIND, writeChecked, type Seeker, type Template } from "./prompts";
+import { formAnswersTemplate, FUNDING_NEWS, matchTemplate, PERSONAL_APPLICATION, PERSONAL_FOLLOW_UP, REPLY_KIND, WORK_REPLY_KIND, writeChecked, type Seeker, type Template } from "./prompts";
 import { getSecret } from "./secrets";
 import { getSettings, putSetting, setting } from "./settings";
 import type { CompanyRow, JobRow, PersonRow, Profile, ProfileAnalysis, Settings } from "./types";
-import { firstName, hideKeys, truncate } from "./text";
+import { firstName, hideContacts, hideKeys, truncate } from "./text";
 import { tenantBag } from "./tenant";
 import { wishesOf, wishRoles } from "./wishes";
 
@@ -1158,14 +1158,19 @@ const ReplyKindSchema = z.object({ kind: z.enum(["interview", "positive", "info"
 
 /** Sorts one reply the rules couldn't, with Gemini's light model (a few hundred tokens; never Claude). */
 export async function classifyReplyAi(subject: string, text: string): Promise<string> {
-  const { data } = await callJson(ReplyKindSchema, {
-    model: FALLBACK(),
-    purpose: "reply type",
-    backup: false,
-    template: REPLY_KIND,
-    prompt: `<reply subject="${asData(subject).replace(/"/g, "'").slice(0, 200)}">
-${asData(text).slice(0, 2000)}
-</reply>`,
-  });
+  const { data } = await callJson(ReplyKindSchema, { model: FALLBACK(), purpose: "reply type", backup: false, template: REPLY_KIND, prompt: replyAsData(subject, text) });
+  return data.kind;
+}
+
+/** As much of an answer as sorting it needs: no addresses, numbers or links. */
+const replyAsData = (subject: string, text: string): string => `<reply subject="${asData(hideContacts(subject)).replace(/"/g, "'").slice(0, 200)}">
+${asData(hideContacts(text)).slice(0, 2000)}
+</reply>`;
+
+const WorkReplyKindSchema = z.object({ kind: z.enum(["meeting", "accepted", "interested", "info", "pricing", "negotiation", "declined", "auto", "ooo", "other"]) });
+
+/** The same for an answer to an application or proposal of client work. */
+export async function classifyWorkReplyAi(subject: string, text: string): Promise<z.infer<typeof WorkReplyKindSchema>["kind"]> {
+  const { data } = await callJson(WorkReplyKindSchema, { model: FALLBACK(), purpose: "reply type", backup: false, template: WORK_REPLY_KIND, prompt: replyAsData(subject, text) });
   return data.kind;
 }
