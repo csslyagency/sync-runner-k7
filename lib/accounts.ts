@@ -1,7 +1,7 @@
 import crypto from "node:crypto";
 import path from "node:path";
 import Database from "libsql";
-import { keepStatements, stillOpen, withPing } from "./db";
+import { connectionLost, isRead, keepStatements, stillOpen, withPing } from "./db";
 import type { Tenant } from "./tenant";
 
 /**
@@ -95,6 +95,51 @@ CREATE TABLE IF NOT EXISTS password_resets (
   sends INTEGER NOT NULL DEFAULT 0,
   window_start TEXT
 );
+-- the scheduled work (lib/scheduler.ts): who is working, when each source was read and is due again,
+-- how far each workspace has been given the shared listings, and a short history for the Health page.
+-- Counts, times and short codes only: nothing personal.
+CREATE TABLE IF NOT EXISTS leases (
+  name TEXT PRIMARY KEY,
+  holder TEXT NOT NULL,
+  acquired_at TEXT NOT NULL,
+  expires_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS source_health (
+  source TEXT PRIMARY KEY,
+  every_minutes INTEGER NOT NULL,
+  last_started_at TEXT,
+  last_success_at TEXT,
+  last_ms INTEGER,
+  last_count INTEGER,
+  last_added INTEGER,
+  last_changed INTEGER,
+  last_error TEXT,
+  failures INTEGER NOT NULL DEFAULT 0,
+  next_due_at TEXT
+);
+CREATE TABLE IF NOT EXISTS workspace_feeds (
+  workspace_id INTEGER PRIMARY KEY,
+  "cursor" INTEGER NOT NULL DEFAULT 0,
+  checked_at TEXT,
+  filled_at TEXT,
+  last_added INTEGER,
+  last_updated INTEGER,
+  last_error TEXT,
+  failures INTEGER NOT NULL DEFAULT 0,
+  retry_at TEXT
+);
+CREATE TABLE IF NOT EXISTS pipeline_runs (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  stage TEXT NOT NULL,
+  "trigger" TEXT NOT NULL DEFAULT '',
+  status TEXT NOT NULL,
+  started_at TEXT NOT NULL,
+  beat_at TEXT NOT NULL,
+  finished_at TEXT,
+  counts TEXT NOT NULL DEFAULT '{}',
+  error TEXT
+);
+CREATE INDEX IF NOT EXISTS pipeline_runs_stage ON pipeline_runs (stage, started_at);
 `;
 
 /** What a sign-up can be told (the sign-up page shows these by code, never text from the address bar). */
@@ -130,18 +175,24 @@ const STALE = /stream not found|stream expired|invalid baton|baton.*(expired|inv
  * Any question on the accounts database that finds its connection dropped (22 Dec: sign-ins with
  * Google and new workspaces failed after a few idle seconds) is asked again once on a new one.
  */
+let askingAgain = false; // one more try, on a new connection, never a chain of them
 export function retrying(conn: Conn): Conn {
   const prepare = conn.prepare.bind(conn);
   const exec = conn.exec.bind(conn);
-  const again = () => {
-    g.__flHome = undefined;
-    return homeDb();
+  const again = <T>(work: (fresh: Conn) => T): T => {
+    askingAgain = true;
+    try {
+      g.__flHome = undefined;
+      return work(homeDb());
+    } finally {
+      askingAgain = false;
+    }
   };
   (conn as unknown as { exec: (sql: string) => unknown }).exec = (sql: string) => {
     try {
       return exec(sql);
     } catch (err) {
-      if (STALE.test(String(err))) return again().exec(sql);
+      if (!askingAgain && STALE.test(String(err))) return again((c) => c.exec(sql));
       throw err;
     }
   };
@@ -150,9 +201,11 @@ export function retrying(conn: Conn): Conn {
     try {
       stmt = prepare(sql) as unknown as typeof stmt;
     } catch (err) {
-      if (STALE.test(String(err))) return again().prepare(sql);
+      if (!askingAgain && connectionLost(err)) return again((c) => c.prepare(sql)); // preparing changes nothing
       throw err;
     }
+    // after a dropped session the statement never ran; after any other fault only a read is asked again
+    const askAgain = (err: unknown) => !askingAgain && (isRead(sql) ? connectionLost(err) : STALE.test(String(err)));
     for (const m of ["run", "get", "all"]) {
       const f = stmt[m]?.bind(stmt);
       if (!f) continue;
@@ -160,7 +213,7 @@ export function retrying(conn: Conn): Conn {
         try {
           return f(...args);
         } catch (err) {
-          if (STALE.test(String(err))) return (again().prepare(sql) as unknown as typeof stmt)[m](...args);
+          if (askAgain(err)) return again((c) => (c.prepare(sql) as unknown as typeof stmt)[m](...args));
           throw err;
         }
       };
@@ -235,6 +288,13 @@ export function passwordProblem(password: string): string | null {
 export function appSetting(key: string, fallback: string): string {
   const r = homeDb().prepare(`SELECT value FROM app_settings WHERE "key" = ?`).get(key) as { value: string } | undefined;
   return r?.value ?? fallback;
+}
+
+/** Several at once, in one request. */
+export function setAppSettings(entries: [key: string, value: string][]): void {
+  homeDb()
+    .prepare(`INSERT INTO app_settings ("key", value) SELECT value->>0, value->>1 FROM json_each(?) WHERE true ON CONFLICT("key") DO UPDATE SET value = excluded.value`)
+    .run(JSON.stringify(entries));
 }
 
 export function setAppSetting(key: string, value: string): void {
