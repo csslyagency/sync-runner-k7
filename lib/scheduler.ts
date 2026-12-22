@@ -207,9 +207,9 @@ export const triggeredBy = (): string => (process.env.GITHUB_EVENT_NAME || (proc
 
 const KEEP_RUNS = 400;
 
-export function beginRun(stage: string, at = Date.now()): number {
+export function beginRun(stage: string, at = Date.now(), trigger = triggeredBy()): number {
   const t = iso(at);
-  return Number((homeDb().prepare(`INSERT INTO pipeline_runs (stage, "trigger", status, started_at, beat_at) VALUES (?, ?, 'running', ?, ?) RETURNING id`).get(stage, triggeredBy(), t, t) as { id: number }).id);
+  return Number((homeDb().prepare(`INSERT INTO pipeline_runs (stage, "trigger", status, started_at, beat_at) VALUES (?, ?, 'running', ?, ?) RETURNING id`).get(stage, trigger, t, t) as { id: number }).id);
 }
 
 export function endRun(id: number, status: Exclude<RunStatus, "running">, counts: Record<string, number>, error: string | null = null): void {
@@ -218,6 +218,38 @@ export function endRun(id: number, status: Exclude<RunStatus, "running">, counts
   if (id % 50 === 0) homeDb().prepare("DELETE FROM pipeline_runs WHERE id <= ?").run(id - KEEP_RUNS);
 }
 
+/** When the newest run of this stage began, or null when there's none on record. */
+export function lastBegan(stage: string): number | null {
+  const at = (homeDb().prepare("SELECT MAX(started_at) AS at FROM pipeline_runs WHERE stage = ?").get(stage) as { at: string | null }).at;
+  return at ? Date.parse(at) : null;
+}
+
 export function recentRuns(stage: string, limit = 30): PipelineRun[] {
   return homeDb().prepare("SELECT * FROM pipeline_runs WHERE stage = ? ORDER BY started_at DESC LIMIT ?").all(stage, limit) as PipelineRun[];
+}
+
+// ---------------------------------------------------------------- is anything being found?
+
+/** Three hours without a good look at the sources: said on every page, and once a day on Telegram. */
+export const STALE_AFTER_MS = 3 * 3_600_000;
+
+type GlobalWithStale = typeof globalThis & { __flStale?: Map<string, { at: number; since: string | null }> };
+
+/**
+ * Since when nothing new was looked for, if that's too long ago; null when all is well, or when
+ * there's no record yet. Asked on every page, so each server keeps the answer for a minute.
+ */
+export function discoveryStale(stage: "jobs" | "freelance", at = Date.now()): string | null {
+  const cache = ((globalThis as GlobalWithStale).__flStale ??= new Map());
+  const hit = cache.get(stage);
+  if (hit && at - hit.at < 60_000) return hit.since;
+  let since: string | null = null;
+  try {
+    const good = (homeDb().prepare("SELECT MAX(started_at) AS at FROM pipeline_runs WHERE stage = ? AND status IN ('done', 'partial')").get(stage) as { at: string | null }).at;
+    if (good && at - Date.parse(good) > STALE_AFTER_MS) since = good;
+  } catch {
+    // a notice is never worth a broken page
+  }
+  cache.set(stage, { at, since });
+  return since;
 }

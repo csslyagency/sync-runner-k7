@@ -5,6 +5,7 @@ import { AutopilotSwitch, type AutopilotState } from "./AutopilotSwitch";
 import { usePathname, useSearchParams } from "next/navigation";
 import { Suspense, useEffect, useState, type ReactNode } from "react";
 import Link, { NAV_EVENT, spare } from "./Link";
+import { LocalWhen } from "./LocalWhen";
 import { Logo } from "./Logo";
 import { PageLoading } from "./PageLoading";
 import { PendingButton } from "./PendingButton";
@@ -23,6 +24,7 @@ const NAV: { href: string; label: string; short: string; icon: IconName }[] = [
   { href: "/profile", label: "Profile", short: "Profile", icon: "user" as const },
   { href: "/guides", label: "Guides", short: "Guides", icon: "book" as const },
   { href: "/settings", label: "Settings", short: "Settings", icon: "settings" as const },
+  { href: "/health", label: "Health", short: "Health", icon: "pulse" as const },
 ];
 // sidebar section labels, shown above the first item of each group
 const SECTION_START: Record<string, string> = { "/dashboard": "Workspace", "/fit": "You", "/guides": "Help" };
@@ -41,6 +43,7 @@ const FREELANCE_NAV: typeof NAV = [
   { href: "/f/sources", label: "Job sources", short: "Sources", icon: "globe" },
   { href: "/f/profile", label: "Business profile", short: "Profile", icon: "user" },
   { href: "/f/settings", label: "Settings", short: "Settings", icon: "settings" },
+  { href: "/health", label: "Health", short: "Health", icon: "pulse" },
 ];
 const FREELANCE_SECTIONS: Record<string, string> = { "/f": "Freelance & Contractor", "/f/profile": "You" };
 const FREELANCE_TABS = ["/f", "/f/opportunities", "/f/proposals", "/f/clients", "/f/settings"];
@@ -161,6 +164,7 @@ export function AppChrome({
   autopilot,
   account,
   aiProblem = null,
+  stale = null,
   unreadReplies = 0,
   workspace,
 }: {
@@ -175,13 +179,16 @@ export function AppChrome({
   autopilot: AutopilotState;
   /** Gemini keeps failing and nothing covers for it: why */
   aiProblem?: string | null;
+  /** nothing new has been looked for since then (lib/scheduler.ts, discoveryStale) */
+  stale?: string | null;
   /** replies you haven't read yet (Replies page) */
   unreadReplies?: number;
   /** accounts mode: the workspace this is (lib/workspaces.ts); its menu and its switch */
   workspace?: { kind: "jobs" | "freelance"; name: string };
 }) {
   const free = workspace?.kind === "freelance";
-  const nav = free ? FREELANCE_NAV : NAV;
+  // Health follows the scheduled work of a ColdDoor with accounts
+  const nav = free ? FREELANCE_NAV : workspace ? NAV : NAV.filter((n) => n.href !== "/health");
   const tabs = free ? FREELANCE_TABS : TABS;
   const sections = free ? FREELANCE_SECTIONS : SECTION_START;
   const home = free ? "/f" : "/dashboard";
@@ -384,6 +391,12 @@ export function AppChrome({
             <Link href={`${settingsHref}#connections`} className="mb-5 block rounded-2xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-900 transition hover:border-red-300" role="alert">
               <span className="font-semibold">Gemini isn&apos;t writing:</span> {aiProblem.slice(0, 220)}{" "}
               <span className="whitespace-nowrap font-medium underline">Fix it in Settings, or add Claude as backup →</span>
+            </Link>
+          )}
+          {stale && path !== "/health" && (
+            <Link href="/health" className="mb-5 block rounded-2xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-900 transition hover:border-amber-300" role="status">
+              <span className="font-semibold">No new {free ? "opportunities" : "jobs"} looked for</span> since <LocalWhen iso={stale} />.{" "}
+              <span className="whitespace-nowrap font-medium underline">See Health →</span>
             </Link>
           )}
           {elsewhere && slow && <PageLoading path={path} />}

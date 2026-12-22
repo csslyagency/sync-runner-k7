@@ -31,10 +31,14 @@ export type IconName =
   | "eye"
   | "eyeOff"
   | "bell"
-  | "briefcase";
+  | "briefcase"
+  | "pulse"
+  | "alert";
 
 const PATHS: Record<IconName, string> = {
   menu: "M4 6h16M4 12h16M4 18h16",
+  pulse: "M3 12h4l3-8 4 16 3-8h4",
+  alert: "M12 3.5 2.5 20h19L12 3.5ZM12 10v4.5M12 17.3h.01",
   chart: "M4 20h16M7 16v-5M12 16V6M17 16v-8",
   briefcase: "M4 8h16v11a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V8Zm5 0V6a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2M4 13h16",
   book: "M4 5.5A2.5 2.5 0 0 1 6.5 3H12v16H6.5A2.5 2.5 0 0 0 4 21.5v-16Zm16 0A2.5 2.5 0 0 0 17.5 3H12v16h5.5a2.5 2.5 0 0 1 2.5 2.5v-16Z",
@@ -142,6 +146,26 @@ export function Stat({
     </Link>
   ) : (
     inner
+  );
+}
+
+/** How much of a limit is used: green, amber from 60%, red from 85%, always with the numbers. */
+export function Meter({ label, used, limit, fmt = (n) => n.toLocaleString() }: { label: string; used: number; limit: number; fmt?: (n: number) => string }) {
+  const pct = limit > 0 ? Math.min(100, Math.round((used / limit) * 100)) : 0;
+  const tone = pct >= 85 ? "bg-red-500" : pct >= 60 ? "bg-amber-500" : "bg-emerald-500";
+  return (
+    <div className="rounded-xl bg-canvas p-3">
+      <div className="flex justify-between gap-2 text-[12px] text-muted">
+        <span>{label}</span>
+        <span className="tabular-nums">{pct}%</span>
+      </div>
+      <p className="mt-0.5 text-sm font-medium tabular-nums">
+        {fmt(used)} <span className="font-normal text-muted">of {fmt(limit)}</span>
+      </p>
+      <div className="mt-2 h-1.5 overflow-hidden rounded-full bg-line" role="meter" aria-label={label} aria-valuemin={0} aria-valuemax={100} aria-valuenow={pct}>
+        <div className={`h-full rounded-full ${tone}`} style={{ width: `${pct}%` }} />
+      </div>
+    </div>
   );
 }
 

@@ -5,15 +5,15 @@ import { useEffect, useMemo, useRef, useState } from "react";
 /**
  * Emails sent per day (first emails and follow-ups stacked), bucketed by the viewer's own day.
  * Hover or focus a day for its numbers; the table view lists every day.
- * Colours: categorical slots 1–2 of the reference palette (validated for colour-blind separation).
+ * Colours: the app's chart colours 1 and 2 (globals.css), checked for colour-blind readers in both themes.
  */
 
-const FIRST = "#257de0";
-const FOLLOW = "#f47230";
-const INK = "#191919";
-const INK_2 = "#666666";
-const GRID = "#e7e7e7";
-const AXIS = "#c2c2c2";
+const FIRST = "var(--viz-1)";
+const FOLLOW = "var(--viz-2)";
+const INK = "var(--viz-ink)";
+const INK_2 = "var(--viz-ink-2)";
+const GRID = "var(--viz-grid)";
+const AXIS = "var(--viz-axis)";
 const RANGES = [7, 30, 60] as const;
 
 type Day = { key: string; label: string; first: number; followup: number; replies: number };

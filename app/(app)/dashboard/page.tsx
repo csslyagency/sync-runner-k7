@@ -341,9 +341,7 @@ export default async function DashboardPage() {
             </div>
             <div>
               <p className="text-xs font-medium uppercase tracking-wide text-faint">Next refresh</p>
-              <p>
-                About <LocalTime iso={ps.nextFetch} />
-              </p>
+              <p>{ps.nextFetch ? <>About <LocalWhen iso={ps.nextFetch} /></> : "No time to go by yet"}</p>
             </div>
           </div>
         </div>

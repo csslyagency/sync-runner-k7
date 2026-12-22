@@ -7,6 +7,7 @@ import Daily from "@/app/(app)/daily/outline";
 import Dashboard from "@/app/(app)/dashboard/outline";
 import Fit from "@/app/(app)/fit/outline";
 import Guides from "@/app/(app)/guides/outline";
+import Health from "@/app/(app)/health/outline";
 import Job from "@/app/(app)/jobs/[id]/outline";
 import Jobs from "@/app/(app)/jobs/outline";
 import Outbox from "@/app/(app)/outbox/outline";
@@ -18,7 +19,7 @@ import Startups from "@/app/(app)/startups/outline";
 import Welcome from "@/app/(app)/welcome/outline";
 
 const PAGES: Record<string, ComponentType> = {
-  "/": Matches, "/account": Account, "/admin": Admin, "/alerts": Alerts, "/daily": Daily, "/dashboard": Dashboard, "/fit": Fit, "/guides": Guides,
+  "/": Matches, "/account": Account, "/admin": Admin, "/alerts": Alerts, "/daily": Daily, "/dashboard": Dashboard, "/fit": Fit, "/guides": Guides, "/health": Health,
   "/jobs": Jobs, "/outbox": Outbox, "/profile": Profile, "/replies": Replies, "/settings": Settings, "/startups": Startups, "/welcome": Welcome,
 };
 

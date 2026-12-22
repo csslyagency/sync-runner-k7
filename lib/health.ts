@@ -1,0 +1,249 @@
+import { homeDb, tursoUsage } from "./accounts";
+import { db } from "./db";
+import { ALL_SOURCES, SOURCE_EVERY, SOURCE_NAMES } from "./ingest/names";
+import { freelanceDb } from "./freelance/schema";
+import { SOURCES } from "./freelance/sources";
+import { leaseHeld, recentRuns, sourceHealth, STALE_AFTER_MS, type PipelineRun, type RunStatus, type SourceHealth } from "./scheduler";
+import type { Tenant } from "./tenant";
+
+/**
+ * The Health page: is ColdDoor finding things, how often, and what's in the way. Read from the
+ * records the scheduled runs keep (lib/scheduler.ts) and from the workspace's own database. People
+ * see the shared sources and their own workspace; only an owner sees totals over every account.
+ */
+
+export type StageName = "jobs" | "freelance" | "autopilot";
+
+export const STAGES: Record<StageName, { name: string; lease: string; everyMinutes: number }> = {
+  jobs: { name: "Finding jobs", lease: "jobs-refresh", everyMinutes: 20 },
+  freelance: { name: "Finding freelance and contract work", lease: "freelance-pass", everyMinutes: 20 },
+  autopilot: { name: "Email autopilots", lease: "autopilots", everyMinutes: 60 },
+};
+
+export interface RunLine {
+  id: number;
+  at: string;
+  /** minutes since the run before it began */
+  gapMin: number | null;
+  ms: number | null;
+  status: RunStatus | "cut off";
+  trigger: string;
+  counts: Record<string, number>;
+  error: string | null;
+}
+
+export interface StageReport {
+  stage: StageName;
+  name: string;
+  /** how often it's meant to run */
+  everyMinutes: number;
+  workingSince: string | null;
+  lastGoodAt: string | null;
+  last: RunLine | null;
+  usualGapMin: number | null;
+  nextExpected: string | null;
+  stale: boolean;
+  day: { runs: number; meant: number; failed: number; longestGapMin: number | null };
+  runs: RunLine[];
+}
+
+const MIN = 60_000;
+const TRIGGERS: Record<string, string> = {
+  schedule: "GitHub's own schedule",
+  workflow_dispatch: "the outside trigger, or by hand",
+  website: "the website",
+  visit: "someone opened a page",
+  web_cron: "the website's trigger address",
+  manual: "by hand",
+};
+const median = (list: number[]): number | null => (list.length ? [...list].sort((a, b) => a - b)[Math.floor((list.length - 1) / 2)] : null);
+
+function parse(counts: string): Record<string, number> {
+  try {
+    return JSON.parse(counts) as Record<string, number>;
+  } catch {
+    return {};
+  }
+}
+
+/** What the runs on record say about one stage (`rows` newest first). */
+export function stageReport(stage: StageName, rows: PipelineRun[], held: { since: string } | null, at = Date.now()): StageReport {
+  const { name } = STAGES[stage];
+  const everyMinutes = parse(rows.find((r) => parse(r.counts).every)?.counts ?? "{}").every || STAGES[stage].everyMinutes;
+  const lines = rows.map((r, i): RunLine => {
+    const before = rows[i + 1];
+    const ended = r.finished_at ? Date.parse(r.finished_at) : null;
+    return {
+      id: r.id,
+      at: r.started_at,
+      gapMin: before ? Math.max(0, Math.round((Date.parse(r.started_at) - Date.parse(before.started_at)) / MIN)) : null,
+      ms: ended ? ended - Date.parse(r.started_at) : null,
+      // still "running" with nobody holding the lease: its worker was stopped half-way
+      status: r.status === "running" && (!held || i > 0) ? "cut off" : r.status,
+      trigger: TRIGGERS[r.trigger] ?? "by hand",
+      counts: parse(r.counts),
+      error: r.error,
+    };
+  });
+  const good = lines.find((l) => l.status === "done" || l.status === "partial")?.at ?? null;
+  const day = lines.filter((l) => at - Date.parse(l.at) < 24 * 60 * MIN);
+  const gaps = day.map((l) => l.gapMin).filter((g): g is number => g !== null);
+  // the hole that's open right now counts as well
+  const now = lines[0] ? Math.round((at - Date.parse(lines[0].at)) / MIN) : null;
+  const usual = median(lines.slice(0, 12).flatMap((l) => (l.gapMin === null ? [] : [l.gapMin])));
+  const last = lines.find((l) => l.status !== "running") ?? null;
+  const next = lines[0] ? Date.parse(lines[0].at) + Math.max(usual ?? everyMinutes, everyMinutes) * MIN : null;
+  // a day that began before the first run on record is only counted from there
+  const covered = lines.length ? Math.min(24 * 60, Math.max(everyMinutes, (at - Date.parse(lines[lines.length - 1].at)) / MIN)) : 0;
+  return {
+    stage,
+    name,
+    everyMinutes,
+    workingSince: held?.since ?? null,
+    lastGoodAt: good,
+    last,
+    usualGapMin: usual,
+    nextExpected: next ? new Date(next).toISOString() : null,
+    stale: good !== null && at - Date.parse(good) > STALE_AFTER_MS,
+    day: { runs: day.length, meant: Math.round(covered / everyMinutes), failed: day.filter((l) => l.status === "failed" || l.status === "cut off").length, longestGapMin: gaps.length || now !== null ? Math.max(...gaps, now ?? 0) : null },
+    runs: day,
+  };
+}
+
+/** When jobs are next looked for, from how often that has really been happening; null without a record. */
+export function nextJobsRun(): string | null {
+  const rows = recentRuns("jobs", 13);
+  return rows.length ? stageReport("jobs", rows, null).nextExpected : null;
+}
+
+// ---------------------------------------------------------------- sources
+
+export type SourceState = "ok" | "late" | "resting" | "never";
+export interface SourceLine {
+  id: string;
+  name: string;
+  everyMinutes: number;
+  state: SourceState;
+  /** in plain words, when something's wrong */
+  problem: string | null;
+  lastGoodAt: string | null;
+  nextDueAt: string | null;
+  ms: number | null;
+  found: number | null;
+  added: number | null;
+}
+
+/** The short codes the runs keep, in words. */
+export function inWords(code: string | null): string {
+  if (!code) return "failed";
+  const http = /^http_(\d+)$/.exec(code)?.[1];
+  if (http) return http === "403" || http === "401" ? `refused us (${http})` : http === "404" ? "its page has moved (404)" : Number(http) >= 500 ? `had a fault of its own (${http})` : `answered ${http}`;
+  return (
+    {
+      rate_limited: "asked us to come back later",
+      timeout: "didn't answer in time",
+      network: "couldn't be reached",
+      format: "answered in a form ColdDoor doesn't know",
+      not_ready: "waits for the job refresh",
+      connection: "a database didn't answer",
+      limit: "a free-plan limit was reached",
+      lease_lost: "another run took over",
+    } as Record<string, string>
+  )[code] ?? "failed";
+}
+
+export function sourceLines(list: { id: string; name: string; everyMinutes: number }[], health: Map<string, SourceHealth>, at = Date.now()): SourceLine[] {
+  return list.map((s) => {
+    const h = health.get(s.id);
+    const every = h?.every_minutes ?? s.everyMinutes;
+    const good = h?.last_success_at ?? null;
+    const failing = (h?.failures ?? 0) > 0;
+    // late: twice its own interval and at least three hours without a good read
+    const late = good !== null && at - Date.parse(good) > Math.max(2 * every * MIN, STALE_AFTER_MS);
+    return {
+      id: s.id,
+      name: s.name,
+      everyMinutes: every,
+      state: failing ? "resting" : !good ? "never" : late ? "late" : "ok",
+      problem: failing ? `${inWords(h!.last_error)}${h!.failures > 1 ? `, ${h!.failures} times in a row` : ""}` : null,
+      lastGoodAt: good,
+      nextDueAt: h?.next_due_at ?? null,
+      ms: h?.last_ms ?? null,
+      found: h?.last_count ?? null,
+      added: h?.last_added ?? null,
+    };
+  });
+}
+
+// ---------------------------------------------------------------- the page
+
+export interface QueueLine {
+  label: string;
+  count: number;
+  /** the oldest one's date, or the next one's when it's a plan */
+  at: string | null;
+  when: "oldest" | "next";
+  href: string;
+}
+export interface HealthReport {
+  stages: StageReport[];
+  sources: SourceLine[];
+  mine: { updatedAt: string | null; failures: number; problem: string | null; added: number | null };
+  queues: QueueLine[];
+  autopilot: { status: string; at: string; message: string } | null;
+  plan: Awaited<ReturnType<typeof tursoUsage>>;
+}
+
+const RUNS_READ = 90; // a day at every 20 minutes, and a little
+
+export async function healthReport(me: Tenant): Promise<HealthReport> {
+  const free = me.workspace?.kind === "freelance";
+  const owner = me.role === "admin";
+  const report = (stage: StageName) => stageReport(stage, recentRuns(stage, RUNS_READ), leaseHeld(STAGES[stage].lease));
+  const own: StageName = free ? "freelance" : "jobs";
+  const stages: StageName[] = owner ? (free ? ["freelance", "jobs", "autopilot"] : ["jobs", "autopilot", "freelance"]) : [own];
+  const sources = free
+    ? sourceLines(SOURCES.filter((s) => s.status === "integrated").map((s) => ({ id: s.id, name: s.name, everyMinutes: s.everyMinutes ?? 60 })), sourceHealth("freelance"))
+    : sourceLines(ALL_SOURCES.map((id) => ({ id, name: SOURCE_NAMES[id], everyMinutes: SOURCE_EVERY[id] })), sourceHealth("jobs"));
+  const feed = (
+    free
+      ? homeDb().prepare("SELECT checked_at, failures, last_error, last_added AS added FROM workspace_feeds WHERE workspace_id = ?").get(me.workspace!.id)
+      : homeDb().prepare("SELECT checked_at, failures, last_error, last_jobs AS added FROM account_feeds WHERE user_id = ?").get(me.userId)
+  ) as { checked_at: string | null; failures: number; last_error: string | null; added: number | null } | undefined;
+  return {
+    stages: stages.map(report),
+    sources,
+    mine: { updatedAt: feed?.checked_at ?? null, failures: feed?.failures ?? 0, problem: feed?.failures ? inWords(feed.last_error?.split(":")[0] ?? null) : null, added: feed?.added ?? null },
+    queues: free ? freelanceQueues() : jobQueues(),
+    autopilot: free ? null : ((db().prepare("SELECT status, COALESCE(finished_at, started_at) AS at, COALESCE(message, '') AS message FROM runs WHERE kind = 'autopilot' ORDER BY id DESC LIMIT 1").get() as HealthReport["autopilot"] | undefined) ?? null),
+    plan: owner ? await tursoUsage() : null,
+  };
+}
+
+function jobQueues(): QueueLine[] {
+  const r = db()
+    .prepare(
+      `SELECT COALESCE(SUM(status = 'draft'), 0) AS review, MIN(CASE WHEN status = 'draft' THEN created_at END) AS reviewAt,
+         COALESCE(SUM(status = 'approved'), 0) AS approved, MIN(CASE WHEN status = 'approved' THEN updated_at END) AS approvedAt,
+         COALESCE(SUM(status = 'scheduled'), 0) AS planned, MIN(CASE WHEN status = 'scheduled' THEN sent_at END) AS plannedAt,
+         COALESCE(SUM(status = 'failed'), 0) AS failed, MIN(CASE WHEN status = 'failed' THEN updated_at END) AS failedAt
+       FROM drafts WHERE status IN ('draft', 'approved', 'scheduled', 'failed')`,
+    )
+    .get() as Record<string, number & string>;
+  return [
+    { label: "Emails to review", count: Number(r.review), at: r.reviewAt || null, when: "oldest", href: "/outbox" },
+    { label: "Approved, waiting for a time", count: Number(r.approved), at: r.approvedAt || null, when: "oldest", href: "/outbox?tab=approved" },
+    { label: "Planned", count: Number(r.planned), at: r.plannedAt || null, when: "next", href: "/outbox?tab=scheduled" },
+    { label: "Failed, to look at again", count: Number(r.failed), at: r.failedAt || null, when: "oldest", href: "/outbox" },
+  ];
+}
+
+function freelanceQueues(): QueueLine[] {
+  const conn = freelanceDb(); // makes the tables in a workspace nothing was opened in yet
+  const o = conn.prepare("SELECT COUNT(*) AS n, MIN(first_seen_at) AS at FROM opportunities WHERE status = 'new'").get() as { n: number; at: string | null };
+  const p = conn.prepare("SELECT COUNT(*) AS n, MIN(created_at) AS at FROM proposals WHERE status = 'draft'").get() as { n: number; at: string | null };
+  return [
+    { label: "Opportunities to look at", count: Number(o.n), at: o.at, when: "oldest", href: "/f/opportunities" },
+    { label: "Proposals not sent yet", count: Number(p.n), at: p.at, when: "oldest", href: "/f/proposals" },
+  ];
+}

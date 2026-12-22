@@ -39,6 +39,16 @@
 
 :root {
   color-scheme: light;
+  /* charts: one set for the whole app, checked for colour-blind readers on white and on the dark card (theme-dark.css) */
+  --viz-1: #257de0;
+  --viz-2: #f47230;
+  --viz-3: #00b894;
+  --viz-4: #f2a600;
+  --viz-critical: #dc3c3d;
+  --viz-ink: var(--color-ink);
+  --viz-ink-2: var(--color-muted);
+  --viz-grid: var(--color-line);
+  --viz-axis: #c2c0cc;
 }
 
 html {

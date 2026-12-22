@@ -1,5 +1,6 @@
 import { AppChrome } from "@/components/AppChrome";
 import { authEnabled } from "@/lib/auth";
+import { discoveryStale } from "@/lib/scheduler";
 import { chromeStatus } from "@/lib/secrets";
 import { signedIn } from "@/lib/session";
 import { smtpConfig } from "@/lib/settings";
@@ -21,6 +22,7 @@ export default async function AppLayout({ children }: { children: React.ReactNod
       signOut={authEnabled() || Boolean(me)}
       autopilot={st.autopilot}
       aiProblem={st.aiProblem}
+      stale={me ? discoveryStale(me.workspace?.kind ?? "jobs") : null}
       unreadReplies={st.unreadReplies}
       account={me ? { name: me.name, email: me.email, admin: me.role === "admin" } : undefined}
       workspace={me ? { kind: me.workspace?.kind ?? "jobs", name: me.workspace?.name ?? "Regular Jobs" } : undefined}

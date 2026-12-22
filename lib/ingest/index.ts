@@ -1,6 +1,7 @@
 import { enrichCompanies } from "../contacts";
 import { db } from "../db";
 import { sourceCode, type SourceCode } from "../freelance/fetch";
+import { ALL_SOURCES, SOURCE_NAMES, type Source } from "./names";
 import type { RunLogger } from "../runner";
 import { rescoreAll } from "../score";
 import { getSettings } from "../settings";
@@ -13,10 +14,7 @@ import { collectHackerNews } from "./hn";
 import { mergeDuplicateCompanies } from "./store";
 import { collectYc } from "./yc";
 
-export type Source = "hn" | "yc" | "boards" | "ats" | "apis" | "funding" | "directory";
-export const ALL_SOURCES: Source[] = ["hn", "yc", "boards", "ats", "apis", "funding", "directory"];
 
-export const SOURCE_NAMES: Record<Source, string> = { hn: "Hacker News", yc: "Y Combinator", boards: "Remote job boards", ats: "Company job boards", apis: "Job APIs", funding: "Funding news", directory: "Board directory" };
 
 /** How one source's read went, for the Health page. `count` is null when it failed. */
 export interface SourceOutcome {

@@ -1,7 +1,8 @@
 import { db } from "./db";
 import { pipelinePrefs } from "./pipeline";
 import { getSettings } from "./settings";
-import { tenantBag } from "./tenant";
+import { nextJobsRun } from "./health";
+import { multiUser, tenantBag } from "./tenant";
 
 /** Dashboard → Job pipeline: what was found, how fresh it is, what's queued and how sending goes. */
 export interface PipelineStats {
@@ -9,7 +10,7 @@ export interface PipelineStats {
   emails: { sentToday: number; pending: number; failed: number; held: number; sent30: number; bounced30: number; bounceRate: number | null; trusted: number };
   sources: { source: string; open: number; new24h: number; newest: string | null }[];
   lastFetch: { at: string; status: string } | null;
-  nextFetch: string;
+  nextFetch: string | null;
   mode: string;
   maxAgeHours: number;
 }
@@ -42,6 +43,17 @@ function jobStats(min: number): Pick<PipelineStats, "jobs" | "sources"> {
   return value;
 }
 
+/** From how often the refresh has really been running; null when nothing's on record (or it's overdue). */
+function nextFetch(): string | null {
+  if (!multiUser()) return null;
+  try {
+    const next = nextJobsRun();
+    return next && Date.parse(next) > Date.now() - 60 * 60_000 ? next : null;
+  } catch {
+    return null;
+  }
+}
+
 export function pipelineStats(): PipelineStats {
   const conn = db();
   const s = getSettings();
@@ -70,9 +82,5 @@ export function pipelineStats(): PipelineStats {
   const run = conn.prepare("SELECT status, COALESCE(finished_at, started_at) AS at FROM runs WHERE kind = 'ingest' ORDER BY id DESC LIMIT 1").get() as
     | { status: string; at: string }
     | undefined;
-  // the hourly refresh is started at 5 minutes past each hour (UTC)
-  const next = new Date();
-  next.setUTCMinutes(5, 0, 0);
-  if (next.getTime() <= Date.now()) next.setUTCHours(next.getUTCHours() + 1);
-  return { jobs, emails, sources, lastFetch: run ?? null, nextFetch: next.toISOString(), mode: s.send_mode, maxAgeHours: pipelinePrefs().maxAgeHours };
+  return { jobs, emails, sources, lastFetch: run ?? null, nextFetch: nextFetch(), mode: s.send_mode, maxAgeHours: pipelinePrefs().maxAgeHours };
 }

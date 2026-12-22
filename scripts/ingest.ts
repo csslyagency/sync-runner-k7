@@ -52,7 +52,8 @@ async function waitForNetwork() {
 }
 
 async function main() {
-  const { ALL_SOURCES, refreshStartups } = await import("../lib/ingest");
+  const { refreshStartups } = await import("../lib/ingest");
+  const { ALL_SOURCES } = await import("../lib/ingest/names");
   const { getRun, sleep, startRun } = await import("../lib/runner");
   const { db } = await import("../lib/db");
   type Source = (typeof ALL_SOURCES)[number];

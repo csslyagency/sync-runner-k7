@@ -11,6 +11,11 @@ html.dark {
   --color-brand-50: #1c1935;
   --color-brand-100: #272149;
   --color-brand-200: #3a3172;
+  --viz-1: #338ced;
+  --viz-2: #e76624;
+  --viz-3: #00a888;
+  --viz-4: #d28e05;
+  --viz-axis: #4a4760;
 }
 html.dark body {
   background:
