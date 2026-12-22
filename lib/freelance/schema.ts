@@ -1,4 +1,5 @@
 import { db } from "../db";
+import { putSetting, setting } from "../settings";
 import { tenantBag } from "../tenant";
 
 /**
@@ -91,6 +92,28 @@ CREATE INDEX IF NOT EXISTS proposals_status ON proposals (status, updated_at);
 CREATE INDEX IF NOT EXISTS proposals_client ON proposals (client_id);
 `;
 
+/** Columns added after a table was first made: [table, column, type]. Nothing is ever renamed or dropped. */
+const ADDED: [string, string, string][] = [
+  // 22 Dec (the mailbox): which address a proposal went from, and its Message-ID
+  ["proposals", "sent_via", "TEXT"],
+  ["proposals", "message_id", "TEXT"],
+  // the shared pool (lib/freelance/pool.ts): what the listing said when it was last written down, so
+  // only a listing that really changed is written again; its Apply page, to know one opening on two
+  // sources; and when its source took it down
+  ["opportunities", "content_hash", "TEXT"],
+  ["opportunities", "link_key", "TEXT"],
+  ["opportunities", "closed_at", "TEXT"],
+];
+
+/** After the columns exist. Chosen from the query plans of the pass (docs/freelance-pipeline.md). */
+const INDEXES = `
+CREATE INDEX IF NOT EXISTS opportunities_link ON opportunities (link_key) WHERE link_key IS NOT NULL;
+CREATE INDEX IF NOT EXISTS opportunities_expires ON opportunities (expires_at) WHERE expires_at IS NOT NULL;
+`;
+
+/** Bump when SCHEMA, ADDED or INDEXES change: a workspace that has this version skips the checks. */
+const FREELANCE_SCHEMA_VERSION = "2";
+
 type Bag = { __flFreelanceReady?: boolean };
 
 /** This freelance workspace's database, with its tables. */
@@ -98,11 +121,16 @@ export function freelanceDb() {
   const c = db();
   const bag = tenantBag<Bag>();
   if (!bag.__flFreelanceReady) {
-    c.exec(SCHEMA);
-    // added 22 Dec (the mailbox): which address a proposal went from, and its Message-ID
-    const cols = new Set((c.prepare("PRAGMA table_info(proposals)").all() as { name: string }[]).map((x) => x.name));
-    if (!cols.has("sent_via")) c.exec("ALTER TABLE proposals ADD COLUMN sent_via TEXT");
-    if (!cols.has("message_id")) c.exec("ALTER TABLE proposals ADD COLUMN message_id TEXT");
+    if (setting("freelance_schema") !== FREELANCE_SCHEMA_VERSION) {
+      c.exec(SCHEMA);
+      const have = new Map<string, Set<string>>();
+      for (const [table, column, type] of ADDED) {
+        if (!have.has(table)) have.set(table, new Set((c.prepare(`PRAGMA table_info(${table})`).all() as { name: string }[]).map((x) => x.name)));
+        if (!have.get(table)!.has(column)) c.exec(`ALTER TABLE ${table} ADD COLUMN ${column} ${type}`);
+      }
+      c.exec(INDEXES);
+      putSetting("freelance_schema", FREELANCE_SCHEMA_VERSION);
+    }
     bag.__flFreelanceReady = true;
   }
   return c;

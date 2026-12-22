@@ -158,8 +158,16 @@ export function freshness(postedAt: string | null, at = Date.now()): Freshness {
 }
 
 const escape = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-/** A skill as a whole word ("Go" isn't "good", "C++" and "Node.js" work). */
-const wordRe = (w: string) => new RegExp(`(^|[^a-z0-9+#.])${escape(w.toLowerCase())}($|[^a-z0-9+#])`, "i");
+const wordRes = new Map<string, RegExp>();
+/** A skill as a whole word ("Go" isn't "good", "C++" and "Node.js" work). Kept: a pass asks for the same few thousands of times. */
+function wordRe(w: string): RegExp {
+  let re = wordRes.get(w);
+  if (!re) {
+    if (wordRes.size > 5000) wordRes.clear();
+    wordRes.set(w, (re = new RegExp(`(^|[^a-z0-9+#.])${escape(w.toLowerCase())}($|[^a-z0-9+#])`, "i")));
+  }
+  return re;
+}
 
 /** How well it fits the business profile: points a person can follow, and why. */
 export function fit(f: Pick<Found, "title" | "text" | "tags">, p: Pick<BusinessProfile, "skills" | "services">): { score: number | null; why: string[] } {

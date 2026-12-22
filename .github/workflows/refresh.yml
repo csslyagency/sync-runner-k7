@@ -85,6 +85,7 @@ jobs:
         env:
           FOUNDERLINE_MULTI_USER: "1"
           FOUNDERLINE_HOME_DB_URL: ${{ secrets.FOUNDERLINE_HOME_DB_URL }}
+          FOUNDERLINE_CATALOG_DB_URL: ${{ secrets.FOUNDERLINE_CATALOG_DB_URL }} # the shared pool of freelance listings
           FOUNDERLINE_GROUP_TOKEN: ${{ secrets.FOUNDERLINE_GROUP_TOKEN }}
         run: npx tsx scripts/freelance-pass.ts
       - uses: actions/cache/save@v4
