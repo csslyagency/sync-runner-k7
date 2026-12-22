@@ -6,11 +6,12 @@ import { gmailReady, linkedInAlertEmails, syncReplies } from "./gmail";
 import { parseLinkedInAlert, saveAlertJobs } from "./linkedin-alerts";
 import { gasReady, syncGoogle } from "./gas";
 import { syncDeliveries } from "./delivery";
-import { scheduleApproved, sendBlockers, sendDueGmail, sendingProvider } from "./mailer";
+import { recallPlanned, scheduleApproved, sendBlockers, sendDueGmail, sendingProvider } from "./mailer";
 import type { RunLogger } from "./runner";
 import { noteDay } from "./send-days";
 import { settleUnsure } from "./send-state";
 import { getSettings, putSetting, setting } from "./settings";
+import { stoppedForAll } from "./stop";
 
 /**
  * The run after each refresh (on your Mac):
@@ -30,6 +31,13 @@ export async function runAutopilot(log: RunLogger): Promise<string> {
   const replies = await checkReplies(log);
   await settleUnsure(log);
   const alerts = await linkedInAlerts(log);
+  if (stoppedForAll()) {
+    // ColdDoor's owner pressed the emergency stop (Admin): what's planned comes back, and nothing new goes
+    const r = await recallPlanned(log);
+    if (gasReady()) await syncGoogle(log, { wait: true }); // what Google sent before it heard of it is written down
+    noteDay({ runs: 1, paused: 1 });
+    return `Paused (everything automatic is stopped by ColdDoor's owner): nothing written or scheduled${r.back ? `; ${r.back} planned ones taken back` : ""}${replies.note ? `; ${replies.note}` : ""}`;
+  }
   let s = getSettings(); // read after the Gmail check: a run of bounces there pauses everything
   if (s.automation_paused) {
     noteDay({ runs: 1, paused: 1 });
@@ -80,6 +88,7 @@ export async function runAutopilot(log: RunLogger): Promise<string> {
     const g = gasReady() ? await syncGoogle(log, { wait: true }) : await sendDueGmail(log);
     return `${[...parts, g.note].filter(Boolean).join("; ")} (new ones wait for your review)`;
   }
+  if (stoppedForAll()) return `${parts.join("; ")}; stopped by ColdDoor's owner, so nothing was approved or planned`;
   const approved = await autoApprove(newIds, log);
   const provider = sendingProvider();
   if (provider !== "brevo" && provider !== "gmail")

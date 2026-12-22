@@ -9,6 +9,7 @@ import { getSecret } from "./secrets";
 import { startRun, sleep, type RunLogger } from "./runner";
 import { getSettings, isWorkAddress, putSetting, setting, smtpConfig } from "./settings";
 import { gmailAddress, gmailPassword, gmailReady } from "./gmail-account";
+import { mailboxTimes } from "./mailbox-ledger";
 import { gasCancel, gasReady, syncGoogle } from "./gas";
 import { cleanControl } from "./text";
 import { holdStaleEmails } from "./freshness";
@@ -19,6 +20,7 @@ import { tenantBag } from "./tenant";
 import { gmailSentFor, repeatProblem, sentIn } from "./repeat-guard";
 import { noteDay } from "./send-days";
 import { claimDraft, markUnsure, neverLeft, notReached, oneAtATime, settleClaim, settleUnsure } from "./send-state";
+import { STOPPED_NOTE, stoppedForAll } from "./stop";
 
 /**
  * Sending rules (all enforced here, not just in the UI):
@@ -102,11 +104,24 @@ export const sentToday = () => sentOn();
 
 /** Sent (or due to go) in the 24 hours before t: what Gmail's limit counts. */
 export function sentInLast24h(t = Date.now()): number {
-  return (
+  const own = (
     db()
       .prepare(`SELECT COUNT(*) AS n FROM drafts WHERE ${COUNTED} AND sent_at > ? AND sent_at <= ?`)
       .get(new Date(t - DAY).toISOString(), new Date(t).toISOString()) as { n: number }
   ).n;
+  return own + elsewhereFromGmail(t - DAY, t).length;
+}
+
+/** What your contractor or freelance workspaces send from the same Gmail (lib/mailbox-ledger.ts): one mailbox has one limit. */
+export function elsewhereFromGmail(from: number, to = Infinity): number[] {
+  if (getSettings().send_via !== "gmail" || !gmailAddress()) return [];
+  return mailboxTimes(gmailAddress(), from).filter((x) => x <= to);
+}
+
+/** When this job search sent from its Gmail, or is going to, from `since` on: for client work that shares the mailbox. */
+export function gmailSendTimes(since: number): number[] {
+  const rows = db().prepare(`SELECT sent_at FROM drafts WHERE ${COUNTED} AND provider = 'gmail' AND sent_at > ? ORDER BY sent_at`).all(new Date(since).toISOString()) as { sent_at: string }[];
+  return rows.map((r) => Date.parse(r.sent_at)).filter(Number.isFinite);
 }
 
 export function dailyAllowance(): { cap: number; used: number; left: number; warming: boolean } {
@@ -194,6 +209,7 @@ export function sendBlockers(): string[] {
   const s = getSettings();
   if (s.send_mode === "draft") return ["Draft-only mode is on: ColdDoor writes emails but never sends them. Change it in Settings → Sending."];
   if (s.send_mode === "dryrun") return ["Dry run is on: ColdDoor shows what it would send but sends nothing. Change it in Settings → Sending."];
+  if (stoppedForAll()) return [STOPPED_NOTE];
   const provider = sendingProvider();
   const out: string[] = [];
   if (!provider) {
@@ -297,7 +313,7 @@ function localParts(t: number, tz: string): { hour: number; minute: number; week
   return { hour: Number(parts.hour), minute: Number(parts.minute), weekday: parts.weekday };
 }
 
-function inWindow(t: number, tz: string, s: Settings): boolean {
+export function inWindow(t: number, tz: string, s: Pick<Settings, "weekdays_only" | "send_window_start" | "send_window_end">): boolean {
   const { hour, minute, weekday } = localParts(t, tz);
   if (s.weekdays_only && (weekday === "Sat" || weekday === "Sun")) return false;
   const h = hour + minute / 60;
@@ -314,6 +330,16 @@ export interface Slots {
   taken: number[]; // sorted
   perDay: Map<number, number>;
   first: number | null;
+  /** Gmail's limit pause of the mailbox these belong to, when that isn't this workspace's own (client work) */
+  pausedUntil?: number | null;
+}
+
+/** The times a mailbox is taken, as findSlot reads them. */
+export function slotsFrom(times: number[], pausedUntil: number | null = null): Slots {
+  const taken = [...times].sort((a, b) => a - b);
+  const perDay = new Map<number, number>();
+  for (const t of taken) perDay.set(utcDayStart(t), (perDay.get(utcDayStart(t)) ?? 0) + 1);
+  return { taken, perDay, first: taken[0] ?? null, pausedUntil };
 }
 
 export function loadSlots(): Slots {
@@ -322,7 +348,7 @@ export function loadSlots(): Slots {
   const rows = db()
     .prepare(`SELECT sent_at FROM drafts WHERE ${COUNTED} AND sent_at >= ?`)
     .all(since) as { sent_at: string }[];
-  const taken = rows.map((r) => Date.parse(r.sent_at)).filter(Number.isFinite).sort((a, b) => a - b);
+  const taken = [...rows.map((r) => Date.parse(r.sent_at)).filter(Number.isFinite), ...elsewhereFromGmail(Date.parse(since))].sort((a, b) => a - b);
   const perDay = new Map<number, number>();
   for (const t of taken) perDay.set(utcDayStart(t), (perDay.get(utcDayStart(t)) ?? 0) + 1);
   return { taken, perDay, first: firstSendMs() };
@@ -364,7 +390,7 @@ function countIn(taken: number[], from: number, to: number): { n: number; first:
  */
 export function findSlot(slots: Slots, tz: string | null, s: Settings, from = Date.now()): number | null {
   const gmail = s.send_via === "gmail";
-  const pause = gmail ? gmailLimitUntil(from) : null;
+  const pause = gmail ? (slots.pausedUntil === undefined ? gmailLimitUntil(from) : slots.pausedUntil) : null;
   const start = Math.max(from + 3 * 60_000, pause ?? 0);
   const limit = Math.max(from, pause ?? 0) + HORIZON_MS;
   let t = start + Math.floor(Math.random() * 60_000);
@@ -469,6 +495,10 @@ async function planApproved(log: RunLogger, ids?: number[]): Promise<string> {
   for (const d of rows) {
     if (isHosted() && (Date.now() - started) / 1000 > HOSTED_BUDGET_S) {
       log("Stopped near Vercel's time limit; the rest stay approved. Press Schedule again.");
+      break;
+    }
+    if (stoppedForAll()) {
+      stopped = "by ColdDoor's owner"; // pressed while this run was at work
       break;
     }
     const repeat = repeatProblem(d, sentIn(inGmail, d.to_email));
@@ -576,6 +606,38 @@ export async function cancelScheduled(draftId: number): Promise<void> {
   if (!ref) throw new Error("No Brevo id saved for this email");
   await cancelBrevo(ref);
   db().prepare("UPDATE drafts SET status = 'approved', sent_at = NULL, message_id = NULL, provider_ref = NULL, updated_at = ? WHERE id = ? AND status = 'scheduled'").run(now(), draftId);
+}
+
+/**
+ * The emergency stop (lib/stop.ts): every planned email comes back from where it waits and is
+ * approved again, without a time. Nothing is lost, and one that went out before Google heard of it is
+ * written down as sent by the next sync.
+ */
+export async function recallPlanned(log: RunLogger = () => {}): Promise<{ back: number; failed: number }> {
+  const conn = db();
+  const rows = conn
+    .prepare("SELECT id, provider, provider_ref FROM drafts WHERE status = 'scheduled' AND sent_at > ? ORDER BY sent_at LIMIT 500")
+    .all(new Date(Date.now() + 60_000).toISOString()) as Pick<DraftRow, "id" | "provider" | "provider_ref">[];
+  const out = { back: 0, failed: 0 };
+  // Google first, all at once: what it can't be told now, it's told with the next sync
+  const atGoogle = rows.filter((r) => r.provider === "gmail" && r.provider_ref === "gas").map((r) => r.id);
+  if (atGoogle.length && !(await gasCancel(atGoogle))) log("Google couldn't be reached to take the planned emails back; it's asked again with the next run");
+  const mine = rows.filter((r) => r.provider === "gmail").map((r) => r.id);
+  if (mine.length)
+    out.back += conn
+      .prepare("UPDATE drafts SET status = 'approved', sent_at = NULL, message_id = NULL, provider_ref = NULL, updated_at = ? WHERE status = 'scheduled' AND id IN (SELECT value FROM json_each(?))")
+      .run(now(), JSON.stringify(mine)).changes;
+  for (const r of rows.filter((x) => x.provider !== "gmail")) {
+    try {
+      await cancelScheduled(r.id);
+      out.back++;
+    } catch (err) {
+      out.failed++;
+      log(`  #${r.id} couldn't be taken back: ${err instanceof Error ? err.message : err}`);
+    }
+  }
+  if (out.back) log(`${out.back} planned email${out.back === 1 ? "" : "s"} taken back; ${out.back === 1 ? "it waits" : "they wait"} as approved`);
+  return out;
 }
 
 // ---------------------------------------------------------------- SMTP (your own mailbox)
@@ -754,6 +816,7 @@ export async function sendDueGmail(
   let silent = 0;
   let stopped = "";
   let away = false;
+  let halted = false;
   try {
     for (const [i, d] of due.entries()) {
       const zone = zoneOf(d);
@@ -771,6 +834,10 @@ export async function sendDueGmail(
         conn.prepare("UPDATE drafts SET status = 'draft', error = ?, updated_at = ? WHERE id = ? AND status = 'scheduled'").run(problem, now(), d.id);
         log(`  Back to review #${d.id} (${d.to_email ?? "no email"}): ${problem}`);
         continue;
+      }
+      if (stoppedForAll()) {
+        halted = true; // pressed while this run was at work: the rest keep their place
+        break;
       }
       const from = senderFor(d, s);
       const parent = d.parent_id ? (conn.prepare("SELECT message_id FROM drafts WHERE id = ?").get(d.parent_id) as { message_id: string | null } | undefined) : undefined;
@@ -836,6 +903,7 @@ export async function sendDueGmail(
     unsure ? `${unsure} not sure (in To review)` : "",
     stopped ? "Gmail paused sending (see Settings)" : "",
     away ? "Gmail couldn't be reached (tried again on the next run)" : "",
+    halted ? "stopped by ColdDoor's owner" : "",
   ]
     .filter(Boolean)
     .join(", ");

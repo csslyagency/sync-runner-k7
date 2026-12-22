@@ -131,7 +131,7 @@ export function ActivityChart({ sent, replies }: { sent: { at: string; kind: "fi
 
       <div ref={box} className="relative mt-3" onPointerLeave={() => setHover(null)}>
         {days ? (
-          <svg width={width} height={H} role="img" aria-label={`Emails sent per day, last ${range} days: ${totals.first} first emails, ${totals.followup} follow-ups, ${totals.replies} replies`}>
+          <svg width={width} height={H} className="max-w-full" role="img" aria-label={`Emails sent per day, last ${range} days: ${totals.first} first emails, ${totals.followup} follow-ups, ${totals.replies} replies`}>
             {ticks.map((v) => (
               <g key={v}>
                 <line x1={pad.left} x2={width - pad.right} y1={y(v)} y2={y(v)} stroke={v === 0 ? AXIS : GRID} strokeWidth={1} shapeRendering="crispEdges" />

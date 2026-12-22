@@ -4,7 +4,7 @@ import { useState, useTransition } from "react";
 import { enableAutopilotAction, setAutomationAction } from "@/app/actions";
 import { Spinner } from "./ui";
 
-export type AutopilotState = { auto: boolean; paused: boolean; note: string; scheduled: number };
+export type AutopilotState = { auto: boolean; paused: boolean; stopped: boolean; note: string; scheduled: number };
 
 /**
  * The one control for the whole pipeline: on, the autopilot writes, approves and schedules new emails
@@ -28,6 +28,17 @@ export function AutopilotSwitch({ state, dark = false, compact = false }: { stat
       }
     });
   };
+
+  // ColdDoor's owner stopped everything automatic (Admin): there's nothing to switch here until that ends
+  if (state.stopped)
+    return (
+      <div title="ColdDoor's owner stopped everything automatic. Approved emails wait.">
+        <p className={`flex items-center gap-2 text-sm font-semibold ${dark ? "text-white/90" : "text-ink"}`}>
+          <span className="h-2 w-2 shrink-0 rounded-full bg-amber-400" /> Stopped for everyone
+        </p>
+        <p className={`mt-1.5 text-[12px] ${dark ? "pl-4 text-white/45" : "text-muted"}`}>By ColdDoor&apos;s owner. Approved emails wait.</p>
+      </div>
+    );
 
   const tone = dark
     ? { text: "text-white/85", muted: "text-white/50", btn: "border-white/15 bg-white/10 text-white hover:bg-white/15", ghost: "text-white/60 hover:text-white" }

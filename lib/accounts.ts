@@ -153,6 +153,21 @@ CREATE TABLE IF NOT EXISTS pipeline_runs (
   error TEXT
 );
 CREATE INDEX IF NOT EXISTS pipeline_runs_stage ON pipeline_runs (stage, started_at);
+-- a mailbox used in more than one place keeps one daily limit, one pause and one email per person
+-- (lib/mailbox-ledger.ts). Addresses are keyed hashes; nothing here says what an email was about.
+CREATE TABLE IF NOT EXISTS mailbox_sends (
+  ref TEXT PRIMARY KEY,
+  mailbox TEXT NOT NULL,
+  recipient TEXT NOT NULL,
+  at TEXT NOT NULL,
+  state TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS mailbox_sends_day ON mailbox_sends (mailbox, at);
+CREATE INDEX IF NOT EXISTS mailbox_sends_person ON mailbox_sends (mailbox, recipient);
+CREATE TABLE IF NOT EXISTS mailbox_pauses (
+  mailbox TEXT PRIMARY KEY,
+  until TEXT NOT NULL
+);
 `;
 
 /** What a sign-up can be told (the sign-up page shows these by code, never text from the address bar). */
@@ -248,6 +263,8 @@ export function homeDb(): Conn {
     conn.exec(HOME_SCHEMA);
     addColumns(conn, "users", { failed_logins: "INTEGER NOT NULL DEFAULT 0", locked_until: "TEXT", google_sub: "TEXT", google_email: "TEXT" });
     addColumns(conn, "workspaces", { mode: "TEXT" });
+    // when a workspace has something to do by itself next (lib/freelance/automation.ts); empty: nothing
+    addColumns(conn, "workspace_feeds", { next_work_at: "TEXT" });
     // one ColdDoor account per Google account (after the columns exist, so older databases work too)
     conn.exec("CREATE UNIQUE INDEX IF NOT EXISTS users_google_sub ON users (google_sub) WHERE google_sub IS NOT NULL");
     g.__flHome = { conn, at: Date.now() };
@@ -642,6 +659,7 @@ export async function deleteAccount(id: number): Promise<void> {
     if (/^fl-w-[a-f0-9]+$/.test(w.db_name)) await dropPersonalDatabase(w.db_name);
     homeDb().prepare("DELETE FROM workspace_members WHERE workspace_id = ?").run(w.id);
     homeDb().prepare("DELETE FROM workspace_feeds WHERE workspace_id = ?").run(w.id);
+    homeDb().prepare("DELETE FROM mailbox_sends WHERE ref LIKE ?").run(`w${w.id}:%`);
     homeDb().prepare("DELETE FROM workspaces WHERE id = ?").run(w.id);
   }
   if (/^fl-u-[a-f0-9]+$/.test(u.db_name)) await dropPersonalDatabase(u.db_name);

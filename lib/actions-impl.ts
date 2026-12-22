@@ -28,10 +28,11 @@ import { appsScriptSource } from "@/lib/gas-script";
 import { aiScoreTop, createDrafts, createFollowup, nextCompaniesToDraft, tailorDrafts, tailorResumeForDraft, rewriteDraft, rewriteTemplateDrafts } from "@/lib/drafts";
 import { refreshStartups } from "@/lib/ingest";
 import type { Source } from "@/lib/ingest/names";
-import { approveDrafts, cancelScheduled, startSendQueue, stopSending } from "@/lib/mailer";
+import { approveDrafts, cancelScheduled, recallPlanned, startSendQueue, stopSending } from "@/lib/mailer";
+import { stopForAll } from "@/lib/stop";
 import { settleByHand, settleUnsure } from "@/lib/send-state";
 import { DEFAULT_PREFERENCES, getProfile, saveProfile } from "@/lib/profile";
-import { startRun } from "@/lib/runner";
+import { startRun, pool } from "@/lib/runner";
 import { wishesFromForm } from "@/lib/wishes";
 import { rescoreAll } from "@/lib/score";
 import { runScheduledNow, setHourly, setSchedule } from "@/lib/schedule";
@@ -39,7 +40,7 @@ import { isHosted } from "@/lib/hosted";
 import { DEFAULT_SETTINGS, deleteSetting, getSettings, isWorkAddress, putSetting, saveSettings } from "@/lib/settings";
 import type { DraftStatus, EmailStatus, Preferences, Settings } from "@/lib/types";
 import { cookies } from "next/headers";
-import { AccountError, changePassword, deleteAccount, getUser, hasPassword, resetPassword, setAppSetting, setUserRole, setUserStatus, unlinkGoogle } from "@/lib/accounts";
+import { AccountError, changePassword, deleteAccount, getUser, hasPassword, resetPassword, setAppSetting, setUserRole, setUserStatus, unlinkGoogle, listUsers, tenantOf } from "@/lib/accounts";
 import { googleClient, removeGoogleClient, saveGoogleClient } from "@/lib/google-auth";
 import {
   addWatched,
@@ -61,7 +62,7 @@ import { requestOrigin } from "@/lib/origin";
 import { pipelinePrefs, savePipelinePrefs, type PipelinePrefs } from "@/lib/pipeline";
 import { resetLinkedInPrefs, saveLinkedInPrefs, textToGroups, type LinkedInPrefs } from "@/lib/linkedin-searches";
 import { AUTH_COOKIE, SESSION_DAYS, signSession } from "@/lib/auth";
-import { currentTenant, multiUser } from "@/lib/tenant";
+import { currentTenant, multiUser, runAs } from "@/lib/tenant";
 import { newExtensionKey, removeExtensionKey } from "@/lib/extension";
 import { addToApplyToday, setApplyPerDay } from "@/lib/apply-list";
 import { deleteSavedAnswer, updateSavedAnswer } from "@/lib/saved-answers";
@@ -932,6 +933,32 @@ export async function setSignupsAction(open: boolean): Promise<string> {
   setAppSetting("signups", open ? "open" : "closed");
   refreshAll();
   return open ? "Sign-ups are open." : "Sign-ups are closed.";
+}
+
+/**
+ * The emergency stop (lib/stop.ts). On: no run writes, plans or sends anything for anyone, and
+ * emails that wait at Google or Brevo are taken back at once, account by account.
+ */
+export async function stopForAllAction(on: boolean): Promise<string> {
+  assertAdmin();
+  stopForAll(on === true);
+  if (on !== true) {
+    refreshAll();
+    return "Everything goes on. Waiting emails get new times with the next run.";
+  }
+  let back = 0;
+  let trouble = 0;
+  await pool(listUsers().filter((u) => u.status === "active"), 3, async (u) => {
+    try {
+      const r = await runAs(tenantOf(u), () => recallPlanned());
+      back += r.back;
+      trouble += r.failed ? 1 : 0;
+    } catch {
+      trouble++; // that account's next run takes its emails back
+    }
+  });
+  refreshAll();
+  return `Stopped.${back ? ` ${back} planned email${back === 1 ? "" : "s"} taken back.` : ""}${trouble ? ` ${trouble} account${trouble === 1 ? "" : "s"} couldn't be asked just now; the next run takes care of ${trouble === 1 ? "it" : "them"}.` : ""}`;
 }
 
 export async function resetPasswordAction(userId: number): Promise<string> {

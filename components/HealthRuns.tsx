@@ -107,7 +107,7 @@ export function GapsChart({ runs, everyMinutes }: { runs: RunLine[]; everyMinute
         {now === null ? (
           <div style={{ height: H }} />
         ) : (
-          <svg width={width} height={H} role="img" aria-label={`Minutes between checks over the last 24 hours, meant to be every ${everyMinutes} minutes. ${runs.length} checks. The table below lists them.`}>
+          <svg width={width} height={H} className="max-w-full" role="img" aria-label={`Minutes between checks over the last 24 hours, meant to be every ${everyMinutes} minutes. ${runs.length} checks. The table below lists them.`}>
             {ticks.map((v) => (
               <g key={v}>
                 <line x1={pad.left} x2={width - pad.right} y1={y(v)} y2={y(v)} stroke={v === 0 ? "var(--viz-axis)" : "var(--viz-grid)"} strokeWidth={1} shapeRendering="crispEdges" />

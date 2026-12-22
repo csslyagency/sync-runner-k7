@@ -1,13 +1,15 @@
-import { deleteUserAction, resetPasswordAction, setSignupsAction, setUserRoleAction, setUserStatusAction } from "@/app/actions";
+import { deleteUserAction, resetPasswordAction, setSignupsAction, setUserRoleAction, setUserStatusAction, stopForAllAction } from "@/app/actions";
 import { SeatLimitForm } from "@/components/AccountForms";
 import { GoogleSetup } from "@/components/GoogleSetup";
 import { LocalTime, ServerButton } from "@/components/Connections";
 import { FreePlan } from "@/components/FreePlan";
+import { LocalWhen } from "@/components/LocalWhen";
 import { Card, PageHeader } from "@/components/ui";
 import { listUsers, seatLimit, signupsOpen, tursoUsage } from "@/lib/accounts";
 import { googleClient, redirectUri } from "@/lib/google-auth";
 import { requestOrigin } from "@/lib/origin";
 import { requireAdmin } from "@/lib/session";
+import { stoppedForAll } from "@/lib/stop";
 
 export const metadata = { title: "Admin" };
 
@@ -19,6 +21,7 @@ export default async function AdminPage() {
   const seats = seatLimit();
   const open = signupsOpen();
   const usage = await tursoUsage();
+  const stopped = stoppedForAll();
   const google = googleClient();
   const redirect = redirectUri(await requestOrigin());
   return (
@@ -37,6 +40,33 @@ export default async function AdminPage() {
         </div>
         <div className="mt-4">
           <SeatLimitForm seats={seats} />
+        </div>
+      </Card>
+
+      <Card className={`p-5 sm:p-6 ${stopped ? "border-amber-200" : ""}`}>
+        <div className="flex flex-wrap items-start justify-between gap-4">
+          <div className="min-w-0 flex-1 basis-72">
+            <h2 className="font-semibold">Emergency stop</h2>
+            <p className="mt-1 text-sm text-muted">
+              {stopped ? (
+                <>
+                  <strong className="text-ink">Everything automatic has been stopped since <LocalWhen iso={stopped} />.</strong> Approved emails wait, in every account. Finding jobs and reading replies go on.
+                </>
+              ) : (
+                <>
+                  Stops all automatic writing, planning and sending, in every account and workspace. Emails already waiting at Google or Brevo are taken back; one that&apos;s due within a minute may still go. Finding jobs and
+                  reading replies go on, and people can still send single proposals of client work themselves.
+                </>
+              )}
+            </p>
+          </div>
+          <ServerButton
+            action={stopForAllAction.bind(null, !stopped)}
+            label={stopped ? "Let everything go on" : "Stop everything"}
+            busy={stopped ? "Working…" : "Stopping, and taking emails back…"}
+            className={`btn btn-sm ${stopped ? "btn-primary" : "btn-danger"}`}
+            confirmText={stopped ? undefined : "Stop all automatic writing and sending, for everyone? Planned emails go back to Approved."}
+          />
         </div>
       </Card>
 

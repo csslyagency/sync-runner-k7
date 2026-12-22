@@ -26,12 +26,14 @@ let gas: typeof import("../lib/gas");
 let actions: typeof import("../lib/actions-impl");
 let capacity: typeof import("../lib/capacity");
 let secrets: typeof import("../lib/secrets");
+let homeDb: typeof import("../lib/accounts").homeDb;
 
 before(async () => {
   await Promise.all([box.start(), smtp.start()]);
   Object.assign(process.env, { GMAIL_IMAP_HOST: "127.0.0.1", GMAIL_IMAP_PORT: String(box.port) });
-  const { tenantOf } = await import("../lib/accounts");
-  me = tenantOf(await madeUpPerson("sending@example.test"));
+  const accounts = await import("../lib/accounts");
+  homeDb = accounts.homeDb;
+  me = accounts.tenantOf(await madeUpPerson("sending@example.test"));
   ({ runAs } = await import("../lib/tenant"));
   ({ db } = await import("../lib/db"));
   state = await import("../lib/send-state");
@@ -55,6 +57,9 @@ beforeEach(async () => {
   smtp.got = [];
   box.mails = [];
   box.refuseLogin = box.findsEverything = false;
+  // what the mailbox did in the test before, wherever it's written down
+  for (const t of ["mailbox_sends", "mailbox_pauses"]) homeDb().exec(`DELETE FROM ${t}`);
+  (globalThis as { __flMailPause?: Map<string, unknown> }).__flMailPause?.clear();
   runAs(me, () => {
     for (const t of ["drafts", "people", "jobs", "companies", "runs", "sending_days"]) db().exec(`DELETE FROM ${t}`);
     for (const k of ["bounced_emails", "automation_resumed_at", "gas_url", "gas_synced_at", "gas_ack", "gas_cancel", "gmail_limit_until", "mx_cache"]) settings.deleteSetting(k);

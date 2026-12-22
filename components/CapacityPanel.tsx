@@ -58,7 +58,7 @@ export function CapacityPanel({ c, compact = false }: { c: Capacity; compact?: b
         <Stat
           label={c.gmail ? "Sent, any 24 hours" : "Sent today"}
           value={`${c.sentToday} of ${c.sendCap}`}
-          note={c.warming ? `warming up, grows to ${c.ceiling}` : "planned ones count too"}
+          note={c.warming ? `warming up, grows to ${c.ceiling}` : c.elsewhere ? `${c.elsewhere} of them from your client work` : "planned ones count too"}
           hot={c.binding === "send-cap" || c.binding === "gmail-limit"}
         />
         <Stat label="Not sure it went out" value={String(c.unsure)} note={c.unsure ? "have a look" : "none"} hot={c.unsure > 0} href="/outbox" />

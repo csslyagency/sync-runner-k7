@@ -2,7 +2,9 @@ import { db } from "./db";
 import { draftSql } from "./draft-sql";
 import { firstDraftsToday } from "./drafts";
 import { freshJobSql } from "./freshness";
+import { gmailAddress } from "./gmail-account";
 import { gmailLimitUntil } from "./gmail-limit";
+import { mailboxTimes } from "./mailbox-ledger";
 import { dailyAllowance, sendCeiling } from "./mailer";
 import { dayNotes, today, type DayNotes } from "./send-days";
 import { getSettings } from "./settings";
@@ -44,6 +46,8 @@ export interface Capacity {
   writtenToday: number;
   writeCap: number;
   sentToday: number;
+  /** …of which client work sent, or is about to, from the same Gmail (it has one limit) */
+  elsewhere: number;
   sendCap: number;
   warming: boolean;
   ceiling: number;
@@ -253,6 +257,7 @@ export function sendingCapacity({ fresh = false }: { fresh?: boolean } = {}): Ca
     writtenToday,
     writeCap,
     sentToday: allowance.used,
+    elsewhere: gmail ? mailboxTimes(gmailAddress(), Date.now() - DAY).filter((t) => t <= Date.now()).length : 0,
     sendCap: allowance.cap,
     warming: allowance.warming,
     ceiling,

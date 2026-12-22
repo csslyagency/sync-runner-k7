@@ -1,5 +1,7 @@
 import { brevoEvents, type BrevoEvent } from "./brevo";
 import { db, now, parseJson } from "./db";
+import { gmailAddress } from "./gmail-account";
+import { mailboxBounces } from "./mailbox-ledger";
 import { getSecret } from "./secrets";
 import { getSettings, putSetting, saveSettings, setting } from "./settings";
 
@@ -140,7 +142,8 @@ export function noteResumed(): void {
  * autopilot stops itself, counting the last 7 days or since you last switched it back on:
  * - through Brevo: 3 bounces or blocks, or more than 8% once 10+ emails went out;
  * - from your own Gmail (counted since 23 Dec 2026; before, only Brevo's were): the same 8%, or 3
- *   that are also more than 5% of what went out, since a full week from one mailbox is hundreds.
+ *   that are also more than 5% of what went out, since a full week from one mailbox is hundreds. What
+ *   your contractor or freelance workspaces send from the same Gmail counts too: it's one mailbox.
  */
 export function bounceGuard(): string | null {
   const from = Math.max(Date.now() - 7 * 86_400_000, Date.parse(setting("automation_resumed_at") ?? "") || 0);
@@ -152,11 +155,13 @@ export function bounceGuard(): string | null {
          WHERE provider = ? AND sent_at IS NOT NULL AND julianday(sent_at) > julianday('now', '-7 days') AND julianday(sent_at) <= julianday('now')`,
       )
       .get(new Date(from).toISOString(), via) as { sent: number; bad: number };
+    const also = via === "gmail" ? mailboxBounces(gmailAddress(), from) : { sent: 0, bad: 0 };
+    const sent = Number(r.sent) + also.sent;
     // an email approved again with a corrected address no longer says it bounced, but the bounce happened
-    const bad = Math.max(Number(r.bad), remembered.filter((b) => viaOf(b) === via).length);
-    const share = bad / Math.max(1, Number(r.sent));
-    const tooMany = (bad >= 3 && (via === "brevo" || share > 0.05)) || (Number(r.sent) >= 10 && share > 0.08);
-    if (tooMany) return `Paused automatically: ${bad} of ${r.sent} emails this week bounced${via === "gmail" ? " (from your Gmail)" : ""}. Check those addresses, then resume`;
+    const bad = Math.max(Number(r.bad), remembered.filter((b) => viaOf(b) === via).length) + also.bad;
+    const share = bad / Math.max(1, sent);
+    const tooMany = (bad >= 3 && (via === "brevo" || share > 0.05)) || (sent >= 10 && share > 0.08);
+    if (tooMany) return `Paused automatically: ${bad} of ${sent} emails this week bounced${via === "gmail" ? " (from your Gmail)" : ""}. Check those addresses, then resume`;
   }
   return null;
 }

@@ -3,6 +3,7 @@ import { aiFailing, aiHealth } from "./ai-usage";
 import { db } from "./db";
 import { draftSql } from "./draft-sql";
 import { deleteSetting, putSetting, setting, settingRows } from "./settings";
+import { stoppedForAll } from "./stop";
 import { currentTenant, multiUser, NoTenantError } from "./tenant";
 
 /**
@@ -152,7 +153,8 @@ export function chromeStatus(): {
   /** "Gmail" or "Brevo": what sends, and whether it's connected */
   sender: { via: "gmail" | "brevo"; ok: boolean };
   toReview: number;
-  autopilot: { auto: boolean; paused: boolean; note: string; scheduled: number };
+  /** stopped: by ColdDoor's owner, for everyone (lib/stop.ts) */
+  autopilot: { auto: boolean; paused: boolean; stopped: boolean; note: string; scheduled: number };
   /** Gemini has been failing for half an hour or more and Claude isn't covering for it: why */
   aiProblem: string | null;
   unreadReplies: number;
@@ -181,6 +183,7 @@ export function chromeStatus(): {
     autopilot: {
       auto: rows.get("send_mode") === "auto",
       paused: rows.get("automation_paused") === "true",
+      stopped: Boolean(stoppedForAll()),
       note: rows.get("automation_note") ?? "",
       scheduled: Number(n.scheduled),
     },

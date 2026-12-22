@@ -1,6 +1,8 @@
 import { db } from "./db";
-import { gmailReady } from "./gmail-account";
+import { gmailAddress, gmailReady } from "./gmail-account";
 import { explainGmailError, sentCounts } from "./gmail-imap";
+import { mailboxKey } from "./mailbox-key";
+import { mailboxWroteTo } from "./mailbox-ledger";
 import type { RunLogger } from "./runner";
 import type { DraftRow } from "./types";
 
@@ -14,20 +16,7 @@ import type { DraftRow } from "./types";
  * it sends (lib/gas-script.ts).
  */
 
-/** The mailbox an address delivers to: case, spaces and "+tags" don't matter, and Gmail ignores dots. */
-export function mailboxKey(address: string | null | undefined): string {
-  const a = String(address ?? "")
-    .trim()
-    .toLowerCase()
-    .replace(/^mailto:/, "")
-    .replace(/^<+|>+$/g, "");
-  const at = a.lastIndexOf("@");
-  if (at < 1) return a;
-  const local = a.slice(0, at).replace(/\+.*$/, "");
-  let domain = a.slice(at + 1).replace(/\.+$/, "");
-  if (domain === "googlemail.com") domain = "gmail.com";
-  return `${domain === "gmail.com" ? local.replace(/\./g, "") : local}@${domain}`;
-}
+export { mailboxKey } from "./mailbox-key";
 
 /** Gone out, or on its way (planned, being sent, waiting at Google). */
 const OUT = ["scheduled", "sending", "sent", "replied", "interview", "closed"];
@@ -66,6 +55,9 @@ export function addressUsed(address: string): boolean {
   return emailsTo(address, { open: true }).length > 0;
 }
 
+/** An email of this job search to that address that went out or is on its way: for client work that sends from the same Gmail. */
+export const wroteTo = (address: string): boolean => emailsTo(address).length > 0;
+
 const day = (iso: string | null) => (iso ? ` on ${iso.slice(0, 10)}` : "");
 
 /**
@@ -103,16 +95,26 @@ export function repeatProblem(
   return null;
 }
 
-/** Your Gmail's Sent mail, asked once for these emails' addresses (null when Gmail isn't connected or can't be asked; the reason is logged). */
+/**
+ * How many emails your Gmail sent to each of these emails' addresses, asked once for all of them: its
+ * Sent mail, and what your contractor or freelance workspaces have planned from the same Gmail (not
+ * in Sent mail yet). Null when Gmail isn't connected or can't be asked; the reason is logged.
+ */
 export async function gmailSentFor(drafts: Pick<DraftRow, "to_email">[], log: RunLogger): Promise<Map<string, number> | null> {
   const addresses = drafts.map((d) => d.to_email ?? "").filter(Boolean);
   if (!addresses.length || !gmailReady()) return null;
+  const also = mailboxWroteTo(gmailAddress(), addresses);
+  let counts: Map<string, number> | null = null;
   try {
-    return await sentCounts(addresses);
+    counts = await sentCounts(addresses);
   } catch (err) {
     log(`  Couldn't look in your Gmail's Sent mail (${explainGmailError(err)}); checked ColdDoor's own records only`);
-    return null;
   }
+  if (!also.size) return counts;
+  // two: that's one more than a first email or a follow-up may find there
+  counts ??= new Map();
+  for (const a of also) counts.set(a, Math.max(2, (counts.get(a) ?? 0) + 1));
+  return counts;
 }
 
 /** One address's count from gmailSentFor (null when unknown). */

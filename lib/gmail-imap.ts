@@ -63,7 +63,7 @@ export async function allMail(c: ImapFlow): Promise<string> {
  * read-only. Keys: the addresses in lower case. Throws when Gmail can't be asked, or when its
  * search answers for an address nobody has (then every answer would be wrong).
  */
-export async function sentCounts(addresses: string[]): Promise<Map<string, number>> {
+export async function sentCounts(addresses: string[], creds?: { address: string; password: string }): Promise<Map<string, number>> {
   const out = new Map<string, number>();
   const list = [...new Set(addresses.map((a) => a.trim().toLowerCase()))].filter((a) => /^[^\s@"()<>,;:\\]+@[a-z0-9.-]+\.[a-z]{2,}$/.test(a));
   if (!list.length) return out;
@@ -79,7 +79,7 @@ export async function sentCounts(addresses: string[]): Promise<Map<string, numbe
     } finally {
       lock.release();
     }
-  });
+  }, creds);
   return out;
 }
 
@@ -98,7 +98,7 @@ export interface LookFor {
  * (Gmail may give an email another one) by its address since the moment it was handed over. One
  * sign-in, read-only. Throws when Gmail can't be asked or its search can't be trusted.
  */
-export async function findSent(items: LookFor[]): Promise<Map<string, string>> {
+export async function findSent(items: LookFor[], creds?: { address: string; password: string }): Promise<Map<string, string>> {
   const out = new Map<string, string>();
   if (!items.length) return out;
   await withGmail(async (c) => {
@@ -120,6 +120,6 @@ export async function findSent(items: LookFor[]): Promise<Map<string, string>> {
     } finally {
       lock.release();
     }
-  });
+  }, creds);
   return out;
 }

@@ -13,6 +13,7 @@ import type { DraftRow, Settings } from "./types";
 import { gmailSentFor, repeatProblem, sentIn } from "./repeat-guard";
 import { GAS_SCRIPT_VERSION } from "./gas-script";
 import { messageIdFor, neverLeft, oneAtATime } from "./send-state";
+import { stoppedForAll } from "./stop";
 
 /**
  * Sending through Google (lib/gas-script.ts runs in your Google account): your emails go out
@@ -218,8 +219,8 @@ async function handOver(log: RunLogger): Promise<GasSync> {
   out.replanned += conn
     .prepare("UPDATE drafts SET status = 'approved', sent_at = NULL, updated_at = ? WHERE status = 'scheduled' AND provider = 'gmail' AND provider_ref IS NULL AND sent_at <= ?")
     .run(now(), soon).changes;
-  // draft-only mode and dry runs hand nothing new to Google
-  const sendingOff = s.send_mode === "draft" || s.send_mode === "dryrun";
+  // draft-only mode, dry runs and the emergency stop hand nothing new to Google
+  const sendingOff = s.send_mode === "draft" || s.send_mode === "dryrun" || Boolean(stoppedForAll());
   const toUpload = sendingOff
     ? []
     : (conn
