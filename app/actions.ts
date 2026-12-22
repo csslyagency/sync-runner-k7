@@ -50,8 +50,8 @@ export async function checkDeliveryAction(...args: Parameters<typeof impl.checkD
   return withUser(() => impl.checkDeliveryAction(...args));
 }
 
-export async function connectGmailAction(...args: Parameters<typeof impl.connectGmailAction>) {
-  return withUser(() => impl.connectGmailAction(...args), { workspace: "any" }); // saved in the current workspace's own database
+export async function connectGmailAction(page: number, ...args: Parameters<typeof impl.connectGmailAction>) {
+  return withUser(() => impl.connectGmailAction(...args), { workspace: "any", page: page ?? null }); // saved in that workspace's own database
 }
 
 export async function gasScriptAction(...args: Parameters<typeof impl.gasScriptAction>) {
@@ -142,16 +142,16 @@ export async function saveSettingsAction(...args: Parameters<typeof impl.saveSet
   return withUser(() => impl.saveSettingsAction(...args));
 }
 
-export async function connectGeminiAction(...args: Parameters<typeof impl.connectGeminiAction>) {
-  return withUser(() => impl.connectGeminiAction(...args), { workspace: "any" }); // saved in the current workspace's own database
+export async function connectGeminiAction(page: number, ...args: Parameters<typeof impl.connectGeminiAction>) {
+  return withUser(() => impl.connectGeminiAction(...args), { workspace: "any", page: page ?? null }); // saved in that workspace's own database
 }
 
 export async function disconnectGeminiAction(...args: Parameters<typeof impl.disconnectGeminiAction>) {
   return withUser(() => impl.disconnectGeminiAction(...args));
 }
 
-export async function connectClaudeAction(...args: Parameters<typeof impl.connectClaudeAction>) {
-  return withUser(() => impl.connectClaudeAction(...args), { workspace: "any" }); // saved in the current workspace's own database
+export async function connectClaudeAction(page: number, ...args: Parameters<typeof impl.connectClaudeAction>) {
+  return withUser(() => impl.connectClaudeAction(...args), { workspace: "any", page: page ?? null }); // saved in that workspace's own database
 }
 
 export async function markReplySeenAction(...args: Parameters<typeof impl.markReplySeenAction>) {
@@ -379,91 +379,120 @@ export async function addToApplyTodayAction(...args: Parameters<typeof impl.addT
 }
 
 // ---------------------------------------------------------------- workspaces (lib/workspace-actions.ts)
-// these check the person themselves: which workspaces they may open is decided in lib/workspaces.ts
+// these check the person themselves: which workspaces they may open or change is decided in lib/workspaces.ts
 
-export async function openWorkspaceAction(id: number) {
-  return ws.openWorkspace(id);
+export async function openWorkspaceAction(...args: Parameters<typeof ws.openWorkspace>) {
+  return ws.openWorkspace(...args);
 }
 
-export async function setWorkspaceAutoOpenAction(on: boolean) {
-  return ws.setAutoOpen(on);
+export async function setWorkspaceAutoOpenAction(...args: Parameters<typeof ws.setAutoOpen>) {
+  return ws.setAutoOpen(...args);
 }
 
-export async function createFreelanceWorkspaceAction(prev: string | null, form: FormData) {
-  return ws.createFreelance(prev, form);
+export async function createWorkspaceAction(...args: Parameters<typeof ws.createWorkspace>) {
+  return ws.createWorkspace(...args);
 }
 
-export async function renameWorkspaceAction(prev: string | null, form: FormData) {
-  return ws.renameWorkspace(prev, form);
+export async function renameWorkspaceAction(...args: Parameters<typeof ws.renameWorkspace>) {
+  return ws.renameWorkspace(...args);
 }
 
-export async function archiveWorkspaceAction() {
-  return ws.archiveCurrentWorkspace();
+export async function setWorkspaceModeAction(...args: Parameters<typeof ws.changeMode>) {
+  return ws.changeMode(...args);
 }
 
-// ---------------------------------------------------------------- Freelance & Contractor (lib/freelance)
-// only inside a Freelance & Contractor workspace: never on the job search's data
-
-export async function saveBusinessProfileAction(...args: Parameters<typeof freelance.saveBusinessProfileAction>) {
-  return withUser(() => freelance.saveBusinessProfileAction(...args), { workspace: "freelance" });
+export async function archiveWorkspaceAction(...args: Parameters<typeof ws.archive>) {
+  return ws.archive(...args);
 }
 
-export async function setOpportunityStatusAction(...args: Parameters<typeof freelance.setOpportunityStatusAction>) {
-  return withUser(() => freelance.setOpportunityStatusAction(...args), { workspace: "freelance" });
+// ---------------------------------------------------------------- contractor and freelance work (lib/freelance)
+
+/**
+ * A button on a page of client work. `page` is the workspace that page was drawn for
+ * (components/workspace-here.tsx): in any other one, or in Regular Jobs, nothing runs.
+ */
+const onPage = <T>(page: number, run: () => Promise<T>) => withUser(run, { workspace: "freelance", page: page ?? null });
+
+export async function saveBusinessProfileAction(page: number, ...args: Parameters<typeof freelance.saveBusinessProfileAction>) {
+  return onPage(page, () => freelance.saveBusinessProfileAction(...args));
 }
 
-export async function writeProposalAction(...args: Parameters<typeof freelance.writeProposalAction>) {
-  return withUser(() => freelance.writeProposalAction(...args), { workspace: "freelance" });
+export async function fillProfileFromResumeAction(page: number) {
+  return onPage(page, () => freelance.fillProfileFromResumeAction());
 }
 
-export async function rewriteProposalAction(...args: Parameters<typeof freelance.rewriteProposalAction>) {
-  return withUser(() => freelance.rewriteProposalAction(...args), { workspace: "freelance" });
+export async function saveKindsAction(page: number, ...args: Parameters<typeof freelance.saveKindsAction>) {
+  return onPage(page, () => freelance.saveKindsAction(...args));
 }
 
-export async function saveProposalAction(...args: Parameters<typeof freelance.saveProposalAction>) {
-  return withUser(() => freelance.saveProposalAction(...args), { workspace: "freelance" });
+export async function setOpportunityStatusAction(page: number, ...args: Parameters<typeof freelance.setOpportunityStatusAction>) {
+  return onPage(page, () => freelance.setOpportunityStatusAction(...args));
 }
 
-export async function markProposalSentAction(...args: Parameters<typeof freelance.markProposalSentAction>) {
-  return withUser(() => freelance.markProposalSentAction(...args), { workspace: "freelance" });
+export async function setOpportunityKindAction(page: number, ...args: Parameters<typeof freelance.setOpportunityKindAction>) {
+  return onPage(page, () => freelance.setOpportunityKindAction(...args));
 }
 
-export async function archiveProposalAction(...args: Parameters<typeof freelance.archiveProposalAction>) {
-  return withUser(() => freelance.archiveProposalAction(...args), { workspace: "freelance" });
+export async function setClientWorkAction(page: number, ...args: Parameters<typeof freelance.setClientWorkAction>) {
+  return onPage(page, () => freelance.setClientWorkAction(...args));
 }
 
-export async function createClientAction(...args: Parameters<typeof freelance.createClientAction>) {
-  return withUser(() => freelance.createClientAction(...args), { workspace: "freelance" });
+export async function keepBothAction(page: number) {
+  return onPage(page, () => freelance.keepBothAction());
 }
 
-export async function updateClientAction(...args: Parameters<typeof freelance.updateClientAction>) {
-  return withUser(() => freelance.updateClientAction(...args), { workspace: "freelance" });
+export async function writeProposalAction(page: number, ...args: Parameters<typeof freelance.writeProposalAction>) {
+  return onPage(page, () => freelance.writeProposalAction(...args));
 }
 
-export async function setClientStageAction(...args: Parameters<typeof freelance.setClientStageAction>) {
-  return withUser(() => freelance.setClientStageAction(...args), { workspace: "freelance" });
+export async function rewriteProposalAction(page: number, ...args: Parameters<typeof freelance.rewriteProposalAction>) {
+  return onPage(page, () => freelance.rewriteProposalAction(...args));
 }
 
-export async function addClientNoteAction(...args: Parameters<typeof freelance.addClientNoteAction>) {
-  return withUser(() => freelance.addClientNoteAction(...args), { workspace: "freelance" });
+export async function saveProposalAction(page: number, ...args: Parameters<typeof freelance.saveProposalAction>) {
+  return onPage(page, () => freelance.saveProposalAction(...args));
 }
 
-export async function sendProposalAction(...args: Parameters<typeof freelance.sendProposalAction>) {
-  return withUser(() => freelance.sendProposalAction(...args), { workspace: "freelance" });
+export async function markProposalSentAction(page: number, ...args: Parameters<typeof freelance.markProposalSentAction>) {
+  return onPage(page, () => freelance.markProposalSentAction(...args));
 }
 
-export async function setMailboxAction(...args: Parameters<typeof freelance.setMailboxAction>) {
-  return withUser(() => freelance.setMailboxAction(...args), { workspace: "freelance" });
+export async function archiveProposalAction(page: number, ...args: Parameters<typeof freelance.archiveProposalAction>) {
+  return onPage(page, () => freelance.archiveProposalAction(...args));
 }
 
-export async function connectJSearchAction(...args: Parameters<typeof freelance.connectJSearchAction>) {
-  return withUser(() => freelance.connectJSearchAction(...args), { workspace: "freelance" }); // the key is this workspace's own
+export async function createClientAction(page: number, ...args: Parameters<typeof freelance.createClientAction>) {
+  return onPage(page, () => freelance.createClientAction(...args));
 }
 
-export async function searchJSearchNowAction() {
-  return withUser(() => freelance.searchJSearchNowAction(), { workspace: "freelance" });
+export async function updateClientAction(page: number, ...args: Parameters<typeof freelance.updateClientAction>) {
+  return onPage(page, () => freelance.updateClientAction(...args));
 }
 
-export async function removeJSearchKeyAction() {
-  return withUser(() => freelance.removeJSearchKeyAction(), { workspace: "freelance" });
+export async function setClientStageAction(page: number, ...args: Parameters<typeof freelance.setClientStageAction>) {
+  return onPage(page, () => freelance.setClientStageAction(...args));
+}
+
+export async function addClientNoteAction(page: number, ...args: Parameters<typeof freelance.addClientNoteAction>) {
+  return onPage(page, () => freelance.addClientNoteAction(...args));
+}
+
+export async function sendProposalAction(page: number, ...args: Parameters<typeof freelance.sendProposalAction>) {
+  return onPage(page, () => freelance.sendProposalAction(...args));
+}
+
+export async function setMailboxAction(page: number, ...args: Parameters<typeof freelance.setMailboxAction>) {
+  return onPage(page, () => freelance.setMailboxAction(...args));
+}
+
+export async function connectJSearchAction(page: number, ...args: Parameters<typeof freelance.connectJSearchAction>) {
+  return onPage(page, () => freelance.connectJSearchAction(...args)); // the key is this workspace's own
+}
+
+export async function searchJSearchNowAction(page: number) {
+  return onPage(page, () => freelance.searchJSearchNowAction());
+}
+
+export async function removeJSearchKeyAction(page: number) {
+  return onPage(page, () => freelance.removeJSearchKeyAction());
 }

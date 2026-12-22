@@ -1,15 +1,18 @@
 import Link from "@/components/Link";
-import { Icon, PageHeader } from "@/components/ui";
-import { getBusinessProfile, profileGaps } from "@/lib/freelance/profile";
-import { opportunityCounts } from "@/lib/freelance/store";
-import { integratedSources } from "@/lib/freelance/sources";
-import { activeMailbox } from "@/lib/freelance/mailbox";
+import { WorkspacePage } from "@/components/WorkspacePage";
+import { Icon } from "@/components/ui";
+import { KEEP_BOTH } from "@/lib/freelance/actions";
 import { pipelineSummary, stageLabel, type Stage } from "@/lib/freelance/crm";
+import { activeMailbox } from "@/lib/freelance/mailbox";
+import { getBusinessProfile, profileGaps } from "@/lib/freelance/profile";
+import { integratedSources } from "@/lib/freelance/sources";
+import { opportunityCounts } from "@/lib/freelance/store";
 import { secretSource } from "@/lib/secrets";
 import { requireFreelance } from "@/lib/session";
-import { PROFILE_TYPES, isProfileType } from "@/lib/workspace-types";
+import { setting } from "@/lib/settings";
+import { baseOf, isProfileType, MODES, PROFILE_TYPES } from "@/lib/workspace-types";
 
-export const metadata = { title: "Freelance & Contractor" };
+export const metadata = { title: "Overview" };
 
 function Step({ done, title, body, href, action }: { done: boolean; title: string; body: string; href?: string; action?: string }) {
   return (
@@ -30,12 +33,15 @@ function Step({ done, title, body, href, action }: { done: boolean; title: strin
   );
 }
 
-/** Freelance & Contractor overview: what's set up in this workspace, and what isn't yet. */
-export default async function FreelanceOverview() {
+/** A workspace's Overview: what waits, how the clients stand, and what isn't set up yet. */
+export default async function WorkspaceOverview({ searchParams }: { searchParams: Promise<{ switched?: string }> }) {
   const me = await requireFreelance();
-  const w = me.workspace!;
+  const { switched } = await searchParams;
+  const w = me.workspace;
+  const words = MODES[w.mode];
+  const at = baseOf(w.mode);
   const profile = getBusinessProfile();
-  const gaps = profileGaps(profile);
+  const gaps = profileGaps(profile, w.mode);
   const ai = Boolean(secretSource("gemini_api_key") || secretSource("anthropic_api_key"));
   const counts = opportunityCounts();
   const box = activeMailbox();
@@ -45,24 +51,39 @@ export default async function FreelanceOverview() {
     Object.entries(m)
       .map(([cur, n]) => `${cur} ${n.toLocaleString("en", { maximumFractionDigits: 0 })}`)
       .join(" + ") || "none yet";
+  const askToSplit = w.mode === "combined" && (found || crm.total > 0) && !setting(KEEP_BOTH);
   return (
-    <div className="space-y-6">
-      <PageHeader
-        eyebrow={isProfileType(w.profileType) ? PROFILE_TYPES[w.profileType] : "Freelance & Contractor"}
-        title={w.name}
-        subtitle="Your freelance, contract, consulting and agency work, kept apart from your job search."
-      />
+    <WorkspacePage w={w} eyebrow={isProfileType(w.profileType) ? PROFILE_TYPES[w.profileType] : words.title} title={w.name} subtitle={words.about}>
+      {switched && (
+        <p role="alert" className="rounded-2xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-900">
+          <span className="font-semibold">Nothing was changed.</span> You pressed a button on a page of another workspace, but {w.name} was opened in a different tab since. This is {w.name}: switch back in the menu to carry
+          on there.
+        </p>
+      )}
+      {askToSplit && (
+        <section className="card flex flex-wrap items-center gap-x-4 gap-y-3 p-5">
+          <div className="min-w-0 flex-1 basis-72">
+            <h2 className="font-semibold">Contractor and freelance work can now be apart</h2>
+            <p className="mt-1 text-sm text-muted">
+              This workspace holds both, and stays exactly as it is unless you change it. See which of your listings, proposals and clients are which, then keep them together or give each its own workspace.
+            </p>
+          </div>
+          <Link href={`${at}/review`} className="btn btn-sm">
+            Look through it
+          </Link>
+        </section>
+      )}
       {found && (
         <section className="grid grid-cols-2 gap-3 sm:grid-cols-4">
           {[
-            ["To look at", counts.open],
-            ["Last 3 days", counts.fresh],
-            ["Saved", counts.saved],
-            ["You applied", counts.applied],
-          ].map(([k, v]) => (
-            <Link key={String(k)} href={k === "Saved" ? "/f/opportunities?view=saved" : k === "You applied" ? "/f/opportunities?view=applied" : "/f/opportunities"} className="card p-4 transition hover:border-brand-200">
-              <p className="text-xs font-medium text-muted">{k}</p>
-              <p className="mt-1 text-2xl font-semibold tabular-nums">{v}</p>
+            { label: "To look at", n: counts.open, href: `${at}/opportunities?age=all` },
+            { label: "Last 3 days", n: counts.fresh, href: `${at}/opportunities` },
+            { label: "Saved", n: counts.saved, href: `${at}/opportunities?view=saved` },
+            { label: "You applied", n: counts.applied, href: `${at}/opportunities?view=applied` },
+          ].map((x) => (
+            <Link key={x.label} href={x.href} className="card p-4 transition hover:border-brand-200">
+              <p className="text-xs font-medium text-muted">{x.label}</p>
+              <p className="mt-1 text-2xl font-semibold tabular-nums">{x.n.toLocaleString("en")}</p>
             </Link>
           ))}
         </section>
@@ -71,7 +92,7 @@ export default async function FreelanceOverview() {
         <section className="card p-5 sm:p-6">
           <div className="flex flex-wrap items-baseline justify-between gap-2">
             <h2 className="font-semibold">Clients</h2>
-            <Link href="/f/clients" className="text-sm font-medium text-brand-700 underline underline-offset-4">
+            <Link href={`${at}/clients`} className="text-sm font-medium text-brand-700 underline underline-offset-4">
               Open the board
             </Link>
           </div>
@@ -93,7 +114,7 @@ export default async function FreelanceOverview() {
               {crm.due.slice(0, 5).map((c, i) => (
                 <span key={c.id}>
                   {i > 0 && ", "}
-                  <Link href={`/f/clients/${c.id}`} className="underline underline-offset-4">
+                  <Link href={`${at}/clients/${c.id}`} className="underline underline-offset-4">
                     {c.name}
                   </Link>
                 </span>
@@ -107,17 +128,17 @@ export default async function FreelanceOverview() {
         <ul className="mt-1 divide-y divide-line">
           <Step
             done={!gaps.length}
-            title="Business profile"
-            body={gaps.length ? `Still missing: ${gaps.join(", ")}. Proposals are written only from what's there.` : "Proposals will be written from it, and only from it."}
-            href="/f/profile"
+            title={words.profile}
+            body={gaps.length ? `Still missing: ${gaps.join(", ")}. ${words.Pieces} are written only from what's there.` : `${words.Pieces} will be written from it, and only from it.`}
+            href={`${at}/profile`}
             action={gaps.length ? "Fill it in" : "Edit"}
           />
-          <Step done={ai} title="AI key for this workspace" body={ai ? "Connected. Its use counts here, not in Regular Jobs." : "Gemini (free) or Claude: this workspace's own key."} href="/f/settings#connections" action={ai ? "Change" : "Connect"} />
+          <Step done={ai} title="AI key for this workspace" body={ai ? "Connected. Its use counts here, not in your other workspaces." : "Gemini (free) or Claude: this workspace's own key."} href={`${at}/settings#connections`} action={ai ? "Change" : "Connect"} />
           <Step
             done={Boolean(box?.ready)}
-            title="Email to send proposals from"
-            body={box?.ready ? `Proposals you send go from ${box.address}${box.kind === "personal" ? " (your personal Gmail)" : ""}.` : "Your personal Gmail or a business address. Until one is chosen, you copy proposals into your own email."}
-            href="/f/settings#mailbox"
+            title={`Email to send ${words.pieces} from`}
+            body={box?.ready ? `${words.Pieces} you send go from ${box.address}${box.kind === "personal" ? " (your personal Gmail)" : ""}.` : `Your personal Gmail or another address. Until one is chosen, you copy ${words.pieces} into your own email.`}
+            href={`${at}/settings#mailbox`}
             action={box?.ready ? "Change" : "Choose"}
           />
           <Step
@@ -128,7 +149,7 @@ export default async function FreelanceOverview() {
                 ? `${counts.open} to look at, ${counts.fresh} of them posted in the last 3 days. ${integratedSources().length} sources are checked by the scheduled run, most of them every hour.`
                 : `${integratedSources().length} sources are checked by the scheduled run, most of them every hour; the first listings arrive within the hour.`
             }
-            href={found ? "/f/opportunities" : "/f/sources"}
+            href={found ? `${at}/opportunities` : `${at}/sources`}
             action={found ? "Look at them" : "See the sources"}
           />
         </ul>
@@ -136,10 +157,10 @@ export default async function FreelanceOverview() {
       <p className="text-sm text-muted">
         Everything here is in this workspace&apos;s own database. Your Regular Jobs workspace, its résumé, emails and automation are unchanged;{" "}
         <Link href="/start?choose=1" className="font-medium text-brand-700 underline underline-offset-4">
-          switch back
+          switch
         </Link>{" "}
         any time.
       </p>
-    </div>
+    </WorkspacePage>
   );
 }

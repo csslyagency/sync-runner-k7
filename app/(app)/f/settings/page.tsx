@@ -4,41 +4,77 @@ import { LocalWhen } from "@/components/LocalWhen";
 import { JSEARCH_COUNTRIES, jsearchSettings, jsearchUsage } from "@/lib/freelance/jsearch";
 import { UseMailbox } from "@/components/MailboxChoice";
 import { mailboxes } from "@/lib/freelance/mailbox";
-import { ArchiveWorkspace, WorkspaceNameForm } from "@/components/WorkspaceSettings";
-import { Dot, PageHeader } from "@/components/ui";
+import { collectedKinds } from "@/lib/freelance/store";
+import Link from "@/components/Link";
+import { WorkspacePage } from "@/components/WorkspacePage";
+import { ArchiveWorkspace, KindsForm, WorkspaceModeForm, WorkspaceNameForm } from "@/components/WorkspaceSettings";
+import { Dot } from "@/components/ui";
 import { secretHint, secretSource } from "@/lib/secrets";
 import { requireFreelance } from "@/lib/session";
 import { WorkspaceSwitch } from "@/components/WorkspaceSwitch";
+import { baseOf, MODES } from "@/lib/workspace-types";
+import { openableWorkspace } from "@/lib/workspaces";
 
-export const metadata = { title: "Freelance settings" };
+export const metadata = { title: "Workspace settings" };
 
-/** Settings of one Freelance & Contractor workspace: kept in its own database, apart from Regular Jobs. */
-export default async function FreelanceSettingsPage() {
+/** Settings of one workspace of client work: kept in its own database, apart from every other. */
+export default async function WorkspaceSettingsPage({ searchParams }: { searchParams: Promise<{ saved?: string }> }) {
   const me = await requireFreelance();
-  const w = me.workspace!;
+  const { saved } = await searchParams;
+  const w = me.workspace;
+  const words = MODES[w.mode];
+  const owner = openableWorkspace(me.userId, w.id)?.role === "owner";
   const key = (name: "gemini_api_key" | "anthropic_api_key") => ({ on: Boolean(secretSource(name)), hint: secretHint(name) });
   const gemini = key("gemini_api_key");
   const box = mailboxes();
   const claude = key("anthropic_api_key");
   const js = { on: Boolean(secretSource("jsearch_api_key")), hint: secretHint("jsearch_api_key"), usage: jsearchUsage(), search: jsearchSettings() };
   return (
-    <div className="space-y-6">
-      <PageHeader
-        eyebrow="Freelance & Contractor"
-        title="Settings"
-        subtitle="Everything here belongs to this workspace only: its keys and limits are never used by Regular Jobs, and Regular Jobs' are never used here."
-      />
+    <WorkspacePage w={w} title="Settings" subtitle="Everything here belongs to this workspace only: its keys and limits are never used by your other workspaces, and theirs are never used here.">
       <WorkspaceSwitch me={me} />
-      <section className="card space-y-4 p-5 sm:p-6">
-        <h2 className="font-semibold">This workspace's name</h2>
-        <WorkspaceNameForm name={w.name} profileType={w.profileType} />
+      {owner && (
+        <section className="card space-y-4 p-5 sm:p-6">
+          <h2 className="font-semibold">This workspace&apos;s name</h2>
+          <WorkspaceNameForm id={w.id} name={w.name} />
+        </section>
+      )}
+
+      <section id="purpose" className="card scroll-mt-24 space-y-5 p-5 sm:p-6">
+        {saved === "mode" && (
+          <p role="status" className="rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm text-emerald-800">
+            Changed. This workspace now looks for {w.mode === "combined" ? "both kinds of" : words.name.toLowerCase()} work; everything that was here still is.{" "}
+            {w.mode !== "combined" && (
+              <Link href={`/start?choose=1&new=${w.mode === "contractor" ? "freelance" : "contractor"}`} className="font-medium underline underline-offset-4">
+                Set up a separate workspace for {w.mode === "contractor" ? "freelance" : "contractor"} work
+              </Link>
+            )}
+          </p>
+        )}
+        {owner && (
+          <div className="space-y-3">
+            <div>
+              <h2 className="font-semibold">What this workspace is for</h2>
+              <p className="mt-1 text-sm text-muted">
+                You can change this at any time, and back. <Link href={`${baseOf(w.mode)}/review`} className="underline underline-offset-4">See what&apos;s in it by kind</Link> first if you like.
+              </p>
+            </div>
+            <WorkspaceModeForm key={w.mode} id={w.id} mode={w.mode} />
+          </div>
+        )}
+        <div className={`space-y-3 ${owner ? "border-t border-line pt-5" : ""}`}>
+          <div>
+            <h2 className="font-semibold">Kinds of work it looks for</h2>
+            <p className="mt-1 text-sm text-muted">Listings of other kinds aren&apos;t added. Ones already here are kept, under &ldquo;other kinds&rdquo; on Opportunities.</p>
+          </div>
+          <KindsForm kinds={collectedKinds()} />
+        </div>
       </section>
 
       <section id="connections" className="card space-y-5 p-5 sm:p-6">
         <div>
-          <h2 className="font-semibold">AI for proposals</h2>
+          <h2 className="font-semibold">AI for {words.pieces}</h2>
           <p className="mt-1 text-sm text-muted">
-            This workspace&apos;s own keys. A key you added in Regular Jobs isn&apos;t used here, so each workspace&apos;s AI costs stay apart. Keys are stored
+            This workspace&apos;s own keys. A key you added in another workspace isn&apos;t used here, so each one&apos;s AI costs stay apart. Keys are stored
             encrypted and never shown again in full.
           </p>
         </div>
@@ -99,7 +135,7 @@ export default async function FreelanceSettingsPage() {
         <div>
           <h2 className="font-semibold">Sending email</h2>
           <p className="mt-1 text-sm text-muted">
-            Where proposals are sent from when you press Send. Nothing is ever sent by itself, and nothing goes while Gmail&apos;s limit pause is on.
+            Where {words.pieces} are sent from when you press Send. It can differ from the address you sign in with. Nothing is ever sent by itself, and nothing goes while Gmail&apos;s limit pause is on.
           </p>
         </div>
         <div className="grid gap-4 lg:grid-cols-2">
@@ -116,24 +152,24 @@ export default async function FreelanceSettingsPage() {
             )}
           </div>
           <div className="space-y-2 rounded-xl border border-line p-4">
-            <h3 className="text-sm font-semibold">A business address</h3>
+            <h3 className="text-sm font-semibold">{w.mode === "contractor" ? "Another address" : "A business address"}</h3>
             <p className="text-xs text-muted">
-              A Google Workspace or Gmail address for this workspace only (for example you@yourstudio.com), with its own daily limit. Google shows the 16-letter app
+              A Google Workspace or Gmail address for this workspace only (for example {w.mode === "contractor" ? "you@yourname.dev" : "you@yourstudio.com"}), with its own daily limit. Google shows the 16-letter app
               password under Google Account → Security → App passwords (2-step verification must be on).
             </p>
             {box.business && <Dot ok={box.business.ready} label={`${box.business.address} (this workspace)`} />}
             {box.business?.ready && <UseMailbox kind="business" chosen={box.chosen === "business"} />}
-            <ConnectGmailForm defaultAddress={box.business?.address ?? ""} />
+            <ConnectGmailForm defaultAddress={box.business?.address ?? ""} stacked />
           </div>
         </div>
       </section>
 
-      {w && (
+      {owner && (
         <section className="card space-y-3 p-5 sm:p-6">
           <h2 className="font-semibold">Archive</h2>
-          <ArchiveWorkspace name={w.name} />
+          <ArchiveWorkspace id={w.id} name={w.name} />
         </section>
       )}
-    </div>
+    </WorkspacePage>
   );
 }

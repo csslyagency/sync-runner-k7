@@ -166,7 +166,7 @@ function pageVar<T>(text: string, name: string): T | null {
 /**
  * The kind of work as the board labels it (Lever's commitment, Ashby's employmentType, Recruitee's
  * employment type), kept as the first line of the role's text: "Employment type: Contract". The
- * Freelance & Contractor workspace finds contract, freelance and part-time roles by it.
+ * workspace of client work finds contract, freelance and part-time roles by it.
  */
 export function employmentLine(raw: string | null | undefined): string {
   const v = String(raw ?? "").trim();

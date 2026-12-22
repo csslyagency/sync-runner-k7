@@ -5,8 +5,9 @@ import { connectJSearchAction, removeJSearchKeyAction, searchJSearchNowAction } 
 import { ServerButton } from "./Connections";
 import { PasswordInput } from "./PasswordInput";
 import { Spinner } from "./ui";
+import { useHere } from "./workspace-here";
 
-/** Google for Jobs (JSearch) in a Freelance & Contractor workspace: what to search for, and the RapidAPI key. */
+/** Google for Jobs (JSearch) in a workspace of client work: what to search for, and its own RapidAPI key. */
 export function JSearchForm({
   connected,
   words,
@@ -20,7 +21,8 @@ export function JSearchForm({
   country: string;
   countries: [string, string][];
 }) {
-  const [message, action, pending] = useActionState(connectJSearchAction, null);
+  const here = useHere();
+  const [message, action, pending] = useActionState(connectJSearchAction.bind(null, here.id), null);
   const ok = Boolean(message && /^(Connected|Saved|Key saved)/.test(message));
   return (
     <div className="space-y-3">
@@ -59,9 +61,9 @@ export function JSearchForm({
       </form>
       {connected && (
         <div className="flex flex-wrap items-start gap-2">
-          <ServerButton action={searchJSearchNowAction} label="Search now (2 requests)" busy="Searching…" className="btn btn-sm" />
+          <ServerButton action={() => searchJSearchNowAction(here.id)} label="Search now (2 requests)" busy="Searching…" className="btn btn-sm" />
           <ServerButton
-            action={removeJSearchKeyAction}
+            action={() => removeJSearchKeyAction(here.id)}
             label="Remove key"
             className="btn btn-sm btn-ghost btn-danger"
             confirmText="Remove the JSearch key? Nothing more is searched; roles already found stay."

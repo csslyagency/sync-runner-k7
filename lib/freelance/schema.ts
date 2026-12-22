@@ -1,10 +1,38 @@
-import { db } from "../db";
+import { addColumns, db } from "../db";
 import { putSetting, setting } from "../settings";
-import { tenantBag } from "../tenant";
+import { currentTenant, tenantBag } from "../tenant";
 
 /**
- * The Freelance & Contractor tables, made in a freelance workspace's own database the first time
- * it needs them (so Regular Jobs databases never get them). All additive.
+ * Columns that came after a table was first made. A new workspace's tables get them at once (more(),
+ * in SCHEMA); an older one's are altered. Nothing is ever renamed or dropped.
+ */
+const ADDED: Record<string, Record<string, string>> = {
+  proposals: {
+    // 22 Dec (the mailbox): which address a proposal went from, and its Message-ID
+    sent_via: "TEXT",
+    message_id: "TEXT",
+  },
+  opportunities: {
+    // the shared pool (lib/freelance/pool.ts): what the listing said when it was last written down, so
+    // only a listing that really changed is written again; its Apply page, to know one opening on two
+    // sources; and when its source took it down
+    content_hash: "TEXT",
+    link_key: "TEXT",
+    closed_at: "TEXT",
+    // contractor and freelance work told apart (lib/freelance/kinds.ts): what you said this is, and
+    // when. What the rules made of it stays beside it, untouched.
+    kind_set: "TEXT",
+    kind_set_at: "TEXT",
+  },
+  clients: { work: "TEXT", work_at: "TEXT" },
+};
+
+const more = (table: string) => Object.entries(ADDED[table]).map(([name, type]) => `${name} ${type},`).join(" ");
+
+/**
+ * The tables of client work, made in a contractor or freelance workspace's own database the first
+ * time it needs them. A Regular Jobs database never gets them: asked for one there, this refuses.
+ * All additive.
  */
 const SCHEMA = `
 CREATE TABLE IF NOT EXISTS opportunities (
@@ -33,6 +61,7 @@ CREATE TABLE IF NOT EXISTS opportunities (
   status TEXT NOT NULL DEFAULT 'new' CHECK (status IN ('new', 'saved', 'dismissed', 'applied')),
   first_seen_at TEXT NOT NULL,
   updated_at TEXT NOT NULL,
+  ${more("opportunities")}
   UNIQUE (source, external_id)
 );
 CREATE INDEX IF NOT EXISTS opportunities_list ON opportunities (status, posted_at);
@@ -58,6 +87,7 @@ CREATE TABLE IF NOT EXISTS clients (
   remind_on TEXT,
   created_at TEXT NOT NULL,
   updated_at TEXT NOT NULL,
+  ${more("clients")}
   stage_at TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS clients_stage ON clients (stage, updated_at);
@@ -86,24 +116,12 @@ CREATE TABLE IF NOT EXISTS proposals (
   model TEXT,
   created_at TEXT NOT NULL,
   updated_at TEXT NOT NULL,
+  ${more("proposals")}
   sent_at TEXT
 );
 CREATE INDEX IF NOT EXISTS proposals_status ON proposals (status, updated_at);
 CREATE INDEX IF NOT EXISTS proposals_client ON proposals (client_id);
 `;
-
-/** Columns added after a table was first made: [table, column, type]. Nothing is ever renamed or dropped. */
-const ADDED: [string, string, string][] = [
-  // 22 Dec (the mailbox): which address a proposal went from, and its Message-ID
-  ["proposals", "sent_via", "TEXT"],
-  ["proposals", "message_id", "TEXT"],
-  // the shared pool (lib/freelance/pool.ts): what the listing said when it was last written down, so
-  // only a listing that really changed is written again; its Apply page, to know one opening on two
-  // sources; and when its source took it down
-  ["opportunities", "content_hash", "TEXT"],
-  ["opportunities", "link_key", "TEXT"],
-  ["opportunities", "closed_at", "TEXT"],
-];
 
 /** After the columns exist. Chosen from the query plans of the pass (docs/freelance-pipeline.md). */
 const INDEXES = `
@@ -112,22 +130,37 @@ CREATE INDEX IF NOT EXISTS opportunities_expires ON opportunities (expires_at) W
 `;
 
 /** Bump when SCHEMA, ADDED or INDEXES change: a workspace that has this version skips the checks. */
-const FREELANCE_SCHEMA_VERSION = "2";
+const FREELANCE_SCHEMA_VERSION = "3";
 
 type Bag = { __flFreelanceReady?: boolean };
 
-/** This freelance workspace's database, with its tables. */
+/** Work for a contractor or freelance workspace was about to run on a job search's data. */
+export class NotClientWorkError extends Error {
+  constructor() {
+    super("That belongs to a contractor or freelance workspace, not to Regular Jobs.");
+  }
+}
+
+function clientWorkOnly(): void {
+  const t = currentTenant();
+  if (t && t.workspace?.kind !== "freelance") throw new NotClientWorkError();
+}
+
+/** Saves a setting of client work (its profile, mailbox, searches…): never among a job search's. */
+export function putWorkSetting(key: string, value: string): void {
+  clientWorkOnly();
+  putSetting(key, value);
+}
+
+/** This workspace's database, with its tables. */
 export function freelanceDb() {
+  clientWorkOnly();
   const c = db();
   const bag = tenantBag<Bag>();
   if (!bag.__flFreelanceReady) {
     if (setting("freelance_schema") !== FREELANCE_SCHEMA_VERSION) {
       c.exec(SCHEMA);
-      const have = new Map<string, Set<string>>();
-      for (const [table, column, type] of ADDED) {
-        if (!have.has(table)) have.set(table, new Set((c.prepare(`PRAGMA table_info(${table})`).all() as { name: string }[]).map((x) => x.name)));
-        if (!have.get(table)!.has(column)) c.exec(`ALTER TABLE ${table} ADD COLUMN ${column} ${type}`);
-      }
+      for (const [table, columns] of Object.entries(ADDED)) addColumns(c, table, columns);
       c.exec(INDEXES);
       putSetting("freelance_schema", FREELANCE_SCHEMA_VERSION);
     }

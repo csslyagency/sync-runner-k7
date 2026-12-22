@@ -1,15 +1,18 @@
 import { jsonChunks, jsonRows } from "../batch";
 import { parseJson } from "../db";
+import { currentTenant } from "../tenant";
+import { setting } from "../settings";
 import { fit, FREELANCE_CLASSES, freshness, type Freshness, type OpportunityClass } from "./classify";
 import type { Budget, Found } from "./fetch";
+import { belongs, KINDS_OF, tidyKinds, workSql, type Belongs } from "./kinds";
 import { earliestPosted, expiryMoved, keyOf, placesDiffer, prepareFound, type ListingKey, type Prepared } from "./prepare";
 import { getBusinessProfile } from "./profile";
-import { freelanceDb } from "./schema";
+import { freelanceDb, putWorkSetting } from "./schema";
 
 /**
- * A Freelance & Contractor workspace's opportunities, in its own database (lib/freelance/schema.ts:
- * made only in freelance databases). One row per listing; the same role from another source is
- * kept once, with every source's link.
+ * A contractor or freelance workspace's opportunities, in its own database (lib/freelance/schema.ts:
+ * never in a job search's). One row per listing; the same role from another source is kept once,
+ * with every source's link.
  */
 
 const conn = freelanceDb;
@@ -30,9 +33,14 @@ export interface Opportunity {
   tags: string[];
   location: string;
   budget: Budget | null;
+  /** what kind of work it is: what you said, else what the rules made of it */
   cls: OpportunityClass;
   confidence: number;
   reason: string;
+  /** set when you said yourself what kind it is */
+  kindSet: OpportunityClass | null;
+  /** contractor or freelance work, who says so and why */
+  belongs: Belongs;
   flags: string[];
   score: number | null;
   scoreWhy: string[];
@@ -68,6 +76,7 @@ interface Row {
   status: OpportunityStatus;
   first_seen_at: string;
   closed_at: string | null;
+  kind_set: OpportunityClass | null;
 }
 
 const fromRow = (r: Row): Opportunity => ({
@@ -84,9 +93,11 @@ const fromRow = (r: Row): Opportunity => ({
   tags: parseJson<string[]>(r.tags, []),
   location: r.location,
   budget: parseJson<Budget | null>(r.budget, null),
-  cls: r.class,
+  cls: r.kind_set ?? r.class,
   confidence: r.confidence,
   reason: r.reason,
+  kindSet: r.kind_set,
+  belongs: belongs({ cls: r.class, confidence: r.confidence, reason: r.reason, kindSet: r.kind_set }),
   flags: parseJson<string[]>(r.flags, []),
   score: r.score,
   scoreWhy: parseJson<string[]>(r.score_why, []),
@@ -96,6 +107,23 @@ const fromRow = (r: Row): Opportunity => ({
   closedAt: r.closed_at,
   freshness: freshness(r.posted_at),
 });
+
+const KINDS_SETTING = "collect_kinds";
+
+/** The kinds of work this workspace collects: what its owner picked, else what its mode is for. */
+export function collectedKinds(): OpportunityClass[] {
+  const picked = tidyKinds(parseJson<unknown>(setting(KINDS_SETTING), []));
+  return picked.length ? picked : KINDS_OF[currentTenant()?.workspace?.mode ?? "combined"];
+}
+
+/** Picks them; none (or exactly the usual ones) goes back to what the mode is for. */
+export function setCollectedKinds(kinds: unknown): OpportunityClass[] {
+  const usual = KINDS_OF[currentTenant()?.workspace?.mode ?? "combined"];
+  const picked = tidyKinds(kinds);
+  const own = picked.length > 0 && picked.join() !== tidyKinds(usual).join();
+  putWorkSetting(KINDS_SETTING, own ? JSON.stringify(picked) : "");
+  return collectedKinds();
+}
 
 /** Listings older than this aren't kept (unless you saved or applied to them). */
 export const KEEP_DAYS = 30;
@@ -188,7 +216,7 @@ interface Opening {
 }
 
 /**
- * Takes a delivery of listings into this workspace: only the kinds of work it collects, not expired,
+ * Takes a delivery of listings into this workspace: only the kinds of work it collects (collectedKinds), not expired,
  * not older than KEEP_DAYS. New ones are added; ones it has are written again only when the listing
  * changed (what you saved, applied to or dismissed stays yours); the same opening from another
  * source is noted on the first; ones their source took down are closed. A handful of requests
@@ -200,6 +228,7 @@ export function takePrepared(items: Prepared[], { at = Date.now(), closed = [] }
   const now = new Date(at).toISOString();
   const past = new Date(at - 1).toISOString();
   const oldest = at - KEEP_DAYS * 86_400_000;
+  const collects = new Set(collectedKinds());
   const t: Taken = { added: 0, updated: 0, unchanged: 0, repeats: 0, skipped: 0, closed: 0 };
 
   const known = items.length ? findKnown(c, items) : [];
@@ -220,8 +249,11 @@ export function takePrepared(items: Prepared[], { at = Date.now(), closed = [] }
     const { f } = p;
     const posted = Date.parse(f.postedAt ?? "");
     const expires = Date.parse(f.expiresAt ?? "");
-    const wanted = FREELANCE_CLASSES.includes(p.cls) && !(Number.isFinite(posted) && posted < oldest) && !(Number.isFinite(expires) && expires < at);
+    const open = !(Number.isFinite(posted) && posted < oldest) && !(Number.isFinite(expires) && expires < at);
     const had = byKey.get(keyOf(f));
+    // one that's here stays while it's client work of any kind: a workspace that now collects fewer
+    // kinds keeps what it has (it's under "Other kinds")
+    const wanted = open && (had ? FREELANCE_CLASSES.includes(p.cls) : collects.has(p.cls));
     if (!had && !wanted) {
       t.skipped++;
       continue;
@@ -316,21 +348,34 @@ export interface OpportunityFilter {
   /** "fresh": posted within 72 hours (or time unknown); "all": up to KEEP_DAYS */
   age: "fresh" | "all";
   page: number;
+  /** in a workspace with both kinds of work: only one of them, or the unclear ones */
+  work?: Belongs["work"] | "";
+  /** those of a kind this workspace doesn't collect (kept from when it did), instead of its own */
+  other?: boolean;
 }
 export const PAGE_SIZE = 30;
+
+/** What kind it is: what you said, else what the rules made of it. */
+const KIND = "COALESCE(kind_set, class)";
+/** SQL for "one of these kinds" (they're our own words, never typed in). */
+const oneOf = (kinds: OpportunityClass[]) => `${KIND} IN (${kinds.map((k) => `'${k}'`).join(", ")})`;
 
 export function listOpportunities(f: OpportunityFilter): { rows: Opportunity[]; total: number } {
   const c = conn();
   const where: string[] = [];
   const args: (string | number)[] = [];
-  if (f.view === "open") where.push("status = 'new'");
+  if (f.view === "open") where.push("status = 'new'", f.other ? `NOT ${oneOf(collectedKinds())}` : oneOf(collectedKinds()));
   else {
     where.push("status = ?");
     args.push(f.view);
   }
   if (f.cls) {
-    where.push("class = ?");
+    where.push(`${KIND} = ?`);
     args.push(f.cls);
+  }
+  if (f.work) {
+    where.push(`${workSql()} = ?`);
+    args.push(f.work);
   }
   if (f.source) {
     where.push("source = ?");
@@ -348,22 +393,63 @@ export function listOpportunities(f: OpportunityFilter): { rows: Opportunity[]; 
   return { rows: rows.map(fromRow), total };
 }
 
+/** How many wait to be looked at, and since when (the Health page). */
+export function toLookAt(): { count: number; oldest: string | null } {
+  const r = conn().prepare(`SELECT COUNT(*) AS n, MIN(first_seen_at) AS at FROM opportunities WHERE status = 'new' AND ${oneOf(collectedKinds())}`).get() as { n: number; at: string | null };
+  return { count: Number(r.n), oldest: r.at };
+}
+
 export function setOpportunityStatus(id: number, status: OpportunityStatus): void {
   conn().prepare("UPDATE opportunities SET status = ?, updated_at = ? WHERE id = ?").run(status, new Date().toISOString(), id);
 }
 
-/** For the Overview: what's there, by kind and status. */
-export function opportunityCounts(): { open: number; fresh: number; saved: number; applied: number; byClass: Record<string, number>; bySource: Record<string, number>; lastFound: string | null } {
-  const c = conn();
-  const since = new Date(Date.now() - 72 * 3_600_000).toISOString();
-  const r = c
+/** What you say a listing is ("Unclear" or wrong ones), or null to go by the rules again. Its own label and words stay as they were. */
+export function setOpportunityKind(id: number, kind: OpportunityClass | null): void {
+  const t = new Date().toISOString();
+  conn().prepare("UPDATE opportunities SET kind_set = ?, kind_set_at = ?, updated_at = ? WHERE id = ?").run(kind, kind ? t : null, t, id);
+}
+
+/** How many of a status are contractor work, freelance work, or unclear. */
+export type WorkCounts = Record<Belongs["work"], number>;
+export interface OpportunityCounts {
+  /** to look at, of the kinds this workspace collects */
+  open: number;
+  fresh: number;
+  /** to look at, of other kinds (kept from when it collected them) */
+  other: number;
+  saved: number;
+  applied: number;
+  byClass: Record<string, number>;
+  bySource: Record<string, number>;
+  byWork: Record<OpportunityStatus, WorkCounts>;
+  lastFound: string | null;
+}
+
+/** What's there, by kind, source and status: one question to the database for all of it. */
+export function opportunityCounts(): OpportunityCounts {
+  const mine = new Set(collectedKinds());
+  const rows = conn()
     .prepare(
-      `SELECT SUM(status = 'new') AS open, SUM(status = 'new' AND (posted_at IS NULL OR posted_at >= ?)) AS fresh, SUM(status = 'saved') AS saved, SUM(status = 'applied') AS applied, MAX(first_seen_at) AS last FROM opportunities`,
+      `SELECT status, ${KIND} AS cls, source, ${workSql()} AS work, COUNT(*) AS n, SUM(posted_at IS NULL OR posted_at >= ?) AS fresh, MAX(first_seen_at) AS newest
+       FROM opportunities GROUP BY 1, 2, 3, 4`,
     )
-    .get(since) as { open: number | null; fresh: number | null; saved: number | null; applied: number | null; last: string | null };
-  const byClass = Object.fromEntries((c.prepare("SELECT class, COUNT(*) AS n FROM opportunities WHERE status = 'new' GROUP BY class").all() as { class: string; n: number }[]).map((x) => [x.class, x.n]));
-  const bySource = Object.fromEntries((c.prepare("SELECT source, COUNT(*) AS n FROM opportunities WHERE status = 'new' GROUP BY source").all() as { source: string; n: number }[]).map((x) => [x.source, x.n]));
-  return { open: r.open ?? 0, fresh: r.fresh ?? 0, saved: r.saved ?? 0, applied: r.applied ?? 0, byClass, bySource, lastFound: r.last };
+    .all(new Date(Date.now() - 72 * 3_600_000).toISOString()) as { status: OpportunityStatus; cls: OpportunityClass; source: string; work: Belongs["work"]; n: number; fresh: number; newest: string | null }[];
+  const none = (): WorkCounts => ({ contractor: 0, freelance: 0, unclear: 0 });
+  const r: OpportunityCounts = { open: 0, fresh: 0, other: 0, saved: 0, applied: 0, byClass: {}, bySource: {}, byWork: { new: none(), saved: none(), dismissed: none(), applied: none() }, lastFound: null };
+  for (const x of rows) {
+    r.byWork[x.status][x.work] += x.n;
+    if (x.newest && (!r.lastFound || x.newest > r.lastFound)) r.lastFound = x.newest;
+    if (x.status === "saved") r.saved += x.n;
+    else if (x.status === "applied") r.applied += x.n;
+    else if (x.status === "new" && !mine.has(x.cls)) r.other += x.n;
+    else if (x.status === "new") {
+      r.open += x.n;
+      r.fresh += x.fresh;
+      r.byClass[x.cls] = (r.byClass[x.cls] ?? 0) + x.n;
+      r.bySource[x.source] = (r.bySource[x.source] ?? 0) + x.n;
+    }
+  }
+  return r;
 }
 
 export function getOpportunity(id: number): Opportunity | null {

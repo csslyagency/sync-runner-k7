@@ -1,3 +1,5 @@
+import type { Belongs } from "./kinds";
+
 /** The client CRM's stages and card shape: browser-safe (no database code), shared by pages and lib/freelance/crm.ts. */
 
 export const STAGES = [
@@ -39,5 +41,7 @@ export interface Client {
   createdAt: string;
   updatedAt: string;
   stageAt: string;
+  /** contractor or freelance work: what you said, else what its listing is */
+  belongs: Belongs;
 }
 

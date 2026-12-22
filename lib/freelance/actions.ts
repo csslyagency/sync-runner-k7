@@ -1,27 +1,75 @@
 import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
-import { addNote, advanceTo, clientForOpportunity, createClient, CrmError, isStage, setStage, updateClient, type ClientInput } from "./crm";
-import { profileFromForm, saveBusinessProfile } from "./profile";
+import { addNote, advanceTo, clientForOpportunity, createClient, CrmError, isStage, setClientWork, setStage, updateClient, type ClientInput } from "./crm";
+import { myResumeProfile } from "./from-resume";
+import { isKind, tidyKinds } from "./kinds";
+import { getBusinessProfile, profileFromForm, saveBusinessProfile, type BusinessProfile } from "./profile";
 import { archiveProposal, getProposal, markProposalSent, ProposalError, saveProposal, writeProposal } from "./proposals";
 import { sendProposal, setMailboxChoice, type MailboxKind } from "./mailbox";
-import { getOpportunity, rescoreOpportunities, setOpportunityStatus, takeFound, type OpportunityStatus } from "./store";
+import { collectedKinds, getOpportunity, rescoreOpportunities, setCollectedKinds, setOpportunityKind, setOpportunityStatus, takeFound, type OpportunityStatus } from "./store";
 import { JSearchError, jsearchUsage, readJSearch, saveJSearchSettings } from "./jsearch";
 import { getSecret, setSecret } from "../secrets";
-import { putSetting } from "../settings";
+import { currentTenant } from "../tenant";
+import { baseOf, isWork, MODES } from "../workspace-types";
+import { offerEverythingAgain } from "../workspaces";
+import { putWorkSetting } from "./schema";
 
-/** Freelance & Contractor actions: app/actions.ts runs them only inside such a workspace. */
+/** What the buttons of client work do: app/actions.ts runs them only inside the workspace their page was drawn for. */
 
-const refresh = () => revalidatePath("/f", "layout");
+const mode = () => currentTenant()?.workspace?.mode ?? "combined";
+/** Where this workspace's pages are: /c or /f. */
+const base = () => baseOf(mode());
+const refresh = () => revalidatePath(base(), "layout");
 const id = (v: unknown) => (Number.isInteger(Number(v)) && Number(v) > 0 ? Number(v) : 0);
 const explain = (e: unknown) => (e instanceof ProposalError || e instanceof CrmError ? e.message : null);
 
 export async function saveBusinessProfileAction(_prev: string | null, form: FormData): Promise<string> {
-  const r = profileFromForm(form);
+  const r = profileFromForm(form, getBusinessProfile());
   if ("error" in r) return r.error;
   saveBusinessProfile(r.profile);
   rescoreOpportunities(); // ranked again by the new skills and services
   refresh();
-  return "Saved. Proposals are written from this, and only this.";
+  return `Saved. ${MODES[mode()].Pieces} are written from this, and only this.`;
+}
+
+/** "Fill in from my résumé": what the form could hold, for you to check and save. Nothing is stored here. */
+export async function fillProfileFromResumeAction(): Promise<{ fields: Partial<BusinessProfile> } | { problem: string }> {
+  const fields = myResumeProfile();
+  return fields ? { fields } : { problem: "There's no résumé in your Regular Jobs workspace yet. Upload it there under Best fit, or fill this in by hand." };
+}
+
+/** Settings: the kinds of work this workspace looks for. What's open of a new kind arrives with the next update. */
+export async function saveKindsAction(_prev: string | null, form: FormData): Promise<string> {
+  const picked = tidyKinds(form.getAll("kind"));
+  if (!picked.length) return "Pick at least one kind of work.";
+  const before = collectedKinds().join();
+  const now = setCollectedKinds(picked).join();
+  const id = currentTenant()?.workspace?.id;
+  if (id && now !== before) offerEverythingAgain(id);
+  refresh();
+  return now === before ? "Saved." : "Saved. What's open of these kinds arrives with the next update, within the hour.";
+}
+
+/** You say what kind of work a listing is ("" goes by the rules again). */
+export async function setOpportunityKindAction(oppId: number, kind: string): Promise<void> {
+  if (kind !== "" && !isKind(kind)) return;
+  setOpportunityKind(id(oppId), kind || null);
+  refresh();
+}
+
+/** You say whether a client card is contractor or freelance work ("" goes by its listing again). */
+export async function setClientWorkAction(clientId: number, work: string): Promise<void> {
+  if (work !== "" && !isWork(work)) return;
+  setClientWork(id(clientId), work || null);
+  refresh();
+}
+
+export const KEEP_BOTH = "keep_both_kinds";
+/** The review page's "Keep both together": nothing changes, and the workspace stops asking. */
+export async function keepBothAction(): Promise<void> {
+  putWorkSetting(KEEP_BOTH, new Date().toISOString());
+  refresh();
+  redirect(base());
 }
 
 const STATUSES: OpportunityStatus[] = ["new", "saved", "dismissed", "applied"];
@@ -47,7 +95,7 @@ export async function writeProposalAction(oppId: number): Promise<string> {
     return `The AI couldn't write it just now: ${e instanceof Error ? e.message.slice(0, 160) : "try again in a minute"}. Check this workspace's AI key in Settings.`;
   }
   refresh();
-  redirect(`/f/proposals/${pid}`);
+  redirect(`${base()}/proposals/${pid}`);
 }
 
 /** Write it again (the old draft is put away). */
@@ -62,7 +110,7 @@ export async function rewriteProposalAction(proposalId: number): Promise<string>
   }
   if (pr.status === "draft") archiveProposal(pr.id);
   refresh();
-  redirect(`/f/proposals/${next}`);
+  redirect(`${base()}/proposals/${next}`);
 }
 
 export async function saveProposalAction(proposalId: number, _prev: string | null, form: FormData): Promise<string> {
@@ -89,7 +137,7 @@ export async function markProposalSentAction(proposalId: number): Promise<string
 export async function archiveProposalAction(proposalId: number): Promise<void> {
   archiveProposal(id(proposalId));
   refresh();
-  redirect("/f/proposals");
+  redirect(`${base()}/proposals`);
 }
 
 const clientInput = (form: FormData): ClientInput => {
@@ -108,7 +156,7 @@ export async function createClientAction(_prev: string | null, form: FormData): 
     return explain(e) ?? "Couldn't add it. Try again.";
   }
   refresh();
-  redirect(`/f/clients/${cid}`);
+  redirect(`${base()}/clients/${cid}`);
 }
 
 export async function updateClientAction(clientId: number, _prev: string | null, form: FormData): Promise<string> {
@@ -207,7 +255,7 @@ export async function searchJSearchNowAction(): Promise<string> {
 /** Removes the key: nothing more is searched. Roles already found stay. */
 export async function removeJSearchKeyAction(): Promise<string> {
   setSecret("jsearch_api_key", null);
-  putSetting("jsearch_error", "");
+  putWorkSetting("jsearch_error", "");
   refresh();
   return "Key removed. Roles already found stay on Opportunities.";
 }

@@ -3,8 +3,10 @@ import { db } from "./db";
 import { ALL_SOURCES, SOURCE_EVERY, SOURCE_NAMES } from "./ingest/names";
 import { freelanceDb } from "./freelance/schema";
 import { SOURCES } from "./freelance/sources";
+import { toLookAt } from "./freelance/store";
 import { leaseHeld, recentRuns, sourceHealth, STALE_AFTER_MS, type PipelineRun, type RunStatus, type SourceHealth } from "./scheduler";
-import type { Tenant } from "./tenant";
+import { currentTenant, type Tenant } from "./tenant";
+import { baseOf, MODES } from "./workspace-types";
 
 /**
  * The Health page: is ColdDoor finding things, how often, and what's in the way. Read from the
@@ -240,10 +242,11 @@ function jobQueues(): QueueLine[] {
 
 function freelanceQueues(): QueueLine[] {
   const conn = freelanceDb(); // makes the tables in a workspace nothing was opened in yet
-  const o = conn.prepare("SELECT COUNT(*) AS n, MIN(first_seen_at) AS at FROM opportunities WHERE status = 'new'").get() as { n: number; at: string | null };
+  const o = toLookAt();
   const p = conn.prepare("SELECT COUNT(*) AS n, MIN(created_at) AS at FROM proposals WHERE status = 'draft'").get() as { n: number; at: string | null };
+  const mode = currentTenant()?.workspace?.mode ?? "combined";
   return [
-    { label: "Opportunities to look at", count: Number(o.n), at: o.at, when: "oldest", href: "/f/opportunities" },
-    { label: "Proposals not sent yet", count: Number(p.n), at: p.at, when: "oldest", href: "/f/proposals" },
+    { label: "Opportunities to look at", count: o.count, at: o.oldest, when: "oldest", href: `${baseOf(mode)}/opportunities?age=all` },
+    { label: `${MODES[mode].Pieces} not sent yet`, count: Number(p.n), at: p.at, when: "oldest", href: `${baseOf(mode)}/proposals` },
   ];
 }

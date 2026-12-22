@@ -1,18 +1,21 @@
 "use client";
 
+import { unstable_rethrow } from "next/navigation";
 import { useActionState, useState, useTransition } from "react";
 import { addSenderAction, connectBrevoAction, connectClaudeAction, connectGeminiAction, connectGmailAction, setDefaultSenderAction, verifySenderAction } from "@/app/actions";
 import { PasswordInput } from "./PasswordInput";
 import { Icon, Spinner } from "./ui";
 import { useInBrowser } from "./useInBrowser";
+import { useHere } from "./workspace-here";
 
 /** Gmail address + app password; checked by signing in once before anything is saved. */
-export function ConnectGmailForm({ defaultAddress }: { defaultAddress: string }) {
-  const [message, action, pending] = useActionState(connectGmailAction, null);
+export function ConnectGmailForm({ defaultAddress, stacked = false }: { defaultAddress: string; /** one field under the other, for a narrow column */ stacked?: boolean }) {
+  const here = useHere();
+  const [message, action, pending] = useActionState(connectGmailAction.bind(null, here.id), null);
   const ok = message?.startsWith("Connected");
   return (
     <form action={action} className="space-y-2">
-      <div className="grid grid-cols-1 gap-2 sm:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_auto]">
+      <div className={`grid grid-cols-1 gap-2 ${stacked ? "" : "sm:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_auto]"}`}>
         <input name="address" type="email" required defaultValue={defaultAddress} placeholder="you@gmail.com" className="input" aria-label="Gmail address" autoComplete="off" />
         <PasswordInput name="password" required placeholder="16-letter app password" className="font-mono" ariaLabel="Gmail app password" />
         <button className="btn btn-primary shrink-0" disabled={pending} aria-busy={pending || undefined}>
@@ -42,7 +45,9 @@ export function LocalTime({ iso, empty = "not yet" }: { iso: string | null; empt
 
 /** Paste-a-key form used to connect Gemini or Brevo. The key goes straight to the server and is stored encrypted. */
 export function ConnectKeyForm({ service, placeholder }: { service: "gemini" | "claude" | "brevo"; placeholder: string }) {
-  const [message, action, pending] = useActionState(service === "gemini" ? connectGeminiAction : service === "claude" ? connectClaudeAction : connectBrevoAction, null);
+  const here = useHere();
+  const connect = service === "gemini" ? connectGeminiAction.bind(null, here.id) : service === "claude" ? connectClaudeAction.bind(null, here.id) : connectBrevoAction;
+  const [message, action, pending] = useActionState(connect, null);
   const ok = message?.startsWith("Connected");
   return (
     <form action={action} className="space-y-2">
@@ -88,6 +93,7 @@ export function ServerButton({
               const r = await action();
               setNote(typeof r === "string" ? r : null);
             } catch (e) {
+              unstable_rethrow(e); // the button leads to another page
               setNote(e instanceof Error ? e.message : String(e));
             }
           });

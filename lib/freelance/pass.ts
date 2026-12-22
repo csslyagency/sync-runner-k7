@@ -84,15 +84,21 @@ const FULL_EVERY = 24 * HOUR;
 /** A workspace with nothing new is still opened once an hour (its own Google for Jobs search may be due). */
 const LOOK_EVERY = 55 * 60_000;
 
-function saveFeed(id: number, f: { cursor: number; full: boolean; taken: Taken }, at: number): void {
+/**
+ * `was`: when it last had a full look, as read at the start of the pass. If that was cleared meanwhile
+ * (its owner changed what it collects, lib/workspaces.ts offerEverythingAgain), it stays cleared, so
+ * the next pass offers it everything by the new choice.
+ */
+function saveFeed(id: number, f: { cursor: number; full: boolean; was: string | null; taken: Taken }, at: number): void {
   const t = new Date(at).toISOString();
   homeDb()
     .prepare(
       `INSERT INTO workspace_feeds (workspace_id, "cursor", checked_at, filled_at, last_added, last_updated, last_error, failures, retry_at) VALUES (?, ?, ?, ?, ?, ?, NULL, 0, NULL)
-       ON CONFLICT (workspace_id) DO UPDATE SET "cursor" = excluded."cursor", checked_at = excluded.checked_at, filled_at = COALESCE(excluded.filled_at, workspace_feeds.filled_at),
+       ON CONFLICT (workspace_id) DO UPDATE SET "cursor" = excluded."cursor", checked_at = excluded.checked_at,
+         filled_at = CASE WHEN workspace_feeds.filled_at IS NOT ? THEN workspace_feeds.filled_at ELSE COALESCE(excluded.filled_at, workspace_feeds.filled_at) END,
          last_added = excluded.last_added, last_updated = excluded.last_updated, last_error = NULL, failures = 0, retry_at = NULL`,
     )
-    .run(id, f.cursor, t, f.full ? t : null, f.taken.added, f.taken.updated);
+    .run(id, f.cursor, t, f.full ? t : null, f.taken.added, f.taken.updated, f.was);
 }
 
 function noteFailure(id: number, code: string, failures: number, at: number): void {
@@ -246,10 +252,10 @@ export async function freelancePass({ log = () => {}, budgetMs = 10 * 60_000, tr
         let d = drawn.get(from);
         if (!d) drawn.set(from, (d = await steady(() => drawSince(shared.conn, from), shared.again)));
         const { taken, note } = await give(x.w, d, now);
-        saveFeed(x.w.id, { cursor: Math.max(d.upTo, x.f?.cursor ?? 0), full: x.full, taken }, now());
+        saveFeed(x.w.id, { cursor: Math.max(d.upTo, x.f?.cursor ?? 0), full: x.full, was: x.f?.filled_at ?? null, taken }, now());
         r.workspaces.given++;
         r.added += taken.added;
-        log(`${line}: ${taken.added} new, ${taken.updated} changed, ${taken.unchanged} already here, ${taken.repeats} repeats, ${taken.skipped} not freelance work or too old${taken.closed ? `, ${taken.closed} taken down` : ""}${note}`);
+        log(`${line}: ${taken.added} new, ${taken.updated} changed, ${taken.unchanged} already here, ${taken.repeats} repeats, ${taken.skipped} not its kind of work or too old${taken.closed ? `, ${taken.closed} taken down` : ""}${note}`);
       } catch (err) {
         if (err instanceof LeaseLost) throw err;
         r.workspaces.failed++;

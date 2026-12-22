@@ -4,14 +4,14 @@ import { bouncedAddress } from "../delivery";
 import { gmailAddress, gmailPassword } from "../gmail-account";
 import { gmailLimitUntil, noteGmailLimit } from "../gmail-limit";
 import { GMAIL_MAX, sentInLast24h } from "../mailer";
-import { putSetting, setting } from "../settings";
+import { setting } from "../settings";
 import { currentTenant, runAs } from "../tenant";
 import { getBusinessProfile } from "./profile";
 import { getProposal, markProposalSent, ProposalError } from "./proposals";
-import { freelanceDb } from "./schema";
+import { freelanceDb, putWorkSetting } from "./schema";
 
 /**
- * Where a Freelance & Contractor workspace sends from (22 Dec 2026). Two choices:
+ * Where a contractor or freelance workspace sends from (22 Dec 2026). Two choices:
  * - "personal": your personal Gmail, the one connected in Regular Jobs (read from there when a
  *   proposal is sent; nothing is copied). It shares that Gmail's daily limit with the job search.
  * - "business": a business address (Google Workspace or another Gmail) connected in this
@@ -28,7 +28,7 @@ export function mailboxChoice(): MailboxKind | null {
 }
 
 export function setMailboxChoice(kind: MailboxKind | null): void {
-  putSetting("freelance_mailbox", kind ?? "");
+  putWorkSetting("freelance_mailbox", kind ?? "");
 }
 
 export interface Mailbox {

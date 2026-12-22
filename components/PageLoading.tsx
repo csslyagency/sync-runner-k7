@@ -17,11 +17,36 @@ import Settings from "@/app/(app)/settings/outline";
 import Startup from "@/app/(app)/startups/[id]/outline";
 import Startups from "@/app/(app)/startups/outline";
 import Welcome from "@/app/(app)/welcome/outline";
+import WorkClient from "@/app/(app)/f/clients/[id]/outline";
+import WorkClients from "@/app/(app)/f/clients/outline";
+import WorkOpportunities from "@/app/(app)/f/opportunities/outline";
+import WorkOverview from "@/app/(app)/f/outline";
+import WorkProfile from "@/app/(app)/f/profile/outline";
+import WorkProposal from "@/app/(app)/f/proposals/[id]/outline";
+import WorkProposals from "@/app/(app)/f/proposals/outline";
+import WorkReview from "@/app/(app)/f/review/outline";
+import WorkSettings from "@/app/(app)/f/settings/outline";
+import WorkSources from "@/app/(app)/f/sources/outline";
 
 const PAGES: Record<string, ComponentType> = {
   "/": Matches, "/account": Account, "/admin": Admin, "/alerts": Alerts, "/daily": Daily, "/dashboard": Dashboard, "/fit": Fit, "/guides": Guides, "/health": Health,
   "/jobs": Jobs, "/outbox": Outbox, "/profile": Profile, "/replies": Replies, "/settings": Settings, "/startups": Startups, "/welcome": Welcome,
 };
+
+/** Contractor and Freelance (/c and /f): the same pages, so the same outlines. */
+const WORK_PAGES: Record<string, ComponentType> = {
+  "": WorkOverview, "/clients": WorkClients, "/health": Health, "/opportunities": WorkOpportunities, "/profile": WorkProfile, "/proposals": WorkProposals,
+  "/review": WorkReview, "/settings": WorkSettings, "/sources": WorkSources,
+};
+
+function outlineOf(path: string): ComponentType {
+  const work = /^\/[cf](\/.*)?$/.exec(path);
+  if (work) {
+    const page = work[1] ?? "";
+    return WORK_PAGES[page] ?? (page.startsWith("/proposals/") ? WorkProposal : page.startsWith("/clients/") ? WorkClient : WorkOverview);
+  }
+  return PAGES[path] ?? (path.startsWith("/jobs/") ? Job : path.startsWith("/startups/") ? Startup : Matches);
+}
 
 /**
  * The outline of a page (each page's outline.tsx), shown until the page is here: sent first on a full
@@ -30,6 +55,6 @@ const PAGES: Record<string, ComponentType> = {
  * page back for 0.3 s so it doesn't flicker (see the Suspense in AppChrome).
  */
 export function PageLoading({ path }: { path: string }) {
-  const Page = PAGES[path] ?? (path.startsWith("/jobs/") ? Job : path.startsWith("/startups/") ? Startup : Matches);
+  const Page = outlineOf(path);
   return <Page />;
 }

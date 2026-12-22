@@ -1,10 +1,12 @@
 "use client";
 
 import { useState, useTransition } from "react";
-import { setOpportunityStatusAction, writeProposalAction } from "@/app/actions";
-import { CLASS_LABEL, FRESHNESS_LABEL } from "@/lib/freelance/classify";
+import { setOpportunityKindAction, setOpportunityStatusAction, writeProposalAction } from "@/app/actions";
+import { CLASS_LABEL, FREELANCE_CLASSES, FRESHNESS_LABEL } from "@/lib/freelance/classify";
+import { WORK_CHIP, WORK_LABEL } from "@/lib/freelance/kinds";
 import type { Opportunity } from "@/lib/freelance/store";
 import { Icon, Spinner } from "./ui";
+import { useHere } from "./workspace-here";
 
 const SOURCE_NAME: Record<string, string> = { jsearch: "Google for Jobs", opentrain: "OpenTrain", aitrainer: "aitrainer.work", remotejobs: "RemoteJobs.org", fourdayweek: "4 Day Week", boards: "the company's careers page", himalayas: "Himalayas", jobicy: "Jobicy", remoteok: "Remote OK", weworkremotely: "We Work Remotely", hn: "Hacker News" };
 
@@ -45,16 +47,42 @@ const TONE: Record<string, string> = {
   normal: "bg-sky-50 text-sky-700 border-sky-200",
 };
 
+/** What kind of work it is, as a chip you can change when the rules got it wrong. */
+function KindChip({ o }: { o: Opportunity }) {
+  const here = useHere();
+  const [pending, start] = useTransition();
+  return (
+    <span className={`chip relative border-brand-100 bg-brand-50 pr-5 text-brand-700 ${pending ? "opacity-60" : ""}`} title={o.kindSet ? "You said what kind this is" : "Not right? Pick the kind yourself"}>
+      <select
+        aria-label={`Kind of work: ${o.title}`}
+        value={o.kindSet ?? o.cls}
+        disabled={pending}
+        onChange={(e) => start(() => setOpportunityKindAction(here.id, o.id, e.target.value))}
+        className="cursor-pointer appearance-none bg-transparent text-inherit outline-none focus-visible:underline"
+      >
+        {FREELANCE_CLASSES.map((c) => (
+          <option key={c} value={c}>
+            {CLASS_LABEL[c]}
+          </option>
+        ))}
+        {o.kindSet && <option value="">Undo: as it was sorted</option>}
+      </select>
+      <Icon name="chevron" className="pointer-events-none absolute right-1.5 h-2.5 w-2.5 rotate-90" />
+    </span>
+  );
+}
+
 /** One listing: the source's own link (each source asks for it), what kind of work, why it fits. */
 export function OpportunityCard({ o }: { o: Opportunity }) {
+  const here = useHere();
   const [pending, start] = useTransition();
   const [writing, startWriting] = useTransition();
   const [problem, setProblem] = useState<string | null>(null);
-  const set = (status: string) => start(() => setOpportunityStatusAction(o.id, status));
+  const set = (status: string) => start(() => setOpportunityStatusAction(here.id, o.id, status));
   const write = () =>
     startWriting(async () => {
       setProblem(null);
-      const why = await writeProposalAction(o.id); // opens the editor when it's written
+      const why = await writeProposalAction(here.id, o.id); // opens the editor when it's written
       if (why) setProblem(why);
     });
   const source = SOURCE_NAME[o.source] ?? o.source;
@@ -65,7 +93,12 @@ export function OpportunityCard({ o }: { o: Opportunity }) {
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div className="min-w-0 flex-1">
           <div className="flex flex-wrap items-center gap-1.5 text-xs">
-            <span className="chip border-brand-100 bg-brand-50 text-brand-700">{CLASS_LABEL[o.cls]}</span>
+            <KindChip o={o} />
+            {here.mode === "combined" && o.belongs.work === "unclear" && (
+              <span className={`chip ${WORK_CHIP.unclear}`} title={o.belongs.why}>
+                {WORK_LABEL.unclear}: contractor or freelance?
+              </span>
+            )}
             <span className={`chip ${TONE[o.freshness] ?? "border-line bg-stone-50 text-muted"}`} title={FRESHNESS_LABEL[o.freshness]}>
               {age(o.postedAt)}
             </span>
@@ -82,7 +115,7 @@ export function OpportunityCard({ o }: { o: Opportunity }) {
           </p>
           {o.description && <p className="mt-2 line-clamp-3 whitespace-pre-line text-sm text-ink/80">{o.description}</p>}
           <p className="mt-2 text-xs text-faint">
-            {o.reason} {o.scoreWhy.length ? `Fit: ${o.scoreWhy.join("; ")}.` : ""}
+            {o.kindSet ? o.belongs.why : o.reason} {o.scoreWhy.length ? `Fit: ${o.scoreWhy.join("; ")}.` : ""}
           </p>
         </div>
       </div>
@@ -95,7 +128,7 @@ export function OpportunityCard({ o }: { o: Opportunity }) {
         {o.status !== "applied" && o.status !== "dismissed" && (
           <button type="button" className="btn btn-sm" disabled={writing} aria-busy={writing || undefined} onClick={write}>
             {writing ? <Spinner /> : <Icon name="sparkles" className="h-3.5 w-3.5" />}
-            {writing ? "Writing a proposal (about 15 s)…" : "Write a proposal"}
+            {writing ? `Writing the ${here.words.piece} (about 15 s)…` : `Write ${here.words.piece === "application" ? "an application" : "a proposal"}`}
           </button>
         )}
         {o.status !== "saved" && (

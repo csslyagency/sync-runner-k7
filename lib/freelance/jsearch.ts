@@ -1,7 +1,8 @@
 import { getSecret } from "../secrets";
-import { putSetting, setting } from "../settings";
+import { setting } from "../settings";
 import { address, budget, httpUrl, iso, plainText, type Found } from "./fetch";
 import { getBusinessProfile } from "./profile";
+import { putWorkSetting } from "./schema";
 
 /**
  * JSearch (OpenWeb Ninja, sold on RapidAPI): Google for Jobs results, which include listings
@@ -10,7 +11,7 @@ import { getBusinessProfile } from "./profile";
  * LinkedIn and Wellfound forbid scrapers). Request and response format checked on its RapidAPI
  * page, version v5, on 22 Dec 2026: GET /search, data.jobs[], one request per 10-result page.
  *
- * Each Freelance & Contractor workspace uses its own key, stored encrypted in its own database.
+ * Each contractor or freelance workspace uses its own key, stored encrypted in its own database.
  * The free Basic plan allows 200 requests a month (hard-limited, no card). ColdDoor counts every
  * request and stays inside: two searches twice a day (about 124 a month), at most PER_DAY a day
  * and FREE_PER_MONTH a calendar month, and none once RapidAPI's own count says the plan is used up.
@@ -82,8 +83,8 @@ export function jsearchRoom(t = Date.now()): string | null {
 }
 
 function noteRequest(headers: Headers, t = Date.now()): void {
-  putSetting("jsearch_month", `${monthOf(t)}|${counted("jsearch_month", monthOf(t)) + 1}`);
-  putSetting("jsearch_day", `${dayOf(t)}|${counted("jsearch_day", dayOf(t)) + 1}`);
+  putWorkSetting("jsearch_month", `${monthOf(t)}|${counted("jsearch_month", monthOf(t)) + 1}`);
+  putWorkSetting("jsearch_day", `${dayOf(t)}|${counted("jsearch_day", dayOf(t)) + 1}`);
   noteProviderCount(headers, t);
 }
 
@@ -92,8 +93,8 @@ function noteProviderCount(headers: Headers, t = Date.now()): void {
   const remaining = numberOrNull(headers.get("x-ratelimit-requests-remaining"));
   const reset = numberOrNull(headers.get("x-ratelimit-requests-reset"));
   if (remaining === null || reset === null) return;
-  putSetting("jsearch_remaining", String(remaining));
-  putSetting("jsearch_reset_at", new Date(t + Math.max(0, reset) * 1000).toISOString());
+  putWorkSetting("jsearch_remaining", String(remaining));
+  putWorkSetting("jsearch_reset_at", new Date(t + Math.max(0, reset) * 1000).toISOString());
 }
 
 /** Due for its twice-a-day read: a key, room left, and 12 hours since the last one. */
@@ -179,8 +180,8 @@ export function saveJSearchSettings(rawWords: string, rawCountry: string): strin
   if (lines.length > 2) return "Two searches at most (one per line): each search uses one of your requests.";
   const country = String(rawCountry ?? "").trim().toLowerCase();
   if (country && !JSEARCH_COUNTRIES.some(([c]) => c === country)) return "Choose a country from the list.";
-  putSetting("jsearch_words", lines.join("\n"));
-  if (country) putSetting("jsearch_country", country);
+  putWorkSetting("jsearch_words", lines.join("\n"));
+  if (country) putWorkSetting("jsearch_country", country);
   return null;
 }
 
@@ -289,8 +290,8 @@ export async function readJSearch(key = getSecret("jsearch_api_key")): Promise<F
       if (problem.kind !== "other") break;
     }
   }
-  putSetting("jsearch_read_at", new Date().toISOString());
-  putSetting("jsearch_error", problem?.message ?? "");
+  putWorkSetting("jsearch_read_at", new Date().toISOString());
+  putWorkSetting("jsearch_error", problem?.message ?? "");
   if (problem && !out.length) throw problem;
   const seen = new Set<string>();
   return out.filter((f) => !seen.has(f.externalId) && Boolean(seen.add(f.externalId)));

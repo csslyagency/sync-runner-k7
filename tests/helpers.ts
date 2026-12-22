@@ -44,3 +44,57 @@ export const listing = (o: Partial<Found> = {}): Found => ({
   budget: null,
   ...o,
 });
+
+/** A made-up person with an (empty) account database of their own. */
+export async function madeUpPerson(email: string, name = "Test Person") {
+  const { homeDb, findUserByEmail } = await import("../lib/accounts");
+  const dir = process.env.FOUNDERLINE_LOCAL_ACCOUNT_DIR!;
+  const db = `fl-u-${email.replace(/[^a-z0-9]/gi, "")}`;
+  homeDb()
+    .prepare("INSERT INTO users (email, name, role, password_hash, db_name, db_url, created_at) VALUES (?, ?, 'member', 'none$google', ?, ?, ?)")
+    .run(email, name, db, `file:${dir}/${db}.db`, iso(Date.now()));
+  return findUserByEmail(email)!;
+}
+
+/** What Next would say about the request a page or a button is running for (standInForNext). */
+export const request = { path: "/" as string | null, cookies: new Map<string, string>(), dest: "" };
+/** What a redirect() in the code under test throws. */
+export class WentTo extends Error {
+  constructor(readonly to: string) {
+    super(`redirect to ${to}`);
+  }
+}
+
+/** next/headers, next/navigation, next/cache and next/server without a running Next: call it before importing what uses them. */
+export function standInForNext(): void {
+  const jar = {
+    get: (name: string) => (request.cookies.has(name) ? { name, value: request.cookies.get(name)! } : undefined),
+    set: (name: string, value: string) => void request.cookies.set(name, value),
+    delete: (name: string) => void request.cookies.delete(name),
+  };
+  const headers = { get: (name: string) => (name === "x-cd-path" ? request.path : name === "sec-fetch-dest" ? request.dest || null : null) };
+  const go = (to: string): never => {
+    throw new WentTo(to);
+  };
+  const stand: Record<string, object> = {
+    "next/headers": { cookies: async () => jar, headers: async () => headers },
+    "next/navigation": { redirect: go, notFound: () => go("/404") },
+    "next/cache": { revalidatePath: () => undefined },
+    "next/server": { after: () => undefined },
+  };
+  for (const [name, exports] of Object.entries(stand)) {
+    const file = require.resolve(name);
+    require.cache[file] = Object.assign(new (require("node:module").Module)(file), { filename: file, loaded: true, exports });
+  }
+}
+
+/** Where the code under test sent the browser. */
+export async function whereTo(fn: () => unknown): Promise<string> {
+  try {
+    await fn();
+  } catch (e) {
+    if (e instanceof WentTo) return e.to;
+    throw e;
+  }
+  return "nowhere";
+}

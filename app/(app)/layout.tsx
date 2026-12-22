@@ -5,6 +5,7 @@ import { chromeStatus } from "@/lib/secrets";
 import { signedIn } from "@/lib/session";
 import { smtpConfig } from "@/lib/settings";
 import { frameReady } from "@/lib/tenant";
+import { workspacesOf } from "@/lib/workspaces";
 
 /** Everything behind sign-in: the person comes first, then their own data. */
 export default async function AppLayout({ children }: { children: React.ReactNode }) {
@@ -12,6 +13,7 @@ export default async function AppLayout({ children }: { children: React.ReactNod
   // One small query: no network calls to AI or email services on every page view.
   const st = chromeStatus();
   const smtp = Boolean(smtpConfig());
+  const workspaces = me ? workspacesOf(me.userId).map(({ id, kind, mode, name }) => ({ id, kind, mode, name })) : [];
   frameReady(); // the page's own queries can start
   return (
     <AppChrome
@@ -25,7 +27,8 @@ export default async function AppLayout({ children }: { children: React.ReactNod
       stale={me ? discoveryStale(me.workspace?.kind ?? "jobs") : null}
       unreadReplies={st.unreadReplies}
       account={me ? { name: me.name, email: me.email, admin: me.role === "admin" } : undefined}
-      workspace={me ? { kind: me.workspace?.kind ?? "jobs", name: me.workspace?.name ?? "Regular Jobs" } : undefined}
+      workspace={me ? { id: me.workspace?.id ?? 0, kind: me.workspace?.kind ?? "jobs", mode: me.workspace?.mode ?? null, name: me.workspace?.name ?? "Regular Jobs" } : undefined}
+      workspaces={workspaces}
     >
       {children}
     </AppChrome>

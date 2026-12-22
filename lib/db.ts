@@ -363,6 +363,19 @@ function keeper<T>(on: boolean) {
   };
 }
 
+/** Columns that came after a table was first made. Only ever added; two servers starting together may both try, and that's fine. */
+export function addColumns(conn: Pick<Conn, "exec" | "prepare">, table: string, columns: Record<string, string>): void {
+  const have = new Set((conn.prepare(`PRAGMA table_info(${table})`).all() as { name: string }[]).map((c) => c.name));
+  for (const [name, type] of Object.entries(columns)) {
+    if (have.has(name)) continue;
+    try {
+      conn.exec(`ALTER TABLE ${table} ADD COLUMN ${name} ${type}`);
+    } catch (err) {
+      if (!/duplicate column/i.test(String(err))) throw err;
+    }
+  }
+}
+
 /** For a connection used as it is (the accounts database): keeps its prepared statements. */
 export function keepStatements(conn: Conn): Conn {
   const prepare = conn.prepare.bind(conn);

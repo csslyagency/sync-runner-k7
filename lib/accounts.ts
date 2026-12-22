@@ -2,7 +2,7 @@ import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import Database from "libsql";
-import { connectionLost, isRead, keepStatements, stillOpen, withPing } from "./db";
+import { addColumns, connectionLost, isRead, keepStatements, stillOpen, withPing } from "./db";
 import type { Tenant } from "./tenant";
 
 /**
@@ -65,7 +65,8 @@ CREATE TABLE IF NOT EXISTS extension_keys (
 );
 CREATE INDEX IF NOT EXISTS extension_keys_user ON extension_keys (user_id);
 -- workspaces (lib/workspaces.ts): a person's Regular Jobs workspace is their own database (users.db_url,
--- no row here); every other workspace (Freelance & Contractor) has a database of its own and a row here
+-- no row here); every workspace of client work has a database of its own and a row here. Its mode column
+-- (contractor, freelance, or empty for one that holds both, as they all did at first) is added below
 CREATE TABLE IF NOT EXISTS workspaces (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   kind TEXT NOT NULL CHECK (kind IN ('freelance')),
@@ -245,11 +246,8 @@ export function homeDb(): Conn {
   if (!g.__flHome) {
     const conn = keepStatements(retrying(withPing(new Database(url, { authToken: token } as never))));
     conn.exec(HOME_SCHEMA);
-    const cols = new Set((conn.prepare("PRAGMA table_info(users)").all() as { name: string }[]).map((c) => c.name));
-    if (!cols.has("failed_logins")) conn.exec("ALTER TABLE users ADD COLUMN failed_logins INTEGER NOT NULL DEFAULT 0");
-    if (!cols.has("locked_until")) conn.exec("ALTER TABLE users ADD COLUMN locked_until TEXT");
-    if (!cols.has("google_sub")) conn.exec("ALTER TABLE users ADD COLUMN google_sub TEXT");
-    if (!cols.has("google_email")) conn.exec("ALTER TABLE users ADD COLUMN google_email TEXT");
+    addColumns(conn, "users", { failed_logins: "INTEGER NOT NULL DEFAULT 0", locked_until: "TEXT", google_sub: "TEXT", google_email: "TEXT" });
+    addColumns(conn, "workspaces", { mode: "TEXT" });
     // one ColdDoor account per Google account (after the columns exist, so older databases work too)
     conn.exec("CREATE UNIQUE INDEX IF NOT EXISTS users_google_sub ON users (google_sub) WHERE google_sub IS NOT NULL");
     g.__flHome = { conn, at: Date.now() };

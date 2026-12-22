@@ -10,7 +10,7 @@ export async function POST(req: Request) {
   const form = await req.formData();
   const password = String(form.get("password") ?? "");
   const asked = String(form.get("next") ?? "");
-  // accounts: the workspace chooser (Regular Jobs or Freelance & Contractor), unless a page was asked for
+  // accounts: the workspace chooser (Regular Jobs, Contractor or Freelance), unless a page was asked for
   const next = !asked || asked === "/" ? (multiUser() ? "/start" : "/") : asked;
   const url = new URL(req.url);
   // only a page of this site (not //other.site or /\\other.site)

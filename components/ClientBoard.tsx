@@ -2,9 +2,11 @@
 
 import { useActionState, useEffect, useRef, useState, useTransition } from "react";
 import { createClientAction, setClientStageAction } from "@/app/actions";
+import { WORK_CHIP, WORK_LABEL } from "@/lib/freelance/kinds";
 import { STAGES, type Client, type Stage } from "@/lib/freelance/stages";
 import Link from "./Link";
 import { Icon, Spinner } from "./ui";
+import { useHere } from "./workspace-here";
 
 const BOARD: Stage[] = STAGES.map((s) => s.id).filter((s) => s !== "archived");
 const label = (s: Stage) => STAGES.find((x) => x.id === s)?.label ?? s;
@@ -12,6 +14,7 @@ const money = (n: number | null, cur: string) => (n === null ? "" : `${cur} ${n.
 const today = () => new Date().toISOString().slice(0, 10);
 
 function Card({ c, move }: { c: Client; move: (id: number, s: Stage) => void }) {
+  const here = useHere();
   const due = c.remindOn && c.remindOn <= today();
   return (
     <div
@@ -19,7 +22,7 @@ function Card({ c, move }: { c: Client; move: (id: number, s: Stage) => void }) 
       onDragStart={(e) => e.dataTransfer.setData("text/plain", String(c.id))}
       className="cursor-grab rounded-xl border border-line bg-white p-3 shadow-[0_1px_2px_rgba(18,17,26,0.06)] active:cursor-grabbing"
     >
-      <Link href={`/f/clients/${c.id}`} className="block text-[14px] font-semibold leading-snug hover:underline">
+      <Link href={`${here.base}/clients/${c.id}`} className="block text-[14px] font-semibold leading-snug hover:underline">
         {c.name}
       </Link>
       {c.project && <p className="mt-0.5 line-clamp-2 text-xs text-muted">{c.project}</p>}
@@ -29,6 +32,7 @@ function Card({ c, move }: { c: Client; move: (id: number, s: Stage) => void }) 
         ) : (
           c.proposedValue !== null && <span className="chip border-line bg-stone-50 text-muted">{money(c.proposedValue, c.currency)} quoted</span>
         )}
+        {here.mode === "combined" && <span className={`chip ${WORK_CHIP[c.belongs.work]}`}>{WORK_LABEL[c.belongs.work]}</span>}
         {c.remindOn && <span className={`chip ${due ? "border-amber-200 bg-amber-50 text-amber-800" : "border-line bg-white text-muted"}`}>{due ? "Due " : ""}{c.remindOn}</span>}
       </div>
       {c.nextStep && <p className="mt-1.5 text-xs text-ink/80">Next: {c.nextStep}</p>}
@@ -49,6 +53,7 @@ function Card({ c, move }: { c: Client; move: (id: number, s: Stage) => void }) 
 
 /** The client CRM: a board of stages (drag a card, or pick its stage) or a table. */
 export function ClientBoard({ clients, view }: { clients: Client[]; view: "board" | "table" }) {
+  const here = useHere();
   const [rows, setRows] = useState(clients);
   const [over, setOver] = useState<Stage | null>(null);
   const [, start] = useTransition();
@@ -61,7 +66,7 @@ export function ClientBoard({ clients, view }: { clients: Client[]; view: "board
   }, [view]);
   const move = (id: number, stage: Stage) => {
     setRows((rs) => rs.map((r) => (r.id === id ? { ...r, stage } : r)).filter((r) => r.stage !== "archived"));
-    start(() => setClientStageAction(id, stage));
+    start(() => setClientStageAction(here.id, id, stage));
   };
   if (view === "table")
     return (
@@ -82,7 +87,7 @@ export function ClientBoard({ clients, view }: { clients: Client[]; view: "board
               .map((c) => (
                 <tr key={c.id} className="hover:bg-canvas">
                   <td className="px-4 py-2.5 font-medium">
-                    <Link href={`/f/clients/${c.id}`} className="hover:underline">
+                    <Link href={`${here.base}/clients/${c.id}`} className="hover:underline">
                       {c.name}
                     </Link>
                   </td>
@@ -142,7 +147,8 @@ export function ClientBoard({ clients, view }: { clients: Client[]; view: "board
 /** A client you add yourself: a referral, an email, a call. */
 export function AddClient() {
   const [open, setOpen] = useState(false);
-  const [message, action, pending] = useActionState(createClientAction, null);
+  const here = useHere();
+  const [message, action, pending] = useActionState(createClientAction.bind(null, here.id), null);
   if (!open)
     return (
       <button type="button" className="btn btn-sm" onClick={() => setOpen(true)}>

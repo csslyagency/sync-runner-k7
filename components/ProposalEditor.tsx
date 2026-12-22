@@ -5,8 +5,9 @@ import { archiveProposalAction, markProposalSentAction, rewriteProposalAction, s
 import type { Proposal } from "@/lib/freelance/proposals";
 import Link from "./Link";
 import { Icon, Spinner } from "./ui";
+import { useHere } from "./workspace-here";
 
-/** A proposal: edit it, then send it yourself (your email app, or the project's page) and say so. */
+/** A proposal (or a contractor's application): edit it, then send it yourself (your email app, or the project's page) and say so. */
 export function ProposalEditor({
   p,
   applyUrl,
@@ -21,7 +22,8 @@ export function ProposalEditor({
   /** the chosen mailbox, when one is connected: Send goes from it */
   mailbox: { address: string } | null;
 }) {
-  const [message, save, saving] = useActionState(saveProposalAction.bind(null, p.id), null);
+  const here = useHere();
+  const [message, save, saving] = useActionState(saveProposalAction.bind(null, here.id, p.id), null);
   const [subject, setSubject] = useState(p.subject);
   const [body, setBody] = useState(p.body);
   const [copied, setCopied] = useState(false);
@@ -30,7 +32,7 @@ export function ProposalEditor({
   const [sent, setSent] = useState(p.status === "sent");
   const sentNow = () =>
     start(async () => {
-      const why = await markProposalSentAction(p.id);
+      const why = await markProposalSentAction(here.id, p.id);
       if (why) setProblem(why);
       else setSent(true);
     });
@@ -43,7 +45,7 @@ export function ProposalEditor({
     start(async () => {
       if (!window.confirm(`Send it to ${p.toEmail} from ${mailbox?.address} now? Save your changes first if you made any.`)) return;
       setProblem(null);
-      const msg = await sendProposalAction(p.id);
+      const msg = await sendProposalAction(here.id, p.id);
       if (msg.startsWith("Sent")) setSent(true);
       else setProblem(msg);
     });
@@ -52,7 +54,7 @@ export function ProposalEditor({
     <div className="space-y-5">
       {p.unchecked.length > 0 && !sent && (
         <div className="rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-900" role="alert">
-          <strong>Check these figures before you send it:</strong> {p.unchecked.join(", ")}. They aren&apos;t in your business profile or the post, so the AI may have
+          <strong>Check these figures before you send it:</strong> {p.unchecked.join(", ")}. They aren&apos;t in your {here.words.profile.toLowerCase()} or the post, so the AI may have
           made them up. Change or remove them, or add them to your profile if they&apos;re true.
         </div>
       )}
@@ -62,7 +64,7 @@ export function ProposalEditor({
           <input name="subject" value={subject} onChange={(e) => setSubject(e.target.value)} maxLength={160} className="input" disabled={sent} />
         </label>
         <label className="block">
-          <span className="label">Proposal</span>
+          <span className="label capitalize">{here.words.piece}</span>
           <textarea name="body" value={body} onChange={(e) => setBody(e.target.value)} rows={16} className="input font-[inherit] leading-relaxed" disabled={sent} />
           <span className="mt-1 block text-xs text-muted">{body.trim().split(/\s+/).filter(Boolean).length} words</span>
         </label>
@@ -114,7 +116,7 @@ export function ProposalEditor({
         <div className="flex flex-wrap items-center gap-2 border-t border-line pt-3">
           {sent ? (
             <p className="text-sm text-emerald-700">
-              Sent. {clientId && <Link href={`/f/clients/${clientId}`} className="font-medium underline underline-offset-4">Its client card</Link>} is at Submitted.
+              Sent. {clientId && <Link href={`${here.base}/clients/${clientId}`} className="font-medium underline underline-offset-4">Its client card</Link>} is at Submitted.
             </p>
           ) : (
             <>
@@ -127,14 +129,14 @@ export function ProposalEditor({
                 disabled={busy}
                 onClick={() =>
                   start(async () => {
-                    const why = await rewriteProposalAction(p.id);
+                    const why = await rewriteProposalAction(here.id, p.id);
                     if (why) setProblem(why);
                   })
                 }
               >
                 Write it again
               </button>
-              <button type="button" className="btn btn-ghost text-muted" disabled={busy} onClick={() => start(() => archiveProposalAction(p.id))}>
+              <button type="button" className="btn btn-ghost text-muted" disabled={busy} onClick={() => start(() => archiveProposalAction(here.id, p.id))}>
                 Put it away
               </button>
             </>

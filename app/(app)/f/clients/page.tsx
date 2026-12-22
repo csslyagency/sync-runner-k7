@@ -1,8 +1,9 @@
 import { AddClient, ClientBoard } from "@/components/ClientBoard";
 import Link from "@/components/Link";
-import { PageHeader } from "@/components/ui";
+import { WorkspacePage } from "@/components/WorkspacePage";
 import { listClients, pipelineSummary } from "@/lib/freelance/crm";
 import { requireFreelance } from "@/lib/session";
+import { baseOf, MODES } from "@/lib/workspace-types";
 
 export const metadata = { title: "Clients" };
 
@@ -13,24 +14,25 @@ const sums = (m: Record<string, number>) =>
 
 /** The client CRM: every client or project from first look to won or lost. */
 export default async function ClientsPage({ searchParams }: { searchParams: Promise<{ view?: string }> }) {
-  await requireFreelance();
+  const w = (await requireFreelance()).workspace;
+  const at = `${baseOf(w.mode)}/clients`;
   const view = (await searchParams).view === "table" ? "table" : "board";
   const clients = listClients();
   const sum = pipelineSummary();
   const tab = (on: boolean) => `rounded-full border px-3 py-1 text-sm transition ${on ? "border-brand-200 bg-brand-50 font-medium text-brand-700" : "border-line bg-white text-muted hover:text-ink"}`;
   return (
-    <div className="space-y-5">
-      <PageHeader
-        eyebrow="Freelance & Contractor"
-        title="Clients"
-        subtitle="Every client and project, from first look to won or lost. Cards appear when you write a proposal or apply; you can add others."
-        actions={<AddClient />}
-      />
+    <WorkspacePage
+      w={w}
+      className="space-y-5"
+      title="Clients"
+      subtitle={`Every client and ${w.mode === "contractor" ? "contract" : "project"}, from first look to won or lost. Cards appear when you write ${MODES[w.mode].piece === "application" ? "an application" : "a proposal"} or apply; you can add others.`}
+      actions={<AddClient />}
+    >
       <div className="flex flex-wrap items-center gap-2">
-        <Link href="/f/clients" className={tab(view === "board")}>
+        <Link href={at} className={tab(view === "board")}>
           Board
         </Link>
-        <Link href="/f/clients?view=table" className={tab(view === "table")}>
+        <Link href={`${at}?view=table`} className={tab(view === "table")}>
           Table
         </Link>
         <span className="ml-auto text-sm text-muted">
@@ -47,9 +49,9 @@ export default async function ClientsPage({ searchParams }: { searchParams: Prom
         <ClientBoard clients={clients} view={view} />
       ) : (
         <div className="card p-6 text-sm text-muted">
-          No clients yet. Write a proposal for an opportunity, or press I applied, and its card appears here at its stage. You can also add a client yourself.
+          No clients yet. Write {MODES[w.mode].piece === "application" ? "an application" : "a proposal"} for an opportunity, or press I applied, and its card appears here at its stage. You can also add a client yourself.
         </div>
       )}
-    </div>
+    </WorkspacePage>
   );
 }

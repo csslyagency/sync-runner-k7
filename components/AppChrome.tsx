@@ -2,14 +2,17 @@
 
 import { useLinkStatus } from "next/link";
 import { AutopilotSwitch, type AutopilotState } from "./AutopilotSwitch";
-import { usePathname, useSearchParams } from "next/navigation";
-import { Suspense, useEffect, useState, type ReactNode } from "react";
+import { usePathname, useRouter, useSearchParams } from "next/navigation";
+import { Suspense, useEffect, useRef, useState, type ReactNode } from "react";
+import { areaOf, areaOfPath, baseOf, homeOf, MODES, WORKSPACE_ICON, type WorkspaceMode } from "@/lib/workspace-types";
 import Link, { NAV_EVENT, spare } from "./Link";
 import { LocalWhen } from "./LocalWhen";
 import { Logo } from "./Logo";
 import { PageLoading } from "./PageLoading";
 import { PendingButton } from "./PendingButton";
 import { Avatar, Icon, Spinner, type IconName } from "./ui";
+import { WorkspaceList, WorkspaceMenu, type MenuWorkspace } from "./WorkspaceMenu";
+import { MenuContext } from "./workspace-here";
 
 const NAV: { href: string; label: string; short: string; icon: IconName }[] = [
   { href: "/dashboard", label: "Dashboard", short: "Home", icon: "chart" as const },
@@ -34,20 +37,35 @@ const TABS = ["/dashboard", "/", "/jobs", "/outbox", "/settings"];
 // the pages people move between: ready before you tap them
 const MAIN = ["/dashboard", "/", "/jobs", "/outbox", "/replies", "/settings"];
 
-// a Freelance & Contractor workspace (lib/workspaces.ts) has its own pages under /f: only the ones built so far
-const FREELANCE_NAV: typeof NAV = [
-  { href: "/f", label: "Overview", short: "Overview", icon: "chart" },
-  { href: "/f/opportunities", label: "Opportunities", short: "Work", icon: "briefcase" },
-  { href: "/f/proposals", label: "Proposals", short: "Proposals", icon: "send" },
-  { href: "/f/clients", label: "Clients", short: "Clients", icon: "list" },
-  { href: "/f/sources", label: "Job sources", short: "Sources", icon: "globe" },
-  { href: "/f/profile", label: "Business profile", short: "Profile", icon: "user" },
-  { href: "/f/settings", label: "Settings", short: "Settings", icon: "settings" },
-  { href: "/health", label: "Health", short: "Health", icon: "pulse" },
-];
-const FREELANCE_SECTIONS: Record<string, string> = { "/f": "Freelance & Contractor", "/f/profile": "You" };
-const FREELANCE_TABS = ["/f", "/f/opportunities", "/f/proposals", "/f/clients", "/f/settings"];
-const FREELANCE_MAIN = ["/f", "/f/opportunities", "/f/proposals", "/f/clients"];
+interface Menu {
+  nav: typeof NAV;
+  sections: Record<string, string>;
+  tabs: string[];
+  main: string[];
+}
+const JOBS_MENU: Menu = { nav: NAV, sections: SECTION_START, tabs: TABS, main: MAIN };
+
+/** A workspace of client work (lib/workspaces.ts) has its own pages, under /c or /f, and its own words for them. */
+function workMenu(mode: WorkspaceMode): Menu {
+  const at = baseOf(mode);
+  const w = MODES[mode];
+  return {
+    nav: [
+      { href: at, label: "Overview", short: "Overview", icon: "chart" },
+      { href: `${at}/opportunities`, label: "Opportunities", short: "Work", icon: "briefcase" },
+      { href: `${at}/proposals`, label: w.Pieces, short: w.Pieces, icon: "send" },
+      { href: `${at}/clients`, label: "Clients", short: "Clients", icon: "list" },
+      { href: `${at}/sources`, label: "Job sources", short: "Sources", icon: "globe" },
+      { href: `${at}/profile`, label: w.profile, short: "Profile", icon: "user" },
+      { href: `${at}/settings`, label: "Settings", short: "Settings", icon: "settings" },
+      { href: `${at}/health`, label: "Health", short: "Health", icon: "pulse" },
+    ],
+    sections: { [at]: w.title, [`${at}/profile`]: "You" },
+    tabs: [at, `${at}/opportunities`, `${at}/proposals`, `${at}/clients`, `${at}/settings`],
+    main: [at, `${at}/opportunities`, `${at}/proposals`, `${at}/clients`],
+  };
+}
+const WORK_MENU: Record<WorkspaceMode, Menu> = { contractor: workMenu("contractor"), freelance: workMenu("freelance"), combined: workMenu("combined") };
 
 /**
  * Fetches the main pages in the background, one at a time, once you've been quiet for a moment. Any
@@ -98,7 +116,7 @@ function useWarmPages(path: string, main: string[] = MAIN): Set<string> {
 
 function active(path: string, href: string) {
   // a workspace's start page is active only on itself, not on every page below it
-  return href === "/" || href === "/f" ? path === href : path === href || path.startsWith(`${href}/`);
+  return href === "/" || href === "/f" || href === "/c" ? path === href : path === href || path.startsWith(`${href}/`);
 }
 
 /**
@@ -154,6 +172,21 @@ function useGoing(here: string) {
   return { going: going === here ? null : going, slow };
 }
 
+/**
+ * The menu stays on screen from page to page, so going back to a page of another product (Back, or
+ * an old link) would leave the wrong menu around it: everything is drawn again, once.
+ */
+function useRightMenu(path: string, workspace: MenuWorkspace | undefined) {
+  const router = useRouter();
+  const asked = useRef("");
+  const area = areaOfPath(path);
+  const wrong = workspace && area !== "account" && area !== areaOf(workspace) ? `${workspace.id}@${path}` : "";
+  useEffect(() => {
+    if (wrong && asked.current !== wrong) router.refresh();
+    asked.current = wrong;
+  }, [wrong, router]);
+}
+
 export function AppChrome({
   children,
   ai,
@@ -167,6 +200,7 @@ export function AppChrome({
   stale = null,
   unreadReplies = 0,
   workspace,
+  workspaces = [],
 }: {
   children: ReactNode;
   ai: boolean;
@@ -183,22 +217,25 @@ export function AppChrome({
   stale?: string | null;
   /** replies you haven't read yet (Replies page) */
   unreadReplies?: number;
-  /** accounts mode: the workspace this is (lib/workspaces.ts); its menu and its switch */
-  workspace?: { kind: "jobs" | "freelance"; name: string };
+  /** accounts mode: the workspace this is (lib/workspaces.ts), and every one you may switch to */
+  workspace?: MenuWorkspace;
+  workspaces?: MenuWorkspace[];
 }) {
   const free = workspace?.kind === "freelance";
+  const menuOf = free ? WORK_MENU[workspace.mode ?? "combined"] : JOBS_MENU;
+  const { tabs, sections } = menuOf;
   // Health follows the scheduled work of a ColdDoor with accounts
-  const nav = free ? FREELANCE_NAV : workspace ? NAV : NAV.filter((n) => n.href !== "/health");
-  const tabs = free ? FREELANCE_TABS : TABS;
-  const sections = free ? FREELANCE_SECTIONS : SECTION_START;
-  const home = free ? "/f" : "/dashboard";
-  const settingsHref = free ? "/f/settings" : "/settings";
+  const nav = workspace ? menuOf.nav : menuOf.nav.filter((n) => n.href !== "/health");
+  const home = workspace ? homeOf(workspace) : "/dashboard";
+  const settingsHref = free ? `${home}/settings` : "/settings";
+  const healthHref = free ? `${home}/health` : "/health";
   const current = usePathname() ?? "/";
+  useRightMenu(current, workspace);
   const query = useSearchParams()?.toString() ?? "";
   const { going, slow } = useGoing(`${current}${query ? `?${query}` : ""}`);
   const path = going?.split("?")[0] ?? current; // the menu follows your tap, not the page's arrival
   const elsewhere = going !== null && path !== current;
-  const warm = useWarmPages(current, free ? FREELANCE_MAIN : MAIN);
+  const warm = useWarmPages(current, menuOf.main);
   const [menu, setMenu] = useState(false);
   useEffect(() => setMenu(false), [path]);
   useEffect(() => {
@@ -215,6 +252,7 @@ export function AppChrome({
   ];
 
   return (
+    <MenuContext.Provider value={workspace?.id ?? null}>
     <div className="lg:flex">
       {going && <div className="nav-progress" role="status" aria-label="Loading the page" />}
       {/* desktop sidebar */}
@@ -222,20 +260,7 @@ export function AppChrome({
         <Link href={home} className="relative flex items-center gap-3 px-2">
           <Logo dark size={36} />
         </Link>
-        {workspace && (
-          <Link
-            href="/start?choose=1"
-            title="Switch workspace"
-            className="group/ws relative mt-5 flex items-center gap-2.5 rounded-xl border border-white/10 bg-white/[0.05] px-3 py-2 transition hover:border-white/20 hover:bg-white/[0.08]"
-          >
-            <Icon name={free ? "briefcase" : "target"} className={`h-4 w-4 shrink-0 ${free ? "text-[#a5f3fc]" : "text-[#c4b8ff]"}`} />
-            <span className="min-w-0 flex-1">
-              <span className="block truncate text-[13.5px] font-semibold text-white/90">{workspace.name}</span>
-              <span className="block text-[11.5px] text-white/40">{free ? "Freelance & Contractor" : "Your job search"} · Switch</span>
-            </span>
-            <Icon name="chevron" className="h-3.5 w-3.5 text-white/40 transition group-hover/ws:translate-x-0.5" />
-          </Link>
-        )}
+        {workspace && <WorkspaceMenu key={workspace.id} here={workspace} all={workspaces} />}
         <nav className="scroll-thin relative mt-7 flex min-h-0 flex-1 flex-col gap-0.5 overflow-y-auto pb-4 pr-1" aria-label="Main">
           {[...nav, ...(account?.admin ? [{ href: "/admin", label: "Admin", short: "Admin", icon: "shield" as const }] : [])].map((n) => {
             const on = active(path, n.href);
@@ -321,14 +346,14 @@ export function AppChrome({
       <div className="min-w-0 flex-1">
         {/* phone top bar */}
         <header className="glass sticky top-0 z-30 flex h-14 items-center justify-between border-b border-line/80 px-4 lg:hidden">
-          <Link href={free ? "/f" : "/"} className="flex items-center gap-2.5">
+          <Link href={free ? home : "/"} className="flex items-center gap-2.5">
             <Logo size={32} />
           </Link>
           <div className="-mr-1.5 flex items-center">
             {(free
-              ? [{ href: "/start?choose=1", icon: "briefcase" as const, label: "Switch workspace" }]
+              ? [{ href: "/start?choose=1", icon: WORKSPACE_ICON[areaOf(workspace)], label: `Switch workspace (this is ${workspace.name})` }]
               : [
-                  ...(workspace ? [{ href: "/start?choose=1", icon: "target" as const, label: "Switch workspace" }] : []),
+                  ...(workspace ? [{ href: "/start?choose=1", icon: WORKSPACE_ICON.jobs, label: "Switch workspace (this is Regular Jobs)" }] : []),
                   { href: "/fit", icon: "sparkles" as const, label: "Best fit" },
                   { href: "/profile", icon: "user" as const, label: "Profile" },
                 ]
@@ -363,6 +388,11 @@ export function AppChrome({
                   <p className="truncate text-xs text-muted">{account.email}</p>
                 </div>
               )}
+              {workspace && (
+                <div className="border-b border-line p-1 pb-2">
+                  <WorkspaceList here={workspace.id} all={workspaces} light />
+                </div>
+              )}
               <div className="grid grid-cols-2 gap-1 p-1">
                 {more.map((n) => (
                   <Link
@@ -393,8 +423,8 @@ export function AppChrome({
               <span className="whitespace-nowrap font-medium underline">Fix it in Settings, or add Claude as backup →</span>
             </Link>
           )}
-          {stale && path !== "/health" && (
-            <Link href="/health" className="mb-5 block rounded-2xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-900 transition hover:border-amber-300" role="status">
+          {stale && path !== healthHref && (
+            <Link href={healthHref} className="mb-5 block rounded-2xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-900 transition hover:border-amber-300" role="status">
               <span className="font-semibold">No new {free ? "opportunities" : "jobs"} looked for</span> since <LocalWhen iso={stale} />.{" "}
               <span className="whitespace-nowrap font-medium underline">See Health →</span>
             </Link>
@@ -435,5 +465,6 @@ export function AppChrome({
         </div>
       </nav>
     </div>
+    </MenuContext.Provider>
   );
 }

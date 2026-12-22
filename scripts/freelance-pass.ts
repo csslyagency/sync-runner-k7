@@ -1,5 +1,5 @@
 /**
- * The Freelance & Contractor pass (GitHub Actions, its own step after the job refresh, so neither
+ * The contractor and freelance pass (GitHub Actions, its own step after the job refresh, so neither
  * can fail the other): lib/freelance/pass.ts says what it does. The log has counts only: the run
  * logs are public.
  *

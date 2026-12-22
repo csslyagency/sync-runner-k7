@@ -1,8 +1,9 @@
-import { PageHeader } from "@/components/ui";
+import { WorkspacePage } from "@/components/WorkspacePage";
 import { SOURCE_STATUS_LABEL, SOURCES, type SourceStatus } from "@/lib/freelance/sources";
 import { requireFreelance } from "@/lib/session";
 import { getSecret } from "@/lib/secrets";
-import Link from "next/link";
+import { baseOf } from "@/lib/workspace-types";
+import Link from "@/components/Link";
 
 export const metadata = { title: "Job sources" };
 
@@ -16,19 +17,18 @@ const TONE: Record<SourceStatus, string> = {
 const INTRO: Record<SourceStatus, string> = {
   integrated: "Read automatically, each no more often than it asks (from every hour to twice a day), the way its terms allow: its own link on every listing and its name as the source.",
   credentials: "Possible only with your own account or key, and sometimes a fee. Not switched on.",
-  manual: "No feed ColdDoor reads. Look there yourself; ColdDoor can still help you write the proposal.",
+  manual: "No feed ColdDoor reads. Look there yourself; ColdDoor can still help you write to them.",
   restricted: "Their terms forbid reading them automatically (or the access is closing), so ColdDoor doesn't.",
 };
 
 /** Which platforms this workspace reads, and why the others aren't. */
 export default async function SourcesPage() {
-  await requireFreelance();
+  const w = (await requireFreelance()).workspace;
   const jsearchOn = Boolean(getSecret("jsearch_api_key"));
   // Google for Jobs is read with this workspace's own key: listed as read automatically once it's added
   const list = SOURCES.map((s) => (s.id === "jsearch" && jsearchOn ? { ...s, status: "integrated" as const } : s));
   return (
-    <div className="space-y-6">
-      <PageHeader eyebrow="Freelance & Contractor" title="Job sources" subtitle="Where freelance and contract work is found, and what each platform allows. Checked on 22 December 2026." />
+    <WorkspacePage w={w} title="Job sources" subtitle={`Where ${w.mode === "contractor" ? "contract" : w.mode === "freelance" ? "freelance" : "freelance and contract"} work is found, and what each platform allows. Checked on 22 December 2026.`}>
       {ORDER.map((st) => (
         <section key={st} className="card p-5 sm:p-6">
           <div className="flex flex-wrap items-center gap-2">
@@ -46,7 +46,7 @@ export default async function SourcesPage() {
                   <p className="text-muted">{s.access}</p>
                   <p className="text-xs text-faint">Applying: {s.apply}</p>
                   {s.id === "jsearch" && (
-                    <Link href="/f/settings#jsearch" className="text-xs font-medium text-brand-600 hover:underline">
+                    <Link href={`${baseOf(w.mode)}/settings#jsearch`} className="text-xs font-medium text-brand-600 hover:underline">
                       {jsearchOn ? "Search settings and requests used" : "Add your free key in Settings"}
                     </Link>
                   )}
@@ -56,6 +56,6 @@ export default async function SourcesPage() {
           </ul>
         </section>
       ))}
-    </div>
+    </WorkspacePage>
   );
 }
