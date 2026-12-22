@@ -28,6 +28,8 @@ export interface PassOptions {
   log?: (line: string) => void;
   /** no new workspace is started after this long; those left go first next time */
   budgetMs?: number;
+  /** what started it, for the Health page ("visit", "web_cron"); on GitHub it knows by itself */
+  trigger?: string;
   now?: () => number;
 }
 export interface PassResult {
@@ -143,7 +145,7 @@ function openPool(): { conn: PoolConn; again: () => void } {
   };
 }
 
-export async function freelancePass({ log = () => {}, budgetMs = 10 * 60_000, now = Date.now }: PassOptions = {}): Promise<PassResult> {
+export async function freelancePass({ log = () => {}, budgetMs = 10 * 60_000, trigger, now = Date.now }: PassOptions = {}): Promise<PassResult> {
   const started = now();
   const r: PassResult = {
     status: "done",
@@ -163,7 +165,7 @@ export async function freelancePass({ log = () => {}, budgetMs = 10 * 60_000, no
     log("Freelance: another run is on it; nothing to do.");
     return { ...r, status: "skipped" };
   }
-  const run = beginRun("freelance", started);
+  const run = beginRun("freelance", started, trigger);
   let error: string | null = null;
   try {
     // -------------------------------------------------- 1. sources → pool

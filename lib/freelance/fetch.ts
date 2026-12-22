@@ -401,11 +401,12 @@ export async function fromHackerNews(): Promise<Found[]> {
  * ("Employment type: Contract") or its title says so; everything else on a board is full-time.
  */
 const BOARD_DAYS = 14;
-const catalogueCopy = () => process.env.FOUNDERLINE_CATALOG_WORK?.trim() || `${process.cwd()}/data/catalog-work.db`;
+// (turbopackIgnore: without it the build ships the whole project inside every page's function)
+const catalogueCopy = () => process.env.FOUNDERLINE_CATALOG_WORK?.trim() || `${/*turbopackIgnore: true*/ process.cwd()}/data/catalog-work.db`;
 export async function fromCompanyBoards(): Promise<Found[]> {
   const file = catalogueCopy();
   const fs = await import("node:fs");
-  if (!fs.existsSync(file)) throw new SourceError("the job catalogue's copy isn't here this run (the refresh skipped)", "not_ready");
+  if (!fs.existsSync(/*turbopackIgnore: true*/ file)) throw new SourceError("the job catalogue's copy isn't here this run (the refresh skipped)", "not_ready");
   const { default: Database } = await import("libsql");
   const { ATS_SOURCE_LIST } = await import("../sources");
   const conn = new Database(file, { readonly: true } as never);

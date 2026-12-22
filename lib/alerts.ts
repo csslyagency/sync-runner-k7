@@ -3,6 +3,7 @@ import { siteUrl } from "./hosted";
 import { getText } from "./http";
 import { boardsIn, fetchBoard, NOT_ROLE, place, readBoard, ROLE, type Provider } from "./ingest/ats";
 import type { RunLogger } from "./runner";
+import { discoveryStale } from "./scheduler";
 import { getSecret, setSecret } from "./secrets";
 import { COMPANY_BOARDS } from "./freshness";
 import { deleteSetting, putSetting, setting } from "./settings";
@@ -533,6 +534,17 @@ export async function runJobAlerts(log: RunLogger = () => {}): Promise<{ sent: n
     .join("; ");
   if (note) log(note);
   return { sent, waiting, note };
+}
+
+/** Once a day, for whoever connected Telegram: the job search has found nothing for hours because it isn't running. */
+export async function tellIfStale(at = Date.now()): Promise<boolean> {
+  if (!telegramStatus().connected) return false;
+  const since = discoveryStale("jobs", at);
+  if (!since || at - Date.parse(setting("stale_told_at") ?? "") < 20 * 3_600_000) return false;
+  putSetting("stale_told_at", new Date(at).toISOString()); // before sending: better one too few than one an hour
+  const hours = Math.round((at - Date.parse(since)) / 3_600_000);
+  await sendTelegram(`⚠️ ColdDoor hasn't looked for new jobs for ${hours} hours. <a href="${siteUrl()}/health">See Health</a> for what's wrong.`);
+  return true;
 }
 
 /** Recent alerts, for the Job alerts page. */

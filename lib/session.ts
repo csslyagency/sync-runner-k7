@@ -3,6 +3,7 @@ import { redirect } from "next/navigation";
 import { getUser, tenantOf } from "./accounts";
 import { openableWorkspace, tenantIn } from "./workspaces";
 import { AUTH_COOKIE, verifySession } from "./auth";
+import { topUpAfterVisit } from "./freelance/wake";
 import { afterFrame, currentTenant, holdForRequest, multiUser, runAs, type Tenant } from "./tenant";
 
 /**
@@ -55,6 +56,7 @@ export async function requireFreelance(): Promise<Tenant> {
   const t = await signedIn();
   if (!t || t.workspace?.kind !== "freelance") redirect("/start");
   if ((await headers()).get("sec-fetch-dest") === "document") await afterFrame();
+  topUpAfterVisit(); // once the page is sent, and only when the scheduled run is late
   return t;
 }
 

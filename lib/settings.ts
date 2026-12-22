@@ -1,6 +1,7 @@
+import { appSetting, setAppSetting } from "./accounts";
 import { db } from "./db";
 import type { Settings } from "./types";
-import { tenantBag } from "./tenant";
+import { multiUser, tenantBag } from "./tenant";
 
 export const DEFAULT_SETTINGS: Settings = {
   sender_name: "",
@@ -120,12 +121,34 @@ export function smtpConfig() {
   return { host, port, secure, user, pass };
 }
 
-export function isWorkAddress(email: string): boolean {
-  // Job-search mail should never leave from the current employer's domain.
-  const domain = email.split("@")[1]?.toLowerCase() ?? "";
-  const blocked = (process.env.FOUNDERLINE_BLOCKED_SENDER_DOMAINS || "")
+const domainsIn = (list: string | undefined | null) =>
+  (list ?? "")
     .split(",")
     .map((d) => d.trim().toLowerCase())
     .filter(Boolean);
-  return blocked.includes(domain);
+
+type GlobalWithBlocked = typeof globalThis & { __flBlocked?: { at: number; list: string[] } };
+
+/**
+ * The employer domains no mail may leave from. They're set on the website's server; its daily run
+ * copies them to the accounts database (keepBlockedDomains), because the scheduled runs on GitHub
+ * send mail too and don't have that setting.
+ */
+function blockedDomains(): string[] {
+  const own = domainsIn(process.env.FOUNDERLINE_BLOCKED_SENDER_DOMAINS);
+  if (!multiUser()) return own;
+  const g = globalThis as GlobalWithBlocked;
+  if (!g.__flBlocked || Date.now() - g.__flBlocked.at > 5 * 60_000) g.__flBlocked = { at: Date.now(), list: domainsIn(appSetting("blocked_sender_domains", "")) };
+  return [...own, ...g.__flBlocked.list];
+}
+
+/** Job-search mail never leaves from the current employer's domain, nor from a part of it (mail.employer.com). */
+export function isWorkAddress(email: string): boolean {
+  const domain = email.split("@")[1]?.trim().toLowerCase() ?? "";
+  return Boolean(domain) && blockedDomains().some((d) => domain === d || domain.endsWith(`.${d}`));
+}
+
+export function keepBlockedDomains(): void {
+  const list = domainsIn(process.env.FOUNDERLINE_BLOCKED_SENDER_DOMAINS).join(",");
+  if (list && appSetting("blocked_sender_domains", "") !== list) setAppSetting("blocked_sender_domains", list);
 }
