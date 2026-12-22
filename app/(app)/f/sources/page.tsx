@@ -14,9 +14,9 @@ const TONE: Record<SourceStatus, string> = {
   restricted: "border-rose-200 bg-rose-50 text-rose-700",
 };
 const INTRO: Record<SourceStatus, string> = {
-  integrated: "Read every hour (Hacker News every 6 hours, Google for Jobs twice a day), the way each one's terms allow: its own link on every listing and its name as the source.",
+  integrated: "Read automatically, each no more often than it asks (from every hour to twice a day), the way its terms allow: its own link on every listing and its name as the source.",
   credentials: "Possible only with your own account or key, and sometimes a fee. Not switched on.",
-  manual: "No feed to read. Apply there yourself; ColdDoor can still help you write the proposal.",
+  manual: "No feed ColdDoor reads. Look there yourself; ColdDoor can still help you write the proposal.",
   restricted: "Their terms forbid reading them automatically (or the access is closing), so ColdDoor doesn't.",
 };
 

@@ -44,7 +44,7 @@ export default async function OpportunitiesPage({ searchParams }: { searchParams
       <PageHeader
         eyebrow="Freelance & Contractor"
         title="Opportunities"
-        subtitle="Contract, freelance, part-time and consulting work from sources that allow it, checked every hour. Best fit for your business profile first."
+        subtitle="Contract, freelance, part-time and consulting work from sources that allow it, checked through the day. Best fit for your business profile first."
       />
       <nav className="flex flex-wrap gap-2" aria-label="Which ones">
         {VIEWS.map((v) => (

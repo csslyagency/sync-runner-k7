@@ -428,8 +428,15 @@ export async function fromCompanyBoards(): Promise<Found[]> {
   }
 }
 
+// more-sources.ts imports this file, so its readers are loaded when they're called (no import cycle)
+const more = () => import("./more-sources");
+
 export const READERS: Record<string, () => Promise<Found[]>> = {
   boards: fromCompanyBoards,
+  aitrainer: async () => (await more()).fromAiTrainer(),
+  opentrain: async () => (await more()).fromOpenTrain(),
+  remotejobs: async () => (await more()).fromRemoteJobs(),
+  fourdayweek: async () => (await more()).fromFourDayWeek(),
   himalayas: fromHimalayas,
   jobicy: fromJobicy,
   remoteok: fromRemoteOk,
