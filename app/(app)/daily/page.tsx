@@ -5,6 +5,10 @@ import { Icon, PageHeader } from "@/components/ui";
 import { DAILY_LINKS } from "@/lib/daily-links";
 import { groupsToText, jobsUrl, linkedInPrefs, postsUrl } from "@/lib/linkedin-searches";
 import { requireUser } from "@/lib/session";
+import { getProfile } from "@/lib/profile";
+import { myCountries } from "@/lib/places";
+import { jobSiteList } from "@/lib/search-links";
+import { wishesOf, wishRoles } from "@/lib/wishes";
 import { inboxJobs } from "@/lib/linkedin-alerts";
 import { getSettings } from "@/lib/settings";
 
@@ -16,6 +20,16 @@ export default async function DailyPage() {
   const posted = li.posted === "past-24h" ? "last 24 hours" : li.posted === "past-week" ? "last week" : "last month";
   const alertsOn = getSettings().linkedin_alert_emails;
   const alertJobs = alertsOn ? inboxJobs(14) : [];
+  const looks = wishesOf(getProfile().preferences.wishes);
+  const roles = wishRoles(looks);
+  const places = myCountries(looks.places).countries;
+  const remoteOnly = looks.modes.length === 1 && looks.modes[0] === "remote";
+  const own = jobSiteList(roles, places[0] ?? null, remoteOnly);
+  const change = (
+    <Link href="/profile#looking-for" className="font-medium text-brand-600 hover:underline">
+      What you look for
+    </Link>
+  );
   return (
     <div className="mx-auto max-w-4xl space-y-6">
       <PageHeader
@@ -36,14 +50,14 @@ export default async function DailyPage() {
         {alertsOn ? (
           <>
             <p className="mt-1 text-xs text-muted">
-              The jobs in LinkedIn&apos;s alert emails in your Gmail (read-only, every hourly run), newest first. Set alerts up on LinkedIn: Jobs → search a role → Set alert.
+              The jobs in LinkedIn&apos;s alert emails in your Gmail (read-only, looked at with every update), newest first. Set alerts up on LinkedIn: Jobs → search a role → Set alert.
             </p>
             {alertJobs.length ? (
               <div className="mt-3">
                 <InboxJobs jobs={alertJobs} />
               </div>
             ) : (
-              <p className="mt-3 rounded-xl border border-dashed border-line p-4 text-sm text-muted">No alert jobs in the last 14 days yet. They show up after the next hourly run once LinkedIn emails you.</p>
+              <p className="mt-3 rounded-xl border border-dashed border-line p-4 text-sm text-muted">No alert jobs in the last 14 days yet. They show up with the next update once LinkedIn emails you.</p>
             )}
           </>
         ) : (
@@ -93,24 +107,49 @@ export default async function DailyPage() {
         </details>
       </section>
 
-      <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
-        {DAILY_LINKS.map((g) => (
-          <section key={g.site} className="card p-5 sm:p-6">
-            <h2 className="font-semibold">{g.site}</h2>
-            <p className="mt-1 text-xs text-muted">{g.note}</p>
-            <ul className="-mx-3 mt-2 space-y-0.5 text-sm">
-              {g.links.map((l) => (
-                <li key={l.url}>
-                  <a className="flex items-center justify-between gap-2 rounded-xl px-3 py-2.5 font-medium text-ink transition hover:bg-brand-50 hover:text-brand-700" href={l.url} target="_blank" rel="noreferrer">
-                    {l.label}
-                    <Icon name="external" className="h-3.5 w-3.5 shrink-0 text-faint" />
+      {own.length > 0 && (
+        <section className="card p-5 sm:p-6">
+          <h2 className="font-semibold">Your roles on other sites</h2>
+          <p className="mt-1 text-xs text-muted">
+            Posted in the last day, newest first. The roles, the country and remote come from your profile: {change}. Nothing else about you is in a link.
+          </p>
+          <ul className="mt-3 divide-y divide-line text-sm">
+            {own.map((r) => (
+              <li key={r.role} className="flex flex-wrap items-center gap-x-4 gap-y-1 py-2">
+                <span className="min-w-0 basis-full truncate font-medium sm:basis-52">{r.role}</span>
+                {r.links.map((l) => (
+                  <a key={l.site} className="inline-flex items-center gap-1 text-[13px] font-medium text-brand-600 hover:underline" href={l.url} target="_blank" rel="noreferrer">
+                    {l.label} <Icon name="external" className="h-3 w-3" />
                   </a>
-                </li>
-              ))}
-            </ul>
-          </section>
-        ))}
-      </div>
+                ))}
+              </li>
+            ))}
+          </ul>
+        </section>
+      )}
+
+      <details open={!own.length || undefined}>
+        <summary className="cursor-pointer pt-2 text-lg font-semibold">General developer searches</summary>
+        {!own.length && <p className="mt-1 text-sm text-muted">Say {change} on your profile, and you get the same links for your own roles and country.</p>}
+        <div className="mt-4 grid grid-cols-1 gap-4 md:grid-cols-2">
+          {DAILY_LINKS.map((g) => (
+            <section key={g.site} className="card p-5 sm:p-6">
+              <h3 className="font-semibold">{g.site}</h3>
+              <p className="mt-1 text-xs text-muted">{g.note}</p>
+              <ul className="-mx-3 mt-2 space-y-0.5 text-sm">
+                {g.links.map((l) => (
+                  <li key={l.url}>
+                    <a className="flex items-center justify-between gap-2 rounded-xl px-3 py-2.5 font-medium text-ink transition hover:bg-brand-50 hover:text-brand-700" href={l.url} target="_blank" rel="noreferrer">
+                      {l.label}
+                      <Icon name="external" className="h-3.5 w-3.5 shrink-0 text-faint" />
+                    </a>
+                  </li>
+                ))}
+              </ul>
+            </section>
+          ))}
+        </div>
+      </details>
     </div>
   );
 }

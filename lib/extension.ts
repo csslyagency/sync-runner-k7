@@ -245,7 +245,7 @@ const toExt = (h: JobHit): ExtJob => ({
   id: h.id,
   title: h.title ?? "Role",
   company: h.company,
-  score: h.rule_score,
+  score: h.rule_score === null ? null : Math.max(0, h.rule_score),
   where: h.remote ?? h.location,
   mark: h.mark,
   closed: Boolean(h.closed_at),

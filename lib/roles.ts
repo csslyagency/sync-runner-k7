@@ -130,13 +130,16 @@ function wantedOf(role: string): Wanted {
   return w;
 }
 
+let lastTitle = { raw: "", tidy: "" };
+
 /**
  * Is this title the role someone wants? "same": every word of it is there ("React developer" →
  * "Senior React.js Engineer"). "close": a wider or a narrower name for it ("Software engineer" →
  * "Backend developer"). null: something else.
  */
 export function titleFit(title: string, role: string): "same" | "close" | null {
-  const t = normalTitle(title);
+  if (title !== lastTitle.raw) lastTitle = { raw: title, tidy: normalTitle(title) }; // one title is compared with many roles
+  const t = lastTitle.tidy;
   if (!t) return null;
   const has = new Set(t.split(" "));
   const w = wantedOf(role);
@@ -184,4 +187,32 @@ export function roleFor(title: string, text: string, roles: string[], projects: 
     if (p?.re.test(head)) return { name: p.label, how: "text" };
   }
   return null;
+}
+
+// ---------------------------------------------------------------- words, compared
+
+/** "Next.js" and "nextjs", "Golang" and "Go": the same word, without its dots, capitals and spellings. */
+export const tidy = (s: string) =>
+  s
+    .toLowerCase()
+    .replace(/\.(js|io|ai)\b/g, "$1")
+    .replace(/\bgolang\b/g, "go")
+    .replace(/\bpostgres\b/g, "postgresql")
+    .replace(/[^\p{L}\p{N}+#]+/gu, " ")
+    .trim();
+
+/** The first of these words that's in one of the parts (a title, a tag, an employer), as a word of its own. */
+export function leftOut(parts: string[], words: string[]): string | null {
+  if (!words.length) return null;
+  const where = ` ${parts.map(tidy).join(" | ")} `;
+  return words.find((w) => tidy(w) && where.includes(` ${tidy(w)} `)) ?? null;
+}
+
+/** Titles that come to the same once: "SDE 1" and "Software engineer 1". */
+export function onceEach(roles: string[]): string[] {
+  const seen = new Set<string>();
+  return roles.filter((r) => {
+    const key = normalTitle(r);
+    return key !== "" && !seen.has(key) && Boolean(seen.add(key));
+  });
 }

@@ -113,7 +113,7 @@ export default async function WorkspaceSettingsPage({ searchParams }: { searchPa
           )}
           {js.usage.error && <p className="text-xs text-red-700">Last search: {js.usage.error}</p>}
         </div>
-        <JSearchForm connected={js.on} words={js.search.words} defaultWords={js.search.defaultWords} country={js.search.country} countries={JSEARCH_COUNTRIES} />
+        <JSearchForm connected={js.on} words={js.search.words} defaultWords={js.search.defaultWords} turns={js.search.turns} country={js.search.country} countries={JSEARCH_COUNTRIES} />
         <details className="text-xs text-muted">
           <summary className="cursor-pointer font-medium text-ink">How to get the free key (no card)</summary>
           <ol className="mt-2 list-decimal space-y-1 pl-5">

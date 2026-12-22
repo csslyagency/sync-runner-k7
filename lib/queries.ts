@@ -1,5 +1,6 @@
 import { db, now, parseJson } from "./db";
 import { dueFollowups, pickRecipient } from "./drafts";
+import { wantedSql } from "./freshness";
 import { dayBounds } from "./mailer";
 import { attachmentPlan } from "./resume-versions";
 import { ATS_SOURCE_LIST, BOARD_SOURCES } from "./sources";
@@ -27,7 +28,7 @@ export interface MatchView {
 export type MatchFilter = "best" | "new" | "remote" | "india" | "visa" | "email" | "yc" | "hn" | "boards" | "companyboards" | "funded" | "all";
 
 const list = (xs: string[]) => xs.map((x) => `'${x.replace(/'/g, "''")}'`).join(",");
-const OPEN = "j.company_id = c.id AND j.closed_at IS NULL";
+const OPEN = `j.company_id = c.id AND j.closed_at IS NULL AND ${wantedSql("j")}`;
 const TOP = (col: string) => `(SELECT j.${col} FROM jobs j WHERE ${OPEN} ORDER BY j.rule_score DESC, j.id LIMIT 1)`;
 const HAS_JOB = (cond: string) => `EXISTS (SELECT 1 FROM jobs j WHERE ${OPEN} AND ${cond})`;
 const SCORE = "COALESCE(c.ai_score, c.best_score)";

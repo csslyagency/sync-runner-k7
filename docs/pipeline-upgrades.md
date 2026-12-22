@@ -55,6 +55,10 @@ Changed: `lib/drafts.ts`, `lib/mailer.ts`, `lib/autopilot.ts`, `lib/gas.ts`, `li
 
 ## 5. Sources and integrations
 
+As of 17 December 2026. The list as it is now, with what each platform allows, is
+[sources.md](sources.md): since 22 December YC's pages, Remotive, Google News, Inc42 and Crunchbase
+News are no longer read.
+
 Supported (unchanged): Hacker News "Who is hiring?", YC, Himalayas, RemoteOK, Remotive, We Work
 Remotely, Jobicy, Working Nomads, Arbeitnow, 4 Day Week, Workable search, Adzuna/Jooble (with
 keys), funding news, and company boards on Greenhouse, Lever, Ashby, Workable, Recruitee, Breezy,

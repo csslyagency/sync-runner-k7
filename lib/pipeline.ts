@@ -26,9 +26,11 @@ export interface PipelinePrefs {
   verifyEmails: boolean;
   /** automatic mode approves an address only at or above this confidence (0–100) */
   minConfidence: number;
+  /** how the Jobs page opens: the newest posted first, or the best match */
+  listBy: "new" | "match";
 }
 
-export const DEFAULT_PIPELINE: PipelinePrefs = { tiers: [1, 6, 24, 48, 72], maxAgeHours: 0, verifyEmails: true, minConfidence: 80 };
+export const DEFAULT_PIPELINE: PipelinePrefs = { tiers: [1, 6, 24, 48, 72], maxAgeHours: 0, verifyEmails: true, minConfidence: 80, listBy: "new" };
 
 export const TIER_NAMES = ["Critical", "High", "Normal", "Low", "Optional"] as const;
 

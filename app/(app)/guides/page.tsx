@@ -50,7 +50,7 @@ function guides(accounts: boolean): Guide[] {
       ],
       tips: [
         accounts
-          ? "New jobs are picked up for everyone every hour (with a full read of every source at 6:00 India time); your autopilot runs right after, so nothing needs to stay open."
+          ? "New jobs are picked up for everyone through the day; your autopilot runs right after, so nothing needs to stay open."
           : "The refresh and the autopilot run on a schedule; nothing needs to stay open.",
         "The Dashboard shows what went out, what came back and what's planned next.",
       ],

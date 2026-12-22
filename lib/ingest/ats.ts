@@ -1,3 +1,4 @@
+import { postedByThen } from "../bands";
 import { db, now } from "../db";
 import { getText } from "../http";
 import { pool, type RunLogger } from "../runner";
@@ -215,7 +216,7 @@ export async function fetchBoard(provider: Provider, slug: string): Promise<Boar
           url: j.absolute_url,
           location: j.location?.name ?? "",
           remoteFlag: null,
-          postedAt: j.first_published ?? j.updated_at ?? null,
+          postedAt: j.first_published ?? postedByThen(j.updated_at),
           text: html(j.content),
         })),
       };
@@ -487,7 +488,7 @@ export async function fetchBoard(provider: Provider, slug: string): Promise<Boar
           url: p.url_active_page || p.url_comeet_hosted_page || `https://www.comeet.com/jobs/${company}/${uid}`,
           location: [p.location?.city || p.location?.name, p.location?.country].filter(Boolean).join(", "),
           remoteFlag: p.location?.is_remote || /remote/i.test(p.workplace_type ?? "") ? true : null,
-          postedAt: p.time_updated ?? null, // last updated: the closest thing to a date the page has
+          postedAt: postedByThen(p.time_updated), // the page only says when it last changed
           text: html((p.custom_fields?.details ?? []).map((d) => d.value ?? "").join(" ")),
         }));
       return { status: r.status, company: co?.name ?? null, jobs };

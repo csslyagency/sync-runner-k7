@@ -3,7 +3,8 @@ import { FilterForm } from "@/components/FilterForm";
 import Link from "@/components/Link";
 import { OpportunityCard } from "@/components/OpportunityCard";
 import { WorkspacePage } from "@/components/WorkspacePage";
-import { CLASS_LABEL, FREELANCE_CLASSES, FRESHNESS_LABEL, type Freshness, type OpportunityClass } from "@/lib/freelance/classify";
+import { inBands } from "@/lib/bands";
+import { CLASS_LABEL, FREELANCE_CLASSES, type OpportunityClass } from "@/lib/freelance/classify";
 import { WORK_LABEL, type Belongs } from "@/lib/freelance/kinds";
 import { opening } from "@/lib/freelance/say";
 import { getWorkSearch } from "@/lib/freelance/search";
@@ -25,7 +26,6 @@ const VIEWS: { id: OpportunityFilter["view"]; label: string }[] = [
 const WORKS: Belongs["work"][] = ["contractor", "freelance", "unclear"];
 
 /** How recently they were posted, newest first; a time that isn't known comes last. */
-const BANDS: Freshness[] = ["critical", "very_high", "high", "normal", "low", "optional", "old", "unknown"];
 /** What the filter panel holds, as it's written in the address. */
 const PANEL = ["q", "mode", "place", "pay", "per", "cur", "length", "hours", "apart"] as const;
 const FIELDS = ["view", "cls", "source", "age", "work", "other", "sort", "can", ...PANEL] as const;
@@ -88,8 +88,7 @@ export default async function OpportunitiesPage({ searchParams }: { searchParams
   };
   const clear = Object.fromEntries(PANEL.map((k) => [k, ""])) as Search;
   // newest first is told in bands; "best fit first" is one list
-  const groups: { title: string | null; rows: typeof rows }[] =
-    f.view === "open" && f.sort === "new" ? BANDS.map((band) => ({ title: FRESHNESS_LABEL[band], rows: rows.filter((o) => o.freshness === band) })).filter((g) => g.rows.length) : [{ title: null, rows }];
+  const groups: { title: string | null; rows: typeof rows }[] = f.view === "open" && f.sort === "new" ? inBands(rows, (o) => o.postedAt) : [{ title: null, rows }];
   const pill = (on: boolean) => `rounded-full border px-3 py-1 text-sm transition ${on ? "border-brand-200 bg-brand-50 font-medium text-brand-700" : "border-line bg-white text-muted hover:text-ink"}`;
   const work = counts.byWork[f.view === "open" ? "new" : f.view];
   const what = w.mode === "contractor" ? "Contract, fixed-term, part-time and consulting work" : w.mode === "freelance" ? "Freelance projects, agency work and retainers" : "Contract, freelance, part-time and consulting work";

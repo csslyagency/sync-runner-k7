@@ -31,6 +31,19 @@ export interface Preferences {
   relocate_ok: boolean; // open to moving country if the company sponsors a visa
   avoid: string[]; // words that should sink a match (e.g. "clearance")
   max_years_required: number; // drop roles asking for more years than this
+  wishes?: JobWishes; // what you said you look for (lib/wishes.ts); missing: matching as it always was
+}
+
+export interface JobWishes {
+  presets: string[]; // ready-made roles (lib/roles.ts)
+  titles: string[]; // job titles of your own, for any profession
+  exclude: string[]; // a role with one of these in its title or employer is left out
+  types: ("full_time" | "part_time" | "contract" | "internship")[]; // empty: any
+  modes: ("remote" | "hybrid" | "onsite")[]; // empty: any
+  places: string[]; // countries where you can take a job without a new visa, as typed; empty: the usual rule (India, remote, visa help)
+  least: number | null; // the least you'd take
+  leastPer: "year" | "month";
+  currency: string;
 }
 
 export interface Profile {

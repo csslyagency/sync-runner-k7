@@ -10,7 +10,7 @@ import { buildTailoredPdf, resumeAvailable } from "./resume";
 import { firstName, truncate } from "./text";
 import { bouncedAddress } from "./delivery";
 import { postAsks } from "./post-asks";
-import { freshJobSql, isFreshJob } from "./freshness";
+import { freshJobSql, isFreshJob, wantedSql } from "./freshness";
 import { pipelinePrefs, priorityLabel, priorityRank, priorityRankSql } from "./pipeline";
 import { checkEmail } from "./email-check";
 import type { CompanyRow, DraftRow, JobRow, PersonRow, Profile, Settings } from "./types";
@@ -399,7 +399,7 @@ export async function aiScoreTop(log: RunLogger, limit = 60): Promise<string> {
   const companies = conn
     .prepare("SELECT * FROM companies WHERE status != 'skipped' AND best_score IS NOT NULL ORDER BY best_score DESC LIMIT ?")
     .all(limit) as CompanyRow[];
-  const jobsOf = conn.prepare("SELECT * FROM jobs WHERE company_id = ? ORDER BY rule_score DESC LIMIT 3");
+  const jobsOf = conn.prepare(`SELECT * FROM jobs j WHERE company_id = ? AND ${wantedSql("j")} ORDER BY rule_score DESC LIMIT 3`);
   const batches: CompanyRow[][] = [];
   for (let i = 0; i < companies.length; i += 8) batches.push(companies.slice(i, i + 8));
   const upd = conn.prepare("UPDATE companies SET ai_score = ?, ai_reason = ?, ai_angle = ?, updated_at = ? WHERE id = ?");

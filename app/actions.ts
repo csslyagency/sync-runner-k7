@@ -134,6 +134,9 @@ export async function followupAction(...args: Parameters<typeof impl.followupAct
   return withUser(() => impl.followupAction(...args));
 }
 
+export async function saveWishesAction(...args: Parameters<typeof impl.saveWishesAction>) {
+  return withUser(() => impl.saveWishesAction(...args));
+}
 export async function saveProfileAction(...args: Parameters<typeof impl.saveProfileAction>) {
   return withUser(() => impl.saveProfileAction(...args));
 }

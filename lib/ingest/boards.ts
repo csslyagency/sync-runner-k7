@@ -1,3 +1,4 @@
+import { postedByThen } from "../bands";
 import { get, offTheHour } from "../freelance/fetch";
 import type { RunLogger } from "../runner";
 import { decodeEntities, stripTags, truncate } from "../text";
@@ -309,7 +310,7 @@ async function workableJobs(look: Look): Promise<void> {
             company: j.company?.title ?? "",
             title: j.title,
             url: j.url,
-            postedAt: safeIso(j.created ?? j.updated),
+            postedAt: j.created ? safeIso(j.created) : postedByThen(j.updated),
             remote: j.workplace === "remote" ? `Remote${j.location?.countryName ? ` (${j.location.countryName})` : ""}` : "",
             location: where,
             salary: null,

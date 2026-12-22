@@ -1,5 +1,5 @@
 import { db, parseJson } from "./db";
-import { maxJobAgeDays } from "./freshness";
+import { isOut, maxJobAgeDays, wantedSql } from "./freshness";
 import type { JobMark } from "./jobs";
 import { guessTimeZone } from "./mailer";
 import { getProfile } from "./profile";
@@ -83,7 +83,7 @@ function pick(n: number, except: Set<number>): number[] {
       `WITH best AS (
          SELECT j.id FROM jobs j JOIN companies c ON c.id = j.company_id LEFT JOIN job_marks m ON m.job_id = j.id
          WHERE j.closed_at IS NULL AND c.status != 'skipped'
-           AND (m.status IS NULL OR m.status = 'saved')
+           AND (m.status = 'saved' OR (m.status IS NULL AND ${wantedSql("j")}))
            AND julianday(COALESCE(j.posted_at, j.created_at)) > julianday('now', CASE WHEN m.status = 'saved' THEN '-30 days' ELSE ? END)
            AND j.company_id NOT IN (SELECT j2.company_id FROM job_marks m2 JOIN jobs j2 ON j2.id = m2.job_id WHERE m2.status IN ('applied','interview','offer','rejected'))
          ORDER BY m.status = 'saved' DESC, COALESCE(j.rule_score, 0) DESC, COALESCE(j.posted_at, j.created_at) DESC
@@ -123,9 +123,9 @@ function load(ids: number[]): ApplyItem[] {
     .all(...ids) as (ApplyItem & { closed_at: string | null; age: number | null })[];
   const byId = new Map(rows.map((r) => [r.id, r]));
   const maxAge = maxJobAgeDays();
-  // what you applied to stays with its tick; one that went past your age limit since it was picked goes
+  // what you applied to stays with its tick; one that went past your age limit since it was picked goes, and so does one you now leave out
   const yours = (r: ApplyItem) => Boolean(r.mark && r.mark !== "saved" && r.mark !== "hidden");
-  const tooOld = (r: { age: number | null; mark: JobMark | null }) => Boolean(maxAge && r.age !== null && r.age > maxAge && r.mark !== "saved");
+  const tooOld = (r: { age: number | null; mark: JobMark | null; score: number | null }) => r.mark !== "saved" && (Boolean(maxAge && r.age !== null && r.age > maxAge) || isOut({ rule_score: r.score }));
   return ids
     .map((id) => byId.get(id))
     .filter((r): r is ApplyItem & { closed_at: string | null; age: number | null } => Boolean(r) && r!.mark !== "hidden" && (!r!.closed_at || yours(r!)) && (yours(r!) || !tooOld(r!)))

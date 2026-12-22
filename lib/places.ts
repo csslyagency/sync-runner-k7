@@ -338,3 +338,9 @@ export function offsetOf(zone: string, at = new Date()): number | null {
     return null;
   }
 }
+
+/** "India, United Kingdom": what the places typed came to, for the form. */
+export const placesSaid = (words: string[]): string => {
+  const { countries } = myCountries(words);
+  return countries.length > 6 ? `${countries.length} countries` : countries.map(countryName).join(", ");
+};

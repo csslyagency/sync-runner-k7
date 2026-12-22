@@ -29,6 +29,14 @@ export function PipelineForm({ prefs, minScore, maxDays }: { prefs: PipelinePref
         </span>
       </div>
       <label className="block max-w-md">
+        <span className="label">The Jobs page opens with</span>
+        <select name="listBy" defaultValue={prefs.listBy} className="input w-64">
+          <option value="new">The newest posted first</option>
+          <option value="match">The best match first</option>
+        </select>
+        <span className="mt-1 block text-xs text-muted">By when a role was posted, never by when ColdDoor found it. You can change the order on the page at any time.</span>
+      </label>
+      <label className="block max-w-md">
         <span className="label">Hide jobs posted more than (days) ago</span>
         <input name="jobMaxAgeDays" type="number" min={0} max={365} defaultValue={maxDays} className="input w-32" />
         <span className="mt-1 block text-xs text-muted">

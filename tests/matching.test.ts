@@ -181,3 +181,55 @@ test("listings from before these rules are read again once: kind, warning signs,
     assert.ok(!rows.some((r) => r.title.startsWith("For hire")), "somebody offering their own work isn't an opportunity");
   });
 });
+
+test("Google for Jobs: the roles you look for take turns, and none waits longer than a search looks back", () =>
+  runAs(A, async () => {
+    const js = await import("../lib/freelance/jsearch");
+    const { saveWorkSearch } = search;
+    const asked: string[] = [];
+    const real = globalThis.fetch;
+    let broken = false;
+    globalThis.fetch = (async (u: string | URL) => {
+      asked.push(new URL(String(u)).searchParams.get("query")!);
+      return new Response(JSON.stringify({ status: "OK", data: { jobs: [] } }), { status: broken ? 500 : 200 });
+    }) as typeof fetch;
+    try {
+      const plain = js.jsearchQueries().map((q) => q.query);
+      assert.equal(new Set(plain).size, 1, "no roles set: one search, asked twice (everything, then remote)");
+      saveWorkSearch({ ...EMPTY_SEARCH, titles: ["React developer"] });
+      assert.deepEqual(js.jsearchSettings().turns, ["React developer", "React developer contract", "React developer consulting", "React developer immediate requirement"]);
+      saveWorkSearch({ ...EMPTY_SEARCH, titles: Array.from({ length: 20 }, (_, i) => `Role ${String.fromCharCode(97 + i)} writer`), remoteOnly: true });
+      assert.equal(js.jsearchSettings().turns.length, js.TURNS);
+      assert.ok(js.jsearchQueries().every((q) => q.work_from_home === "true"));
+      for (let read = 0; read < js.TURNS / 2; read++) {
+        putWorkSetting("jsearch_day", ""); // another day
+        await js.readJSearch("test-key");
+      }
+      assert.equal(new Set(asked).size, js.TURNS, "six reads (three days) ask every one of them once");
+      // one that couldn't be asked keeps its turn
+      const next = js.jsearchQueries()[0].query;
+      broken = true;
+      await assert.rejects(js.readJSearch("test-key"));
+      assert.equal(js.jsearchQueries()[0].query, next);
+      assert.equal(js.saveJSearchSettings("Go developer", "in"), null);
+      assert.deepEqual(js.jsearchQueries().map((q) => q.query), ["Go developer", "Go developer"], "words of your own come first");
+    } finally {
+      globalThis.fetch = real;
+      js.saveJSearchSettings("", "in");
+      saveWorkSearch(EMPTY_SEARCH);
+    }
+  }));
+
+test("links to the job sites: the role, a country and the time, nothing else", async () => {
+  const { jobSiteLinks, jobSiteList } = await import("../lib/search-links");
+  const at = (r: ReturnType<typeof jobSiteLinks>, site: string) => new URL(r.links.find((l) => l.site === site)!.url);
+  const india = jobSiteLinks("Next.js developer", null);
+  assert.equal(at(india, "Naukri").pathname, "/next-js-developer-jobs");
+  assert.equal(at(india, "Indeed").hostname, "in.indeed.com");
+  const uk = jobSiteLinks("Nurse", "GB", true);
+  assert.equal(at(uk, "Indeed").hostname, "uk.indeed.com");
+  assert.equal(at(uk, "Indeed").searchParams.get("l"), "Remote");
+  assert.ok(!uk.links.some((l) => l.site === "Naukri" || l.site === "Foundit"));
+  assert.equal(at(jobSiteLinks("Nurse", "IS"), "Indeed").searchParams.get("l"), "Remote", "no Indeed for that country");
+  assert.equal(jobSiteList(["SDE 1", "Software engineer 1", "Go developer", "Golang developer"], "DE").length, 2);
+});

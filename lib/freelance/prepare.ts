@@ -1,4 +1,5 @@
 import crypto from "node:crypto";
+import { tidyPosted } from "../bands";
 import { safeText } from "../batch";
 import { classify, fingerprint, riskFlags, type OpportunityClass } from "./classify";
 import { factsOf, type Facts } from "./facts";
@@ -71,18 +72,6 @@ export function contentHash(f: Found): string {
 }
 
 const DAY = 86_400_000;
-/**
- * When it was posted, in one form (UTC), so listings from every source sort together. A bare day
- * stays a day. A time still to come is a clock or a time zone off: it counts as now; days ahead, as
- * not known. Nothing gets a date from when ColdDoor found it.
- */
-export function tidyPosted(v: string | null, at = Date.now()): string | null {
-  const t = Date.parse(v ?? "");
-  if (!v || !Number.isFinite(t)) return null;
-  if (t > at + 60_000) return t - at <= 1.1 * DAY ? new Date(at).toISOString() : null;
-  return /^\d{4}-\d\d-\d\d$/.test(v.trim()) ? v.trim() : new Date(t).toISOString();
-}
-
 /** A listing as it's kept: text a database takes, and one form of date. */
 export const tidyFound = (found: Found): Found => ({ ...tidy(found), postedAt: tidyPosted(found.postedAt) });
 

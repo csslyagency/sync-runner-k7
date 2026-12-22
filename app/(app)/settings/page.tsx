@@ -600,7 +600,7 @@ export default async function SettingsPage() {
               {gmail.error && <p className="rounded-xl bg-amber-50 px-3 py-2 text-xs leading-relaxed text-amber-900">{gmail.error}</p>}
               <p className="text-xs leading-relaxed text-muted">
                 {accounts
-                  ? "Replies are checked at every hourly refresh before any follow-up is written, and whenever you press the button."
+                  ? "Replies are checked at every update, before any follow-up is written, and whenever you press the button."
                   : "Replies are checked every hour on your Mac before any follow-up is written, and whenever you press the button."}{" "}
                 Reading is read-only: ColdDoor looks
                 at the sender, subject, date and reply headers of messages from people you emailed (and Gmail&apos;s bounce notices), never the message text, and changes
@@ -1038,9 +1038,7 @@ export default async function SettingsPage() {
               <a className="font-medium text-brand-600 hover:underline" href="https://github.com/kalil0321/ats-scrapers" target="_blank" rel="noopener">
                 Stapply&apos;s board directory
               </a>{" "}
-              (CC0). About 10,600 boards are read every morning (those with no relevant roles every third day); the
-              directory&apos;s ~56,000 are read {accounts ? "a slice at every refresh" : "a slice an hour on your Mac"}, boards with roles about daily and the rest every two
-              weeks. VC portfolio job boards (Accel, Insight, Battery, Khosla, General Catalyst, Redpoint, Notable, Craft, Point
+              (CC0). They are read a slice at a time: boards with relevant roles about daily, the rest every two weeks. VC portfolio job boards (Accel, Insight, Battery, Khosla, General Catalyst, Redpoint, Notable, Craft, Point
               Nine, Techstars) point to more companies&apos; boards.
             </p>
           </div>

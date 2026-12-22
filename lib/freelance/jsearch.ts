@@ -1,8 +1,12 @@
+import { onceEach } from "../roles";
 import { getSecret } from "../secrets";
 import { setting } from "../settings";
+import { currentTenant } from "../tenant";
+import type { WorkspaceMode } from "../workspace-types";
 import { address, budget, httpUrl, iso, plainText, type Found } from "./fetch";
 import { getBusinessProfile } from "./profile";
 import { putWorkSetting } from "./schema";
+import { getWorkSearch, rolesOf } from "./search";
 
 /**
  * JSearch (OpenWeb Ninja, sold on RapidAPI): Google for Jobs results, which include listings
@@ -154,8 +158,27 @@ export interface JSearchSettings {
   /** one or two searches, one per line, as saved; empty means the default */
   words: string;
   defaultWords: string;
+  /** the searches that take turns while the box is empty, from "What you look for" */
+  turns: string[];
   country: string;
   defaultCountry: string;
+}
+
+/**
+ * Each role you look for, then each with the words people use when they hire for this kind of
+ * work. A search looks back three days and a day has room for four, so twelve can take turns and
+ * nothing posted falls between two turns of the same one.
+ */
+export const TURNS = 12;
+const HIRING_WORDS: Record<WorkspaceMode, string[]> = {
+  contractor: ["contract", "consulting", "immediate requirement"],
+  freelance: ["freelance", "paid project", "development partner"],
+  combined: ["contract", "freelance", "consulting"],
+};
+function searchTurns(): string[] {
+  const roles = onceEach(rolesOf(getWorkSearch())).slice(0, TURNS);
+  const words = HIRING_WORDS[currentTenant()?.workspace?.mode ?? "combined"];
+  return [...roles, ...words.flatMap((w) => roles.map((r) => `${r} ${w}`))].slice(0, TURNS);
 }
 
 export function jsearchSettings(): JSearchSettings {
@@ -166,6 +189,7 @@ export function jsearchSettings(): JSearchSettings {
   return {
     words: setting("jsearch_words") ?? "",
     defaultWords,
+    turns: searchTurns(),
     country: JSEARCH_COUNTRIES.some(([c]) => c === saved) ? saved : defaultCountry,
     defaultCountry,
   };
@@ -187,12 +211,15 @@ export function saveJSearchSettings(rawWords: string, rawCountry: string): strin
 
 /**
  * The two searches of each read: contract and part-time roles posted in the last three days.
- * One line of words: everything, then remote only. Two lines: one search for each.
+ * One line of words: everything, then remote only. Two lines: one search for each. No words, but
+ * roles you look for: the next two whose turn it is.
  */
-export function jsearchQueries(): Record<string, string>[] {
+export function jsearchQueries(turn = Number(setting("jsearch_turn")) || 0): Record<string, string>[] {
   const s = jsearchSettings();
+  const n = s.words ? 0 : s.turns.length;
   const lines = (s.words || s.defaultWords).split("\n").filter(Boolean).slice(0, 2);
   const base = { country: s.country, date_posted: "3days", employment_types: "CONTRACTOR,PARTTIME", num_pages: "1" };
+  if (n > 1) return [turn % n, (turn + 1) % n].map((i) => ({ query: s.turns[i], ...base, ...(getWorkSearch().remoteOnly && { work_from_home: "true" }) }));
   return lines.length > 1 ? lines.map((query) => ({ query, ...base })) : [{ query: lines[0], ...base }, { query: lines[0], ...base, work_from_home: "true" }];
 }
 
@@ -282,14 +309,18 @@ export async function readJSearch(key = getSecret("jsearch_api_key")): Promise<F
   if (!key) throw new JSearchError("This workspace has no JSearch key.", "key");
   const out: Found[] = [];
   let problem: JSearchError | null = null;
-  for (const params of jsearchQueries()) {
+  const turn = Number(setting("jsearch_turn")) || 0;
+  let done = 0;
+  for (const params of jsearchQueries(turn)) {
     try {
       out.push(...(await jsearchSearch(key, params)));
+      done++;
     } catch (e) {
       problem = e instanceof JSearchError ? e : new JSearchError("JSearch couldn't be reached just now.", "other");
       if (problem.kind !== "other") break;
     }
   }
+  if (done) putWorkSetting("jsearch_turn", String((turn + done) % 27_720)); // divides by every number of turns up to 12
   putWorkSetting("jsearch_read_at", new Date().toISOString());
   putWorkSetting("jsearch_error", problem?.message ?? "");
   if (problem && !out.length) throw problem;

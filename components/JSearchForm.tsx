@@ -12,12 +12,14 @@ export function JSearchForm({
   connected,
   words,
   defaultWords,
+  turns,
   country,
   countries,
 }: {
   connected: boolean;
   words: string;
   defaultWords: string;
+  turns: string[];
   country: string;
   countries: [string, string][];
 }) {
@@ -30,10 +32,12 @@ export function JSearchForm({
         <div className="grid gap-3 sm:grid-cols-[1fr_13rem]">
           <label className="block space-y-1 text-sm">
             <span className="font-medium">What to search for</span>
-            <textarea name="words" rows={2} defaultValue={words} placeholder={defaultWords} className="input" />
+            <textarea name="words" rows={2} defaultValue={words} placeholder={turns.length > 1 ? turns.slice(0, 2).join("\n") : defaultWords} className="input" />
             <span className="block text-xs text-muted">
-              One or two job titles, one per line. Empty uses &ldquo;{defaultWords}&rdquo; from your profile. With one line it searches twice: all roles, then remote
-              ones only.
+              One or two job titles, one per line. With one line it searches twice: all roles, then remote ones only.{" "}
+              {turns.length > 1
+                ? `Empty: what you look for takes turns, two searches at a time, each at least every 3 days (${turns.slice(0, 3).join(", ")}${turns.length > 3 ? ` and ${turns.length - 3} more` : ""}).`
+                : `Empty uses “${defaultWords}” from your profile.`}
             </span>
           </label>
           <label className="block space-y-1 text-sm">

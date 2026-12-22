@@ -1,3 +1,4 @@
+import { tidyPosted } from "../bands";
 import { jsonChunks, jsonRows } from "../batch";
 import { parseJson } from "../db";
 import { currentTenant } from "../tenant";
@@ -7,7 +8,7 @@ import { factsOf, hourly, type Facts, type KeptFacts, type WorkMode } from "./fa
 import type { Budget, Found } from "./fetch";
 import { belongs, KINDS_OF, tidyKinds, workSql, type Belongs } from "./kinds";
 import { keptFacts, matchOne, type Match } from "./match";
-import { earliestPosted, expiryMoved, keyOf, placesDiffer, prepareFound, prepareOne, tidyPosted, type ListingKey, type Prepared } from "./prepare";
+import { earliestPosted, expiryMoved, keyOf, placesDiffer, prepareFound, prepareOne, type ListingKey, type Prepared } from "./prepare";
 import { getBusinessProfile } from "./profile";
 import { freelanceDb, putWorkSetting } from "./schema";
 import { getWorkSearch, meFrom, type Me } from "./search";

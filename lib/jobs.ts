@@ -1,4 +1,4 @@
-import { recentJobSql } from "./freshness";
+import { recentJobSql, wantedSql } from "./freshness";
 import { db, now, parseJson } from "./db";
 import { putSetting, setting } from "./settings";
 import { ATS_SOURCE_LIST, BOARD_SOURCES } from "./sources";
@@ -24,6 +24,7 @@ export interface JobFilters {
   added: number | "latest" | null; // added to ColdDoor within, in days; "latest" = the newest refresh's batch
   min: number; // minimum match
   source: string; // "", hn, yc, boards, careers, <provider>
+  only?: "" | "wanted" | "visa" | "pay" | "out"; // the roles you look for; visa help offered; names its pay; the ones you leave out
   sort: "match" | "new" | "added";
   page: number;
 }
@@ -66,13 +67,13 @@ const quoted = (xs: string[]) => xs.map((x) => `'${x.replace(/'/g, "''")}'`).joi
 
 /**
  * The same role found on two sources (HN and the company's board, say) shows once: the freshest
- * copy, and none once you've applied to either copy (so nobody applies twice).
+ * copy, one that says when it was posted before one that doesn't, and none once you've applied to
+ * either copy (so nobody applies twice).
  */
 const NOT_A_REPEAT = `NOT EXISTS (SELECT 1 FROM jobs j2 LEFT JOIN job_marks m2 ON m2.job_id = j2.id
   WHERE j2.company_id = j.company_id AND j2.id <> j.id AND lower(trim(COALESCE(j2.title, ''))) = lower(trim(COALESCE(j.title, ''))) AND COALESCE(j.title, '') <> ''
     AND (m2.status IN ('applied','interview','offer','rejected')
-         OR (j2.closed_at IS NULL AND (COALESCE(j2.posted_at, j2.created_at) > COALESCE(j.posted_at, j.created_at)
-             OR (COALESCE(j2.posted_at, j2.created_at) = COALESCE(j.posted_at, j.created_at) AND j2.id > j.id)))))`;
+         OR (j2.closed_at IS NULL AND (j2.posted_at IS NOT NULL, COALESCE(j2.posted_at, j2.created_at), j2.id) > (j.posted_at IS NOT NULL, COALESCE(j.posted_at, j.created_at), j.id))))`;
 
 function where(f: JobFilters): { sql: string; args: (string | number)[] } {
   const parts = ["j.closed_at IS NULL", "c.status != 'skipped'"];
@@ -83,7 +84,11 @@ function where(f: JobFilters): { sql: string; args: (string | number)[] } {
     parts.push("(m.status IS NULL OR m.status NOT IN ('hidden','applied','interview','offer','rejected'))");
     parts.push(NOT_A_REPEAT); // one copy of each role
     parts.push(recentJobSql("j")); // older ones are hidden (Settings), saved and applied stay in their tabs
+    parts.push(f.only === "out" ? `NOT ${wantedSql("j")}` : wantedSql("j"));
   }
+  if (f.only === "wanted") parts.push("(j.rule_reasons LIKE '%+ What you look for%' OR j.rule_reasons LIKE '%+ Close to what you look for%')");
+  else if (f.only === "visa") parts.push("(lower(COALESCE(j.visa,'')) LIKE '%sponsor%' OR lower(COALESCE(j.visa,'')) LIKE '%relocation%') AND lower(j.visa) NOT LIKE '%no visa%'");
+  else if (f.only === "pay") parts.push("COALESCE(j.salary, '') <> ''");
   const q = f.q.trim().toLowerCase().replace(/[%_]/g, "");
   if (q) {
     parts.push("(lower(COALESCE(j.title,'')) LIKE ? OR lower(c.name) LIKE ? OR lower(COALESCE(c.one_liner,'')) LIKE ?)");
@@ -101,7 +106,8 @@ function where(f: JobFilters): { sql: string; args: (string | number)[] } {
     args.push(f.exp);
   }
   if (f.days) {
-    parts.push("julianday(COALESCE(j.posted_at, j.created_at)) > julianday('now', ?)");
+    // by its own posting time: a role that doesn't say isn't "posted in the last hour" because it was found then
+    parts.push("julianday(j.posted_at) > julianday('now', ?)");
     args.push(`-${Math.round(f.days * 24 * 60)} minutes`);
   }
   if (f.added === "latest") {
@@ -142,11 +148,14 @@ export function clearJobCounts() {
   tenantBag<GlobalWithCounts>().__flJobCounts?.clear();
 }
 
+/** By when it was posted, whichever source it's from; the better match when two were posted together; the ones that don't say come last, the latest found first. */
+export const NEWEST = "julianday(j.posted_at) IS NULL, julianday(j.posted_at) DESC, COALESCE(j.rule_score, 0) DESC, j.created_at DESC, j.id DESC";
+
 export function listJobs(f: JobFilters): { rows: JobListRow[]; total: number } {
   const w = where(f);
   const order =
     f.sort === "new"
-      ? "COALESCE(j.posted_at, j.created_at) DESC, j.rule_score DESC"
+      ? NEWEST
       : f.sort === "added"
         ? "j.created_at DESC, j.rule_score DESC"
         : "COALESCE(j.rule_score, 0) DESC, COALESCE(j.posted_at, j.created_at) DESC";
@@ -173,6 +182,10 @@ export function listJobs(f: JobFilters): { rows: JobListRow[]; total: number } {
   return { rows, total };
 }
 
+/** How many current roles your left-out words keep off the list. */
+export const leftOutCount = (): number =>
+  cachedCount("out", () => (db().prepare(`SELECT COUNT(*) AS n FROM jobs j JOIN companies c ON c.id = j.company_id WHERE j.closed_at IS NULL AND c.status != 'skipped' AND ${recentJobSql("j")} AND NOT ${wantedSql("j")}`).get() as { n: number }).n);
+
 export function jobTabCounts(): Record<JobTab, number> {
   const conn = db();
   const all = cachedCount("tab:all", () =>
@@ -180,7 +193,7 @@ export function jobTabCounts(): Record<JobTab, number> {
       conn
         .prepare(
           `SELECT COUNT(*) AS n FROM jobs j JOIN companies c ON c.id = j.company_id LEFT JOIN job_marks m ON m.job_id = j.id
-           WHERE j.closed_at IS NULL AND c.status != 'skipped' AND (m.status IS NULL OR m.status NOT IN ('hidden','applied','interview','offer','rejected')) AND ${NOT_A_REPEAT}`,
+           WHERE j.closed_at IS NULL AND c.status != 'skipped' AND (m.status IS NULL OR m.status NOT IN ('hidden','applied','interview','offer','rejected')) AND ${NOT_A_REPEAT} AND ${recentJobSql("j")} AND ${wantedSql("j")}`,
         )
         .get() as { n: number }
     ).n,

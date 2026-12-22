@@ -1,5 +1,5 @@
 import { countryName, hoursApart, openTo } from "../places";
-import { roleFor } from "../roles";
+import { leftOut, roleFor, tidy } from "../roles";
 import { fit, type OpportunityClass } from "./classify";
 import { hourly, type Facts, type KeptFacts, type Per } from "./facts";
 import type { Found } from "./fetch";
@@ -46,24 +46,10 @@ export function missingSkills(f: Pick<Found, "title" | "text" | "tags">, mine: s
   for (const m of f.text.matchAll(ASKED)) for (const name of m[1].slice(0, 220).matchAll(NAME)) add(name[0]);
   return [...asked.values()].slice(0, 8);
 }
-const tidy = (s: string) =>
-  s
-    .toLowerCase()
-    .replace(/\.(js|io|ai)\b/g, "$1")
-    .replace(/\bgolang\b/g, "go")
-    .replace(/\bpostgres\b/g, "postgresql")
-    .replace(/[^\p{L}\p{N}+#]+/gu, " ")
-    .trim();
 const ASKED = /(?:experience (?:with|in|using|of)|proficien(?:t|cy) (?:in|with)|knowledge of|skilled in|skills?:|must have:?|required:?|requirements?:?|stack:?|tools?:?|familiar(?:ity)? with|expert(?:ise)? in|fluent in|comfortable with|strong|solid|tech(?:nologies)?:|you know|you(?:'ve| have) (?:used|worked with|built with))[ \n]((?:[^.\n]|\.(?=\S)){3,220})/gi;
 const NAME = /(?<![\p{L}\p{N}])(?:[A-Z][\p{L}\p{N}]*[+#]*(?:[.\-/][\p{L}\p{N}+#]+)*(?: [A-Z][\p{L}\p{N}+#.]+){0,2}|[A-Z]{2,}[+#\d]*)(?![\p{L}\p{N}])/gu;
 const NOT_A_SKILL =
   /^(?:remote|full[- ]?time|part[- ]?time|contract(?:or)?|freelance|senior|junior|mid|lead|staff|principal|intern(?:ship)?|engineer(?:ing)?|developer|development|designer|design|manager|management|software(?: development)?|programming|technical|digital nomad|non tech|exec|jobs?|work|project|projects|experience|strong|solid|excellent|good|great|must|have|you|your|we|our|the|this|that|a|an|and|or|in|with|to|for|of|on|as|at|is|are|be|it|if|by|please|apply|bonus|nice|plus|required|requirements?|years?|minimum|english|us|usa|uk|eu|europe|india|remote only|worldwide|anywhere|asap|cv|resume|portfolio|location|rate|pay|salary|budget|start|duration|hours?|monday|tuesday|wednesday|thursday|friday|january|february|march|april|may|june|july|august|september|october|november|december|other|general|business|marketing|sales|customer support|operations|finance|legal|education|hr|human resources|all others|programming jobs|full stack programming|back end programming|front end programming|dev|ops|web|mobile|degree|bachelor'?s?|master'?s?|phd|b2b|saas|ok|yes|no|new|open|high|low|fast|quick|team|company|client|clients|role|position|individual|agency|agencies)$/i;
-
-/** Anything you left out, in its title or tags? */
-function excluded(f: Pick<Found, "title" | "tags">, words: string[]): string | null {
-  const where = ` ${tidy(f.title)} | ${f.tags.map(tidy).join(" | ")} `;
-  return words.find((w) => tidy(w) && where.includes(` ${tidy(w)} `)) ?? null;
-}
 
 export function matchOne(f: Pick<Found, "title" | "text" | "tags">, cls: OpportunityClass, facts: Facts, me: Me): Match {
   const no: string[] = [];
@@ -71,7 +57,7 @@ export function matchOne(f: Pick<Found, "title" | "text" | "tags">, cls: Opportu
   const good: string[] = [];
 
   // ---- may you take it?
-  const out = excluded(f, me.exclude);
+  const out = leftOut([f.title, ...f.tags], me.exclude);
   if (out) no.push(`It has "${out}", which you leave out.`);
 
   const open = openTo(me.from, { anywhere: facts.anywhere, countries: facts.only, named: [] });

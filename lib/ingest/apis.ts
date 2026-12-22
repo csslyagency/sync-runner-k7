@@ -1,3 +1,4 @@
+import { postedByThen } from "../bands";
 import { get } from "../freelance/fetch";
 import { getJson } from "../http";
 import { getProfile } from "../profile";
@@ -7,6 +8,8 @@ import { decodeEntities, stripTags, truncate } from "../text";
 import { now } from "../db";
 import { INDIA, NOT_ROLE, ROLE } from "./ats";
 import { closeGone, keepRole, lookAt, pause, type Look, type SourceOutcome } from "./found";
+import type { Preferences } from "../types";
+import { wishesOf, wishRoles } from "../wishes";
 import { BOARDS, BOARD_IDS, type BoardId } from "./names";
 
 /**
@@ -19,8 +22,14 @@ import { BOARDS, BOARD_IDS, type BoardId } from "./names";
 
 const QUERIES_BASE = ["full stack developer", "react developer", "node.js developer", "next.js developer", "frontend developer", "backend developer", "software engineer", "ai engineer"];
 
+/** The job titles someone is after: what they say they look for, else their profile's role words. */
+export function searchTitles(p: Partial<Preferences>): string[] {
+  const named = p.wishes ? wishRoles(wishesOf(p.wishes)) : [];
+  return (named.length ? named : Array.isArray(p.roles) ? p.roles : []).filter((r): r is string => typeof r === "string");
+}
+
 /** What to search for: the usual developer roles, and the ones people are after (a job title, nothing about them). */
-export function apiQueries(roles: string[] = getProfile().preferences.roles): string[] {
+export function apiQueries(roles: string[] = searchTitles(getProfile().preferences)): string[] {
   const more = roles.filter((r) => !/@|:\/\/|\d{5}/.test(r)).map((r) => r.replace(/[^\p{L}\p{N}+#./ -]/gu, " ").replace(/\s+/g, " ").trim().toLowerCase()).filter((r) => r.length > 1 && r.length < 40);
   const asked = more.map((r) => (/\b(?:developer|engineer|programmer|architect|lead|sde|swe)\b/.test(r) ? r : `${r} developer`));
   return [...new Set([...QUERIES_BASE, ...asked])].slice(0, 12);
@@ -118,7 +127,7 @@ async function jooble(look: Look, words: string[]): Promise<void> {
         company,
         title,
         url: j.link,
-        postedAt: isoOf(j.updated),
+        postedAt: postedByThen(j.updated), // Jooble only says when it last changed
         remote: remoteOf(`${title} ${j.location} ${text}`),
         location: truncate(j.location || "India", 160),
         salary: j.salary ? truncate(j.salary, 60) : null,

@@ -31,6 +31,7 @@ import type { Source } from "@/lib/ingest/names";
 import { cancelScheduled, startSendQueue, stopSending } from "@/lib/mailer";
 import { DEFAULT_PREFERENCES, getProfile, saveProfile } from "@/lib/profile";
 import { startRun } from "@/lib/runner";
+import { wishesFromForm } from "@/lib/wishes";
 import { rescoreAll } from "@/lib/score";
 import { runScheduledNow, setHourly, setSchedule } from "@/lib/schedule";
 import { isHosted } from "@/lib/hosted";
@@ -57,7 +58,7 @@ import {
 } from "@/lib/alerts";
 import { requestOrigin } from "@/lib/origin";
 import { pipelinePrefs, savePipelinePrefs, type PipelinePrefs } from "@/lib/pipeline";
-import { DEFAULT_LINKEDIN, saveLinkedInPrefs, textToGroups, type LinkedInPrefs } from "@/lib/linkedin-searches";
+import { resetLinkedInPrefs, saveLinkedInPrefs, textToGroups, type LinkedInPrefs } from "@/lib/linkedin-searches";
 import { AUTH_COOKIE, SESSION_DAYS, signSession } from "@/lib/auth";
 import { currentTenant, multiUser } from "@/lib/tenant";
 import { newExtensionKey, removeExtensionKey } from "@/lib/extension";
@@ -88,7 +89,7 @@ async function asRun(start: () => number | Promise<number>): Promise<RunStart> {
 export async function refreshStartupsAction(sources: Source[] = ["hn", "yc", "boards", "ats", "apis"]): Promise<RunStart> {
   return asRun(async () => {
     if (multiUser())
-      throw new Error("Jobs are refreshed for every account every hour, and new matches arrive on their own.");
+      throw new Error("Jobs are refreshed for every account through the day, and new matches arrive on their own.");
     if (isHosted())
       throw new Error("The full refresh takes about 20 minutes, longer than Vercel allows. It runs on GitHub every hour and fills this same database.");
     if (usingTurso()) {
@@ -423,9 +424,8 @@ function lines(v: FormDataEntryValue | null): string[] {
 export async function saveProfileAction(form: FormData): Promise<void> {
   const p = getProfile();
   const prefs: Preferences = {
-    roles: lines(form.get("roles")),
+    ...p.preferences, // what this form doesn't hold (role words, places, what you look for) stays as it is
     skills: lines(form.get("skills")),
-    locations: lines(form.get("locations")),
     remote_ok: form.get("remote_ok") === "on",
     relocate_ok: form.get("relocate_ok") === "on",
     avoid: lines(form.get("avoid")),
@@ -442,14 +442,21 @@ export async function saveProfileAction(form: FormData): Promise<void> {
     headline: String(form.get("headline") ?? "").trim(),
     raw_text: String(form.get("raw_text") ?? ""),
     proof_points: String(form.get("proof_points") ?? ""),
-    preferences: {
-      ...prefs,
-      roles: prefs.roles.length ? prefs.roles : DEFAULT_PREFERENCES.roles,
-      skills: prefs.skills.length ? prefs.skills : DEFAULT_PREFERENCES.skills,
-    },
+    preferences: { ...prefs, skills: prefs.skills.length ? prefs.skills : DEFAULT_PREFERENCES.skills },
   });
   rescoreAll();
   refreshAll();
+}
+
+/** "What you look for" in Regular Jobs: saved apart from the rest of the profile, then every role is compared again. */
+export async function saveWishesAction(_prev: string | null, form: FormData): Promise<string> {
+  const r = wishesFromForm(form);
+  if ("error" in r) return r.error;
+  const p = getProfile();
+  saveProfile({ ...p, preferences: { ...p.preferences, wishes: r.wishes } });
+  rescoreAll();
+  refreshAll();
+  return ["Saved. Every role was compared again.", ...r.notes].join(" ");
 }
 
 /** Saves the settings a form lists in its hidden "_fields" input (unchecked checkboxes become false). */
@@ -728,7 +735,7 @@ export async function previewTailoredAction(jobId?: number): Promise<{ name: str
       ? conn.prepare("SELECT j.*, c.name AS company, c.one_liner FROM jobs j JOIN companies c ON c.id = j.company_id WHERE j.id = ?").get(jobId)
       : conn
           .prepare(
-            "SELECT j.*, c.name AS company, c.one_liner FROM jobs j JOIN companies c ON c.id = j.company_id WHERE j.closed_at IS NULL AND c.status != 'skipped' ORDER BY COALESCE(c.ai_score, c.best_score) DESC, j.rule_score DESC LIMIT 1",
+            "SELECT j.*, c.name AS company, c.one_liner FROM jobs j JOIN companies c ON c.id = j.company_id WHERE j.closed_at IS NULL AND COALESCE(j.rule_score, 0) >= 0 AND c.status != 'skipped' ORDER BY COALESCE(c.ai_score, c.best_score) DESC, j.rule_score DESC LIMIT 1",
           )
           .get()
   ) as { id: number; title: string; text: string; company: string; one_liner: string | null } | undefined;
@@ -1013,6 +1020,7 @@ export async function savePipelineAction(_prev: string | null, form: FormData): 
     maxAgeHours: num("maxAgeHours", 0, 2160, cur.maxAgeHours),
     verifyEmails: form.get("verifyEmails") === "on",
     minConfidence: num("minConfidence", 0, 100, cur.minConfidence),
+    listBy: form.get("listBy") === "match" ? "match" : form.has("listBy") ? "new" : cur.listBy,
   };
   savePipelinePrefs(next);
   const days = num("jobMaxAgeDays", 0, 365, getSettings().job_max_age_days);
@@ -1026,7 +1034,7 @@ export async function savePipelineAction(_prev: string | null, form: FormData): 
 
 export async function saveLinkedInSearchesAction(_prev: string | null, form: FormData): Promise<string> {
   if (form.get("reset")) {
-    saveLinkedInPrefs(DEFAULT_LINKEDIN);
+    resetLinkedInPrefs();
     refreshAll();
     return "Saved: back to the suggested lists.";
   }

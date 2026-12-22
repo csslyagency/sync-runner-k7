@@ -3,20 +3,11 @@
 import { useActionState, useRef } from "react";
 import { saveWorkSearchAction } from "@/app/actions";
 import type { WorkSearch } from "@/lib/freelance/search";
+import { Field, PillChecks } from "./Field";
 import { KeepForm } from "./KeepForm";
 import { Spinner } from "./ui";
 import { useInBrowser } from "./useInBrowser";
 import { useHere } from "./workspace-here";
-
-function Field({ label, hint, children, className = "" }: { label: string; hint?: React.ReactNode; children: React.ReactNode; className?: string }) {
-  return (
-    <label className={`block ${className}`}>
-      <span className="label">{label}</span>
-      {children}
-      {hint && <span className="mt-1 block text-xs text-muted">{hint}</span>}
-    </label>
-  );
-}
 
 /** This browser's own time zone, one press away. */
 function MyZone({ field }: { field: React.RefObject<HTMLInputElement | null> }) {
@@ -54,20 +45,7 @@ export function WorkSearchForm({ s, groups, zones, currency, places }: { s: Work
           <p className="mt-1 text-sm text-muted">Listings that match come first when two were posted at the same time, and score higher. Nothing is hidden for not matching.</p>
         </div>
         {groups.map((g) => (
-          <fieldset key={g.title}>
-            <legend className="label">{g.title}</legend>
-            <div className="flex flex-wrap gap-2">
-              {g.presets.map((p) => (
-                <label
-                  key={p.id}
-                  className="inline-flex cursor-pointer items-center gap-2 rounded-full border border-line bg-white px-3 py-1.5 text-sm transition hover:border-brand-200 has-[:checked]:border-brand-200 has-[:checked]:bg-brand-50 has-[:checked]:text-brand-700"
-                >
-                  <input type="checkbox" name="preset" value={p.id} defaultChecked={s.presets.includes(p.id)} className="accent-brand-600" />
-                  {p.label}
-                </label>
-              ))}
-            </div>
-          </fieldset>
+          <PillChecks key={g.title} legend={g.title} name="preset" options={g.presets} on={s.presets} />
         ))}
         <div className="grid gap-4 sm:grid-cols-2">
           <Field label="Other titles, for any profession" hint="One per line: Physiotherapist, Arabic translator, Solidity developer…">

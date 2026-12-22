@@ -1,3 +1,4 @@
+import { tidyPosted } from "../bands";
 import { db, now } from "../db";
 import type { EmailStatus, JobSource } from "../types";
 import { companyKey, wellFormed } from "../text";
@@ -287,7 +288,7 @@ export function upsertJob(input: JobInput): number {
     url: j.url ?? null,
     apply_url: j.apply_url ?? null,
     text: j.text ?? null,
-    posted_at: j.posted_at ?? null,
+    posted_at: tidyPosted(j.posted_at ?? null),
     contact_emails: JSON.stringify(j.contact_emails ?? []),
     poster: j.poster ?? null,
     board: j.board ?? null,

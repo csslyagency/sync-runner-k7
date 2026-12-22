@@ -1,4 +1,5 @@
-import { HIRING_PHRASES, normalTitle, PROJECT_PRESETS, WORK_PHRASES } from "./roles";
+import { countryName } from "./places";
+import { HIRING_PHRASES, onceEach, PROJECT_PRESETS, WORK_PHRASES } from "./roles";
 import type { WorkspaceMode } from "./workspace-types";
 
 /**
@@ -79,12 +80,9 @@ export const projectSearch = (id: string): string => PROJECT_WORDS[id] ?? PROJEC
 
 /** Every role and project looked for, with its links; near-same titles once ("SDE 1" and "Software engineer 1"). */
 export function allLinks(roles: string[], projects: string[], o: LinkOptions, most = 10): RoleLinks[] {
-  const seen = new Set<string>();
-  const list = [...roles, ...projects.map(projectSearch)].filter((r) => {
-    const key = normalTitle(r);
-    return key !== "" && !seen.has(key) && Boolean(seen.add(key));
-  });
-  return list.slice(0, most).map((r) => roleLinks(r, o));
+  return onceEach([...roles, ...projects.map(projectSearch)])
+    .slice(0, most)
+    .map((r) => roleLinks(r, o));
 }
 
 // ---------------------------------------------------------------- Regular Jobs
@@ -96,18 +94,35 @@ const slug = (s: string) =>
     .replace(/[^a-z0-9]+/g, "-")
     .replace(/^-|-$/g, "");
 
-/** The same role on the job sites ColdDoor can't read, newest first: for Daily searches. */
-export function jobSiteLinks(role: string, place: string): RoleLinks {
-  const india = /^\s*(india|bharat|in)\s*$/i.test(place) || !place.trim();
-  const where = place.trim() || "India";
+/** Indeed's own site for a country, where it has one (looked up 23 Dec 2026). */
+const INDEED: Record<string, string> = {
+  ...Object.fromEntries("AE AR AT AU BE BR CA CH CL CO CZ DE DK EG ES FI FR GR HK HU ID IE IL IN IT JP KW LU MA MX NG NL NO NZ OM PE PH PK PL PT QA RO SA SE SG TH TR TW UA VN ZA".split(" ").map((c) => [c, c.toLowerCase()])),
+  GB: "uk",
+  MY: "malaysia",
+  US: "www",
+};
+
+/** One role on the job sites ColdDoor can't read, newest first: for Daily searches. Without a country it's India. */
+export function jobSiteLinks(role: string, country: string | null, remoteOnly = false): RoleLinks {
+  const at = country ?? "IN";
+  const where = countryName(at);
+  const near = remoteOnly ? "Remote" : where;
+  const site = INDEED[at];
   return {
     role,
     links: [
-      ...(india ? [{ site: "Naukri", label: "Naukri", url: `https://www.naukri.com/${slug(role)}-jobs?${q({ k: role, jobAge: "1" })}` }] : []),
-      { site: "Indeed", label: "Indeed", url: `https://${india ? "in" : "www"}.indeed.com/jobs?${q({ q: role, l: where, fromage: "1", sort: "date" })}` },
-      ...(india ? [{ site: "Foundit", label: "Foundit", url: `https://www.foundit.in/srp/results?${q({ query: role, locations: "India" })}` }] : []),
-      { site: "X", label: "X", url: `https://x.com/search?${q({ q: `${quote(role)} ${anyOf(["hiring", "join our team", "looking for"])} -"for hire"`, f: "live" })}` },
-      { site: "Google", label: "Google, last 24 h", url: `https://www.google.com/search?${q({ q: `${quote(role)} ${anyOf(["hiring", "join our team", "apply"])} ${where}`, tbs: "qdr:d" })}` },
+      ...(at === "IN" ? [{ site: "Naukri", label: "Naukri", url: `https://www.naukri.com/${slug(role)}-jobs?${q({ k: role, jobAge: "1", ...(remoteOnly ? { wfhType: "2" } : {}) })}` }] : []),
+      { site: "Indeed", label: "Indeed", url: `https://${site ?? "www"}.indeed.com/jobs?${q({ q: role, l: site ? near : "Remote", fromage: "1", sort: "date" })}` },
+      ...(at === "IN" ? [{ site: "Foundit", label: "Foundit", url: `https://www.foundit.in/srp/results?${q({ query: role, locations: remoteOnly ? "Remote" : "India" })}` }] : []),
+      { site: "X", label: "X", url: `https://x.com/search?${q({ q: `${quote(role)} ${anyOf(["hiring", "join our team", "looking for"])}${remoteOnly ? " remote" : ""} -"for hire" -"hire me"`, f: "live" })}` },
+      { site: "Google", label: "Google, last 24 h", url: `https://www.google.com/search?${q({ q: `${quote(role)} ${anyOf(["hiring", "join our team", "send CV", "immediate requirement"])} ${remoteOnly ? `remote ${where}` : where}`, tbs: "qdr:d" })}` },
     ],
   };
+}
+
+/** Every role looked for on those sites, near-same titles once. */
+export function jobSiteList(roles: string[], country: string | null, remoteOnly = false, most = 12): RoleLinks[] {
+  return onceEach(roles)
+    .slice(0, most)
+    .map((r) => jobSiteLinks(r, country, remoteOnly));
 }

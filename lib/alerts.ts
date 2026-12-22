@@ -2,11 +2,13 @@ import { db, now, parseJson } from "./db";
 import { siteUrl } from "./hosted";
 import { getText } from "./http";
 import { boardsIn, fetchBoard, NOT_ROLE, place, readBoard, ROLE, type Provider } from "./ingest/ats";
+import { getProfile } from "./profile";
 import type { RunLogger } from "./runner";
 import { discoveryStale } from "./scheduler";
 import { getSecret, setSecret } from "./secrets";
 import { COMPANY_BOARDS } from "./freshness";
 import { deleteSetting, putSetting, setting } from "./settings";
+import { isLeftOut, wished } from "./wishes";
 
 /**
  * Job alerts on Telegram, for the companies you watch (and, if you like, every new role
@@ -500,12 +502,14 @@ export async function runJobAlerts(log: RunLogger = () => {}): Promise<{ sent: n
        WHERE j.closed_at IS NULL AND c.status != 'skipped' AND (${where.join(" OR ")})
          AND NOT EXISTS (SELECT 1 FROM job_alerts a WHERE a.job_id = j.id)
          AND NOT EXISTS (SELECT 1 FROM job_marks m WHERE m.job_id = j.id AND m.status IN ('hidden', 'applied'))
-       ORDER BY COALESCE(j.posted_at, j.created_at) DESC LIMIT 2000`,
+       ORDER BY julianday(j.posted_at) IS NULL, julianday(j.posted_at) DESC, j.created_at DESC LIMIT 2000`,
     )
     .all(...args) as Candidate[];
   // the same role in several cities is one alert
   const groups = new Map<string, { jobs: Candidate[]; m: ReturnType<typeof matchJob> }>();
+  const looks = wished(getProfile().preferences.wishes);
   for (const r of rows) {
+    if (looks && isLeftOut(r, r.company, looks)) continue; // a word you leave out, in Profile
     const m = matchJob(r, p);
     if (!m.ok) continue;
     const key = `${r.company_id}|${normTitle(r.title)}`;

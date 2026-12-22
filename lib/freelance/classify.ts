@@ -1,3 +1,4 @@
+export { dayOnly, freshness, FRESHNESS_LABEL, type Freshness } from "../bands";
 import type { Found } from "./fetch";
 import type { BusinessProfile } from "./profile";
 
@@ -338,35 +339,6 @@ export function fingerprint(f: Pick<Found, "title" | "client">): string {
       .replace(/[^a-z0-9]+/g, " ")
       .trim();
   return `${tidy(f.client)}|${tidy(f.title)}`;
-}
-
-/** How fresh, from when it was posted (not when it was found). */
-export type Freshness = "critical" | "very_high" | "high" | "normal" | "low" | "optional" | "old" | "unknown";
-export const FRESHNESS_LABEL: Record<Freshness, string> = {
-  critical: "In the last 20 minutes",
-  very_high: "In the last hour",
-  high: "1 to 6 hours ago",
-  normal: "6 to 24 hours ago",
-  low: "24 to 48 hours ago",
-  optional: "2 to 3 days ago",
-  old: "Older than 3 days",
-  unknown: "Posting time unknown",
-};
-/** Only the day is known: "2026-12-22", or midnight exactly, which is how some sources write a day. */
-export const dayOnly = (postedAt: string | null): boolean => Boolean(postedAt && (/^\d{4}-\d\d-\d\d$/.test(postedAt) || /T00:00:00(?:\.000)?(?:Z|\+00:00)$/.test(postedAt)));
-
-export function freshness(postedAt: string | null, at = Date.now()): Freshness {
-  const t = Date.parse(postedAt ?? "");
-  if (!Number.isFinite(t)) return "unknown";
-  const min = Math.max(0, (at - t) / 60_000);
-  if (dayOnly(postedAt) && min <= 24 * 60) return "normal"; // "just posted" needs a time
-  if (min <= 20) return "critical";
-  if (min <= 60) return "very_high";
-  if (min <= 6 * 60) return "high";
-  if (min <= 24 * 60) return "normal";
-  if (min <= 48 * 60) return "low";
-  if (min <= 72 * 60) return "optional";
-  return "old";
 }
 
 const escape = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");

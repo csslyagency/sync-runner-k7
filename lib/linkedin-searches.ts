@@ -1,5 +1,8 @@
 import { parseJson } from "./db";
-import { putSetting, setting } from "./settings";
+import { countryName, myCountries } from "./places";
+import { getProfile } from "./profile";
+import { deleteSetting, putSetting, setting } from "./settings";
+import { wishesOf, wishRoles } from "./wishes";
 
 /**
  * LinkedIn hiring posts and jobs, your way (Daily searches). LinkedIn's terms forbid automated
@@ -63,14 +66,30 @@ export const DEFAULT_LINKEDIN: LinkedInPrefs = {
   experience: ["entry", "associate", "mid"],
 };
 
+/** The suggested searches: for the roles you say you look for (Profile), else the usual developer ones. */
+export function suggestedLinkedIn(raw = getProfile().preferences.wishes): LinkedInPrefs {
+  const w = wishesOf(raw);
+  const roles = wishRoles(w);
+  if (!roles.length) return DEFAULT_LINKEDIN;
+  const [first] = myCountries(w.places).countries;
+  return {
+    ...DEFAULT_LINKEDIN,
+    groups: [{ name: "What you look for", roles: roles.slice(0, 40) }],
+    location: first ? countryName(first) : DEFAULT_LINKEDIN.location,
+    workplace: w.modes.length ? [...w.modes] : DEFAULT_LINKEDIN.workplace,
+  };
+}
+
 export function linkedInPrefs(): LinkedInPrefs {
-  const p = { ...DEFAULT_LINKEDIN, ...parseJson<Partial<LinkedInPrefs>>(setting("linkedin_searches"), {}) };
+  const p = { ...suggestedLinkedIn(), ...parseJson<Partial<LinkedInPrefs>>(setting("linkedin_searches"), {}) };
   return { ...p, groups: (p.groups ?? []).filter((g) => g.roles?.length) };
 }
 
 export function saveLinkedInPrefs(p: LinkedInPrefs): void {
   putSetting("linkedin_searches", JSON.stringify(p));
 }
+/** Back to the suggested ones, which follow what you look for. */
+export const resetLinkedInPrefs = (): void => deleteSetting("linkedin_searches");
 
 /** "Frontend: React Developer, UI Engineer" per line ⇄ groups. */
 export const groupsToText = (groups: LinkedInGroup[]) => groups.map((g) => `${g.name}: ${g.roles.join(", ")}`).join("\n");

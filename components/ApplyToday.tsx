@@ -233,7 +233,7 @@ export function ApplyToday({
   const more = () =>
     start(async () => {
       const n = await addToApplyTodayAction(5);
-      setNote(n ? null : "No more fresh roles to add right now. New ones arrive with every hourly refresh.");
+      setNote(n ? null : "No more fresh roles to add right now. New ones arrive through the day.");
     });
   return (
     <section className="card p-5 sm:p-6">
@@ -370,7 +370,7 @@ export function ApplyToday({
           ))}
         </ul>
       ) : (
-        <p className="mt-4 text-sm text-muted">No fresh roles to suggest right now. New ones arrive with every hourly refresh; the Jobs page has everything.</p>
+        <p className="mt-4 text-sm text-muted">No fresh roles to suggest right now. New ones arrive through the day; the Jobs page has everything.</p>
       )}
 
       <div className="mt-4 flex flex-wrap items-center gap-2">

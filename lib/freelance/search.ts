@@ -1,5 +1,6 @@
 import { parseJson } from "../db";
-import { countryName, myCountries, offsetOf, type Country } from "../places";
+import { line, lines, number } from "../form-text";
+import { myCountries, offsetOf, type Country } from "../places";
 import { OTHER_ROLE_PRESETS, presetById, PROJECT_PRESETS, ROLE_PRESETS, tidyPresets } from "../roles";
 import { setting } from "../settings";
 import type { WorkspaceMode } from "../workspace-types";
@@ -122,19 +123,6 @@ export function meFrom(s: WorkSearch, p: BusinessProfile, at = new Date()): Me {
 
 // ---------------------------------------------------------------- the form
 
-const line = (v: unknown, max: number) => String(v ?? "").replace(/\s+/g, " ").trim().slice(0, max);
-const lines = (v: unknown, most: number, each = 60) =>
-  [...new Set(String(v ?? "").slice(0, 8000).split(/[\n,;]+/).map((x) => line(x, each)).filter(Boolean))].slice(0, most);
-/** "", null; "40", 40; "5k", 5000; anything else: not a number */
-function number(v: unknown, max: number): number | null | undefined {
-  const s = line(v, 20).toLowerCase().replace(/[, ]/g, "");
-  if (!s) return null;
-  const m = /^(\d+(?:\.\d+)?)(k)?$/.exec(s);
-  if (!m) return undefined;
-  const n = Number(m[1]) * (m[2] ? 1000 : 1);
-  return n > 0 && n <= max ? n : undefined;
-}
-
 /** The form, checked. Fields it doesn't have keep what was there. */
 export function searchFromForm(form: FormData, was: WorkSearch): { search: WorkSearch; notes: string[] } | { error: string } {
   const has = (k: string) => form.has(k);
@@ -186,9 +174,3 @@ export function searchFromForm(form: FormData, was: WorkSearch): { search: WorkS
   const notes = unknown.length ? [`ColdDoor doesn't know ${unknown.map((u) => `"${u}"`).join(", ")} as a country or region, so ${unknown.length === 1 ? "it isn't" : "they aren't"} compared.`] : [];
   return { search, notes };
 }
-
-/** "India, United Kingdom": what the places typed came to, for the form. */
-export const placesSaid = (words: string[]): string => {
-  const { countries } = myCountries(words);
-  return countries.length > 6 ? `${countries.length} countries` : countries.map(countryName).join(", ");
-};

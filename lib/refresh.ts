@@ -7,6 +7,7 @@ import { enrichCompanies, enrichmentCandidates } from "./contacts";
 import { db } from "./db";
 import { domainCandidates, findDomains } from "./domains";
 import { refreshStartups, type SourceOutcome } from "./ingest";
+import { searchTitles } from "./ingest/apis";
 import { ALL_SOURCES, BOARDS, BOARD_IDS, SOURCE_EVERY, SOURCE_NAMES, ycPagesAllowed, type BoardId, type Source } from "./ingest/names";
 import { mergeDuplicateCompanies } from "./ingest/store";
 import { replayCatalog } from "./replay";
@@ -17,6 +18,7 @@ import { getSecret } from "./secrets";
 import { setting } from "./settings";
 import { changedRows, fingerprints, pullToWorkCopy, pushFromWorkCopy } from "./sync";
 import { runAs, type Tenant } from "./tenant";
+import type { Preferences } from "./types";
 
 /**
  * The scheduled refresh of the job search (scripts/refresh-all.ts, on GitHub's servers):
@@ -246,8 +248,7 @@ export async function refreshAll({ fast = false, sources: picked = [], emails: p
       if (searching)
         try {
           const p = await theirs.execute("SELECT preferences_json FROM profile WHERE id = 1");
-          const roles = (JSON.parse(String(p.rows[0]?.[0] ?? "{}")) as { roles?: unknown }).roles;
-          if (Array.isArray(roles)) titles.push(roles.filter((r): r is string => typeof r === "string").slice(0, 3));
+          titles.push(searchTitles(JSON.parse(String(p.rows[0]?.[0] ?? "{}")) as Partial<Preferences>).slice(0, 3));
         } catch {
           // no profile yet
         }
