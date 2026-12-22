@@ -1,6 +1,6 @@
 # The freelance pipeline
 
-How listings get from public sources into every Freelance & Contractor workspace, and why it's fast.
+How listings get from public sources into every contractor and freelance workspace, and why it's fast.
 
 ## What was slow
 

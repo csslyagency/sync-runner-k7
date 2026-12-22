@@ -1,6 +1,66 @@
-# Workspaces: Regular Jobs and Freelance & Contractor
+# Workspaces: Regular Jobs, Contractor and Freelance
 
-The brief: one ColdDoor, two separate products. *Regular Jobs* is today's personal job search. *Freelance & Contractor* finds projects, contracts, consulting and agency work, writes proposals from a business profile, sends from a business mailbox and tracks clients. Any account can have both; nothing passes between them.
+One ColdDoor, three separate products. Any account can have all three; nothing passes between them.
+
+| | Regular Jobs | Contractor | Freelance |
+|---|---|---|---|
+| For | A permanent job | Contract, fixed-term, part-time, B2B, consulting, staff augmentation | Projects, agency work, retainers |
+| Who it writes as | You, from your résumé | You, from your *Contractor profile* | You, your team or your business, from the *Business profile* with its portfolio and rates |
+| What it writes | Emails to founders, form answers | Applications | Proposals |
+| Pages | `/dashboard`, `/jobs`, `/outbox`… | `/c`, `/c/opportunities`… | `/f`, `/f/opportunities`… |
+| Data | The account's own database | A database of its own | A database of its own |
+
+## How it works
+
+- **Regular Jobs** is the account's own database, with no migration: id 0, no row anywhere. Its data, addresses, APIs, the extension and the scheduled runs are what they were before workspaces existed.
+- **A Contractor or Freelance workspace** is a database of its own (`fl-w-…`, created empty through Turso's API, as accounts are) plus a row in `workspaces` and its people in `workspace_members` (accounts database). Up to 3 per account, in any mix (an agency and a contracting practice, say). Keys, sender, settings, budgets, history and caches are per database, so per workspace by construction; what's encrypted in one can't be read with another's key (`lib/secrets.ts`).
+- Both are the same kind underneath (`kind = 'freelance'`: the same tables, pages and scheduled pass); the column `workspaces.mode` says which it is: `contractor`, `freelance`, or empty for a workspace that holds both.
+- **Any email address** can have an account, by Google or by password. Which workspaces someone may open is decided by `workspace_members` alone: no address, name or business is written into the code. The address you sign in with and the one a workspace sends from are separate choices.
+
+### Which workspace a page works in
+
+1. **The page's address** says which product it is (`areaOfPath`, `lib/workspace-types.ts`): `/c…` Contractor, `/f…` Freelance and the ones that hold both, `/start`, `/account` and `/admin` whichever was opened last, everything else Regular Jobs. `proxy.ts` puts the address on every request as `x-cd-path`, overwriting anything a browser sends under that name. So three tabs can hold three products at the same time.
+2. **When you have several of one product**, a cookie remembers which: `cd_ws_c` and `cd_ws_f` (the last contractor and the last freelance one opened), `cd_ws` (the last one opened at all). They hold only ids and need no signature: `openableWorkspace()` checks on every request that the signed-in person is a member and that it isn't archived. A changed cookie opens nothing new. Only *opening* a workspace sets them, never a visit: Next.js can't tell a visit from a page it loads in advance.
+3. **Buttons carry the workspace their page was drawn for** (`components/workspace-here.tsx`; every action of client work takes it first, `app/actions.ts`). If a second tab has opened another workspace of the same product since, nothing runs: the browser goes to the workspace it's really in, which says so. The number a browser sends is only compared with the workspace the server picked; it never picks one.
+4. **Client work refuses to run on a job search's data**, whatever calls it: `freelanceDb()` and `putWorkSetting()` (`lib/freelance/schema.ts`) check the workspace, below every page and action.
+
+The menu's switch lists every workspace you may open. Because the menu stays on screen from page to page, it is drawn again when a page belongs to another workspace (Back, an old link).
+
+## From one workspace to two
+
+Until 22 December 2026 there was one client-work product, *Freelance & Contractor*, holding both kinds. Those workspaces are **not** migrated:
+
+| Before | Now |
+|---|---|
+| A Freelance & Contractor workspace | The same workspace, same database, same address (`/f`), still both kinds in one list. The chooser and its Overview offer to look through it; *Keep both together* stops the offer. |
+| Its listings | Unchanged. Each shows which kind of work it is and why; *Opportunities* can show only contractor, only freelance, or the unclear ones. |
+| Its proposals, sent and draft | Unchanged. Never copied, moved or sent again. |
+| Its client cards | Unchanged. A card follows its listing's kind; you can say otherwise. |
+| Its profile, keys, mailbox, limits | Unchanged. |
+| `/f/…` addresses | Work as before. If the workspace is made a contractor one, they lead to the same page under `/c/…`. |
+
+**Telling the two apart** (`lib/freelance/kinds.ts`). A listing's kind comes from its source's own label first, then its words, with a confidence and a reason (`lib/freelance/classify.ts`). Contract, B2B, fixed-term, part-time, consulting and staff augmentation are contractor work; freelance, agency and retainer are freelance work. A kind the rules are 60% sure of or less, or that nobody states, is **unclear**: it's never guessed, and the review page asks. What you say is kept beside what the rules said (`opportunities.kind_set`, `clients.work`, with the time), so both can always be seen and yours can be undone. Consulting work and unclear posts belong in both products, so each is offered them; applying to one in one workspace never applies in the other.
+
+**The review page** (`/f/review`) counts what's in the workspace by kind, lists the unclear ones you've worked on, and offers three ways on:
+
+- *Keep both together*: nothing changes.
+- *Make it Contractor*, or *Freelance*: `workspaces.mode` is set. From the next update it's offered the usual kinds of that product; everything it has stays, with the other kinds under *other kinds* on Opportunities (older than 30 days they go, as always, unless saved or applied). It can be changed back at any time.
+- *Set up a separate one* for the other kind: a new, empty workspace. Its listings arrive from the shared pool with the next update; no proposal, client, key or history is copied.
+
+**Database changes**, all additive: `workspaces.mode` (accounts database); `opportunities.kind_set`, `opportunities.kind_set_at`, `clients.work`, `clients.work_at` (each workspace's own, made the first time it's opened). The version before this one ignores them, so going back needs no database step; a workspace made a contractor one is then shown as Freelance & Contractor again, at `/f`.
+
+## Tests
+
+- In this repository (`npm test`): `workspaces`, `session`, `workspace-pages`, `freelance-kinds`, `freelance-profile`. Areas and cookies, forged ids, buttons from another workspace's page, old addresses, client work refused on a job search's data, 30 interleaved jobs in three workspaces, the kinds in SQL and in code giving the same answer, an older database gaining its columns, a résumé copied word for word.
+- In a real browser against the built app (private harness, made-up people): the chooser, the review, splitting, three products in three tabs, a button of a workspace that isn't open any more, Back and Forward, a phone, forged cookies; then both products from sign-in to a won client.
+
+---
+
+# How it was built (22 December 2026)
+
+The record of the first version, *Freelance & Contractor*, kept as it was written. Where it differs from the above, the above is right.
+
+The brief then: *Regular Jobs* is today's personal job search. *Freelance & Contractor* finds projects, contracts, consulting and agency work, writes proposals from a business profile, sends from a business mailbox and tracks clients.
 
 ## Audit (22 Dec 2026, before this work)
 
@@ -14,15 +74,6 @@ What exists and is reused:
 - **Baseline:** 15 suites pass, `tsc` clean, production build passes, real-extension end-to-end passes (see `docs/december-2026-upgrades.md`). There's no ESLint config in the repository.
 
 Risks found: everything assumed one product per database (pages, actions, scheduled runs, the extension); a freelance flow on the same database would have mixed history, senders and AI budgets. Hence one database per workspace.
-
-## Architecture
-
-- **Regular Jobs** is the account's own database, unchanged and with no migration: id 0, no row anywhere. Existing data, URLs, APIs, the extension and the scheduled runs keep working exactly as before.
-- **A Freelance & Contractor workspace** is a new database (`fl-w-…`, created empty through Turso's API, as accounts are) plus a row in `workspaces` and its people in `workspace_members` (home database, additive tables). Up to 3 per account.
-- **Which workspace a request runs in** comes from the `cd_ws` cookie, but only as a hint: `lib/session.ts` opens it only if `openableWorkspace(user, id)` says this person is a member and it isn't archived; anything else falls back to Regular Jobs. The browser never chooses data it isn't allowed.
-- **Pages and actions belong to one kind.** Regular Jobs pages redirect to `/f` inside a freelance workspace; freelance pages (`/f/…`) redirect to the chooser elsewhere. Server actions default to Regular Jobs and refuse the other kind (`withUser(fn, { workspace })`); account-level ones (password, Google, admin) run anywhere, and so do the AI key forms, which save into the current workspace's own database.
-- **Keys, sender, settings, budgets, caches:** per database, so per workspace by construction. A Gemini key added in a freelance workspace is never used by the job search and the other way round.
-- **Scheduled runs:** `refresh-all.ts` still updates accounts (Regular Jobs). Freelance workspaces get their own pass when their pipeline exists (`allFreelanceWorkspaces()` is there for it); archived ones are skipped.
 
 ## Built and tested (phases 1–4 of the brief)
 
