@@ -1,4 +1,5 @@
 import { db, now, parseJson } from "./db";
+import { draftSql } from "./draft-sql";
 import { dueFollowups, pickRecipient } from "./drafts";
 import { wantedSql } from "./freshness";
 import { dayBounds } from "./mailer";
@@ -277,9 +278,16 @@ export function stats() {
 
 export type OutboxTab = "drafts" | "approved" | "scheduled" | "sent" | "followups" | "skipped";
 
-/** Scheduled emails whose time has passed have been sent: record it (one write, only when needed). */
+/** Planned through your own Gmail: it goes out when Google's sender or the scheduled run sends it, not by its time passing. */
+const OWN_MAIL = "COALESCE(provider, '') = 'gmail'";
+
+/**
+ * Emails Brevo holds are sent by Brevo at their time: once it has passed they're recorded as sent
+ * (one write, only when needed). Emails planned through your own Gmail are recorded when Google
+ * says so (lib/gas.ts) or when they're sent (lib/mailer.ts), never because their time passed.
+ */
 export function settleScheduled(): number {
-  return db().prepare("UPDATE drafts SET status = 'sent', updated_at = ? WHERE status = 'scheduled' AND sent_at <= ?").run(now(), now()).changes;
+  return db().prepare(`UPDATE drafts SET status = 'sent', updated_at = ? WHERE status = 'scheduled' AND sent_at <= ? AND NOT (${OWN_MAIL})`).run(now(), now()).changes;
 }
 
 export type OutboxDraft = DraftRow & {
@@ -293,21 +301,24 @@ export type OutboxDraft = DraftRow & {
   attach_href?: string | null;
 };
 
+/** Google's script sends every 10 minutes and hands back what's 90 minutes late: longer without an answer, and something isn't running. */
+const LATE_MS = 2 * 3_600_000;
+
 /** Sent and skipped emails are shown this many at a time; the tabs you work through come whole. */
 export const HISTORY_PAGE = 40;
 
 export function outbox(tab: OutboxTab, dueIds: number[], show = HISTORY_PAGE): OutboxDraft[] {
   const due = new Set(dueIds);
   const cond: Record<OutboxTab, string> = {
-    drafts: "d.status IN ('draft','failed')",
-    approved: "d.status IN ('approved','sending')",
+    drafts: draftSql("d").toReview,
+    approved: draftSql("d").approved,
     scheduled: "d.status = 'scheduled'",
     sent: "d.status IN ('sent','replied','interview','closed')",
     followups: due.size ? `d.id IN (${[...due].map(Number).join(",")})` : "0",
     skipped: "d.status = 'skipped'",
   };
   const order: Record<OutboxTab, string> = {
-    drafts: "score DESC, d.id",
+    drafts: `${draftSql("d").unsure} DESC, score DESC, d.id`,
     approved: "score DESC, d.id",
     scheduled: "d.sent_at, d.id",
     sent: "d.sent_at DESC",
@@ -332,20 +343,22 @@ export function outbox(tab: OutboxTab, dueIds: number[], show = HISTORY_PAGE): O
   });
 }
 
-/** Tab counts in one query. */
-export function outboxCounts(dueCount: number): Record<OutboxTab, number> & { overdueScheduled: number } {
+/** Tab counts in one query; overdueScheduled: at Brevo, past their time; late: from your Gmail, hours past their time and not confirmed; unsure: no answer came back. */
+export function outboxCounts(dueCount: number): Record<OutboxTab, number> & { overdueScheduled: number; late: number; unsure: number } {
   const r = db()
     .prepare(
       `SELECT
-        COALESCE(SUM(status IN ('draft','failed')), 0) AS drafts,
-        COALESCE(SUM(status IN ('approved','sending')), 0) AS approved,
+        COALESCE(SUM(${draftSql().toReview}), 0) AS drafts,
+        COALESCE(SUM(${draftSql().approved}), 0) AS approved,
         COALESCE(SUM(status = 'scheduled'), 0) AS scheduled,
         COALESCE(SUM(status IN ('sent','replied','interview','closed')), 0) AS sent,
         COALESCE(SUM(status = 'skipped'), 0) AS skipped,
-        COALESCE(SUM(status = 'scheduled' AND sent_at <= ?), 0) AS overdueScheduled
+        COALESCE(SUM(status = 'scheduled' AND sent_at <= ? AND NOT (${OWN_MAIL})), 0) AS overdueScheduled,
+        COALESCE(SUM(status = 'scheduled' AND sent_at <= ? AND ${OWN_MAIL}), 0) AS late,
+        COALESCE(SUM(${draftSql().unsure}), 0) AS unsure
        FROM drafts`,
     )
-    .get(now()) as Record<string, number | null>;
+    .get(now(), new Date(Date.now() - LATE_MS).toISOString()) as Record<string, number | null>;
   const n = (k: string) => Number(r[k] ?? 0);
   return {
     drafts: n("drafts"),
@@ -355,6 +368,8 @@ export function outboxCounts(dueCount: number): Record<OutboxTab, number> & { ov
     followups: dueCount,
     skipped: n("skipped"),
     overdueScheduled: n("overdueScheduled"),
+    late: n("late"),
+    unsure: n("unsure"),
   };
 }
 

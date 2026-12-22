@@ -21,14 +21,15 @@ import { spawn } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import { db, now, syncNow, usingTurso } from "@/lib/db";
-import { syncDeliveries } from "@/lib/delivery";
+import { noteResumed, syncDeliveries } from "@/lib/delivery";
 import { checkGmail, syncReplies } from "@/lib/gmail";
 import { connectGas, disconnectGas, gasToken, syncGoogle } from "@/lib/gas";
 import { appsScriptSource } from "@/lib/gas-script";
 import { aiScoreTop, createDrafts, createFollowup, nextCompaniesToDraft, tailorDrafts, tailorResumeForDraft, rewriteDraft, rewriteTemplateDrafts } from "@/lib/drafts";
 import { refreshStartups } from "@/lib/ingest";
 import type { Source } from "@/lib/ingest/names";
-import { cancelScheduled, startSendQueue, stopSending } from "@/lib/mailer";
+import { approveDrafts, cancelScheduled, startSendQueue, stopSending } from "@/lib/mailer";
+import { settleByHand, settleUnsure } from "@/lib/send-state";
 import { DEFAULT_PREFERENCES, getProfile, saveProfile } from "@/lib/profile";
 import { startRun } from "@/lib/runner";
 import { wishesFromForm } from "@/lib/wishes";
@@ -179,6 +180,7 @@ export async function startSendingAction(): Promise<RunStart> {
  */
 export async function setAutomationAction(paused: boolean, cancelQueued = false): Promise<string> {
   saveSettings({ automation_paused: paused, automation_note: paused ? "paused by you" : "" });
+  if (!paused) noteResumed(); // bounces you looked at don't pause it again
   let cancelled = 0;
   let failed = 0;
   if (paused && cancelQueued) {
@@ -200,6 +202,7 @@ export async function setAutomationAction(paused: boolean, cancelQueued = false)
 /** Automatic mode on, not paused: new matches are written, approved and scheduled without you. */
 export async function enableAutopilotAction(): Promise<string> {
   saveSettings({ send_mode: "auto", automation_paused: false, automation_note: "" });
+  noteResumed();
   refreshAll();
   return "Autopilot is on";
 }
@@ -254,7 +257,7 @@ export async function gasScriptAction(): Promise<string> {
 export async function connectGasAction(_prev: string | null, form: FormData): Promise<string> {
   try {
     const account = await connectGas(String(form.get("url") ?? ""));
-    const g = await syncGoogle();
+    const g = await syncGoogle(undefined, { wait: true });
     refreshAll();
     return `Connected: Google sends as ${account} at each email's planned time.${g.uploaded ? ` ${g.uploaded} planned email${g.uploaded === 1 ? "" : "s"} uploaded.` : ""}`;
   } catch (err) {
@@ -269,8 +272,9 @@ export async function disconnectGasAction(): Promise<void> {
 
 export async function syncGasAction(): Promise<string> {
   try {
-    const g = await syncGoogle();
+    const g = await syncGoogle(undefined, { wait: true });
     refreshAll();
+    if (g.busy) return "Another run is handing emails to Google right now. Try again in a minute.";
     return g.note ? `${g.note}. ${g.waiting} waiting at Google.` : `In step: ${g.waiting} waiting at Google.`;
   } catch (err) {
     return err instanceof Error ? err.message : String(err);
@@ -334,12 +338,13 @@ export async function updateDraftAction(
   const cur = conn.prepare("SELECT status FROM drafts WHERE id = ?").get(id) as { status: DraftStatus } | undefined;
   if (!cur) throw new Error("Draft not found");
   if (!["draft", "approved", "failed", "skipped"].includes(cur.status)) throw new Error("Sent emails can't be edited");
-  conn
+  const changed = conn
     .prepare(
       `UPDATE drafts SET subject = COALESCE(?, subject), body = COALESCE(?, body), to_email = COALESCE(?, to_email),
-       to_name = COALESCE(?, to_name), error = NULL, updated_at = ? WHERE id = ?`,
+       to_name = COALESCE(?, to_name), error = NULL, updated_at = ? WHERE id = ? AND status IN ('draft','approved','failed','skipped')`,
     )
-    .run(patch.subject ?? null, patch.body ?? null, patch.to_email?.trim().toLowerCase() ?? null, patch.to_name ?? null, now(), id);
+    .run(patch.subject ?? null, patch.body ?? null, patch.to_email?.trim().toLowerCase() ?? null, patch.to_name ?? null, now(), id).changes;
+  if (!changed) throw new Error("It's just being planned or sent, so it wasn't changed. Cancel it first to edit it.");
   refreshAll();
 }
 
@@ -355,10 +360,12 @@ export async function bulkDraftAction(ids: number[], action: "approve" | "unappr
   const conn = db();
   const marks = ids.map(() => "?").join(",");
   let changed = 0;
-  if (action === "delete") {
+  if (action === "approve") {
+    changed = approveDrafts(ids, TRANSITIONS.approve); // with the address each goes from (lib/mailer.ts)
+  } else if (action === "delete") {
     changed = conn.prepare(`DELETE FROM drafts WHERE id IN (${marks}) AND status IN ('draft','skipped','failed')`).run(...ids).changes;
   } else {
-    const to: DraftStatus = action === "approve" ? "approved" : action === "skip" ? "skipped" : "draft";
+    const to: DraftStatus = action === "skip" ? "skipped" : "draft";
     const from = TRANSITIONS[action];
     changed = conn
       .prepare(`UPDATE drafts SET status = ?, updated_at = ? WHERE id IN (${marks}) AND status IN (${from.map(() => "?").join(",")})`)
@@ -366,6 +373,22 @@ export async function bulkDraftAction(ids: number[], action: "approve" | "unappr
   }
   refreshAll();
   return changed;
+}
+
+/** An email whose hand-over got no answer: you looked, and it did or didn't go out. */
+export async function settleSendAction(id: number, went: boolean): Promise<void> {
+  settleByHand(id, went);
+  refreshAll();
+}
+
+/** Looks for emails without an answer in your Gmail's Sent mail, or at Brevo, now. */
+export async function lookForSentAction(): Promise<string> {
+  const lines: string[] = [];
+  const r = await settleUnsure((l) => lines.push(l));
+  refreshAll();
+  if (!r.went && !r.didnt && !r.unsure) return "Nothing left to look for.";
+  const parts = [r.went ? `${r.went} did go out` : "", r.didnt ? `${r.didnt} didn't go out (approve again to send)` : "", r.unsure ? `${r.unsure} still not sure: look in your Sent mail yourself` : ""];
+  return `${parts.filter(Boolean).join("; ")}.${lines.some((l) => /couldn't look/i.test(l)) ? ` ${lines.find((l) => /couldn't look/i.test(l))!.trim()}` : ""}`;
 }
 
 /** For emails you sent yourself from Gmail. */

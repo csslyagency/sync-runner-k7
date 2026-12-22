@@ -12,6 +12,7 @@ import {
   setDraftResumeAction,
   setDraftSenderAction,
   setOutcomeAction,
+  settleSendAction,
   tailorDraftAction,
   updateDraftAction,
 } from "@/app/actions";
@@ -61,6 +62,7 @@ export function DraftCard({
   draft,
   senders = [],
   defaultSender = "",
+  onlySender = false,
   canCancel,
   selectable,
   selected,
@@ -70,6 +72,8 @@ export function DraftCard({
   draft: DraftView;
   senders?: string[];
   defaultSender?: string;
+  /** everything goes from the default sender (sending through your Gmail) */
+  onlySender?: boolean;
   canCancel?: boolean;
   aiOn?: boolean;
   selectable?: boolean;
@@ -90,8 +94,12 @@ export function DraftCard({
   const editable = ["draft", "approved", "failed", "skipped"].includes(draft.status);
   const dirty = subject !== draft.subject || body !== draft.body || to !== (draft.to_email ?? "");
   const sentish = ["sent", "replied", "interview", "closed"].includes(draft.status);
+  // handed over, but the answer never came (lib/send-state.ts)
+  const unsure = draft.status === "sending" && draft.outcome === "unknown";
+  const late = inBrowser && draft.status === "scheduled" && Boolean(draft.sent_at) && Date.parse(draft.sent_at!) < Date.now();
   const words = body.split(/\s+/).filter(Boolean).length;
-  const from = draft.sender_email || defaultSender;
+  // with one possible sender (your Gmail) that's what it goes from, whatever an old draft says
+  const from = (editable && onlySender ? defaultSender : draft.sender_email) || defaultSender;
 
   const run = (key: string, fn: () => Promise<unknown>, done?: string) => {
     setBusyKey(key);
@@ -108,7 +116,7 @@ export function DraftCard({
   return (
     <article className={`card card-lift p-4 sm:p-5 ${selected ? "ring-2 ring-brand-500" : ""}`}>
       <div className="flex flex-wrap items-center gap-2">
-        {selectable && (
+        {selectable && !unsure && (
           <input type="checkbox" className="h-4 w-4 accent-[#5b42f3]" checked={selected} onChange={(e) => onSelect?.(e.target.checked)} aria-label="Select email" />
         )}
         <Avatar name={draft.company_name} size={28} />
@@ -116,7 +124,7 @@ export function DraftCard({
           {draft.company_name}
         </Link>
         {draft.kind === "followup" && <span className="chip">Follow-up</span>}
-        <StatusPill status={draft.status} />
+        <StatusPill status={draft.status} unsure={unsure} />
         {draft.email_status && <EmailBadge status={draft.email_status} />}
         {draft.delivery && DELIVERY[draft.delivery] && (
           <span
@@ -128,7 +136,17 @@ export function DraftCard({
         )}
         <span className="ml-auto text-xs text-faint">
           {writer(by)}
-          {!inBrowser ? "" : draft.status === "scheduled" && draft.sent_at ? ` · goes out ${when(draft.sent_at)}` : draft.sent_at ? ` · sent ${when(draft.sent_at)}` : ""}
+          {!inBrowser || !draft.sent_at
+            ? ""
+            : late
+              ? ` · was due ${when(draft.sent_at)}, not confirmed yet`
+              : draft.status === "scheduled"
+                ? ` · goes out ${when(draft.sent_at)}`
+                : unsure
+                  ? ` · tried ${when(draft.claimed_at ?? draft.sent_at)}`
+                  : draft.status === "sending"
+                    ? " · being sent now"
+                    : ` · sent ${when(draft.sent_at)}`}
         </span>
       </div>
 
@@ -140,7 +158,7 @@ export function DraftCard({
         {(senders.length > 0 || draft.sender_email) && (
           <div className="grid grid-cols-[3.5rem_1fr] items-center gap-2">
             <span className="inline-flex items-center gap-1 text-xs font-semibold text-muted">From{busy("sender") && <Spinner className="text-brand-600" />}</span>
-            {editable && senders.length > 0 ? (
+            {editable && senders.length > 0 && !onlySender ? (
               <select
                 className="input"
                 value={senders.includes(from) ? from : ""}
@@ -178,7 +196,7 @@ export function DraftCard({
           This address is a guess (first@domain). Check it on LinkedIn or the company site first. Sending skips guessed addresses unless you allow them in Settings.
         </p>
       )}
-      {draft.error && <p className="mt-2 rounded-xl bg-red-50 px-3 py-2 text-xs text-red-800">{draft.error}</p>}
+      {draft.error && <p className={`mt-2 rounded-xl px-3 py-2 text-xs ${unsure ? "bg-amber-50 text-amber-900" : "bg-red-50 text-red-800"}`}>{draft.error}</p>}
       {draft.reply_at && (
         <p className="mt-2 rounded-xl bg-emerald-50 px-3 py-2 text-xs leading-relaxed text-emerald-900">
           <strong>They replied</strong>
@@ -325,6 +343,34 @@ export function DraftCard({
                 {busy("restore") && <Spinner />}
                 Restore
               </button>
+            )}
+          </>
+        )}
+        {unsure && (
+          <>
+            <button
+              className="btn btn-primary"
+              disabled={pending}
+              aria-busy={busy("went") || undefined}
+              title="It's in your Sent mail: it counts as sent from now on"
+              onClick={() => run("went", () => settleSendAction(draft.id, true), "Marked as sent")}
+            >
+              {busy("went") ? <Spinner /> : <Icon name="check" />} It went out
+            </button>
+            <button
+              className="btn"
+              disabled={pending}
+              aria-busy={busy("didnt") || undefined}
+              title="It isn't in your Sent mail: it goes back to review, and only goes out when you approve it again"
+              onClick={() => run("didnt", () => settleSendAction(draft.id, false), "Back in To review")}
+            >
+              {busy("didnt") && <Spinner />}
+              It didn&apos;t go out
+            </button>
+            {draft.provider !== "brevo" && draft.to_email && (
+              <a className="btn btn-ghost" href={`https://mail.google.com/mail/u/0/#search/${encodeURIComponent(`in:sent to:${draft.to_email}`)}`} target="_blank" rel="noreferrer">
+                Look in Sent mail <Icon name="external" className="h-3.5 w-3.5" />
+              </a>
             )}
           </>
         )}

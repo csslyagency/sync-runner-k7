@@ -217,6 +217,22 @@ export async function sendBrevo(m: BrevoMessage): Promise<{ messageId: string | 
   return { messageId: r?.messageId ?? r?.messageIds?.[0] ?? null };
 }
 
+/**
+ * Does Brevo have the email handed over under this batch id (or message id)? Null: it couldn't say.
+ * For a hand-over whose answer never came (developers.brevo.com: GET /smtp/emailStatus/{identifier}).
+ */
+export async function brevoHas(id: string): Promise<boolean | null> {
+  try {
+    const r = await brevo<{ count?: number; batches?: unknown[]; status?: string } | null>(`/smtp/emailStatus/${encodeURIComponent(id)}`);
+    if (r?.status) return true;
+    const n = r?.count ?? r?.batches?.length;
+    return typeof n === "number" ? n > 0 : null;
+  } catch (err) {
+    if (err instanceof BrevoError && (err.status === 404 || (err.status === 400 && /not found/i.test(err.message)))) return false;
+    return null;
+  }
+}
+
 /** Cancels a scheduled email (by our batch id or Brevo's message id). */
 export async function cancelBrevo(id: string): Promise<void> {
   await brevo<null>(`/smtp/email/${encodeURIComponent(id)}`, { method: "DELETE" });

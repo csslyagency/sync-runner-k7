@@ -56,7 +56,7 @@ export default async function RepliesPage({ searchParams }: { searchParams: Prom
         subtitle={
           gmail.connected ? (
             <>
-              Found in your Gmail ({gmail.address}) by the hourly run, read-only; last checked <LocalTime iso={gmail.okAt} empty="not yet" />. Only a short preview of each
+              Found in your Gmail ({gmail.address}) by the scheduled run, read-only; last checked <LocalTime iso={gmail.okAt} empty="not yet" />. Only a short preview of each
               reply is kept.
             </>
           ) : (

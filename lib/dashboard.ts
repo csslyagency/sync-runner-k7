@@ -1,4 +1,5 @@
 import { db } from "./db";
+import { draftSql } from "./draft-sql";
 import { getSettings } from "./settings";
 
 /**
@@ -59,8 +60,8 @@ export function dashboardData(): DashboardData {
          (SELECT COUNT(*) FROM drafts WHERE reply_at IS NOT NULL AND COALESCE(reply_note, '') != '') AS autoReplies,
          (SELECT COUNT(DISTINCT company_id) FROM drafts WHERE status = 'interview') AS interviews,
          COALESCE(SUM(delivery IN ('bounced','blocked','spam')), 0) AS bounced,
-         COALESCE(SUM(status IN ('draft','failed') AND COALESCE(delivery, '') NOT IN ('bounced','blocked','spam')), 0) AS toReview,
-         COALESCE(SUM(status IN ('approved','sending')), 0) AS approved,
+         COALESCE(SUM(${draftSql().toReview} AND COALESCE(delivery, '') NOT IN ('bounced','blocked','spam')), 0) AS toReview,
+         COALESCE(SUM(${draftSql().approved}), 0) AS approved,
          COALESCE(SUM(status = 'scheduled' AND sent_at > @now), 0) AS scheduled,
          COALESCE(SUM(status = 'scheduled' AND provider_ref = 'gas'), 0) AS atGoogle
        FROM drafts`,

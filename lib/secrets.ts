@@ -1,6 +1,7 @@
 import crypto from "node:crypto";
 import { aiFailing, aiHealth } from "./ai-usage";
 import { db } from "./db";
+import { draftSql } from "./draft-sql";
 import { deleteSetting, putSetting, setting, settingRows } from "./settings";
 import { currentTenant, multiUser, NoTenantError } from "./tenant";
 
@@ -157,7 +158,7 @@ export function chromeStatus(): {
   unreadReplies: number;
 } {
   const rows = settingRows();
-  const n = db().prepare("SELECT COALESCE(SUM(status IN ('draft','failed')), 0) AS review, COALESCE(SUM(status = 'scheduled'), 0) AS scheduled FROM drafts").get() as {
+  const n = db().prepare(`SELECT COALESCE(SUM(${draftSql().toReview}), 0) AS review, COALESCE(SUM(status = 'scheduled'), 0) AS scheduled FROM drafts`).get() as {
     review: number;
     scheduled: number;
   };

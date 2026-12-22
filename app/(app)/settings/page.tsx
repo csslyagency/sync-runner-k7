@@ -801,7 +801,7 @@ export default async function SettingsPage() {
             <h2 className="font-semibold">Sending</h2>
             <p className="mt-1 text-sm text-muted">
               {provider === "gmail"
-                ? `From your Gmail (${gmail.address}), each planned into the founder's working hours and sent ${gas.connected ? "by Google at that time, even with your Mac off" : "by your Mac's hourly run (only while it's awake)"}, so they show in your Sent folder. Today: ${allowance.used} of ${allowance.cap}${allowance.warming ? " (warming up: the limit grows by 10 a day until it reaches yours)" : ""}.`
+                ? `From your Gmail (${gmail.address}), each planned into the founder's working hours and sent ${gas.connected ? "by Google at that time" : accounts ? "by the next scheduled run" : "by your Mac's hourly run (only while it's awake)"}, so they show in your Sent folder. Today: ${allowance.used} of ${allowance.cap}${allowance.warming ? " (warming up: the limit grows by 10 a day until it reaches yours)" : ""}.`
                 : provider === "brevo"
                   ? `Through Brevo. Today: ${allowance.used} of ${allowance.cap} used${allowance.warming ? " (warming up: the limit grows by 30 a day until it reaches yours)" : ""}.`
                   : provider === "smtp"
@@ -876,13 +876,13 @@ export default async function SettingsPage() {
         </div>
 
         <div>
-          <h3 className="mb-2 text-sm font-semibold">Today&apos;s sending capacity</h3>
+          <h3 className="mb-2 text-sm font-semibold">What decides how many go out a day</h3>
           <CapacityPanel c={sendingCapacity()} />
         </div>
 
         <fieldset className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
           <label>
-            <span className="label">{s.send_via === "gmail" ? "Emails per day (Gmail allows about 100)" : "Emails per day (Brevo free: 300)"}</span>
+            <span className="label">{s.send_via === "gmail" ? "Most emails a day (Gmail: 100)" : "Most emails a day (Brevo: 300)"}</span>
             <input type="number" name="daily_cap" min={1} max={300} defaultValue={s.daily_cap} className="input" />
           </label>
           <label>
@@ -924,7 +924,7 @@ export default async function SettingsPage() {
         </div>
 
         <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
-          <Toggle name="warmup" checked={s.warmup} label="Warm up a new sender" hint="Starts at 30 a day and adds 30 each day up to your limit, so mailbox providers learn to trust you." />
+          <Toggle name="warmup" checked={s.warmup} label="Warm up a new sender" hint={`Starts low and adds ${s.send_via === "gmail" ? 10 : 30} a day up to your limit, so mailbox providers learn to trust you.`} />
           <Toggle name="weekdays_only" checked={s.weekdays_only} label="Weekdays only" hint="No emails land on a founder's Saturday or Sunday." />
           <Toggle
             name="auto_followups"
@@ -954,8 +954,8 @@ export default async function SettingsPage() {
           <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
             {(
               [
-                ["gmail", "Your Gmail (recommended)", `From ${gmail.address || "your Gmail address"} itself, as plain text: reads like a person's email, shows in your Sent folder, follow-ups stay in the thread. Sent while your Mac is on; up to 100 a day.`],
-                ["brevo", "Brevo", "Brevo sends from its own address (yours@…brevosend.com) with replies to your Gmail; scheduled even when your Mac is off. More likely to land in Promotions or Spam."],
+                ["gmail", "Your Gmail (recommended)", `From ${gmail.address || "your Gmail address"} itself, as plain text: reads like a person's email, shows in your Sent folder, follow-ups stay in the thread. At most 100 in any 24 hours.${accounts ? "" : " Sent while your Mac is on."}`],
+                ["brevo", "Brevo", "Brevo sends from its own address (yours@…brevosend.com) with replies to your Gmail. More likely to land in Promotions or Spam."],
               ] as const
             ).map(([value, label, hint]) => (
               <label

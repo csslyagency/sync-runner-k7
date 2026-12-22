@@ -106,6 +106,14 @@ export async function bulkDraftAction(...args: Parameters<typeof impl.bulkDraftA
   return withUser(() => impl.bulkDraftAction(...args));
 }
 
+export async function settleSendAction(...args: Parameters<typeof impl.settleSendAction>) {
+  return withUser(() => impl.settleSendAction(...args));
+}
+
+export async function lookForSentAction(...args: Parameters<typeof impl.lookForSentAction>) {
+  return withUser(() => impl.lookForSentAction(...args));
+}
+
 export async function markSentAction(...args: Parameters<typeof impl.markSentAction>) {
   return withUser(() => impl.markSentAction(...args));
 }

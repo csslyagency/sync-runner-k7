@@ -284,7 +284,7 @@ interface Opening {
 export function takePrepared(items: Prepared[], { at = Date.now(), closed = [] }: { at?: number; closed?: ListingKey[] } = {}): Taken {
   const c = conn();
   if (setting("match_rules") !== RULES) {
-    rescoreOpportunities({ kinds: true });
+    rescoreOpportunities({ kinds: true, at });
     putWorkSetting("match_rules", RULES);
   }
   const me = whoIsLooking();
@@ -397,10 +397,10 @@ export const takeFound = (found: Found[], at = Date.now()): Taken => takePrepare
  * ones you haven't touched are worked out again too, and one that turns out not to be work on offer
  * (somebody advertising their own services) goes with the next tidying, as it would from its source.
  */
-export function rescoreOpportunities({ kinds = false }: { kinds?: boolean } = {}): number {
+export function rescoreOpportunities({ kinds = false, at = Date.now() }: { kinds?: boolean; at?: number } = {}): number {
   const c = conn();
   const me = whoIsLooking();
-  const past = new Date(Date.now() - 1).toISOString();
+  const past = new Date(at - 1).toISOString();
   const rows = c
     .prepare("SELECT id, source, url, apply_url, title, description, employment, tags, location, budget, posted_at, expires_at, class, confidence, reason, flags, status, kind_set, score, score_why, facts, can, can_why, missing, sure FROM opportunities WHERE status <> 'dismissed'")
     .all() as Row[];

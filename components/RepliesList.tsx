@@ -75,7 +75,7 @@ function Reply({ r, mailbox }: { r: ReplyRow; mailbox: string }) {
       </div>
       <button type="button" className="mt-2 block w-full text-left" onClick={expand} aria-expanded={open}>
         <p className="text-sm font-medium">{r.reply_subject || "(no subject)"}</p>
-        <p className={`mt-1 whitespace-pre-line text-sm text-muted ${open ? "" : "line-clamp-3"}`}>{r.reply_snippet || "No preview yet: it's read from Gmail with the next hourly run."}</p>
+        <p className={`mt-1 whitespace-pre-line text-sm text-muted ${open ? "" : "line-clamp-3"}`}>{r.reply_snippet || "No preview yet: it's read from Gmail with the next check."}</p>
       </button>
       {open && (
         <div className="mt-3 rounded-xl bg-canvas p-3 text-xs text-muted">

@@ -469,7 +469,7 @@ export function applyBounces(rows: Sent[], bounces: Pick<Notice, "at" | "failed"
           .prepare("UPDATE drafts SET status = 'failed', delivery = 'bounced', delivery_at = ?, delivery_note = ?, error = ?, updated_at = ? WHERE id = ? AND status = 'sent'")
           .run(b.at, "Gmail: the address doesn't exist or won't accept mail", "Bounced (Gmail's notice): change the address before sending again.", now(), r.id).changes;
         if (!changed) continue;
-        rememberBounce(addr, b.at, "Gmail bounce notice");
+        rememberBounce(addr, b.at, "Gmail bounce notice", "gmail");
         out.push(addr);
       }
     }

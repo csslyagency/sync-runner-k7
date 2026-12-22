@@ -53,6 +53,14 @@ function emailsTo(address: string, { except = 0, open = false }: { except?: numb
   return rows.filter((r) => mailboxKey(r.to_email) === key);
 }
 
+/** Every mailbox that has an email from you, one on its way, or one waiting in a draft: read once, for looking through many companies. */
+export function usedMailboxes(): Set<string> {
+  const rows = db()
+    .prepare(`SELECT DISTINCT lower(trim(to_email)) AS a FROM drafts WHERE to_email IS NOT NULL AND (status IN ${OUT_SQL} OR status IN ('draft','approved') OR provider_ref LIKE 'gas:%')`)
+    .all() as { a: string }[];
+  return new Set(rows.map((r) => mailboxKey(r.a)));
+}
+
 /** For a new first email: does this address already have an email from you, on its way, or waiting in another draft? */
 export function addressUsed(address: string): boolean {
   return emailsTo(address, { open: true }).length > 0;

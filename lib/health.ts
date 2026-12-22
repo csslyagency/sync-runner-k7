@@ -1,5 +1,6 @@
 import { homeDb, tursoUsage } from "./accounts";
 import { db } from "./db";
+import { draftSql } from "./draft-sql";
 import { ALL_SOURCES, BOARDS, BOARD_IDS, SOURCE_EVERY, SOURCE_NAMES } from "./ingest/names";
 import { freelanceDb } from "./freelance/schema";
 import { integratedSources } from "./freelance/sources";
@@ -250,8 +251,9 @@ function jobQueues(): QueueLine[] {
       `SELECT COALESCE(SUM(status = 'draft'), 0) AS review, MIN(CASE WHEN status = 'draft' THEN created_at END) AS reviewAt,
          COALESCE(SUM(status = 'approved'), 0) AS approved, MIN(CASE WHEN status = 'approved' THEN updated_at END) AS approvedAt,
          COALESCE(SUM(status = 'scheduled'), 0) AS planned, MIN(CASE WHEN status = 'scheduled' THEN sent_at END) AS plannedAt,
-         COALESCE(SUM(status = 'failed'), 0) AS failed, MIN(CASE WHEN status = 'failed' THEN updated_at END) AS failedAt
-       FROM drafts WHERE status IN ('draft', 'approved', 'scheduled', 'failed')`,
+         COALESCE(SUM(status = 'failed'), 0) AS failed, MIN(CASE WHEN status = 'failed' THEN updated_at END) AS failedAt,
+         COALESCE(SUM(${draftSql().unsure}), 0) AS unsure, MIN(CASE WHEN ${draftSql().unsure} THEN claimed_at END) AS unsureAt
+       FROM drafts WHERE status IN ('draft', 'approved', 'scheduled', 'failed', 'sending')`,
     )
     .get() as Record<string, number & string>;
   return [
@@ -259,6 +261,7 @@ function jobQueues(): QueueLine[] {
     { label: "Approved, waiting for a time", count: Number(r.approved), at: r.approvedAt || null, when: "oldest", href: "/outbox?tab=approved" },
     { label: "Planned", count: Number(r.planned), at: r.plannedAt || null, when: "next", href: "/outbox?tab=scheduled" },
     { label: "Failed, to look at again", count: Number(r.failed), at: r.failedAt || null, when: "oldest", href: "/outbox" },
+    { label: "Not sure they went out", count: Number(r.unsure), at: r.unsureAt || null, when: "oldest", href: "/outbox" },
   ];
 }
 

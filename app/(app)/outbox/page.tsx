@@ -1,8 +1,8 @@
 import Link from "@/components/Link";
 import { after } from "next/server";
-import { checkDeliveryAction, checkRepliesAction, rewriteTemplateDraftsAction, startSendingAction, stopSendingAction, tailorAllAction } from "@/app/actions";
+import { checkDeliveryAction, checkRepliesAction, lookForSentAction, rewriteTemplateDraftsAction, startSendingAction, stopSendingAction, tailorAllAction } from "@/app/actions";
 import { gmailReady } from "@/lib/gmail";
-import { gasSyncDue, syncGoogle } from "@/lib/gas";
+import { gasReady, gasSyncDue, syncGoogle } from "@/lib/gas";
 import { ServerButton } from "@/components/Connections";
 import { AutopilotSwitch } from "@/components/AutopilotSwitch";
 import { chromeStatus } from "@/lib/secrets";
@@ -10,9 +10,10 @@ import { deliveryDue, syncDeliveries } from "@/lib/delivery";
 import { OutboxList } from "@/components/OutboxList";
 import { RunButton } from "@/components/RunButton";
 import { EmptyState, Icon, PageHeader, Pills } from "@/components/ui";
-import { dailyAllowance, sendBlockers, sendingProvider, senderOptions } from "@/lib/mailer";
+import { approvalSender, dailyAllowance, sendBlockers, sendingProvider, senderOptions } from "@/lib/mailer";
 import { dueFollowups, HISTORY_PAGE, outbox, outboxCounts, settleScheduled, type OutboxTab } from "@/lib/queries";
 import { isRunning } from "@/lib/runner";
+import { settleDue, settleUnsure } from "@/lib/send-state";
 import { getSettings } from "@/lib/settings";
 import { aiReady } from "@/lib/ai";
 import { templateDraftIds } from "@/lib/drafts";
@@ -49,6 +50,8 @@ export default async function Outbox({ searchParams }: { searchParams: Promise<{
   if (provider === "brevo" && deliveryDue()) after(() => syncDeliveries().then(() => undefined, () => undefined));
   // opening the Outbox (even on your phone) keeps Google's queue and results in step
   if (provider === "gmail" && gasSyncDue()) after(() => syncGoogle().then(() => undefined, () => undefined));
+  // emails handed over without an answer: looked for in your Sent mail (or at Brevo), never sent again by itself
+  if (counts.unsure > 0 && settleDue()) after(() => settleUnsure().then(() => undefined, () => undefined));
   const aiOn = aiReady();
   const templates = aiOn ? templateDraftIds().length : 0;
   const blockers = sendBlockers();
@@ -57,6 +60,7 @@ export default async function Outbox({ searchParams }: { searchParams: Promise<{
   const senders = senderOptions()
     .filter((o) => o.verified)
     .map((o) => o.email);
+  const sender = approvalSender() ?? "";
   const plans = provider === "brevo" || provider === "gmail"; // both plan each email into working hours
   const sendLabel = plans ? `Schedule ${counts.approved} approved` : `Send ${counts.approved} approved`;
 
@@ -89,7 +93,7 @@ export default async function Outbox({ searchParams }: { searchParams: Promise<{
             </div>
             {provider ? (
               <p className="mt-2 text-sm text-muted">
-                From <strong className="text-ink">{s.sender_name || s.sender_email}</strong> &lt;{s.sender_email || "choose in Settings"}&gt;
+                From <strong className="text-ink">{s.sender_name || sender}</strong> {sender === "" ? "(choose the address in Settings)" : s.sender_name ? <>&lt;{sender}&gt;</> : null}
                 {senders.length > 1 ? ` · ${senders.length} senders to pick from` : ""}.
               </p>
             ) : (
@@ -140,10 +144,10 @@ export default async function Outbox({ searchParams }: { searchParams: Promise<{
               disabled={!provider || blockers.length > 0 || counts.approved === 0 || sending}
               confirmText={
                 provider === "gmail"
-                  ? `Schedule ${counts.approved} approved email(s) from your Gmail? Each gets a time in the founder's working hours, up to ${allowance.left} more today, and your Mac's hourly run sends it. You can cancel any of them until it goes out.`
+                  ? `Schedule ${counts.approved} approved email(s) from your Gmail? Each gets a time in the founder's working hours, up to ${allowance.left} more in the next 24 hours. You can cancel any of them until it goes out.`
                   : provider === "brevo"
                   ? `Schedule ${counts.approved} approved email(s) through Brevo? Each goes out in the founder's working hours, at least 90 seconds apart, up to ${allowance.left} more today. You can cancel any of them until it goes out.`
-                  : `Send ${counts.approved} approved email(s) from ${s.sender_email}? They go out one at a time with pauses, up to ${allowance.left} today.`
+                  : `Send ${counts.approved} approved email(s) from ${sender}? They go out one at a time with pauses, up to ${allowance.left} today.`
               }
             />
             {sending && provider === "smtp" && (
@@ -173,6 +177,37 @@ export default async function Outbox({ searchParams }: { searchParams: Promise<{
 
       <Pills items={TABS.map((t) => ({ key: t.key, label: t.label, href: `/outbox?tab=${t.key}`, count: counts[t.key] }))} active={tab} />
 
+      {counts.unsure > 0 && tab === "drafts" && (
+        <section className="card border-amber-200 bg-amber-50 p-4 text-sm text-amber-900 sm:flex sm:items-center sm:justify-between sm:gap-4">
+          <p>
+            <strong>{counts.unsure === 1 ? "One email" : `${counts.unsure} emails`} may or may not have gone out.</strong> The connection was lost before the answer came. ColdDoor looks for{" "}
+            {counts.unsure === 1 ? "it" : "them"} in your {provider === "brevo" ? "Brevo account" : "Gmail's Sent mail"} and never sends {counts.unsure === 1 ? "it" : "one"} again by itself.
+          </p>
+          <div className="mt-3 shrink-0 sm:mt-0">
+            <ServerButton action={lookForSentAction} label="Look now" busy="Looking…" className="btn" />
+          </div>
+        </section>
+      )}
+      {counts.late > 0 && (tab === "scheduled" || tab === "drafts") && (
+        <section className="card border-amber-200 bg-amber-50 p-4 text-sm text-amber-900">
+          <strong>
+            {counts.late === 1 ? "One planned email is" : `${counts.late} planned emails are`} more than 2 hours past {counts.late === 1 ? "its" : "their"} time, and nothing has confirmed{" "}
+            {counts.late === 1 ? "it" : "them"}.
+          </strong>{" "}
+          {gasReady() ? (
+            <>
+              Your Google sender hasn&apos;t answered for {counts.late === 1 ? "it" : "them"} yet. If this stays, open script.google.com, check that the sendDue trigger is there (Triggers, on the left), or run
+              setup again.
+            </>
+          ) : (
+            <>{counts.late === 1 ? "It goes" : "They go"} out on the next scheduled run, or {counts.late === 1 ? "gets" : "get"} a new time if working hours are over there.</>
+          )}{" "}
+          <Link href="/settings#connections" className="font-medium underline decoration-dotted">
+            Sending settings
+          </Link>
+        </section>
+      )}
+
       {drafts.length === 0 ? (
         <EmptyState icon="mail" title={tab === "drafts" ? "Nothing to review" : "Nothing here"}>
           {tab === "drafts" ? (
@@ -187,7 +222,7 @@ export default async function Outbox({ searchParams }: { searchParams: Promise<{
           ) : null}
         </EmptyState>
       ) : (
-        <OutboxList drafts={drafts} senders={senders} defaultSender={s.sender_email} tab={tab} canCancel={plans} aiOn={aiOn} />
+        <OutboxList drafts={drafts} senders={senders} defaultSender={sender} onlySender={provider === "gmail"} tab={tab} canCancel={plans} aiOn={aiOn} />
       )}
       {older > 0 && (
         <div className="text-center">

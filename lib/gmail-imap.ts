@@ -82,3 +82,44 @@ export async function sentCounts(addresses: string[]): Promise<Map<string, numbe
   });
   return out;
 }
+
+/** One email to look for in Sent mail. */
+export interface LookFor {
+  key: string;
+  /** the Message-ID it was given before it was handed over */
+  messageId: string | null;
+  to: string;
+  /** when it was handed over */
+  since: string;
+}
+
+/**
+ * Which of these emails your Gmail's Sent mail has, and when each went out: by its Message-ID, else
+ * (Gmail may give an email another one) by its address since the moment it was handed over. One
+ * sign-in, read-only. Throws when Gmail can't be asked or its search can't be trusted.
+ */
+export async function findSent(items: LookFor[]): Promise<Map<string, string>> {
+  const out = new Map<string, string>();
+  if (!items.length) return out;
+  await withGmail(async (c) => {
+    const lock = await c.getMailboxLock(await allMail(c), { readOnly: true });
+    try {
+      const uids = async (q: string) => (await c.search({ gmraw: `in:sent ${q}` }, { uid: true })) || [];
+      if ((await uids(`rfc822msgid:nobody-${Date.now()}@colddoor.invalid`)).length || (await uids(`to:nobody-${Date.now()}@colddoor.invalid`)).length)
+        throw new GmailError("Gmail's search found an email nobody sent, so its answers can't be trusted");
+      for (const x of items) {
+        const id = /^<([^<>\s"\\()]+)>$/.exec(x.messageId ?? "")?.[1];
+        let found = id ? await uids(`rfc822msgid:${id}`) : [];
+        const since = Date.parse(x.since);
+        if (!found.length && /^[^\s@"()<>,;:\\]+@[a-z0-9.-]+\.[a-z]{2,}$/i.test(x.to) && Number.isFinite(since)) found = await uids(`to:${x.to.toLowerCase()} after:${Math.floor(since / 1000) - 60}`);
+        if (!found.length) continue;
+        let at: string | null = null;
+        for await (const m of c.fetch([found[0]], { uid: true, internalDate: true }, { uid: true })) if (m.internalDate) at = new Date(m.internalDate).toISOString();
+        out.set(x.key, at ?? x.since);
+      }
+    } finally {
+      lock.release();
+    }
+  });
+  return out;
+}

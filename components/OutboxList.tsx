@@ -11,6 +11,7 @@ export function OutboxList({
   drafts,
   senders,
   defaultSender,
+  onlySender = false,
   tab,
   canCancel,
   aiOn = false,
@@ -18,6 +19,7 @@ export function OutboxList({
   drafts: DraftView[];
   senders: string[];
   defaultSender: string;
+  onlySender?: boolean;
   tab: string;
   canCancel: boolean;
   aiOn?: boolean;
@@ -45,7 +47,9 @@ export function OutboxList({
     });
   };
   const selectable = !["sent", "scheduled"].includes(tab);
-  const allOn = drafts.length > 0 && drafts.every((d) => sel.has(d.id));
+  // one being sent, or one nobody knows about yet, isn't ticked: it has its own buttons
+  const pick = drafts.filter((d) => d.status !== "sending");
+  const allOn = pick.length > 0 && pick.every((d) => sel.has(d.id));
 
   return (
     <div>
@@ -56,7 +60,7 @@ export function OutboxList({
               type="checkbox"
               className="h-4 w-4 accent-[#5b42f3]"
               checked={allOn}
-              onChange={(e) => setSel(e.target.checked ? new Set(drafts.map((d) => d.id)) : new Set())}
+              onChange={(e) => setSel(e.target.checked ? new Set(pick.map((d) => d.id)) : new Set())}
             />
             {sel.size ? `${sel.size} selected` : "Select all"}
           </label>
@@ -99,6 +103,7 @@ export function OutboxList({
             draft={d}
             senders={senders}
             defaultSender={defaultSender}
+            onlySender={onlySender}
             canCancel={canCancel}
             aiOn={aiOn}
             selectable={selectable}

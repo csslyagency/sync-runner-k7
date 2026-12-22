@@ -12,8 +12,7 @@ import { parseJson } from "@/lib/db";
 import { companyBundle } from "@/lib/drafts";
 import { isOut } from "@/lib/freshness";
 import { attachmentPlan } from "@/lib/resume-versions";
-import { sendingProvider, senderOptions } from "@/lib/mailer";
-import { getSettings } from "@/lib/settings";
+import { approvalSender, sendingProvider, senderOptions } from "@/lib/mailer";
 import { postLinkLabel } from "@/lib/sources";
 import { daysAgo, truncate } from "@/lib/text";
 import { requireUser } from "@/lib/session";
@@ -26,7 +25,6 @@ export default async function StartupPage({ params }: { params: Promise<{ id: st
   const b = companyBundle(Number(id));
   if (!b) notFound();
   const { company, jobs, people, drafts } = b;
-  const s = getSettings();
   const best = jobs[0];
   const reasons = parseJson<string[]>(best?.rule_reasons, []);
   const peopleById = new Map(people.map((p) => [p.id, p]));
@@ -151,8 +149,9 @@ export default async function StartupPage({ params }: { params: Promise<{ id: st
               ...(d.kind === "first" ? (({ label, href }) => ({ attach_label: label, attach_href: href }))(attachmentPlan(d)) : {}),
             }}
             senders={senders}
-            defaultSender={s.sender_email}
-            canCancel={sendingProvider() === "brevo"}
+            defaultSender={approvalSender() ?? ""}
+            onlySender={sendingProvider() === "gmail"}
+            canCancel={sendingProvider() === "brevo" || sendingProvider() === "gmail"}
           />
         ))}
       </section>

@@ -12,6 +12,7 @@ import { holdStaleEmails } from "./freshness";
 import type { DraftRow, Settings } from "./types";
 import { gmailSentFor, repeatProblem, sentIn } from "./repeat-guard";
 import { GAS_SCRIPT_VERSION } from "./gas-script";
+import { messageIdFor, neverLeft, oneAtATime } from "./send-state";
 
 /**
  * Sending through Google (lib/gas-script.ts runs in your Google account): your emails go out
@@ -25,14 +26,28 @@ import { GAS_SCRIPT_VERSION } from "./gas-script";
  * time. A cancelled email (a reply came, or you pressed Cancel) is removed at Google.
  *
  * drafts.provider_ref: 'gas' = waiting at Google; 'gas:<gmail id>' = sent by Google.
+ *
+ * One hand-over at a time (lib/send-state.ts oneAtATime), and an email is marked as Google's right
+ * before it's uploaded: when the answer never comes it stays marked, and the next sync asks Google
+ * what it has, instead of uploading it a second time.
  */
 
-export class GasError extends Error {}
+export class GasError extends Error {
+  /** `untouched`: certain that Google's side did nothing with the request (never reached, or refused at the door). */
+  constructor(
+    message: string,
+    readonly untouched = false,
+  ) {
+    super(message);
+  }
+}
 
 const AHEAD_MS = 72 * 3_600_000;
 const SOON_MS = 3 * 60_000; // later than this from now, or it's planned again instead of uploaded
 const EVERY_MS = 10 * 60_000;
 const BATCH = 8;
+/** A hand-over that hasn't ended after this long has died with its process. */
+const HAND_OVER_MS = 10 * 60_000;
 
 export function gasReady(): boolean {
   return Boolean(setting("gas_url") && getSecret("gas_token"));
@@ -74,7 +89,7 @@ async function gasPost(body: Record<string, unknown>, url = setting("gas_url") ?
     // Apps Script answers a POST with a redirect to the result, which fetch follows
     r = await fetch(url, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ token: gasToken(), ...body }), redirect: "follow", signal: AbortSignal.timeout(90_000) });
   } catch (err) {
-    throw new GasError(`Couldn't reach your Google sender (${err instanceof Error ? err.message : err}).`);
+    throw new GasError(`Couldn't reach your Google sender (${err instanceof Error ? err.message : err}).`, neverLeft((err as { cause?: unknown } | null)?.cause));
   }
   const text = await r.text();
   let j: GasResponse;
@@ -85,9 +100,10 @@ async function gasPost(body: Record<string, unknown>, url = setting("gas_url") ?
       r.status === 200
         ? "Google answered with a web page, not the script's reply: check the deployment is a Web app, executed as you, with access for Anyone."
         : `Google answered HTTP ${r.status}. Check the web app address.`,
+      [401, 403, 404, 410].includes(r.status),
     );
   }
-  if (!j.ok) throw new GasError(j.error === "wrong token" ? "The script's token doesn't match: copy the setup script from Settings again and redeploy." : `The script said: ${j.error}`);
+  if (!j.ok) throw new GasError(j.error === "wrong token" ? "The script's token doesn't match: copy the setup script from Settings again and redeploy." : `The script said: ${j.error}`, j.error === "wrong token");
   return j;
 }
 
@@ -117,7 +133,7 @@ export async function composeForGoogle(d: DraftRow, s: Settings = getSettings())
   const parent = d.parent_id ? (conn.prepare("SELECT message_id FROM drafts WHERE id = ?").get(d.parent_id) as { message_id: string | null } | undefined) : undefined;
   const file = d.kind === "first" && s.attach_resume ? attachmentFile(d) : null;
   const address = gmailAddress();
-  const messageId = `<${crypto.randomUUID()}@${address.split("@")[1] || "gmail.com"}>`;
+  const messageId = messageIdFor(address);
   const mail = new MailComposer({
     from: { name: d.sender_name || s.sender_name || address, address },
     to: d.to_name && !/inbox|\(HN\)/i.test(d.to_name) ? { name: d.to_name, address: d.to_email! } : d.to_email!,
@@ -160,16 +176,31 @@ export interface GasSync {
   repeats: number;
   waiting: number;
   note: string;
+  /** nothing done here: another run is at it right now */
+  busy?: boolean;
 }
 
-/** Uploads what's planned, applies what Google did, and plans again what ran late. */
-export async function syncGoogle(log: RunLogger = () => {}): Promise<GasSync> {
-  const none: GasSync = { uploaded: 0, sent: 0, replanned: 0, skipped: 0, failed: 0, repeats: 0, waiting: 0, note: "" };
-  if (!gasReady()) return none;
+const NOTHING: GasSync = { uploaded: 0, sent: 0, replanned: 0, skipped: 0, failed: 0, repeats: 0, waiting: 0, note: "" };
+
+/**
+ * Uploads what's planned, applies what Google did, and plans again what ran late. One run at a
+ * time; with `wait`, it waits for the other one (up to half a minute) and then takes its turn.
+ */
+export async function syncGoogle(log: RunLogger = () => {}, { wait = false }: { wait?: boolean } = {}): Promise<GasSync> {
+  if (!gasReady()) return { ...NOTHING };
+  for (let tries = 0; ; tries++) {
+    const done = await oneAtATime("google", HAND_OVER_MS, () => handOver(log));
+    if (done) return done;
+    if (!wait || tries >= 6) return { ...NOTHING, busy: true, note: wait ? "another run is handing emails to Google right now" : "" };
+    await new Promise((r) => setTimeout(r, 5000));
+  }
+}
+
+async function handOver(log: RunLogger): Promise<GasSync> {
   const conn = db();
   const s = getSettings();
   const soon = new Date(Date.now() + SOON_MS).toISOString();
-  const out = { ...none };
+  const out = { ...NOTHING };
   // emails about roles that went old or closed don't go out; ones already at Google are cancelled below
   const held = holdStaleEmails(log);
   // Gmail's own sending limit was reached (lib/gmail-limit.ts): nothing goes out before it lifts.
@@ -197,7 +228,17 @@ export async function syncGoogle(log: RunLogger = () => {}): Promise<GasSync> {
   // last look before Google gets them: ColdDoor's own records, then your Gmail's Sent mail
   const inGmail = toUpload.length ? await gmailSentFor(toUpload, log) : null;
   const uploadable: DraftRow[] = [];
+  const address = gmailAddress();
   for (const d of toUpload) {
+    const bound = (d.sender_email ?? "").trim().toLowerCase();
+    if (bound && bound !== address) {
+      // it was approved for another Gmail: never quietly sent from this one
+      conn
+        .prepare("UPDATE drafts SET status = 'draft', sent_at = NULL, error = ?, updated_at = ? WHERE id = ? AND status = 'scheduled' AND provider_ref IS NULL")
+        .run(`It was approved to go from ${bound}, and ${address} is connected now. Approve it again to send it from ${address}`, now(), d.id);
+      log(`  Back to review #${d.id}: it was approved for another Gmail address`);
+      continue;
+    }
     const why = repeatProblem(d, sentIn(inGmail, d.to_email));
     if (!why) {
       uploadable.push(d);
@@ -212,12 +253,18 @@ export async function syncGoogle(log: RunLogger = () => {}): Promise<GasSync> {
   for (let i = 0; i < uploadable.length; i += BATCH) batches.push(uploadable.slice(i, i + BATCH));
   if (!batches.length) batches.push([]);
   let res: GasResponse | null = null;
+  let inHand: number[] = []; // marked as Google's, not answered for yet
   try {
     for (const [i, batch] of batches.entries()) {
       const emails: Record<string, unknown>[] = [];
-      const ids = new Map<number, string>();
+      inHand = [];
       for (const d of batch) {
         const { raw, messageId } = await composeForGoogle(d, s);
+        const mine = conn
+          .prepare("UPDATE drafts SET provider_ref = 'gas', message_id = ?, updated_at = ? WHERE id = ? AND status = 'scheduled' AND provider_ref IS NULL AND sent_at = ? AND updated_at = ?")
+          .run(messageId, now(), d.id, d.sent_at, d.updated_at).changes;
+        if (!mine) continue; // taken back, edited or planned again meanwhile
+        inHand.push(d.id);
         const parent = d.parent_id
           ? (conn.prepare("SELECT sent_at, message_id FROM drafts WHERE id = ?").get(d.parent_id) as { sent_at: string | null; message_id: string | null } | undefined)
           : undefined;
@@ -231,19 +278,23 @@ export async function syncGoogle(log: RunLogger = () => {}): Promise<GasSync> {
           msgId: messageId, // the script (version 2) looks for it in your Sent mail first, so a retry never sends twice
           raw,
         });
-        ids.set(d.id, messageId);
       }
       res = await gasPost({ emails, ack: i === 0 ? ack : [], cancel: i === 0 ? cancel : [] });
       if (i === 0) {
         putSetting("gas_ack", "[]");
         putSetting("gas_cancel", "[]");
       }
-      for (const [id, messageId] of ids)
-        conn.prepare("UPDATE drafts SET provider_ref = 'gas', message_id = ?, updated_at = ? WHERE id = ? AND status = 'scheduled'").run(messageId, now(), id);
-      out.uploaded += batch.length;
+      out.uploaded += inHand.length;
+      inHand = [];
     }
   } catch (err) {
     const why = err instanceof Error ? err.message : String(err);
+    // certain that Google has none of them: uploaded again next time. Otherwise they stay marked,
+    // and the next sync settles it by what Google says it has.
+    if (inHand.length && (!(err instanceof GasError) || err.untouched))
+      conn
+        .prepare(`UPDATE drafts SET provider_ref = NULL, message_id = NULL, updated_at = ? WHERE id IN (${inHand.map(() => "?").join(",")}) AND status = 'scheduled' AND provider_ref = 'gas'`)
+        .run(now(), ...inHand);
     putSetting("gas_error", why);
     log(`Couldn't sync with your Google sender: ${why}`);
     out.note = "Google sender unreachable (see Settings)";

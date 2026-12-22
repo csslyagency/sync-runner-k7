@@ -127,7 +127,13 @@ export interface EmailVerdict {
   /** false: never send to it (malformed, throwaway, or the domain takes no mail) */
   sendable: boolean;
   reasons: string[];
+  /** its mail server didn't answer just now: worth asking again later, not a verdict on the address */
+  unanswered?: boolean;
 }
+
+/** What a card says while a domain's mail server doesn't answer, and what that takes off the confidence. */
+export const NO_ANSWER = "the mail server couldn't be checked just now";
+export const NO_ANSWER_COSTS = 10;
 
 const BY_STATUS: Record<string, number> = { verified: 95, public: 90, site: 85, guess: 35, none: 0 };
 
@@ -136,6 +142,7 @@ export async function checkEmail(raw: string | null | undefined, status: string 
   const email = normalizeEmail(raw);
   if (!email) return { email: null, confidence: 0, sendable: false, reasons: ["the address isn't a valid email"] };
   const reasons: string[] = [];
+  let unanswered = false;
   let confidence = BY_STATUS[status ?? "none"] ?? 50;
   reasons.push(
     status === "public"
@@ -157,9 +164,10 @@ export async function checkEmail(raw: string | null | undefined, status: string 
     const ok = await domainTakesMail(email.split("@")[1]);
     if (ok === false) return { email, confidence: 0, sendable: false, reasons: [`${email.split("@")[1]} takes no email (no mail server)`] };
     if (ok === null) {
-      confidence -= 10;
-      reasons.push("the mail server couldn't be checked just now");
+      unanswered = true;
+      confidence -= NO_ANSWER_COSTS;
+      reasons.push(NO_ANSWER);
     } else reasons.push("its domain takes email");
   }
-  return { email, confidence: Math.max(0, Math.min(100, confidence)), sendable: true, reasons };
+  return { email, confidence: Math.max(0, Math.min(100, confidence)), sendable: true, reasons, ...(unanswered ? { unanswered } : {}) };
 }

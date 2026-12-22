@@ -201,6 +201,9 @@ export interface DraftRow {
   reply_kind?: string | null; // interview, positive, info, rejection, auto, ooo, other
   reply_seen_at?: string | null; // when you read it in ColdDoor
   reply_message_id?: string | null;
+  claim?: string | null; // the process that has it in hand while it's being sent (lib/send-state.ts)
+  claimed_at?: string | null;
+  outcome?: string | null; // "unknown": handed over, but no answer came back
   created_at: string;
   updated_at: string;
 }

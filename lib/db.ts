@@ -95,7 +95,7 @@ CREATE TABLE IF NOT EXISTS drafts (
   subject TEXT NOT NULL, body TEXT NOT NULL,
   kind TEXT NOT NULL DEFAULT 'first',          -- first | followup
   parent_id INTEGER REFERENCES drafts(id) ON DELETE SET NULL,
-  status TEXT NOT NULL DEFAULT 'draft',        -- draft | approved | sending | sent | failed | skipped | replied | interview | closed
+  status TEXT NOT NULL DEFAULT 'draft',        -- draft | approved | scheduled | sending | sent | failed | skipped | replied | interview | closed
   generated_by TEXT,
   message_id TEXT, error TEXT,
   sent_at TEXT,
@@ -122,7 +122,7 @@ CREATE INDEX IF NOT EXISTS idx_drafts_status ON drafts(status);
 type Conn = InstanceType<typeof Database>;
 
 // Bump when migrate() gains a step: hosted databases run it once, then skip the checks.
-const SCHEMA_VERSION = "16";
+const SCHEMA_VERSION = "17";
 type GlobalWithDb = typeof globalThis & {
   __founderlineDb?: Conn;
   __founderlineSyncedAt?: number;
@@ -164,6 +164,10 @@ function migrate(conn: Conn) {
   if (!draft.has("reply_kind")) conn.exec("ALTER TABLE drafts ADD COLUMN reply_kind TEXT"); // interview, positive, info, rejection, auto, ooo, other
   if (!draft.has("reply_seen_at")) conn.exec("ALTER TABLE drafts ADD COLUMN reply_seen_at TEXT"); // when you read it in ColdDoor
   if (!draft.has("reply_message_id")) conn.exec("ALTER TABLE drafts ADD COLUMN reply_message_id TEXT");
+  // one process sends an email, and what became of it is known or said to be unknown (lib/send-state.ts)
+  if (!draft.has("claim")) conn.exec("ALTER TABLE drafts ADD COLUMN claim TEXT"); // the process that has it in hand
+  if (!draft.has("claimed_at")) conn.exec("ALTER TABLE drafts ADD COLUMN claimed_at TEXT");
+  if (!draft.has("outcome")) conn.exec("ALTER TABLE drafts ADD COLUMN outcome TEXT"); // 'unknown': handed over, no answer came back
   const profile = cols("profile");
   if (!profile.has("linkedin_text")) conn.exec("ALTER TABLE profile ADD COLUMN linkedin_text TEXT");
   if (!profile.has("resume_text")) conn.exec("ALTER TABLE profile ADD COLUMN resume_text TEXT");
@@ -238,6 +242,19 @@ function migrate(conn: Conn) {
     personal INTEGER NOT NULL DEFAULT 0,
     created_at TEXT NOT NULL,
     updated_at TEXT NOT NULL
+  )`);
+  // what each day's runs did and what held them back (lib/send-days.ts), for "why no more than this a day"
+  conn.exec(`CREATE TABLE IF NOT EXISTS sending_days (
+    day TEXT PRIMARY KEY,
+    runs INTEGER NOT NULL DEFAULT 0,
+    full_runs INTEGER NOT NULL DEFAULT 0,
+    no_match INTEGER NOT NULL DEFAULT 0,
+    ai_waiting INTEGER NOT NULL DEFAULT 0,
+    ai_stopped INTEGER NOT NULL DEFAULT 0,
+    held INTEGER NOT NULL DEFAULT 0,
+    no_slot INTEGER NOT NULL DEFAULT 0,
+    paused INTEGER NOT NULL DEFAULT 0,
+    for_you INTEGER NOT NULL DEFAULT 0
   )`);
   // a running job stamps this every minute, so one whose server died is noticed in minutes (lib/runner.ts)
   if (!cols("runs").has("beat_at")) conn.exec("ALTER TABLE runs ADD COLUMN beat_at TEXT");

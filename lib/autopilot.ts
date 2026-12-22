@@ -1,19 +1,22 @@
 import { gmailLimitUntil } from "./gmail-limit";
 import { HOSTED_BUDGET_S, isHosted } from "./hosted";
 import { aiReady } from "./ai";
-import { autoApprove, createDraftsDetailed, createDueFollowups, dueFollowups, firstDraftsToday, nextCompaniesToDraft } from "./drafts";
+import { autoApprove, createDraftsDetailed, createDueFollowups, dueFollowups, firstDraftsToday, nextCompanies } from "./drafts";
 import { gmailReady, linkedInAlertEmails, syncReplies } from "./gmail";
 import { parseLinkedInAlert, saveAlertJobs } from "./linkedin-alerts";
 import { gasReady, syncGoogle } from "./gas";
 import { syncDeliveries } from "./delivery";
 import { scheduleApproved, sendBlockers, sendDueGmail, sendingProvider } from "./mailer";
 import type { RunLogger } from "./runner";
+import { noteDay } from "./send-days";
+import { settleUnsure } from "./send-state";
 import { getSettings, putSetting, setting } from "./settings";
 
 /**
  * The run after each refresh (on your Mac):
  * 0. Gmail is read for replies (also while paused): a thread with an answer is marked Replied
- *    and its follow-ups are called off, even ones already scheduled.
+ *    and its follow-ups are called off, even ones already scheduled. Emails the last run handed over
+ *    without getting an answer are looked for in Sent mail (lib/send-state.ts), never sent again.
  * 1. Gemini writes up to "new emails each morning" for your best new matches.
  * 2. Follow-ups: first emails with no reply after N days get one short follow-up, but only
  *    when Gmail was read just now, so nobody who answered gets one.
@@ -25,10 +28,17 @@ export async function runAutopilot(log: RunLogger): Promise<string> {
   // on Vercel a run has 5 minutes: leave the last one for planning and handing emails to Google
   const until = isHosted() ? Date.now() + (HOSTED_BUDGET_S - 60) * 1000 : undefined;
   const replies = await checkReplies(log);
+  await settleUnsure(log);
   const alerts = await linkedInAlerts(log);
   let s = getSettings(); // read after the Gmail check: a run of bounces there pauses everything
-  if (s.automation_paused) return `Paused (${s.automation_note || "by you"}): nothing written or scheduled${replies.note ? `; ${replies.note}` : ""}`;
-  if (!aiReady()) return "Gemini isn't connected, so no emails were written";
+  if (s.automation_paused) {
+    noteDay({ runs: 1, paused: 1 });
+    return `Paused (${s.automation_note || "by you"}): nothing written or scheduled${replies.note ? `; ${replies.note}` : ""}`;
+  }
+  if (!aiReady()) {
+    noteDay({ runs: 1, ai_stopped: 1 });
+    return "Gemini isn't connected, so no emails were written";
+  }
   const auto = s.send_mode === "auto";
   const dry = s.send_mode === "dryrun"; // everything automatic mode would do, except approving and sending
   // what Brevo knows first: a run of bounces pauses everything before anything new goes out
@@ -47,12 +57,17 @@ export async function runAutopilot(log: RunLogger): Promise<string> {
   let message = want > 0 ? "No new matches to write to" : "Today's emails are already written";
   let newIds: number[] = [];
   if (want > 0) {
-    const ids = nextCompaniesToDraft(want, { sendableOnly: auto || dry });
-    if (ids.length) {
-      log(`Writing ${ids.length} new email${ids.length === 1 ? "" : "s"} with Gemini…`);
-      ({ message, ids: newIds } = await createDraftsDetailed(log, ids, { requireAi: auto || dry }));
+    const next = nextCompanies(want, { sendableOnly: auto || dry });
+    if (next.forYou) log(`${next.forYou} good match${next.forYou === 1 ? "" : "es"} left for you: the post asks applicants for something`);
+    let made = { waiting: 0, stopped: false };
+    if (next.ids.length) {
+      log(`Writing ${next.ids.length} new email${next.ids.length === 1 ? "" : "s"} with Gemini…`);
+      const r = await createDraftsDetailed(log, next.ids, { requireAi: auto || dry });
+      ({ message, ids: newIds } = r);
+      made = r;
     }
-  }
+    noteDay({ runs: 1, no_match: next.ids.length ? 0 : 1, ai_waiting: made.waiting, ai_stopped: made.stopped ? 1 : 0, for_you: next.forYou });
+  } else noteDay({ runs: 1, full_runs: 1 });
   const follow = await followUps(log, replies.ok, auto, until);
   const parts = [message, follow, replies.note, alerts].filter(Boolean);
   if (dry) {
@@ -62,7 +77,7 @@ export async function runAutopilot(log: RunLogger): Promise<string> {
   if (!auto) {
     // review mode: nothing new is approved, but emails you scheduled yourself still go out from Gmail
     // (draft-only mode: lib/gas.ts and lib/mailer.ts send nothing)
-    const g = gasReady() ? await syncGoogle(log) : await sendDueGmail(log);
+    const g = gasReady() ? await syncGoogle(log, { wait: true }) : await sendDueGmail(log);
     return `${[...parts, g.note].filter(Boolean).join("; ")} (new ones wait for your review)`;
   }
   const approved = await autoApprove(newIds, log);
@@ -74,10 +89,10 @@ export async function runAutopilot(log: RunLogger): Promise<string> {
   let scheduled = await scheduleApproved(log);
   if (provider === "gmail" && gasReady()) {
     // Google sends at the planned times (the Mac can be closed): upload the next days now
-    const g = await syncGoogle(log);
+    const g = await syncGoogle(log, { wait: true });
     if (g.replanned) {
       scheduled = await scheduleApproved(log); // the ones that ran late get a new time…
-      const again = await syncGoogle(log); // …and go to Google too
+      const again = await syncGoogle(log, { wait: true }); // …and go to Google too
       if (again.note) parts.push(again.note);
     }
     if (g.note) parts.push(g.note);
