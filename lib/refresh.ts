@@ -1,0 +1,480 @@
+import { createClient, type Client } from "@libsql/client";
+import fs from "node:fs";
+import path from "node:path";
+import { homeDb, listUsers, tenantOf, type UserRow } from "./accounts";
+import { boardKey, readWatched, recordBoardChecks, runJobAlerts, type WatchedBoard } from "./alerts";
+import { runAutopilot } from "./autopilot";
+import { enrichCompanies, enrichmentCandidates } from "./contacts";
+import { db } from "./db";
+import { domainCandidates, findDomains } from "./domains";
+import { ALL_SOURCES, refreshStartups, SOURCE_NAMES, type Source, type SourceOutcome } from "./ingest";
+import { mergeDuplicateCompanies } from "./ingest/store";
+import { replayCatalog } from "./replay";
+import { getRun, pool, sleep, startRun } from "./runner";
+import { beginRun, endRun, faultCode, LeaseLost, recordReads, sourceHealth, steady, takeLease, type Lease } from "./scheduler";
+import { rescoreAll } from "./score";
+import { getSecret } from "./secrets";
+import { setting } from "./settings";
+import { changedRows, fingerprints, pullToWorkCopy, pushFromWorkCopy } from "./sync";
+import { runAs, type Tenant } from "./tenant";
+
+/**
+ * The scheduled refresh of the job search (scripts/refresh-all.ts, on GitHub's servers):
+ *
+ * 1. Jobs are found once, into the shared job catalogue (a local working copy of it). A source that
+ *    fails is noted and rests; the others go on.
+ * 2. Each person's database is pulled; what changed in the catalogue *since their own checkpoint* is
+ *    copied in (matched by what each row is, never by row numbers) and their matches are scored.
+ * 3. Contact emails are looked up once, in the catalogue, for everyone's best matches together (so
+ *    two people interested in one startup don't both fetch its website). The catalogue is pushed.
+ * 4. Each person gets those emails, is scored again and pushed; their checkpoint moves; with
+ *    `autopilot` their autopilot then runs with their own keys and settings. Three people at a time.
+ *
+ * Every run writes down which rows it changed (`catalog_changes`, one row per run) before it pushes
+ * them. So a person whose database didn't answer, or a quick run that left the accounts for later,
+ * loses nothing: they take it from there next time. Until December 2026 only the current run's
+ * changes were copied, and whoever missed a run missed its jobs for good. Once a day each account is
+ * also compared with the catalogue and gets the open jobs it hasn't got.
+ *
+ * One refresh at a time (a lease that runs out by itself when a run is killed). The log is public:
+ * counts and short codes, never anyone's companies or addresses.
+ */
+
+export interface RefreshOptions {
+  /** quick run: new posts only; accounts when new jobs came in or the hourly pass is due */
+  fast?: boolean;
+  /** just these sources */
+  sources?: Source[];
+  autopilot?: boolean;
+  /** companies looked up for contact addresses, per person */
+  emails?: number;
+  log?: (line: string) => void;
+  /** no new account's autopilot is started after this long; the rest go first next time */
+  budgetMs?: number;
+  /** tests bring their own jobs and look nothing up */
+  collect?: typeof refreshStartups;
+  lookUp?: { sites: typeof findDomains; emails: typeof enrichCompanies };
+}
+export interface RefreshResult {
+  status: "done" | "partial" | "failed" | "skipped";
+  message: string;
+  accounts: { total: number; updated: number; failed: number };
+  jobs: number;
+}
+
+type Row = Record<string, unknown>;
+type Ids = { companies: number[]; jobs: number[]; people: number[] };
+
+const PERSONAL_TABLES = ["settings", "profile", "companies", "people", "jobs"]; // what scoring needs
+const DAY = 86_400_000;
+const HOUR = 3_600_000;
+const LEASE = "jobs-refresh";
+const CHANGES_KEPT = 8 * DAY;
+/** How often each source is meant to be read (minutes), for the Health page and for resting after failures. */
+const EVERY: Record<Source, number> = { hn: 20, boards: 20, apis: 20, funding: 60, directory: 60, yc: 1440, ats: 1440 };
+
+const CHANGES = `CREATE TABLE IF NOT EXISTS catalog_changes (
+  seq INTEGER PRIMARY KEY,
+  at TEXT NOT NULL,
+  companies TEXT NOT NULL,
+  jobs TEXT NOT NULL,
+  people TEXT NOT NULL
+)`;
+
+// ---------------------------------------------------------------- each account's checkpoint
+
+interface Feed {
+  user_id: number;
+  cursor: number;
+  checked_at: string | null;
+  filled_at: string | null;
+  failures: number;
+}
+const feeds = (): Map<number, Feed> => new Map((homeDb().prepare('SELECT user_id, "cursor", checked_at, filled_at, failures FROM account_feeds').all() as Feed[]).map((r) => [r.user_id, r]));
+
+function saveFeed(id: number, f: { cursor: number; filled: boolean; jobs: number }): void {
+  const t = new Date().toISOString();
+  homeDb()
+    .prepare(
+      `INSERT INTO account_feeds (user_id, "cursor", checked_at, filled_at, last_jobs, last_error, failures) VALUES (?, ?, ?, ?, ?, NULL, 0)
+       ON CONFLICT (user_id) DO UPDATE SET "cursor" = excluded."cursor", checked_at = excluded.checked_at, filled_at = COALESCE(excluded.filled_at, account_feeds.filled_at), last_jobs = excluded.last_jobs, last_error = NULL, failures = 0`,
+    )
+    .run(id, f.cursor, t, f.filled ? t : null, f.jobs);
+}
+function noteFailure(id: number, err: unknown): void {
+  homeDb()
+    .prepare(
+      `INSERT INTO account_feeds (user_id, checked_at, last_error, failures) VALUES (?, ?, ?, 1)
+       ON CONFLICT (user_id) DO UPDATE SET checked_at = excluded.checked_at, last_error = excluded.last_error, failures = account_feeds.failures + 1`,
+    )
+    .run(id, new Date().toISOString(), `${faultCode(err)}: ${err instanceof Error ? err.message : String(err)}`.slice(0, 300));
+}
+
+// ---------------------------------------------------------------- what an account is still missing
+
+type Conn = ReturnType<typeof db>;
+/** The keys of these jobs come from someone's own account with the service, and go with it. */
+const OWN_KEY = new Set(["adzuna", "jooble"]);
+
+/**
+ * Open jobs of the catalogue this account hasn't got, and ones it still shows that are gone there.
+ * Nothing it has is overwritten here: only what changed since its checkpoint is (replayCatalog).
+ */
+export function missingJobs(master: Conn, mine: Conn): number[] {
+  const all = "SELECT id, source, source_id, closed_at FROM jobs";
+  type J = { id: number; source: string; source_id: string; closed_at: string | null };
+  const have = new Map((mine.prepare(all).all() as J[]).map((j) => [`${j.source}\u0001${j.source_id}`, j.closed_at]));
+  return (master.prepare(all).all() as J[])
+    .filter((j) => {
+      if (OWN_KEY.has(j.source)) return false;
+      const closed = have.get(`${j.source}\u0001${j.source_id}`);
+      return j.closed_at === null ? closed === undefined : closed === null;
+    })
+    .map((j) => j.id);
+}
+
+const byIds = (conn: Conn, table: "companies" | "jobs" | "people", ids: Iterable<number>): Row[] =>
+  conn.prepare(`SELECT * FROM ${table} WHERE id IN (SELECT value FROM json_each(?))`).all(JSON.stringify([...ids])) as Row[];
+
+// ---------------------------------------------------------------- the refresh
+
+export async function refreshAll({ fast = false, sources: picked = [], autopilot = false, emails: perPerson = 60, log = () => {}, budgetMs = 45 * 60_000, collect = refreshStartups, lookUp = { sites: findDomains, emails: enrichCompanies } }: RefreshOptions = {}): Promise<RefreshResult> {
+  const GROUP = process.env.FOUNDERLINE_GROUP_TOKEN?.trim();
+  const CATALOG_URL = process.env.FOUNDERLINE_CATALOG_DB_URL?.trim();
+  if (!GROUP || !CATALOG_URL || !process.env.FOUNDERLINE_HOME_DB_URL) throw new Error("FOUNDERLINE_GROUP_TOKEN, FOUNDERLINE_CATALOG_DB_URL and FOUNDERLINE_HOME_DB_URL are needed");
+  const begun = Date.now();
+  const none: RefreshResult = { status: "skipped", message: "", accounts: { total: 0, updated: 0, failed: 0 }, jobs: 0 };
+  const catalog = createClient({ url: CATALOG_URL, authToken: GROUP });
+  const ask = (sql: string, args: (string | number | null)[] = []) => steady(() => catalog.execute({ sql, args }));
+
+  // Two triggers can fire close together (the outside trigger and GitHub's own schedule): a quick
+  // refresh right after another one, or a full one soon after another full one, has nothing new to
+  // do, so it stops at once.
+  const full = !fast && !picked.length;
+  // how often the owner wants new jobs checked (Settings), 20 minutes unless set
+  const owner0 = listUsers().find((u) => u.status === "active" && u.role === "admin");
+  const fetchMinutes = Math.max(10, Math.min(120, Number(owner0 ? runAs(tenantOf(owner0), () => setting("fetch_minutes")) : null) || 20));
+  const skipMin = Number(process.env.FOUNDERLINE_SKIP_IF_RECENT_MIN || (fast ? Math.max(5, fetchMinutes - 5) : 0));
+  if (skipMin > 0) {
+    // counted from when the last one started: one that took 12 minutes mustn't push the next 20-minute run out
+    const recent = await ask(
+      `SELECT started_at FROM runs WHERE kind = 'ingest' AND status = 'done' AND julianday(started_at) > julianday('now', ?)${full ? " AND message LIKE 'full%'" : ""} ORDER BY id DESC LIMIT 1`,
+      [`-${full ? Math.max(skipMin, 180) : skipMin} minutes`],
+    );
+    if (recent.rows.length) {
+      log(`Skipped: a ${full ? "full " : ""}refresh started at ${recent.rows[0][0]}, a short while ago.`);
+      return none;
+    }
+  }
+  const lease: Lease | null = takeLease(LEASE, 10 * 60_000);
+  if (!lease) {
+    log("Skipped: another refresh is at work right now.");
+    return none;
+  }
+
+  const health = beginRun("jobs", begun);
+  const counts: Record<string, number> = { sources: 0, failedSources: 0, companies: 0, jobs: 0, people: 0, accounts: 0, failedAccounts: 0, emails: 0 };
+  let status: RefreshResult["status"] = "done";
+  let message = "";
+  let code: string | null = null;
+  let users: UserRow[] = [];
+  let ok = 0;
+  const failed = new Set<number>();
+  let pulled = 0;
+  const month = new Date().toISOString().slice(0, 7);
+  const readKey = `rows_read:${month}`;
+  let readSoFar = 0;
+  let projected = 0;
+  const readBudget = Number(process.env.FOUNDERLINE_READ_BUDGET || 300_000_000);
+  const millions = (n: number) => `${(n / 1e6).toFixed(1)}M`;
+  let runId = 0;
+  const outcomes: SourceOutcome[] = [];
+  let noted = false;
+  const known = sourceHealth("jobs");
+  const noteReads = (which: SourceOutcome[]) =>
+    recordReads("jobs", which.map((o) => ({ source: o.source, everyMinutes: EVERY[o.source], startedAt: o.startedAt, ms: o.ms, count: o.count, error: o.error })), known);
+  try {
+    // this one has the lease, so whatever still says "running" was cut off
+    await ask("UPDATE runs SET status = 'failed', message = 'Interrupted', finished_at = ? WHERE kind = 'ingest' AND status = 'running'", [new Date().toISOString()]);
+    await ask(CHANGES);
+    // the hourly pass: every account updated, the board directory and funding news read
+    const lastAccounts = await ask("SELECT finished_at FROM runs WHERE kind = 'accounts' AND status = 'done' ORDER BY id DESC LIMIT 1");
+    const accountsDue = !fast || !lastAccounts.rows.length || Date.now() - Date.parse(String(lastAccounts.rows[0][0])) > 55 * 60_000;
+    // rows read this month (this script's pulls), against a budget under Turso's free-plan limit
+    readSoFar = Number((await ask(`SELECT value FROM settings WHERE "key" = ?`, [readKey])).rows[0]?.[0] ?? 0);
+    const nowUtc = new Date();
+    const daysInMonth = new Date(Date.UTC(nowUtc.getUTCFullYear(), nowUtc.getUTCMonth() + 1, 0)).getUTCDate();
+    const elapsedDays = Math.max(1, nowUtc.getUTCDate() - 1 + nowUtc.getUTCHours() / 24);
+    projected = (readSoFar / elapsedDays) * daysInMonth;
+    const readsOk = projected < readBudget;
+    runId = Number((await catalog.execute({ sql: "INSERT INTO runs (kind, status, message, started_at) VALUES ('ingest', 'running', 'Refreshing every account', ?) RETURNING id", args: [new Date().toISOString()] })).rows[0][0]);
+
+    // a source that keeps failing rests between tries; the daily full refresh tries every one
+    const resting = (s: Source) => fast && (known.get(s)?.failures ?? 0) > 0 && Date.parse(known.get(s)?.next_due_at ?? "") > Date.now();
+    const wanted: Source[] = picked.length ? picked : fast ? (accountsDue ? ["hn", "boards", "apis", "funding", "directory"] : ["hn", "boards", "apis"]) : ALL_SOURCES;
+    const sources = wanted.filter((s) => !resting(s));
+    for (const s of wanted) if (resting(s)) log(`${SOURCE_NAMES[s]}: resting after ${known.get(s)!.failures} failed reads`);
+
+    // ------------------------------------------------------------ 1. jobs, once, into the catalogue
+    fs.mkdirSync(path.join(process.cwd(), "data"), { recursive: true });
+    const work = process.env.FOUNDERLINE_CATALOG_WORK?.trim() || path.join(process.cwd(), "data", "catalog-work.db");
+    const catalogTenant: Tenant = { userId: 0, email: "catalog", name: "Job catalogue", role: "admin", dbUrl: CATALOG_URL, secretMaterial: "catalog", localPath: work };
+    const master = runAs(catalogTenant, () => db());
+    pulled += await steady(() => pullToWorkCopy(catalog, master, log));
+    users = listUsers().filter((u) => u.status === "active");
+    const lent = lendKeys(users.find((u) => u.role === "admin"));
+    // Job alerts: everyone's watched companies (one read per board, quick runs too), into the catalogue
+    const watchedBoards = new Map<string, WatchedBoard>();
+    for (const u of users) {
+      try {
+        const rs = await createClient({ url: u.db_url, authToken: GROUP }).execute("SELECT * FROM watched_boards");
+        for (const r of rs.rows) {
+          const b = r as unknown as WatchedBoard;
+          watchedBoards.set(boardKey(b), b);
+        }
+      } catch {
+        // no watch list in this account yet
+      }
+    }
+    const since = new Date().toISOString();
+    const seq = Date.now(); // this run's place in the list of changes
+    let summary: string;
+    try {
+      summary = await runAs(catalogTenant, () => collect(log, sources, { catalog: true, onSource: (r) => void outcomes.push(r) }));
+    } finally {
+      for (const env of lent) delete process.env[env];
+    }
+    counts.sources = outcomes.filter((o) => o.count !== null).length;
+    counts.failedSources = outcomes.length - counts.sources;
+    const watchResults = watchedBoards.size
+      ? await runAs(catalogTenant, () => readWatched([...watchedBoards.values()]))
+      : new Map<string, { status: number; total: number; kept: number }>();
+    if (watchedBoards.size) log(`Watched companies: ${watchedBoards.size} boards read, ${[...watchResults.values()].filter((r) => r.status !== 200).length} didn't answer`);
+    const found1 = { companies: changedRows(master, "companies"), jobs: changedRows(master, "jobs"), people: changedRows(master, "people") };
+    const after1 = { companies: fingerprints(master, "companies"), people: fingerprints(master, "people") };
+    const companiesOf = () => new Map((master.prepare("SELECT * FROM companies").all() as Row[]).map((r) => [Number(r.id), r]));
+    counts.companies = found1.companies.length;
+    counts.jobs = found1.jobs.length;
+    counts.people = found1.people.length;
+    log(`Catalogue: ${summary}`);
+    log(`Changed this run: ${found1.companies.length} companies, ${found1.jobs.length} jobs, ${found1.people.length} contacts`);
+    lease.check();
+
+    /** Notes what this run changed, then sends it to the catalogue: in that order, so nothing sent goes unnoted. */
+    const publish = async (found2: Ids | null) => {
+      const ids = (rows: Row[]) => rows.map((r) => Number(r.id));
+      const c = [...new Set([...ids(found1.companies), ...(found2?.companies ?? [])])];
+      const p = [...new Set([...ids(found1.people), ...(found2?.people ?? [])])];
+      if (c.length || p.length || found1.jobs.length)
+        await ask("INSERT OR REPLACE INTO catalog_changes (seq, at, companies, jobs, people) VALUES (?, ?, ?, ?, ?)", [seq, since, JSON.stringify(c), JSON.stringify(ids(found1.jobs)), JSON.stringify(p)]);
+      await steady(() => pushFromWorkCopy(catalog, master, since, log)); // the same rows twice are the same rows
+      await ask("DELETE FROM catalog_changes WHERE seq < ?", [Date.now() - CHANGES_KEPT]);
+      noteReads(outcomes); // only now: a source counts as read once its jobs are kept
+      noted = true;
+    };
+
+    const doAccounts = !fast || accountsDue || (found1.jobs.length > 0 && readsOk);
+    if (!doAccounts) {
+      await publish(null);
+      message = `fast · ${summary.split(" · ").slice(0, 2).join(" · ")} · accounts at the next hourly pass${readsOk ? "" : " (reads budget)"}`;
+      if (counts.failedSources) status = "partial";
+      return { status, message, accounts: { total: users.length, updated: 0, failed: 0 }, jobs: counts.jobs };
+    }
+
+    // ------------------------------------------------------------ 2. each person: their copy, scored
+    type Work = { u: UserRow; label: string; remote: Tenant; local: Tenant; client: Client; filled: boolean; jobs: number; wanted: { key: string; score: number }[]; noSite: { key: string; score: number }[] };
+    const works: Work[] = [];
+    let masterCompanies = companiesOf();
+    const checkpoints = feeds();
+    const from = (u: UserRow) => checkpoints.get(u.id)?.cursor ?? 0;
+    // what earlier runs changed and somebody hasn't been given yet
+    const earlier = (await ask("SELECT seq, companies, jobs, people FROM catalog_changes WHERE seq > ? ORDER BY seq", [Math.min(...users.map(from), seq)])).rows.map((r) => ({
+      seq: Number(r[0]),
+      companies: JSON.parse(String(r[1])) as number[],
+      jobs: JSON.parse(String(r[2])) as number[],
+      people: JSON.parse(String(r[3])) as number[],
+    }));
+    // whoever has waited longest goes first
+    const inTurn = [...users].sort((a, b) => (checkpoints.get(a.id)?.checked_at ?? "").localeCompare(checkpoints.get(b.id)?.checked_at ?? ""));
+    await pool(inTurn, 3, async (u) => {
+      const label = `Account #${u.id}`;
+      try {
+        const remote = tenantOf(u);
+        const local: Tenant = { ...remote, localPath: path.join(path.dirname(work), `work-${u.db_name}.db`) };
+        const client = createClient({ url: u.db_url, authToken: GROUP });
+        const conn = runAs(local, () => db());
+        pulled += await steady(() => pullToWorkCopy(client, conn, () => {}, PERSONAL_TABLES));
+        const behind = earlier.filter((c) => c.seq > from(u));
+        const since24h = Date.parse(checkpoints.get(u.id)?.filled_at ?? "");
+        const fill = !(Date.now() - since24h < DAY + (u.id % 12) * 0.25 * HOUR); // once a day, not everyone in the same run
+        const { wanted, noSite, jobs } = runAs(local, () => {
+          const ids = { companies: new Set(behind.flatMap((c) => c.companies)), jobs: new Set(behind.flatMap((c) => c.jobs)), people: new Set(behind.flatMap((c) => c.people)) };
+          const missing = fill ? missingJobs(master, conn) : [];
+          for (const id of missing) ids.jobs.add(id);
+          for (const [k, rows] of Object.entries(found1) as [keyof Ids, Row[]][]) for (const r of rows) ids[k].add(Number(r.id));
+          const copied = db().transaction(() => replayCatalog({ companies: byIds(master, "companies", ids.companies), jobs: byIds(master, "jobs", ids.jobs), people: byIds(master, "people", ids.people) }, masterCompanies))();
+          mergeDuplicateCompanies();
+          rescoreAll();
+          const late = [behind.length ? `${behind.length} earlier run${behind.length === 1 ? "" : "s"} caught up` : "", missing.length ? `${missing.length} missing jobs filled in` : ""].filter(Boolean).join(", ");
+          log(`${label}: ${copied.jobs} job and ${copied.companies} company changes copied${late ? ` (${late})` : ""}, matches scored`);
+          return {
+            jobs: copied.jobs,
+            wanted: enrichmentCandidates(perPerson).map((c) => ({ key: c.key, score: Number(c.ai_score ?? c.best_score ?? 0) })),
+            // good matches ColdDoor knows no website for: their founders can't be looked up until it does
+            noSite: domainCandidates(120),
+          };
+        });
+        works.push({ u, label, remote, local, client, wanted, noSite, jobs, filled: fill });
+      } catch (err) {
+        failed.add(u.id);
+        noteFailure(u.id, err);
+        log(`${label}: failed (${faultCode(err)}); it catches up next time`);
+      }
+    });
+    lease.check();
+
+    // ------------------------------------------------------------ 3. emails, once, for everyone's best matches
+    const best = new Map<string, number>();
+    for (const w of works) for (const c of w.wanted) best.set(c.key, Math.max(best.get(c.key) ?? 0, c.score));
+    const keys = [...best.entries()].sort((a, b) => b[1] - a[1]).slice(0, Math.max(perPerson, 250)).map(([k]) => k);
+    // ids for these keys, in the same order (best match first)
+    const idsOf = (list: string[]) => {
+      if (!list.length) return [];
+      const rows = master.prepare(`SELECT id, "key" FROM companies WHERE "key" IN (${list.map(() => "?").join(",")})`).all(...list) as { id: number; key: string }[];
+      const byKey = new Map(rows.map((r) => [r.key, r.id]));
+      return list.map((k) => byKey.get(k)).filter((id): id is number => id !== undefined);
+    };
+    const ids = idsOf(keys);
+    // websites first, for the best matches that have none (40 a run; each is tried once a fortnight),
+    // so their founders can be looked up in this same run
+    const noSite = new Map<string, number>();
+    for (const w of works) for (const c of w.noSite) noSite.set(c.key, Math.max(noSite.get(c.key) ?? 0, c.score));
+    const siteKeys = [...noSite.entries()].sort((a, b) => b[1] - a[1]).map(([k]) => k);
+    if (siteKeys.length) {
+      try {
+        const sited = await runAs(catalogTenant, () => lookUp.sites(log, idsOf(siteKeys.slice(0, 200)), { max: 40 }));
+        for (const id of sited) if (!ids.includes(id)) ids.push(id);
+      } catch (err) {
+        log(`Websites: failed (${faultCode(err)})`);
+      }
+    }
+    counts.emails = ids.length ? await runAs(catalogTenant, () => lookUp.emails(log, ids)) : 0;
+    const found2 = { companies: changedRows(master, "companies", after1.companies), jobs: [] as Row[], people: changedRows(master, "people", after1.people) };
+    masterCompanies = companiesOf();
+    lease.check();
+    await publish({ companies: found2.companies.map((r) => Number(r.id)), jobs: [], people: found2.people.map((r) => Number(r.id)) });
+    log(`Emails: looked up ${ids.length} companies for ${works.length} accounts, ${counts.emails} found or guessed`);
+
+    // ------------------------------------------------------------ 4. each person: emails in, pushed, autopilot
+    let late = 0;
+    await pool(works, 3, async (w) => {
+      try {
+        const conn = runAs(w.local, () => db());
+        runAs(w.local, () => {
+          db().transaction(() => replayCatalog(found2, masterCompanies))();
+          rescoreAll();
+        });
+        await steady(() => pushFromWorkCopy(w.client, conn, since, () => {}));
+        saveFeed(w.u.id, { cursor: seq, filled: w.filled, jobs: w.jobs });
+        await steady(() => w.client.execute(`DELETE FROM settings WHERE "key" = 'stats_cache'`));
+        // the refresh shows up in this person's own history (Dashboard, Matches, Settings)
+        await w.client.execute({
+          sql: "INSERT INTO runs (kind, status, message, started_at, finished_at) VALUES ('ingest', 'done', ?, ?, ?)",
+          args: [`${summary.split(" · ").slice(0, 4).join(" · ")} · ${counts.emails} contact emails found for everyone`, since, new Date().toISOString()],
+        });
+        await w.client.execute("DELETE FROM runs WHERE kind = 'ingest' AND id NOT IN (SELECT id FROM runs WHERE kind = 'ingest' ORDER BY id DESC LIMIT 20)");
+        ok++;
+      } catch (err) {
+        if (err instanceof LeaseLost) throw err;
+        failed.add(w.u.id);
+        noteFailure(w.u.id, err);
+        log(`${w.label}: failed (${faultCode(err)}); it catches up next time`);
+        return;
+      }
+      if (autopilot && Date.now() - begun > budgetMs) late++;
+      else if (autopilot) {
+        try {
+          log(`${w.label} autopilot ${(await autopilotFor(w.remote)).replace(/[^\s@]+@[^\s@]+/g, "(email)")}`);
+        } catch (err) {
+          log(`${w.label} autopilot: not run (${/already running/.test(String(err)) ? "one is running" : faultCode(err)})`);
+        }
+      }
+      // job alerts on Telegram (after the jobs above are in this person's database)
+      try {
+        const alerts = await runAs(w.remote, async () => {
+          recordBoardChecks(watchResults);
+          return runJobAlerts();
+        });
+        if (alerts.sent || alerts.note)
+          log(`${w.label} alerts: ${alerts.sent} sent${alerts.waiting > 0 ? `, ${alerts.waiting} waiting` : ""}${alerts.sent || alerts.waiting ? "" : " (Telegram didn't take them)"}`);
+      } catch (err) {
+        log(`${w.label} alerts: failed (${faultCode(err)})`);
+      }
+    });
+    if (late) log(`Out of time: ${late} autopilot${late === 1 ? "" : "s"} left for the next run`);
+    message = `${full ? "full" : fast ? "fast" : "quick"} · ${summary.split(" · ").slice(0, 3).join(" · ")} · ${counts.emails} emails · ${ok} of ${users.length} accounts updated`;
+    status = failed.size && !ok ? "failed" : failed.size || counts.failedSources || late ? "partial" : "done";
+    if (ok) {
+      await ask("INSERT INTO runs (kind, status, message, started_at, finished_at) VALUES ('accounts', 'done', ?, ?, ?)", [`${ok} of ${users.length} accounts updated`, since, new Date().toISOString()]);
+      await ask("DELETE FROM runs WHERE kind = 'accounts' AND id NOT IN (SELECT id FROM runs WHERE kind = 'accounts' ORDER BY id DESC LIMIT 50)");
+    }
+    return { status, message, accounts: { total: users.length, updated: ok, failed: failed.size }, jobs: counts.jobs };
+  } catch (err) {
+    status = "failed";
+    code = err instanceof LeaseLost ? "lease_lost" : faultCode(err);
+    message = err instanceof Error ? err.message : String(err);
+    throw err;
+  } finally {
+    counts.accounts = ok;
+    counts.failedAccounts = failed.size;
+    counts.rowsRead = pulled;
+    counts.ms = Date.now() - begun;
+    // the notes are a record, not a reason to hide what happened to the run itself
+    const quietly = async (what: () => unknown) => {
+      try {
+        await what();
+      } catch {
+        // the next run marks this one as interrupted
+      }
+    };
+    if (!noted) await quietly(() => noteReads(outcomes.filter((o) => o.count === null)));
+    if (runId) await quietly(() => ask("UPDATE runs SET status = ?, message = ?, finished_at = ? WHERE id = ?", [status === "failed" ? "failed" : "done", message.slice(0, 500), new Date().toISOString(), runId]));
+    // rows this run read, for the month's budget
+    await quietly(() => ask(`INSERT INTO settings ("key", value) VALUES (?, ?) ON CONFLICT("key") DO UPDATE SET value = CAST(CAST(value AS INTEGER) + CAST(excluded.value AS INTEGER) AS TEXT)`, [readKey, String(pulled)]));
+    await quietly(() => endRun(health, status === "skipped" ? "skipped" : status, counts, code));
+    await quietly(() => lease.release());
+    log(`Database reads: ${millions(pulled)} rows this run, ${millions(readSoFar + pulled)} this month (projected ${millions(projected)}, budget ${millions(readBudget)})`);
+  }
+}
+
+/**
+ * The catalogue is read with the owner's keys, only while its sources are read: Gemini for its few
+ * AI steps (reading funding news) and the optional job APIs (Adzuna, Jooble) connected for everyone.
+ */
+function lendKeys(owner: UserRow | undefined): string[] {
+  const lent: string[] = [];
+  if (!owner) return lent;
+  const KEYS = { gemini_api_key: "GEMINI_API_KEY", adzuna_app_id: "ADZUNA_APP_ID", adzuna_app_key: "ADZUNA_APP_KEY", jooble_api_key: "JOOBLE_API_KEY" } as const;
+  for (const [name, env] of Object.entries(KEYS) as [keyof typeof KEYS, string][]) {
+    const value = runAs(tenantOf(owner), () => getSecret(name));
+    if (value && !process.env[env]) {
+      process.env[env] = value;
+      lent.push(env);
+    }
+  }
+  return lent;
+}
+
+/** One person's autopilot, waited for (25 minutes at most: it goes on, but this run doesn't wait longer). */
+async function autopilotFor(remote: Tenant): Promise<string> {
+  const until = Date.now() + 25 * 60_000;
+  return runAs(remote, async () => {
+    const id = startRun("autopilot", runAutopilot);
+    for (;;) {
+      await sleep(2000);
+      const run = getRun(id);
+      if (!run || run.status !== "running") return `${run?.status ?? "?"}: ${run?.message ?? ""}`;
+      if (Date.now() > until) return "still running after 25 minutes";
+    }
+  });
+}

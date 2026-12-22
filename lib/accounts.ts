@@ -128,6 +128,15 @@ CREATE TABLE IF NOT EXISTS workspace_feeds (
   failures INTEGER NOT NULL DEFAULT 0,
   retry_at TEXT
 );
+CREATE TABLE IF NOT EXISTS account_feeds (
+  user_id INTEGER PRIMARY KEY,
+  "cursor" INTEGER NOT NULL DEFAULT 0,
+  checked_at TEXT,
+  filled_at TEXT,
+  last_jobs INTEGER,
+  last_error TEXT,
+  failures INTEGER NOT NULL DEFAULT 0
+);
 CREATE TABLE IF NOT EXISTS pipeline_runs (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   stage TEXT NOT NULL,

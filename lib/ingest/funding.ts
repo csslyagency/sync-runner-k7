@@ -145,7 +145,7 @@ export async function collectFunding(log: RunLogger, { maxNew = 120 } = {}): Pro
         rounds.push(...(await fundingRounds(batch.map((b) => b.title))).map((r) => ({ ...r, i: r.i + at })));
       }
     } catch (err) {
-      log(`  Gemini couldn't read the headlines (${err instanceof QuotaError ? "free quota used up" : err instanceof Error ? err.message : err}); using simple patterns`);
+      log(`  Gemini couldn't read the headlines (${err instanceof QuotaError ? "free quota used up" : "it didn't answer"}); using simple patterns`);
       rounds = [];
     }
   }
@@ -177,7 +177,6 @@ export async function collectFunding(log: RunLogger, { maxNew = 120 } = {}): Pro
       const id = upsertCompany({ name: r.company, website: `https://${domain}`, domain, funded_at: it.date, funding, funding_url: it.link });
       companyIds.push(id);
       markChecked("funding", it.key, true, `${r.company} (${domain})`);
-      log(`  ${r.company} (${domain}) raised ${funding ?? "a round"} · ${it.feed}`);
     },
   );
   for (const it of fresh) if (!checkedWithinDays("funding", it.key, 45)) markChecked("funding", it.key, false, "not a startup round");

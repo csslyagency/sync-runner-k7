@@ -1,3 +1,4 @@
+import { sourceCode } from "../freelance/fetch";
 import { getJson, getText } from "../http";
 import { sleep, type RunLogger } from "../runner";
 import { decodeEntities, domainOf, extractEmails, isCompanyHost, isPersonalDomain, stripTags, truncate } from "../text";
@@ -471,7 +472,7 @@ export async function collectBoards(log: RunLogger, { maxAgeDays = 30 } = {}): P
       if (got.length) succeeded.add(source); // an empty answer is more likely an outage than zero jobs
       log(`${name}: ${got.length} remote engineering jobs fetched`);
     } catch (err) {
-      log(`${name} failed: ${err instanceof Error ? err.message : err}`);
+      log(`${name} failed (${sourceCode(err)})`);
     }
   };
   await run("Himalayas", "himalayas", () => himalayas(maxAgeDays, log));

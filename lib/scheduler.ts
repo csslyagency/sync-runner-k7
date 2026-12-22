@@ -1,6 +1,7 @@
 import crypto from "node:crypto";
 import { jsonRows } from "./batch";
 import { homeDb } from "./accounts";
+import { connectionLost } from "./db";
 
 /**
  * What the scheduled work needs to run every 20 minutes without treading on itself, in the accounts
@@ -16,6 +17,23 @@ import { homeDb } from "./accounts";
  */
 
 const iso = (t: number) => new Date(t).toISOString();
+const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
+/** Runs work that's safe to run twice, again (three times at most) when the connection to a database was lost. */
+export async function steady<T>(work: () => T | Promise<T>, onLost: () => void = () => {}, tries = 3): Promise<T> {
+  for (let i = 1; ; i++) {
+    try {
+      return await work();
+    } catch (err) {
+      if (i >= tries || !connectionLost(err)) throw err;
+      onLost();
+      await wait(300 * 2 ** i + Math.random() * 300);
+    }
+  }
+}
+
+/** A fault in one word, for the public run log. What it really said is kept in the accounts database. */
+export const faultCode = (err: unknown): string => (/BLOCKED|quota|limit (was )?(reached|exceeded)/i.test(String(err)) ? "limit" : connectionLost(err) ? "connection" : "error");
 
 // ---------------------------------------------------------------- leases
 

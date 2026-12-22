@@ -1,8 +1,8 @@
 import Database from "libsql";
 import { homeDb, setAppSettings, type UserRow } from "../accounts";
-import { connectionLost, forgetConnection, keepStatements } from "../db";
+import { forgetConnection, keepStatements } from "../db";
 import { pool, sleep } from "../runner";
-import { beginRun, endRun, isDue, LeaseLost, recordReads, sourceHealth, takeLease, type ReadResult } from "../scheduler";
+import { beginRun, endRun, faultCode, isDue, LeaseLost, recordReads, sourceHealth, steady, takeLease, type ReadResult } from "../scheduler";
 import { runAs } from "../tenant";
 import { allFreelanceWorkspaces, tenantIn, type Workspace } from "../workspaces";
 import { closedOnCompanyBoards, READERS, sourceCode, SourceError } from "./fetch";
@@ -106,19 +106,6 @@ function noteFailure(id: number, code: string, failures: number, at: number): vo
 // ---------------------------------------------------------------- giving a workspace its listings
 
 const JSEARCH_WHY: Record<string, string> = { key: "its key was refused", limit: "its request limit is reached", other: "unreachable" };
-
-/** Runs work that's safe to run twice, again on a new connection when the old one was lost. */
-async function steady<T>(work: () => T | Promise<T>, onLost: () => void, tries = 3): Promise<T> {
-  for (let i = 1; ; i++) {
-    try {
-      return await work();
-    } catch (err) {
-      if (i >= tries || !connectionLost(err)) throw err;
-      onLost();
-      await sleep(300 * 2 ** i + Math.random() * 300);
-    }
-  }
-}
 
 type Space = Workspace & { user: UserRow };
 
@@ -264,7 +251,7 @@ export async function freelancePass({ log = () => {}, budgetMs = 10 * 60_000, no
       } catch (err) {
         if (err instanceof LeaseLost) throw err;
         r.workspaces.failed++;
-        const code = connectionLost(err) ? "connection" : "error";
+        const code = faultCode(err);
         log(`${line}: failed (${code}); it catches up next time`);
         noteFailure(x.w.id, code, x.f?.failures ?? 0, now());
       }
@@ -275,7 +262,7 @@ export async function freelancePass({ log = () => {}, budgetMs = 10 * 60_000, no
     if (r.workspaces.failed || r.sources.failed || r.workspaces.left) r.status = "partial";
   } catch (err) {
     r.status = "failed";
-    error = err instanceof LeaseLost ? "lease_lost" : connectionLost(err) ? "connection" : "error";
+    error = err instanceof LeaseLost ? "lease_lost" : faultCode(err);
     throw err;
   } finally {
     try {
