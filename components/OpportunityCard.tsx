@@ -6,7 +6,7 @@ import { CLASS_LABEL, FRESHNESS_LABEL } from "@/lib/freelance/classify";
 import type { Opportunity } from "@/lib/freelance/store";
 import { Icon, Spinner } from "./ui";
 
-const SOURCE_NAME: Record<string, string> = { himalayas: "Himalayas", jobicy: "Jobicy", remoteok: "Remote OK", weworkremotely: "We Work Remotely", hn: "Hacker News" };
+const SOURCE_NAME: Record<string, string> = { jsearch: "Google for Jobs", opentrain: "OpenTrain", aitrainer: "aitrainer.work", remotejobs: "RemoteJobs.org", fourdayweek: "4 Day Week", boards: "the company's careers page", himalayas: "Himalayas", jobicy: "Jobicy", remoteok: "Remote OK", weworkremotely: "We Work Remotely", hn: "Hacker News" };
 
 function age(iso: string | null): string {
   const t = Date.parse(iso ?? "");
@@ -16,6 +16,19 @@ function age(iso: string | null): string {
   const h = Math.round(m / 60);
   if (h < 48) return `${h} h ago`;
   return `${Math.round(h / 24)} days ago`;
+}
+
+const SITES: Record<string, string> = { "linkedin.com": "LinkedIn", "naukri.com": "Naukri", "indeed.com": "Indeed", "glassdoor.com": "Glassdoor", "glassdoor.co.in": "Glassdoor", "foundit.in": "foundit", "instahyre.com": "Instahyre", "wellfound.com": "Wellfound", "shine.com": "Shine", "timesjobs.com": "TimesJobs", "cutshort.io": "Cutshort", "upwork.com": "Upwork", "ziprecruiter.com": "ZipRecruiter" };
+
+/** "https://in.linkedin.com/jobs/view/…" → "LinkedIn"; another site → its own address. */
+function siteName(url: string | null): string | null {
+  try {
+    const host = new URL(url ?? "").hostname.replace(/^www\./, "");
+    const known = Object.keys(SITES).find((d) => host === d || host.endsWith(`.${d}`));
+    return known ? SITES[known] : host || null;
+  } catch {
+    return null;
+  }
 }
 
 function money(b: Opportunity["budget"]): string | null {
@@ -45,6 +58,7 @@ export function OpportunityCard({ o }: { o: Opportunity }) {
       if (why) setProblem(why);
     });
   const source = SOURCE_NAME[o.source] ?? o.source;
+  const postedOn = o.source === "jsearch" ? siteName(o.applyUrl) : null;
   const pay = money(o.budget);
   return (
     <li className={`card p-4 transition sm:p-5 ${pending ? "opacity-60" : ""}`}>
@@ -109,6 +123,7 @@ export function OpportunityCard({ o }: { o: Opportunity }) {
           <a href={o.url} target="_blank" rel="noopener" className="font-medium text-muted underline decoration-line underline-offset-2 hover:text-ink">
             {source}
           </a>
+          {postedOn && ` (posted on ${postedOn})`}
           {o.alsoOn.length > 0 && (
             <>
               {" "}

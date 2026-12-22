@@ -163,6 +163,34 @@ function pageVar<T>(text: string, name: string): T | null {
   }
 }
 
+/**
+ * The kind of work as the board labels it (Lever's commitment, Ashby's employmentType, Recruitee's
+ * employment type), kept as the first line of the role's text: "Employment type: Contract". The
+ * Freelance & Contractor workspace finds contract, freelance and part-time roles by it.
+ */
+export function employmentLine(raw: string | null | undefined): string {
+  const v = String(raw ?? "").trim();
+  if (!v) return "";
+  const known: Record<string, string> = {
+    fulltime: "Full-time",
+    "full-time": "Full-time",
+    full_time: "Full-time",
+    fulltime_permanent: "Full-time",
+    parttime: "Part-time",
+    "part-time": "Part-time",
+    part_time: "Part-time",
+    intern: "Internship",
+    internship: "Internship",
+    contract: "Contract",
+    contractor: "Contract",
+    freelance: "Freelance",
+    temporary: "Temporary",
+    temp: "Temporary",
+  };
+  const label = known[v.toLowerCase().replace(/\s+/g, "")] ?? v.slice(0, 40);
+  return `Employment type: ${label}`;
+}
+
 export async function fetchBoard(provider: Provider, slug: string): Promise<BoardResult> {
   switch (provider) {
     case "keka":
@@ -204,12 +232,12 @@ export async function fetchBoard(provider: Provider, slug: string): Promise<Boar
           location: [j.categories?.location, ...(j.categories?.allLocations ?? [])].filter(Boolean).join(" / "),
           remoteFlag: j.workplaceType ? j.workplaceType === "remote" : null,
           postedAt: j.createdAt ? new Date(j.createdAt).toISOString() : null,
-          text: [j.descriptionPlain, ...(j.lists ?? []).map((l) => `${l.text}\n${html(l.content)}`), j.additionalPlain].filter(Boolean).join("\n\n"),
+          text: [employmentLine(j.categories?.commitment), j.descriptionPlain, ...(j.lists ?? []).map((l) => `${l.text}\n${html(l.content)}`), j.additionalPlain].filter(Boolean).join("\n\n"),
         })),
       };
     }
     case "ashby": {
-      type A = { jobs?: { id: string; title: string; location?: string; secondaryLocations?: { location?: string }[]; isRemote?: boolean; workplaceType?: string; descriptionPlain?: string; publishedAt?: string; jobUrl: string; isListed?: boolean }[] };
+      type A = { jobs?: { id: string; title: string; location?: string; secondaryLocations?: { location?: string }[]; isRemote?: boolean; workplaceType?: string; employmentType?: string; descriptionPlain?: string; publishedAt?: string; jobUrl: string; isListed?: boolean }[] };
       const { status, data } = await getJsonStatus<A>(`https://api.ashbyhq.com/posting-api/job-board/${slug}?includeCompensation=true`);
       return {
         status,
@@ -223,7 +251,7 @@ export async function fetchBoard(provider: Provider, slug: string): Promise<Boar
             location: [j.location, ...(j.secondaryLocations ?? []).map((l) => l.location)].filter(Boolean).join(" / "),
             remoteFlag: j.isRemote ?? (j.workplaceType ? j.workplaceType.toLowerCase() === "remote" : null),
             postedAt: j.publishedAt ?? null,
-            text: j.descriptionPlain ?? "",
+            text: [employmentLine(j.employmentType), j.descriptionPlain ?? ""].filter(Boolean).join("\n\n"),
           })),
       };
     }
@@ -246,7 +274,7 @@ export async function fetchBoard(provider: Provider, slug: string): Promise<Boar
       };
     }
     case "recruitee": {
-      type R = { offers?: { id: number; title: string; careers_url: string; published_at?: string; created_at?: string; location?: string; city?: string; country?: string; remote?: boolean; description?: string; requirements?: string; company_name?: string }[] };
+      type R = { offers?: { id: number; title: string; careers_url: string; published_at?: string; created_at?: string; location?: string; city?: string; country?: string; remote?: boolean; description?: string; requirements?: string; company_name?: string; employment_type_code?: string }[] };
       const { status, data } = await getJsonStatus<R>(`https://${slug}.recruitee.com/api/offers/`);
       const offers = data?.offers ?? [];
       return {
@@ -259,7 +287,7 @@ export async function fetchBoard(provider: Provider, slug: string): Promise<Boar
           location: j.location || [j.city, j.country].filter(Boolean).join(", "),
           remoteFlag: j.remote ?? null,
           postedAt: j.published_at ?? j.created_at ?? null,
-          text: `${html(j.description)}\n\n${html(j.requirements)}`.trim(),
+          text: [employmentLine(j.employment_type_code), `${html(j.description)}\n\n${html(j.requirements)}`.trim()].filter(Boolean).join("\n\n"),
         })),
       };
     }

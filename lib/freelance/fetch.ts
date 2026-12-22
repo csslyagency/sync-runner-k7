@@ -34,18 +34,18 @@ export interface Found {
   budget: Budget | null;
 }
 
-const UA = "ColdDoor/1.0 (job discovery; https://colddoor.vercel.app)";
+export const UA = "ColdDoor/1.0 (job discovery; https://colddoor.vercel.app)";
 const TEXT_MAX = 4000;
 
 /** Tests point every source at a local stand-in: https://host/path → $BASE/host/path. */
-function address(url: string): string {
+export function address(url: string): string {
   const base = process.env.COLDDOOR_FREELANCE_TEST_BASE?.trim();
   if (!base) return url;
   const u = new URL(url);
   return `${base}/${u.host}${u.pathname}${u.search}`;
 }
 
-async function get(url: string, kind: "json" | "text"): Promise<unknown> {
+export async function get(url: string, kind: "json" | "text"): Promise<unknown> {
   const r = await fetch(address(url), { headers: { "User-Agent": UA, Accept: kind === "json" ? "application/json" : "application/rss+xml, text/xml" }, signal: AbortSignal.timeout(25_000) });
   if (!r.ok) throw new Error(`${new URL(url).host} answered ${r.status}`);
   return kind === "json" ? r.json() : r.text();
@@ -78,7 +78,7 @@ export function plainText(html: string, max = TEXT_MAX): string {
   return text.length > max ? `${text.slice(0, max - 1)}…` : text;
 }
 
-const iso = (v: unknown): string | null => {
+export const iso = (v: unknown): string | null => {
   if (v === null || v === undefined || v === "") return null;
   const n = typeof v === "number" ? v : /^\d+$/.test(String(v)) ? Number(v) : NaN;
   const t = Number.isFinite(n) ? (n < 1e12 ? n * 1000 : n) : Date.parse(String(v));
@@ -88,7 +88,7 @@ const money = (v: unknown): number | null => {
   const n = Number(v);
   return Number.isFinite(n) && n > 0 ? n : null;
 };
-const budget = (min: unknown, max: unknown, currency: unknown, period: unknown): Budget | null => {
+export const budget = (min: unknown, max: unknown, currency: unknown, period: unknown): Budget | null => {
   const lo = money(min);
   const hi = money(max);
   if (lo === null && hi === null) return null;
@@ -96,12 +96,12 @@ const budget = (min: unknown, max: unknown, currency: unknown, period: unknown):
   const per = /hour/.test(p) ? "hour" : /day/.test(p) ? "day" : /week/.test(p) ? "week" : /month/.test(p) ? "month" : /year|annual/.test(p) ? "year" : /project|fixed/.test(p) ? "project" : null;
   return { min: lo, max: hi, currency: currency ? String(currency).toUpperCase().slice(0, 3) : null, period: per };
 };
-const words = (xs: unknown): string[] =>
+export const words = (xs: unknown): string[] =>
   (Array.isArray(xs) ? xs : [])
     .map((x) => String(x ?? "").replace(/-/g, " ").trim())
     .filter(Boolean)
     .slice(0, 12);
-const httpUrl = (v: unknown): string | null => {
+export const httpUrl = (v: unknown): string | null => {
   try {
     const u = new URL(String(v ?? ""));
     return u.protocol === "https:" || u.protocol === "http:" ? u.toString() : null;
@@ -360,7 +360,83 @@ export async function fromHackerNews(): Promise<Found[]> {
   return out;
 }
 
+// ---------------------------------------------------------------- company job boards (ColdDoor's own catalogue)
+
+/**
+ * Contract, freelance and part-time roles on the ~56,000 company job boards ColdDoor already reads
+ * for Regular Jobs (Greenhouse, Lever, Ashby, Workable…): read from the scheduled run's local copy
+ * of the job catalogue, so it costs no database reads. A role counts when its board labels it
+ * ("Employment type: Contract") or its title says so; everything else on a board is full-time.
+ */
+export async function fromCompanyBoards(): Promise<Found[]> {
+  const file = process.env.FOUNDERLINE_CATALOG_WORK?.trim() || `${process.cwd()}/data/catalog-work.db`;
+  const fs = await import("node:fs");
+  if (!fs.existsSync(file)) throw new Error("the job catalogue's copy isn't here this run (the refresh skipped)");
+  const { default: Database } = await import("libsql");
+  const { ATS_SOURCE_LIST } = await import("../sources");
+  const conn = new Database(file, { readonly: true } as never);
+  try {
+    const since = new Date(Date.now() - 14 * 86_400_000).toISOString();
+    const sources = ATS_SOURCE_LIST.map(() => "?").join(",");
+    const rows = conn
+      .prepare(
+        `SELECT j.source, j.source_id, j.title, j.location, j.remote, j.url, j.apply_url, substr(COALESCE(j.text, ''), 1, 4000) AS text, j.posted_at, j.created_at, c.name AS company
+         FROM jobs j JOIN companies c ON c.id = j.company_id
+         WHERE j.closed_at IS NULL AND j.source IN (${sources}) AND COALESCE(j.posted_at, j.created_at) > ?
+           AND (lower(j.title) GLOB '*contract*' OR lower(j.title) GLOB '*freelanc*' OR lower(j.title) GLOB '*part-time*' OR lower(j.title) GLOB '*part time*'
+                OR lower(j.title) GLOB '*fractional*' OR lower(j.title) GLOB '*temporary*'
+                OR (j.text GLOB 'Employment type: *' AND j.text NOT GLOB 'Employment type: Full*' AND j.text NOT GLOB 'Employment type: Intern*'))
+         ORDER BY COALESCE(j.posted_at, j.created_at) DESC LIMIT 3000`,
+      )
+      .all(...ATS_SOURCE_LIST, since) as {
+      source: string;
+      source_id: string;
+      title: string | null;
+      location: string | null;
+      remote: string | null;
+      url: string | null;
+      apply_url: string | null;
+      text: string;
+      posted_at: string | null;
+      created_at: string;
+      company: string;
+    }[];
+    return rows.flatMap((r) => {
+      const url = httpUrl(r.url) ?? httpUrl(r.apply_url);
+      if (!url || !r.title) return [];
+      const label = /^Employment type: ([^\n]+)/.exec(r.text)?.[1]?.trim() ?? "";
+      return [
+        {
+          source: "boards",
+          externalId: `${r.source}:${r.source_id}`,
+          url,
+          applyUrl: httpUrl(r.apply_url),
+          title: plainText(r.title, 200),
+          client: plainText(r.company ?? "", 120),
+          text: plainText(r.text.replace(/^Employment type: [^\n]+\n*/, "")),
+          postedAt: r.posted_at ?? r.created_at,
+          expiresAt: null,
+          employment: label,
+          tags: [],
+          location: [r.remote, r.location].filter(Boolean).join(" · "),
+          budget: null,
+        },
+      ];
+    });
+  } finally {
+    conn.close();
+  }
+}
+
+// more-sources.ts imports this file, so its readers are loaded when they're called (no import cycle)
+const more = () => import("./more-sources");
+
 export const READERS: Record<string, () => Promise<Found[]>> = {
+  boards: fromCompanyBoards,
+  aitrainer: async () => (await more()).fromAiTrainer(),
+  opentrain: async () => (await more()).fromOpenTrain(),
+  remotejobs: async () => (await more()).fromRemoteJobs(),
+  fourdayweek: async () => (await more()).fromFourDayWeek(),
   himalayas: fromHimalayas,
   jobicy: fromJobicy,
   remoteok: fromRemoteOk,

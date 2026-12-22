@@ -1,6 +1,8 @@
 import { PageHeader } from "@/components/ui";
 import { SOURCE_STATUS_LABEL, SOURCES, type SourceStatus } from "@/lib/freelance/sources";
 import { requireFreelance } from "@/lib/session";
+import { getSecret } from "@/lib/secrets";
+import Link from "next/link";
 
 export const metadata = { title: "Job sources" };
 
@@ -12,15 +14,18 @@ const TONE: Record<SourceStatus, string> = {
   restricted: "border-rose-200 bg-rose-50 text-rose-700",
 };
 const INTRO: Record<SourceStatus, string> = {
-  integrated: "Read every hour (Hacker News every 6 hours), the way each one's terms allow: its own link on every listing and its name as the source.",
+  integrated: "Read automatically, each no more often than it asks (from every hour to twice a day), the way its terms allow: its own link on every listing and its name as the source.",
   credentials: "Possible only with your own account or key, and sometimes a fee. Not switched on.",
-  manual: "No feed to read. Apply there yourself; ColdDoor can still help you write the proposal.",
+  manual: "No feed ColdDoor reads. Look there yourself; ColdDoor can still help you write the proposal.",
   restricted: "Their terms forbid reading them automatically (or the access is closing), so ColdDoor doesn't.",
 };
 
 /** Which platforms this workspace reads, and why the others aren't. */
 export default async function SourcesPage() {
   await requireFreelance();
+  const jsearchOn = Boolean(getSecret("jsearch_api_key"));
+  // Google for Jobs is read with this workspace's own key: listed as read automatically once it's added
+  const list = SOURCES.map((s) => (s.id === "jsearch" && jsearchOn ? { ...s, status: "integrated" as const } : s));
   return (
     <div className="space-y-6">
       <PageHeader eyebrow="Freelance & Contractor" title="Job sources" subtitle="Where freelance and contract work is found, and what each platform allows. Checked on 22 December 2026." />
@@ -31,7 +36,7 @@ export default async function SourcesPage() {
             <p className="text-sm text-muted">{INTRO[st]}</p>
           </div>
           <ul className="mt-3 divide-y divide-line">
-            {SOURCES.filter((s) => s.status === st).map((s) => (
+            {list.filter((s) => s.status === st).map((s) => (
               <li key={s.id} className="grid gap-1 py-3 sm:grid-cols-[11rem_1fr]">
                 <a href={s.site} target="_blank" rel="noopener" className="font-semibold text-ink underline decoration-line underline-offset-4 hover:decoration-ink">
                   {s.name}
@@ -40,6 +45,11 @@ export default async function SourcesPage() {
                   <p>{s.offers}</p>
                   <p className="text-muted">{s.access}</p>
                   <p className="text-xs text-faint">Applying: {s.apply}</p>
+                  {s.id === "jsearch" && (
+                    <Link href="/f/settings#jsearch" className="text-xs font-medium text-brand-600 hover:underline">
+                      {jsearchOn ? "Search settings and requests used" : "Add your free key in Settings"}
+                    </Link>
+                  )}
                 </div>
               </li>
             ))}

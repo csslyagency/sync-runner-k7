@@ -2,7 +2,7 @@ import Link from "@/components/Link";
 import { OpportunityCard } from "@/components/OpportunityCard";
 import { PageHeader } from "@/components/ui";
 import { CLASS_LABEL, FREELANCE_CLASSES, type OpportunityClass } from "@/lib/freelance/classify";
-import { integratedSources } from "@/lib/freelance/sources";
+import { integratedSources, SOURCES } from "@/lib/freelance/sources";
 import { listOpportunities, opportunityCounts, PAGE_SIZE, type OpportunityFilter } from "@/lib/freelance/store";
 import { requireFreelance } from "@/lib/session";
 
@@ -20,15 +20,17 @@ type Search = { view?: string; cls?: string; source?: string; age?: string; page
 export default async function OpportunitiesPage({ searchParams }: { searchParams: Promise<Search> }) {
   await requireFreelance();
   const sp = await searchParams;
+  const counts = opportunityCounts();
+  // the shared sources, and any this workspace reads with its own key (Google for Jobs) once it has listings
+  const sources = [...integratedSources(), ...SOURCES.filter((s) => s.status !== "integrated" && counts.bySource[s.id])];
   const f: OpportunityFilter = {
     view: VIEWS.some((v) => v.id === sp.view) ? (sp.view as OpportunityFilter["view"]) : "open",
     cls: FREELANCE_CLASSES.includes(sp.cls as OpportunityClass) ? (sp.cls as OpportunityClass) : "",
-    source: integratedSources().some((s) => s.id === sp.source) ? sp.source! : "",
+    source: sources.some((s) => s.id === sp.source) ? sp.source! : "",
     age: sp.age === "all" ? "all" : "fresh",
     page: Math.max(1, Math.min(200, Number(sp.page) || 1)),
   };
   const { rows, total } = listOpportunities(f);
-  const counts = opportunityCounts();
   const href = (patch: Partial<Record<keyof Search, string>>) => {
     const q = new URLSearchParams();
     const next = { view: f.view, cls: f.cls, source: f.source, age: f.age, ...patch } as Record<string, string>;
@@ -42,7 +44,7 @@ export default async function OpportunitiesPage({ searchParams }: { searchParams
       <PageHeader
         eyebrow="Freelance & Contractor"
         title="Opportunities"
-        subtitle="Contract, freelance, part-time and consulting work from sources that allow it, checked every hour. Best fit for your business profile first."
+        subtitle="Contract, freelance, part-time and consulting work from sources that allow it, checked through the day. Best fit for your business profile first."
       />
       <nav className="flex flex-wrap gap-2" aria-label="Which ones">
         {VIEWS.map((v) => (
@@ -68,9 +70,9 @@ export default async function OpportunitiesPage({ searchParams }: { searchParams
         <Link href={href({ source: "", page: "1" })} className={pill(!f.source)}>
           All
         </Link>
-        {integratedSources().map((s) => (
+        {sources.map((s) => (
           <Link key={s.id} href={href({ source: s.id, page: "1" })} className={pill(f.source === s.id)}>
-            {s.name} {counts.bySource[s.id] ? `(${counts.bySource[s.id]})` : ""}
+            {s.name.replace(/ \(.*\)$/, "")} {counts.bySource[s.id] ? `(${counts.bySource[s.id]})` : ""}
           </Link>
         ))}
         {f.view === "open" && (

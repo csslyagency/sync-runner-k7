@@ -62,7 +62,7 @@ const RULES: { cls: OpportunityClass; re: RegExp; what: string }[] = [
 const label = (s: string) => s.trim().toLowerCase();
 
 /** General job boards whose listings are full-time unless they say otherwise (Remote OK tags the rest). */
-const FULL_TIME_BY_DEFAULT = new Set(["remoteok"]);
+const FULL_TIME_BY_DEFAULT = new Set(["remoteok", "boards"]);
 /** In a post's text (not its title or label), only these say what kind of work it is; "consulting" may be the company's business. */
 const TEXT_KINDS = new Set<OpportunityClass>(["contract", "freelance", "part_time", "fixed_term", "b2b"]);
 

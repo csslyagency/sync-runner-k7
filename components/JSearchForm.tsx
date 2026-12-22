@@ -1,0 +1,73 @@
+"use client";
+
+import { useActionState } from "react";
+import { connectJSearchAction, removeJSearchKeyAction, searchJSearchNowAction } from "@/app/actions";
+import { ServerButton } from "./Connections";
+import { PasswordInput } from "./PasswordInput";
+import { Spinner } from "./ui";
+
+/** Google for Jobs (JSearch) in a Freelance & Contractor workspace: what to search for, and the RapidAPI key. */
+export function JSearchForm({
+  connected,
+  words,
+  defaultWords,
+  country,
+  countries,
+}: {
+  connected: boolean;
+  words: string;
+  defaultWords: string;
+  country: string;
+  countries: [string, string][];
+}) {
+  const [message, action, pending] = useActionState(connectJSearchAction, null);
+  const ok = Boolean(message && /^(Connected|Saved|Key saved)/.test(message));
+  return (
+    <div className="space-y-3">
+      <form action={action} className="space-y-3">
+        <div className="grid gap-3 sm:grid-cols-[1fr_13rem]">
+          <label className="block space-y-1 text-sm">
+            <span className="font-medium">What to search for</span>
+            <textarea name="words" rows={2} defaultValue={words} placeholder={defaultWords} className="input" />
+            <span className="block text-xs text-muted">
+              One or two job titles, one per line. Empty uses &ldquo;{defaultWords}&rdquo; from your profile. With one line it searches twice: all roles, then remote
+              ones only.
+            </span>
+          </label>
+          <label className="block space-y-1 text-sm">
+            <span className="font-medium">Country</span>
+            <select name="country" defaultValue={country} className="input">
+              {countries.map(([code, name]) => (
+                <option key={code} value={code}>
+                  {name}
+                </option>
+              ))}
+            </select>
+          </label>
+        </div>
+        <PasswordInput
+          name="api_key"
+          placeholder={connected ? "Paste a new key to replace it (optional)" : "Paste your RapidAPI key (X-RapidAPI-Key)"}
+          className="font-mono"
+          ariaLabel="RapidAPI key for JSearch"
+        />
+        <button className="btn" disabled={pending} aria-busy={pending || undefined}>
+          {pending && <Spinner />}
+          {pending ? "Checking and searching…" : connected ? "Save" : "Connect and search"}
+        </button>
+        {message && <p className={`text-xs ${ok ? "text-emerald-700" : "text-red-700"}`}>{message}</p>}
+      </form>
+      {connected && (
+        <div className="flex flex-wrap items-start gap-2">
+          <ServerButton action={searchJSearchNowAction} label="Search now (2 requests)" busy="Searching…" className="btn btn-sm" />
+          <ServerButton
+            action={removeJSearchKeyAction}
+            label="Remove key"
+            className="btn btn-sm btn-ghost btn-danger"
+            confirmText="Remove the JSearch key? Nothing more is searched; roles already found stay."
+          />
+        </div>
+      )}
+    </div>
+  );
+}

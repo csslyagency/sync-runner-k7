@@ -24,7 +24,8 @@ export type SecretName =
   | "gmail_app_password"
   | "gas_token"
   | "telegram_bot_token"
-  | "anthropic_api_key";
+  | "anthropic_api_key"
+  | "jsearch_api_key";
 
 const ENV: Record<SecretName, string> = {
   gemini_api_key: "GEMINI_API_KEY",
@@ -37,6 +38,7 @@ const ENV: Record<SecretName, string> = {
   telegram_bot_token: "TELEGRAM_BOT_TOKEN",
   // not ANTHROPIC_API_KEY: a developer's own key in the shell must never be picked up and billed
   anthropic_api_key: "COLDDOOR_ANTHROPIC_API_KEY",
+  jsearch_api_key: "COLDDOOR_JSEARCH_API_KEY",
 };
 
 /** "libsql://My-DB-me.aws-ap-south-1.turso.io/" → "my-db-me.aws-ap-south-1.turso.io". */

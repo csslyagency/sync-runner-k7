@@ -455,3 +455,15 @@ export async function sendProposalAction(...args: Parameters<typeof freelance.se
 export async function setMailboxAction(...args: Parameters<typeof freelance.setMailboxAction>) {
   return withUser(() => freelance.setMailboxAction(...args), { workspace: "freelance" });
 }
+
+export async function connectJSearchAction(...args: Parameters<typeof freelance.connectJSearchAction>) {
+  return withUser(() => freelance.connectJSearchAction(...args), { workspace: "freelance" }); // the key is this workspace's own
+}
+
+export async function searchJSearchNowAction() {
+  return withUser(() => freelance.searchJSearchNowAction(), { workspace: "freelance" });
+}
+
+export async function removeJSearchKeyAction() {
+  return withUser(() => freelance.removeJSearchKeyAction(), { workspace: "freelance" });
+}

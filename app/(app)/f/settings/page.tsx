@@ -1,4 +1,7 @@
-import { ConnectGmailForm, ConnectKeyForm } from "@/components/Connections";
+import { ConnectGmailForm, ConnectKeyForm, LocalTime } from "@/components/Connections";
+import { JSearchForm } from "@/components/JSearchForm";
+import { LocalWhen } from "@/components/LocalWhen";
+import { JSEARCH_COUNTRIES, jsearchSettings, jsearchUsage } from "@/lib/freelance/jsearch";
 import { UseMailbox } from "@/components/MailboxChoice";
 import { mailboxes } from "@/lib/freelance/mailbox";
 import { ArchiveWorkspace, WorkspaceNameForm } from "@/components/WorkspaceSettings";
@@ -17,6 +20,7 @@ export default async function FreelanceSettingsPage() {
   const gemini = key("gemini_api_key");
   const box = mailboxes();
   const claude = key("anthropic_api_key");
+  const js = { on: Boolean(secretSource("jsearch_api_key")), hint: secretHint("jsearch_api_key"), usage: jsearchUsage(), search: jsearchSettings() };
   return (
     <div className="space-y-6">
       <PageHeader
@@ -47,6 +51,48 @@ export default async function FreelanceSettingsPage() {
           <Dot ok={claude.on} label={claude.on ? `Claude connected${claude.hint ? ` (${claude.hint})` : ""}` : "Claude not connected (optional, paid by use)"} />
           <ConnectKeyForm service="claude" placeholder="Paste your Claude API key (sk-ant-…)" />
         </div>
+      </section>
+
+      <section id="jsearch" className="card scroll-mt-24 space-y-4 p-5 sm:p-6">
+        <div>
+          <h2 className="font-semibold">Google for Jobs (JSearch)</h2>
+          <p className="mt-1 text-sm text-muted">
+            Contract and part-time roles from Google for Jobs, which lists jobs posted on LinkedIn, Naukri, Indeed and companies&apos; own sites. LinkedIn
+            doesn&apos;t allow its jobs to be read automatically, so this reads them through Google, with your own free key for the JSearch API on RapidAPI. It
+            searches twice a day and never goes past the free plan&apos;s 200 requests a month (it uses about 124).
+          </p>
+        </div>
+        <div className="space-y-1">
+          <Dot ok={js.on} label={js.on ? `JSearch connected${js.hint ? ` (${js.hint})` : ""}` : "JSearch not connected"} />
+          {js.on && (
+            <p className="text-xs text-muted">
+              {js.usage.month} of {js.usage.limit} requests used this month, {js.usage.today} today · last search <LocalTime iso={js.usage.lastAt} />
+              {js.usage.remaining !== null && js.usage.resetAt && (
+                <>
+                  {" "}
+                  · RapidAPI: {js.usage.remaining} left until <LocalWhen iso={js.usage.resetAt} dateOnly />
+                </>
+              )}
+            </p>
+          )}
+          {js.usage.error && <p className="text-xs text-red-700">Last search: {js.usage.error}</p>}
+        </div>
+        <JSearchForm connected={js.on} words={js.search.words} defaultWords={js.search.defaultWords} country={js.search.country} countries={JSEARCH_COUNTRIES} />
+        <details className="text-xs text-muted">
+          <summary className="cursor-pointer font-medium text-ink">How to get the free key (no card)</summary>
+          <ol className="mt-2 list-decimal space-y-1 pl-5">
+            <li>
+              Sign in at RapidAPI and open{" "}
+              <a className="font-medium text-brand-600 hover:underline" href="https://rapidapi.com/letscrape-6bRBa3QguO5/api/jsearch/pricing" target="_blank" rel="noreferrer">
+                JSearch&apos;s pricing page
+              </a>
+              .
+            </li>
+            <li>Subscribe to the Basic plan: $0, 200 requests a month, hard-limited, no card needed.</li>
+            <li>Open the playground, copy the X-RapidAPI-Key value and paste it above. It&apos;s stored encrypted in this workspace and never shown again in full.</li>
+          </ol>
+          <p className="mt-2">Connecting runs the first search straight away (2 requests). Paid JSearch plans are never needed or switched on here.</p>
+        </details>
       </section>
 
       <section id="mailbox" className="card scroll-mt-24 space-y-4 p-5 sm:p-6">
