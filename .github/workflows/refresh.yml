@@ -12,7 +12,9 @@ on:
     - cron: "37 0 * * *" # 06:07 IST: full refresh (every source), then the autopilot
     # every 20 minutes (:01, :21, :41 UTC): new posts; accounts are updated when new jobs came in, and
     # fully once an hour (board directory, funding news). The owner can slow this to 30 or 60 minutes
-    # in Settings: runs that come too soon after the last one stop at once.
+    # in Settings: runs that come too soon after the last one stop at once. GitHub fires these only
+    # now and then (about 6 a day in December 2026), so the outside trigger (cron-job.org, every
+    # 20 minutes at :05, :25 and :45) is what keeps the 20 minutes; these are a spare.
     - cron: "1,21,41 * * * *"
   workflow_dispatch:
     inputs:

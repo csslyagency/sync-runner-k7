@@ -1005,7 +1005,7 @@ export default async function SettingsPage() {
         </h2>
         <p className="mt-1 text-sm text-muted">The order new emails are written and sent in, how old a role may be, and the checks before an address is used.</p>
         <div className="mt-4">
-          <PipelineForm prefs={pipelinePrefs()} minScore={s.min_score} />
+          <PipelineForm prefs={pipelinePrefs()} minScore={s.min_score} maxDays={s.job_max_age_days} />
         </div>
       </Card>
 

@@ -1,5 +1,6 @@
 import { db, now } from "./db";
 import { pipelinePrefs } from "./pipeline";
+import { getSettings } from "./settings";
 import type { RunLogger } from "./runner";
 import type { JobRow } from "./types";
 
@@ -49,6 +50,31 @@ type JobDates = Pick<JobRow, "source" | "posted_at" | "created_at" | "closed_at"
 export const freshDays = (source: string | null | undefined): number =>
   (COMPANY_BOARDS as readonly string[]).includes(source ?? "") ? BOARD_FRESH_DAYS : FRESH_DAYS;
 
+/**
+ * Jobs posted longer ago than this are hidden from the lists, never put on the apply list and never
+ * written about (Settings → Latest jobs first; 7 days unless you change it, 0: no limit). Saved and
+ * applied jobs stay, follow-ups in a running thread still go, and nothing is deleted.
+ */
+export function maxJobAgeDays(): number {
+  const n = Number(getSettings().job_max_age_days);
+  return Number.isFinite(n) && n > 0 ? Math.min(365, Math.round(n)) : 0;
+}
+
+/** SQL: posted (or first seen) within your job age limit; true without one. */
+export function recentJobSql(alias = "j"): string {
+  const d = maxJobAgeDays();
+  return d ? `julianday(COALESCE(${alias}.posted_at, ${alias}.created_at)) > julianday('now', '-${d} days')` : "1";
+}
+
+/** How old (in days) a role may be for an email about it: your hour limit or the standard rule, within your job age limit. */
+function limitDays(source: string | null | undefined, kind: "first" | "followup" = "first"): number {
+  const max = pipelinePrefs().maxAgeHours;
+  const base = max > 0 ? max / 24 : freshDays(source);
+  if (kind === "followup") return base + FOLLOWUP_GRACE_DAYS; // the thread is already running
+  const cap = maxJobAgeDays();
+  return cap ? Math.min(base, cap) : base;
+}
+
 /** Days since the role was posted (or first seen, without a posting date). */
 export function jobAgeDays(j: Pick<JobRow, "posted_at" | "created_at">, at = Date.now()): number | null {
   const posted = Date.parse(j.posted_at ?? "");
@@ -60,9 +86,7 @@ export function jobAgeDays(j: Pick<JobRow, "posted_at" | "created_at">, at = Dat
 export function isFreshJob(j: JobDates, at = Date.now()): boolean {
   if (j.closed_at) return false;
   const age = jobAgeDays(j, at);
-  const max = pipelinePrefs().maxAgeHours;
-  if (max > 0) return age === null || age * 24 <= max;
-  return age === null || age <= freshDays(j.source);
+  return age === null || age <= limitDays(j.source);
 }
 
 /** The same test in SQL, for a jobs table under the given alias. */
@@ -70,16 +94,17 @@ export function freshJobSql(alias = "j"): string {
   const boards = COMPANY_BOARDS.map((s) => `'${s}'`).join(",");
   const age = `julianday('now') - COALESCE(julianday(${alias}.posted_at), julianday(${alias}.created_at))`;
   const max = pipelinePrefs().maxAgeHours;
-  if (max > 0) return `(${alias}.closed_at IS NULL AND COALESCE((${age}) * 24 <= ${Number(max)}, 1))`;
-  return `(${alias}.closed_at IS NULL AND COALESCE(${age} <= CASE WHEN ${alias}.source IN (${boards}) THEN ${BOARD_FRESH_DAYS} ELSE ${FRESH_DAYS} END, 1))`;
+  const cap = maxJobAgeDays();
+  const days = (d: number) => Number(cap ? Math.min(d, cap) : d);
+  if (max > 0) return `(${alias}.closed_at IS NULL AND COALESCE((${age}) <= ${days(max / 24)}, 1))`;
+  return `(${alias}.closed_at IS NULL AND COALESCE(${age} <= CASE WHEN ${alias}.source IN (${boards}) THEN ${days(BOARD_FRESH_DAYS)} ELSE ${days(FRESH_DAYS)} END, 1))`;
 }
 
 /** Why an email about this role shouldn't go out now, or null if it's fine. */
 export function staleReason(j: JobDates, kind: "first" | "followup" = "first"): string | null {
   if (j.closed_at) return "the role is no longer listed, so it's probably filled";
   const age = jobAgeDays(j);
-  const max = pipelinePrefs().maxAgeHours;
-  const limit = (max > 0 ? max / 24 : freshDays(j.source)) + (kind === "followup" ? FOLLOWUP_GRACE_DAYS : 0);
+  const limit = limitDays(j.source, kind);
   if (age !== null && age > limit)
     return age < 2 ? `the role was posted ${Math.round(age * 24)} hours ago, past your limit` : `the role was posted ${Math.round(age)} days ago, so it may be filled`;
   return null;

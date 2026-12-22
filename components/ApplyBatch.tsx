@@ -9,10 +9,12 @@ interface Missing {
   id: string;
   label: string;
   question: string;
-  type: "text" | "long" | "number" | "date" | "select" | "radio" | "checkbox" | "combo" | "consent" | "file";
+  type: "text" | "long" | "number" | "date" | "select" | "radio" | "checkbox" | "multi" | "combo" | "consent" | "file";
   options?: string[];
   required: boolean;
   personal: boolean;
+  /** what the AI would answer, though it isn't sure: shown filled in, for you to check */
+  suggested?: string;
 }
 
 export interface BatchItem {
@@ -42,9 +44,10 @@ export interface BatchItem {
 const WORKING = new Set<BatchItem["status"]>(["queued", "opening", "filling", "submitting"]);
 
 /** The extension's version understands "fill my whole list" from 1.2.0 on. */
-export const canBatch = (version?: string) => {
+/** The extension is at least 1.<minor> (1.2 fills lists in the background, 1.3 also starts by itself each day). */
+export const canBatch = (version?: string, minor = 2) => {
   const [a = 0, b = 0] = (version ?? "").split(".").map(Number);
-  return a > 1 || (a === 1 && b >= 2);
+  return a > 1 || (a === 1 && b >= minor);
 };
 
 /** The list the extension is filling in the background: asked while it works, then now and then. */
@@ -104,7 +107,36 @@ export function StatusChip({ item }: { item: BatchItem }) {
   );
 }
 
+/** Several choices are sent as one line: "A; B". */
+const MANY = "; ";
+
 function Field({ m, value, onChange }: { m: Missing; value: string; onChange: (v: string) => void }) {
+  const unsure = m.suggested !== undefined && value === m.suggested;
+  if (m.type === "multi" && m.options?.length) {
+    const picked = new Set(value ? value.split(MANY) : []);
+    const flip = (o: string, on: boolean) => {
+      const next = m.options!.filter((x) => (x === o ? on : picked.has(x)));
+      onChange(next.join(MANY));
+    };
+    return (
+      <fieldset>
+        <legend className="label">
+          {m.question}
+          {m.required && <span className="text-red-600"> *</span>}
+          <span className="ml-1.5 font-normal text-faint">choose any</span>
+          {unsure && <span className="ml-1.5 font-normal text-amber-700">the AI&apos;s guess: check it</span>}
+        </legend>
+        <div className="mt-1 grid gap-1 sm:grid-cols-2">
+          {m.options.map((o) => (
+            <label key={o} className="flex items-start gap-2 text-sm leading-snug">
+              <input type="checkbox" className="mt-0.5 accent-brand-600" checked={picked.has(o)} onChange={(e) => flip(o, e.target.checked)} />
+              <span>{o}</span>
+            </label>
+          ))}
+        </div>
+      </fieldset>
+    );
+  }
   if (m.type === "consent" || m.type === "checkbox")
     return (
       <label className="flex items-start gap-2 text-sm leading-snug">
@@ -121,6 +153,7 @@ function Field({ m, value, onChange }: { m: Missing; value: string; onChange: (v
         {m.question}
         {m.required && <span className="text-red-600"> *</span>}
         {m.personal && <span className="ml-1.5 font-normal text-faint">personal: never sent to the AI</span>}
+        {unsure && <span className="ml-1.5 font-normal text-amber-700">the AI&apos;s guess: check it</span>}
       </span>
       {m.options?.length ? (
         <select className="input" value={value} onChange={(e) => onChange(e.target.value)}>
@@ -154,9 +187,11 @@ export function BatchPanel({ item, send, onSubmitted }: { item: BatchItem; send:
   const [problem, setProblem] = useState<string | null>(null);
   const need = item.missing.filter((m) => m.required && m.type !== "file");
   const optional = item.missing.filter((m) => !m.required && m.type !== "file");
-  const left = need.filter((m) => !(typed[m.id] ?? "").trim());
+  // the AI's unsure guesses start filled in; what you type replaces them
+  const valueOf = (m: Missing) => typed[m.id] ?? m.suggested ?? "";
+  const left = need.filter((m) => !valueOf(m).trim());
   const answers = () =>
-    item.missing.filter((m) => (typed[m.id] ?? "").trim()).map((m) => ({ id: m.id, question: m.question, type: m.type, value: typed[m.id] }));
+    item.missing.filter((m) => valueOf(m).trim()).map((m) => ({ id: m.id, question: m.question, type: m.type, value: valueOf(m) }));
 
   const fillIn = async () => {
     const a = answers();
@@ -214,7 +249,7 @@ export function BatchPanel({ item, send, onSubmitted }: { item: BatchItem; send:
         <div className="space-y-2.5">
           <p className="font-medium text-amber-800">ColdDoor doesn&apos;t know {need.length === 1 ? "this one" : "these"}. Type {need.length === 1 ? "it" : "them"} once:</p>
           {need.map((m) => (
-            <Field key={m.id} m={m} value={typed[m.id] ?? ""} onChange={(v) => setTyped((t) => ({ ...t, [m.id]: v }))} />
+            <Field key={m.id} m={m} value={valueOf(m)} onChange={(v) => setTyped((t) => ({ ...t, [m.id]: v }))} />
           ))}
         </div>
       )}
@@ -225,7 +260,7 @@ export function BatchPanel({ item, send, onSubmitted }: { item: BatchItem; send:
           </summary>
           <div className="mt-2 space-y-2.5">
             {optional.map((m) => (
-              <Field key={m.id} m={m} value={typed[m.id] ?? ""} onChange={(v) => setTyped((t) => ({ ...t, [m.id]: v }))} />
+              <Field key={m.id} m={m} value={valueOf(m)} onChange={(v) => setTyped((t) => ({ ...t, [m.id]: v }))} />
             ))}
           </div>
         </details>

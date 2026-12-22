@@ -161,6 +161,10 @@ export function ApplyToday({
   extension,
   autoSubmit,
   autoConsent,
+  formsByClaude,
+  claudeReady,
+  applyDaily,
+  applyHour,
 }: {
   items: ApplyItem[];
   target: number;
@@ -169,17 +173,24 @@ export function ApplyToday({
   extension: boolean;
   /** submit by itself when nothing is missing and there's no CAPTCHA (your switch) */
   autoSubmit: boolean;
+  /** the extension makes every choice on the form for you (privacy boxes, "prefer not to say", Yes/No from your résumé) */
   autoConsent: boolean;
+  /** application forms are answered by Claude (your Claude credits) */
+  formsByClaude: boolean;
+  /** Claude is connected in Settings */
+  claudeReady: boolean;
+  /** the extension starts today's list by itself once a day, from applyHour (your time) */
+  applyDaily: boolean;
+  applyHour: number;
 }) {
-  const [auto, setAuto] = useState(autoSubmit);
-  const [consent, setConsent] = useState(autoConsent);
-  const saveAuto = (submit: boolean, tick: boolean) => {
-    const was = [auto, consent] as const;
-    setAuto(submit);
-    setConsent(submit && tick);
-    void setAutoApplyAction(submit, tick).catch(() => {
-      setAuto(was[0]);
-      setConsent(was[1]);
+  const [sw, setSw] = useState({ submit: autoSubmit, choose: autoConsent, claude: formsByClaude, daily: applyDaily, hour: applyHour });
+  const auto = sw.submit;
+  const save = (next: Partial<typeof sw>) => {
+    const was = sw;
+    const now = { ...sw, ...next };
+    setSw(now);
+    void setAutoApplyAction(now.submit, now.choose, { claude: now.claude, daily: now.daily, hour: now.hour }).catch(() => {
+      setSw(was);
       setNote("Couldn't save that switch. Try again.");
     });
   };
@@ -189,6 +200,7 @@ export function ApplyToday({
   const [extReady, setExtReady] = useState(false); // the extension is in this browser and connected
   const [version, setVersion] = useState<string | undefined>(undefined);
   const batchOk = extReady && canBatch(version);
+  const dailyOk = extReady && canBatch(version, 3); // the extension starts by itself from 1.3
   const batch = useBatch(batchOk);
   const [starting, setStarting] = useState(false);
   useEffect(() => {
@@ -291,23 +303,61 @@ export function ApplyToday({
             )}
           </div>
           {batchOk && (
-            <div className="mt-3 space-y-1.5 border-t border-brand-100 pt-3 text-xs">
+            <div className="mt-3 space-y-2 border-t border-brand-100 pt-3 text-xs leading-relaxed">
               <label className="flex items-start gap-2">
-                <input type="checkbox" className="mt-0.5 accent-brand-600" checked={auto} onChange={(e) => saveAuto(e.target.checked, consent)} />
+                <input type="checkbox" className="mt-0.5 accent-brand-600" checked={sw.choose} onChange={(e) => save({ choose: e.target.checked })} />
+                <span>
+                  <strong>Choose everything for me.</strong> Lists, tick boxes and Yes/No questions are answered from your résumé and profile, privacy boxes for the
+                  application are ticked, and &ldquo;prefer not to say&rdquo; is picked for personal questions you haven&apos;t answered. Statements that give rights
+                  away always wait for you, and so does anything the AI isn&apos;t sure of (you confirm it once).
+                </span>
+              </label>
+              <label className="flex items-start gap-2">
+                <input type="checkbox" className="mt-0.5 accent-brand-600" checked={sw.submit} onChange={(e) => save({ submit: e.target.checked })} />
                 <span>
                   <strong>Submit by itself</strong> when nothing is missing and there&apos;s no CAPTCHA. AI answers go out without you reading them first; each job keeps a
                   copy of what was sent.
                 </span>
               </label>
-              {auto && (
-                <label className="flex items-start gap-2 pl-6">
-                  <input type="checkbox" className="mt-0.5 accent-brand-600" checked={consent} onChange={(e) => saveAuto(true, e.target.checked)} />
+              {(claudeReady || sw.claude) && (
+                <label className="flex items-start gap-2">
+                  <input type="checkbox" className="mt-0.5 accent-brand-600" checked={sw.claude} onChange={(e) => save({ claude: e.target.checked })} />
                   <span>
-                    Also tick privacy boxes for me (the ones about handling my data for the application). Legal statements always wait for me. Without this, forms with a
-                    privacy box wait too.
+                    <strong>Claude answers the forms</strong> (uses your Claude API credits, a few cents a form; Gemini when Claude can&apos;t).
+                    {!claudeReady && " Claude isn't connected now, so Gemini answers."}
                   </span>
                 </label>
               )}
+              <div className="flex items-start gap-2">
+                <input
+                  id="apply-daily"
+                  type="checkbox"
+                  className="mt-0.5 accent-brand-600"
+                  checked={sw.daily}
+                  disabled={!dailyOk && !sw.daily}
+                  onChange={(e) => save({ daily: e.target.checked })}
+                />
+                <span>
+                  <label htmlFor="apply-daily">
+                    <strong>Apply every day</strong>
+                  </label>{" "}
+                  from{" "}
+                  <select
+                    aria-label="Hour to start"
+                    className="rounded border border-line bg-white px-1 py-0.5 text-xs"
+                    value={sw.hour}
+                    onChange={(e) => save({ hour: Number(e.target.value) })}
+                  >
+                    {Array.from({ length: 24 }, (_, h) => (
+                      <option key={h} value={h}>
+                        {`${String(h).padStart(2, "0")}:00`}
+                      </option>
+                    ))}
+                  </select>
+                  : the extension starts today&apos;s list by itself while this browser is open, with the switches above. Only jobs posted in the last week are on it.
+                  {!dailyOk && " Needs extension 1.3 or later: update it in Settings."}
+                </span>
+              </div>
             </div>
           )}
         </div>

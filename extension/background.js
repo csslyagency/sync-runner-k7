@@ -228,7 +228,32 @@ async function runBatch() {
 }
 chrome.alarms?.onAlarm.addListener((a) => {
   if (a.name === "batch") void runBatch();
+  if (a.name === "daily") void dailyStart();
 });
+
+// ---------------------------------------------------------------- "Apply every day"
+/** Your own day in this browser (2026-12-22). */
+const today = () => {
+  const d = new Date();
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+};
+/**
+ * Once a day, from the hour you chose in ColdDoor, today's list starts by itself while the browser is
+ * open, with your switches: every job is filled, and submitted by itself only when you switched that
+ * on and nothing is missing and there's no CAPTCHA. The rest wait for you on the Dashboard.
+ */
+async function dailyStart() {
+  if ((await chrome.storage.local.get("dailyDay")).dailyDay === today()) return;
+  if (!(await getConfig()).key) return;
+  const d = await api("daily").catch(() => null);
+  if (!d?.on || new Date().getHours() < (Number.isInteger(d.hour) ? d.hour : 10)) return;
+  await chrome.storage.local.set({ dailyDay: today() });
+  const jobs = Array.isArray(d.jobs) ? d.jobs : [];
+  if (jobs.length) await addToBatch(jobs, d.submit === true);
+}
+// asked every 20 minutes; alarms can be lost when the browser restarts, so they're set again then
+const keepDaily = () => chrome.alarms?.create("daily", { delayInMinutes: 1, periodInMinutes: 20 });
+chrome.runtime.onStartup?.addListener(() => void keepDaily());
 
 /** Waits for a tab to finish loading (30 s at most). */
 async function loaded(tabId) {
@@ -461,6 +486,7 @@ chrome.commands.onCommand.addListener(async (command, tab) => {
 });
 
 chrome.runtime.onInstalled.addListener(async ({ reason }) => {
+  void keepDaily();
   if (reason !== "install") return;
   const { key } = await getConfig();
   if (!key) chrome.runtime.openOptionsPage();

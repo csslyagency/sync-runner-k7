@@ -78,6 +78,7 @@ Nothing is dropped or rewritten, so the previous code runs fine on the new schem
 3. **LinkedIn alerts** (optional): set job alerts on LinkedIn, then Settings → Gmail → *List the jobs in my LinkedIn job-alert emails*.
 4. **Extension**: after the release, download it again from Settings → Browser extension, unzip it over the old folder, and press reload on the extensions page (the connection is kept). For company sites outside the usual careers services, the extension's settings have *Allow on every site* so jobs opened from ColdDoor fill themselves there too.
 5. **cron-job.org** can stay as it is (hourly); GitHub's own schedule now adds runs at :01, :21 and :41.
+6. **cron-job.org every 20 minutes** (22 Dec): GitHub's schedule turned out to fire only about 6 times a day, so the 20 minutes need the outside trigger. In cron-job.org, open the job that starts *Refresh and autopilot*, set its schedule to every 20 minutes (minutes 5, 25 and 45), and save. Keep the daily full refresh as it is.
 
 ## Limits and costs
 
@@ -135,6 +136,15 @@ Tests only: `GMAIL_IMAP_HOST`, `GMAIL_IMAP_PORT` point the Gmail reader at a loc
 
 **Answers typed once.** What ColdDoor doesn't know shows in its box on the page and on the Dashboard; type it once and it goes into the form and is kept (Profile → Answers for application forms → *Answers saved from application forms*, editable). Every later form with the same question gets it, and the AI uses it for similar questions. Gender, date of birth and the like fill only from what you typed and are never sent to the AI. Consent and legal boxes are never kept or ticked for you.
 
+**The AI's answers come in time.** On the live site these requests ran into the server's 60-second limit: Google's library has no time limit of its own, and when Gemini said its limit per minute was used up, ColdDoor waited it out, up to 65 seconds. A browser also stops an extension that waits longer than 30 seconds for a reply. For the extension nothing is waited out now (`geminiSoon`, `lib/ai.ts`):
+
+- Gemini busy or failing: the fallback model answers at once (Claude, when it's connected and Gemini asks to wait a minute).
+- Gemini slow: after 13 seconds the fallback model starts alongside it. The main model's answer still wins if it comes within 23 seconds.
+- The extension has a reply within 26 seconds (`inTime`, `app/api/ext/[op]/route.ts`). What isn't finished by then is written after the reply and saved, so *Fill again* on that page puts it in at once. The same form asked twice is written once.
+- When it took long, the server's log says why: models, error codes and seconds, nothing of the form or the profile.
+
+Cover letters and interview answers asked for on a job's page still wait for the main model. Every other AI request now gives up after two minutes instead of never.
+
 **Fill these for me** (Dashboard → Apply today). The extension opens each job on the list in the background, two at a time, fills it (details, résumé, AI answers, saved answers) and shows each one on the Dashboard with everything that goes out. You type what's missing, tick any consent, and press *Submit* for that application (or let it submit by itself, below): the extension presses the form's own Submit, checks the site confirmed it, and marks the job applied. An error, another step, a sign-in or a CAPTCHA sends you to the page.
 
 **Submit by itself** (Dashboard, off until switched on). A filled application is submitted without a click when nothing required is missing, the résumé went in and there's no CAPTCHA. Everything else waits on the Dashboard. It also waits when:
@@ -167,7 +177,7 @@ What made it slow, measured on real-size data (8,000 jobs, 700 emails) against a
 - **Nothing until all of it.** On a full load the menu and the page's outline now go first (`afterFrame`, `lib/tenant.ts`).
 - **Small buttons sent the whole page back.** Save, Hide, Not for me and Mark read save quietly, and the page refreshes once, 1.5 s after the last tap.
 - **Early taps.** On a first visit over slow internet, a tap before the scripts arrived was lost. It's remembered, shown, and carried out (`lib/early-taps.ts`).
-- **Waking up.** Vercel puts a server function to sleep after a few quiet minutes, and the next visit waits while all of it is loaded. Every function carried Chromium for résumé PDFs: 80 MB for the pages, 66 MB for "not found". On the live site (21 Dec, before this change) five functions that had been idle took 1.6–2.0 s for their first answer and 0.1 s after that. Chromium now ships with `/api/print` alone (`next.config.ts`, `lib/print-hosted.ts`), and the pages' function is about 7 MB. **Only `app/api/print/route.ts` may import `lib/print-hosted.ts`, and its `maxDuration` must stay different from every other route's: Vercel packs routes with the same limit into one function.** After a change there, `npx vercel inspect <deployment>` shows the sizes.
+- **Waking up.** Vercel puts a server function to sleep after a few quiet minutes, and the next visit waits while all of it is loaded. Every function carried Chromium for résumé PDFs: 80 MB for the pages, 66 MB for "not found". On the live site, functions that had been idle for about ten minutes took 1.6–2.6 s for their first answer (up to 4.6 s after some hours) and 0.1 s after that. Chromium now ships with `/api/print` alone (`next.config.ts`, `lib/print-hosted.ts`): the pages' function is 12 MB, and after 20 quiet minutes the first answer takes 0.8–1.1 s. **Only `app/api/print/route.ts` may import `lib/print-hosted.ts`, and its `maxDuration` must stay different from every other route's: Vercel packs routes with the same limit into one function.** After a change there, `npx vercel inspect <deployment>` shows the sizes.
 
 Timed with real taps, from finger down to the finished page, both versions side by side. "Slow" is 400 kbit/s with 0.4 s delay.
 
@@ -193,10 +203,39 @@ Checked: 25 result sets identical between the old and new code on the same data 
 
 **Résumé PDFs on Vercel** are made by `/api/print`. The app calls it with an HMAC of the HTML it sends (`lib/print-key.ts`, made with `FOUNDERLINE_SESSION_SECRET`, or `APP_PASSWORD` without accounts), good for two minutes; anything else gets a 401. The first PDF after a quiet spell takes a little longer than before, because that function has to wake up too. `COLDDOOR_URL` sets the address the app calls (default: the live site).
 
+## Forms filled by the AI, and applying every day (22 Dec, extension 1.3.0)
+
+**What was reported.** On a Greenhouse form the résumé failed with "Cannot read properties of undefined (reading 'uploadFile')", Country and Location (City) stayed empty, the lists weren't picked and "Java years" got the total experience. On a Keka form the phone code, the skills and the consent box stayed empty.
+
+**A new form filler** (`extension/form.js`, replacing `fill.js`; the page box moved to `extension/panel.js`). It reads every field the way a person sees it, through shadow roots and frames, with its label, hint, options and whether it's required. It knows plain inputs and lists, and also the drawn ones careers sites use: react-select (Greenhouse, Workable, Ashby), Select2 and Chosen over a hidden list (Keka), Zoho's own components, downshift and Radix lists (Recruitee), Yes/No buttons, tick-box groups, phone boxes with a country list (intl-tel-input, react-phone-number-input), tag boxes for skills, places offered as you type (Lever, Zoho), dates, and boxes that take plain figures only.
+
+- **Only clear facts are filled by rule:** names, email, phone and its country code (+91 from your number), links, country, city and location (Bengaluru also as Bangalore), notice period, current and expected pay (LPA, lakhs or plain figures, whatever the box takes), earliest start, total years and skills. A question that only looks like one of these ("Java years", "holding offer", "last working day") goes to the AI.
+- **The AI answers the rest in one go,** lists and tick boxes included, from your résumé, Profile and standard answers. Years in a technology are counted from the résumé (0 when it isn't there), "Yes" only when the résumé shows it, "how did you hear" from where ColdDoor found the job. Each answer says how sure it is: *known* (your documents say it), *chosen* (a sensible pick) or *unsure* (a fact about you nothing settles, like a UAN or nationality). An unsure one is filled as a suggestion, marked amber, and the application waits until you confirm it once; it's then kept for every later form.
+- **The résumé goes in once the page is ready for it.** Greenhouse fetches its upload settings only after the page has loaded; a file given earlier was ignored or hit that error. The filler waits for the page to settle, offers the file again if the page didn't take it (up to 30 seconds), and tells "shown in the box" from "the site complained".
+- **Things the site says back are read.** A box that complains ("Please enter a valid amount") gets plain figures; a list that only takes known skills gets only those.
+- **A page that shows its own pop-up** (Keka does when it can't read a résumé) holds everything until it's closed: after 100 seconds the job is given back to you with that reason, and the rest of the list goes on.
+
+**Switches** (Dashboard → Apply today; all off until you switch them on):
+
+- *Choose everything for me*: lists, tick boxes and Yes/No questions are answered, privacy boxes about the application are ticked, and "prefer not to say" is picked for personal questions you haven't answered. Statements that give rights away (arbitration, data sharing, marketing) always wait for you, and so does anything unsure. Gender only ever comes from what you typed.
+- *Submit by itself*: as before, only when nothing is missing and there's no CAPTCHA.
+- *Claude answers the forms* (shown when Claude is connected): Claude writes the form answers and the cover letter, on your Claude API credits (a few cents a form with Opus 5.5); Gemini steps in when Claude can't. A Claude.ai subscription doesn't cover the API.
+- *Apply every day from [hour]*: the extension starts today's list by itself once a day, from that hour in your browser's time, while the browser is open, with the switches above. It asks ColdDoor every 20 minutes (`GET /api/ext/daily`) and starts once per day.
+
+**Jobs older than a week are hidden** (Settings → Latest jobs first → *Hide jobs posted more than (days) ago*, 7 unless you change it; 0 shows every age). They leave the Jobs list, today's apply list and the daily start, and no new first email is written about them; an approved first email about one goes back to To review with the reason. Saved and applied jobs stay, follow-ups in a running thread still go, and nothing is deleted: raise the number and they come back.
+
+**The 20-minute refresh wasn't happening.** Runs came hourly at :05 from cron-job.org; GitHub's own 20-minute schedule fired about 6 times a day instead of 72 (it drops scheduled runs under load). And a run skipped itself when the previous one had *finished* less than 15 minutes before, so a long hourly run pushed out the next one. Now the skip counts from when the previous run *started* (`scripts/refresh-all.ts`). What's left is your step 6 below.
+
+**Tests.** The filler on ten real application forms (two Greenhouse, two Ashby, Lever, Keka, Zoho Recruit, Workable, Recruitee, Breezy) with a made-up person, in a separate browser where everything that could send anything was blocked and uploads answered by a stand-in: every field filled on all ten, except optional marketing boxes (left alone on purpose) and the Keka résumé (its upload was blocked). Nothing was submitted. Then: 51 checks of the background list (daily start included), the background fill, all 15 suites (the Claude, claim and freshness ones updated for the changes above), the answers request against the built app (8), and end to end with the real extension 1.3.0 against local sample employers (7): three jobs filled and sent by themselves, the slow one included, each employer once.
+
+**Not done:** forms split over several pages with a *Next* button still come back to you after the first page (the filler fills each page when you press the ColdDoor icon there). Sign-in sites (Workday and the like) and CAPTCHAs stay yours.
+
+**Your steps for this one:** update the extension (step 4 above), then switch on what you want on the Dashboard. For Claude to answer forms, connect it in Settings → Claude first.
+
 ## Release (needs your approval)
 
 1. Merge the branch into `main` and push `main` to the public repository (the hourly runner uses it).
 2. Deploy the website from the CLI: `npx vercel deploy --prod --yes -Q ~/.vercel-founderline` (pushing doesn't deploy).
 3. Reload the extension as in *Your steps*.
 
-**Rollback:** redeploy the previous Vercel deployment (main `0c27cf8`) and push the previous `main` to the public repository; the database changes are additive, so the old code keeps working.
+**Rollback:** redeploy the previous Vercel deployment and push the previous `main` to the public repository (before the 22 Dec release: main `e3e0b97`, deployment `founderline-pz81ncrp3`); the database changes are additive, so the old code keeps working. The extension 1.2.0 keeps working with the new server; 1.3.0 needs the new server for *Apply every day*.

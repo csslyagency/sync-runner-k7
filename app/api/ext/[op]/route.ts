@@ -1,6 +1,7 @@
+import { after } from "next/server";
 import { aiReady } from "@/lib/ai";
-import { appliedCounts, applyPerDay, nextOnApplyList } from "@/lib/apply-list";
-import { claudeReady } from "@/lib/claude";
+import { appliedCounts, applyPerDay, applyToday, nextOnApplyList } from "@/lib/apply-list";
+import { claudeConnected, claudeReady } from "@/lib/claude";
 import {
   answersFor,
   cachedKit,
@@ -40,9 +41,27 @@ import { listSavedAnswers, saveAnswer } from "@/lib/saved-answers";
  */
 
 export const dynamic = "force-dynamic";
-export const maxDuration = 60; // writing an apply kit takes Gemini a few seconds
+export const maxDuration = 120; // the AI may go on writing after the reply (inTime)
 
 type Ctx = { params: Promise<{ op: string }> };
+
+/** The browser stops an extension that waits longer than 30 seconds for a reply, so it always gets one before. */
+const REPLY_MS = 26_000;
+/** read after "the AI couldn't:" and "Cover letter not written:" */
+const STILL_WRITING = "it's still writing. In a minute, press the ColdDoor icon on the page and choose Fill again";
+
+/** What the AI writes, or null when it needs longer: it then finishes after the reply, and is saved for the next try. */
+async function inTime<T extends object>(work: Promise<T>): Promise<T | null> {
+  let timer: NodeJS.Timeout | undefined;
+  const late = new Promise<null>((r) => (timer = setTimeout(() => r(null), REPLY_MS)));
+  try {
+    const done = await Promise.race([work, late]);
+    if (!done) after(() => work.then(() => undefined, () => undefined));
+    return done;
+  } finally {
+    clearTimeout(timer);
+  }
+}
 
 const idOf = (v: unknown): number | null => {
   const n = Number(v);
@@ -83,6 +102,16 @@ export async function GET(req: Request, { params }: Ctx) {
       });
     }
     if (op === "search") return json({ jobs: searchJobs(q.get("q") ?? "") });
+    if (op === "daily") {
+      // "Apply every day": the extension asks now and then; it starts the list once a day, from your hour
+      const s = getSettings();
+      if (!s.apply_daily) return json({ on: false });
+      const t = applyToday();
+      const jobs = t.items
+        .filter((i) => i.apply && /^https?:\/\//i.test(i.apply) && (!i.mark || i.mark === "saved"))
+        .map((i) => ({ job: i.id, url: i.apply, title: i.title, company: i.company }));
+      return json({ on: true, day: t.day, hour: s.apply_daily_hour, submit: s.auto_submit, jobs });
+    }
     if (op === "resume") {
       const pick = resumeFor(idOf(q.get("job")));
       if (!pick) return json({ error: "No résumé yet. Upload one on the Best fit page." }, 404);
@@ -125,10 +154,11 @@ export async function POST(req: Request, { params }: Ctx) {
         kit: m.job ? cachedKit(m.job.id) : null,
         history: m.job ? companyHistory(m.job.id) : null,
         saved: savedList(),
-        autoConsent: getSettings().auto_submit && getSettings().auto_consent,
+        autoConsent: getSettings().auto_consent, // "choose for me": privacy boxes, "I confirm", "prefer not to say"
+        claudeForms: getSettings().forms_by_claude && claudeConnected(),
         gemini: aiReady(), // "an AI can write" (the name older extensions read)
         claude: claudeReady(),
-        aiAnswers: getSettings().ai_form_answers && aiReady(),
+        aiAnswers: getSettings().ai_form_answers && (aiReady() || (getSettings().forms_by_claude && claudeConnected())),
         resume: resume ? { filename: resume.filename, label: resume.label } : null,
         applied: appliedCounts(),
         perDay: applyPerDay(),
@@ -138,8 +168,8 @@ export async function POST(req: Request, { params }: Ctx) {
       const id = idOf(b.job);
       if (!id || !extJob(id)) return json({ error: "Pick the job first." }, 400);
       try {
-        const kit = await kitForJob(id, b.fresh === true);
-        return json({ kit });
+        const kit = await inTime(kitForJob(id, b.fresh === true));
+        return kit ? json({ kit }) : json({ error: STILL_WRITING }, 503);
       } catch (e) {
         return json({ error: (e as Error).message || "Gemini couldn't write it just now. Try again in a minute." }, 502);
       }
@@ -151,7 +181,8 @@ export async function POST(req: Request, { params }: Ctx) {
       const questions = cleanQuestions(b.questions);
       if (!questions.length) return json({ answers: {} });
       try {
-        return json(await answersFor(id, questions, b.fresh === true));
+        const out = await inTime(answersFor(id, questions, b.fresh === true));
+        return out ? json(out) : json({ error: STILL_WRITING }, 503);
       } catch (e) {
         return json({ error: (e as Error).message || "The AI couldn't answer just now. Try again in a minute." }, 502);
       }

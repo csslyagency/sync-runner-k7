@@ -1,6 +1,7 @@
 import crypto from "node:crypto";
 import { getUser, homeDb, tenantOf } from "./accounts";
-import { aiReady, applyKit, formAnswers, type ApplyKit, type FormQuestion } from "./ai";
+import { aiReady, applyKit, EXTENSION_WAIT_MS, formAnswers, type AnswerBasis, type ApplyKit, type FormQuestion } from "./ai";
+import { claudeConnected } from "./claude";
 import { db, now, parseJson } from "./db";
 import { getFile } from "./files";
 import { boardsIn } from "./ingest/ats";
@@ -9,7 +10,7 @@ import { getProfile } from "./profile";
 import { resumeVersions, versionForRole, VERSION_LABELS, VERSIONS } from "./resume-versions";
 import { savedForAi } from "./saved-answers";
 import { getSettings, putSetting, setting } from "./settings";
-import { currentTenant, multiUser, NoTenantError, runAs } from "./tenant";
+import { currentTenant, multiUser, NoTenantError, runAs, tenantBag } from "./tenant";
 
 /**
  * The browser extension ("Apply helper"): it fills a careers-page form from your ColdDoor
@@ -464,6 +465,19 @@ export function markApplied(jobId: number, applied: boolean): JobMark | null {
 /** Who wrote something, for the extension: "Gemini" or "Claude". */
 export const writerName = (model: string | null | undefined) => (!model ? null : model.startsWith("claude") ? "Claude" : "Gemini");
 
+/**
+ * What the AI is writing for this person right now. A form filled again before it's done waits for
+ * the same answer: it isn't written (or paid for) twice.
+ */
+function writing<T>(what: string, write: () => Promise<T>): Promise<T> {
+  const now = (tenantBag<{ __flWriting?: Map<string, Promise<unknown>> }>().__flWriting ??= new Map());
+  const same = now.get(what) as Promise<T> | undefined;
+  if (same) return same;
+  const work = write().finally(() => now.delete(what));
+  now.set(what, work);
+  return work;
+}
+
 /** The job's apply kit (cover letter, why this company, one-line pitch): cached, or written now (Gemini, or Claude when Gemini can't). */
 export async function kitForJob(jobId: number, fresh = false): Promise<ApplyKit & { by?: string | null }> {
   const cached = fresh ? null : cachedAi(jobId, "kit");
@@ -471,9 +485,11 @@ export async function kitForJob(jobId: number, fresh = false): Promise<ApplyKit 
   if (!aiReady()) throw new Error("Connect Gemini (or Claude) in ColdDoor → Settings first.");
   const j = jobDetail(jobId);
   if (!j) throw new Error("Job not found");
-  const { kit, model } = await applyKit(getProfile(), getSettings(), j);
-  saveAi(jobId, "kit", JSON.stringify(kit), model);
-  return { ...kit, by: writerName(model) };
+  return writing(`kit:${jobId}`, async () => {
+    const { kit, model } = await applyKit(getProfile(), getSettings(), j, EXTENSION_WAIT_MS);
+    saveAi(jobId, "kit", JSON.stringify(kit), model);
+    return { ...kit, by: writerName(model) };
+  });
 }
 
 export function cachedKit(jobId: number): ApplyKit | null {
@@ -485,31 +501,32 @@ export function cachedKit(jobId: number): ApplyKit | null {
 
 /**
  * Questions never sent to the AI, whatever the page says (the extension already leaves them, this
- * is the second lock): personal and protected details, legal statements, consent, referrals.
+ * is the second lock): personal and protected details, ID numbers, consent and legal statements.
  */
 const NEVER_ANSWER =
-  /\b(gender|sex|race|racial|ethnic\w*|hispanic|latin[oax]|veteran|disabilit\w*|disabled|sexual orientation|lgbt\w*|transgender|pronouns?|date of birth|birth ?date|dob|age|how old|religio\w*|caste|marital|pregnan\w*|criminal|convict\w*|felony|social security|ssn|aadhaa?r|pan (card|number)|passport|national id|salary history|signature|initials|captcha|password|otp|consent|agree|acknowledge|certify|declar\w*|attest\w*|background check|referr\w*|referred|how did you (hear|find|learn)|where did you (hear|find|see))\b/i;
+  /\b(gender|sex|race|racial|ethnic\w*|hispanic|latin[oax]|veteran|disabilit\w*|disabled|sexual orientation|lgbt\w*|transgender|pronouns?|date of birth|birth ?date|dob|how old|religio\w*|caste|marital|pregnan\w*|social security|ssn|aadhaa?r|pan (card|number)|passport (number|no)|national id|salary history|signature|initials|captcha|password|otp|consent|i agree|acknowledge|certify|declar\w*|attest\w*|background (check|verification))\b/i;
 
-const QUESTION_TYPES: FormQuestion["type"][] = ["short", "long", "select", "radio", "combo"];
+const QUESTION_TYPES: FormQuestion["type"][] = ["short", "long", "select", "radio", "combo", "multi", "tags", "tick", "number", "date"];
 const clean = (v: unknown, max: number) => (typeof v === "string" ? v.replace(/\s+/g, " ").trim().slice(0, max) : "");
 
-/** The questions the extension sent, checked: known shapes only, never a protected or legal question, 25 at most. */
+/** The questions the extension sent, checked: known shapes only, never a protected or legal question, 60 at most. */
 export function cleanQuestions(raw: unknown): FormQuestion[] {
   if (!Array.isArray(raw)) return [];
   const out: FormQuestion[] = [];
-  for (const r of raw.slice(0, 40)) {
+  for (const r of raw.slice(0, 80)) {
     if (!r || typeof r !== "object") continue;
     const o = r as Record<string, unknown>;
     const id = typeof o.id === "string" && /^[\w-]{1,48}$/.test(o.id) ? o.id : null;
     const type = QUESTION_TYPES.find((t) => t === o.type) ?? null;
-    const label = clean(o.label, 400);
+    const label = clean(o.label, 500);
     if (!id || !type || label.length < 3 || NEVER_ANSWER.test(label)) continue;
-    const options = Array.isArray(o.options) ? o.options.map((x) => clean(x, 150)).filter(Boolean).slice(0, 30) : undefined;
-    if ((type === "select" || type === "radio") && (!options || options.length < 2)) continue;
-    if (options?.some((x) => NEVER_ANSWER.test(x) && /^(i )?(agree|consent|acknowledge|certify|declare)/i.test(x))) continue; // a consent choice
+    const options = Array.isArray(o.options) ? [...new Set(o.options.map((x) => clean(x, 200)).filter(Boolean))].slice(0, 60) : undefined;
+    if ((type === "select" || type === "radio" || type === "multi") && (!options || options.length < (type === "multi" ? 1 : 2))) continue;
+    if (options?.some((x) => /^(i )?(agree|consent|acknowledge|certify|declare)/i.test(x))) continue; // a consent choice
     const max = typeof o.max === "number" && Number.isInteger(o.max) && o.max > 0 ? Math.min(20_000, o.max) : undefined;
-    out.push({ id, label, type, options, max, required: o.required === true });
-    if (out.length >= 25) break;
+    const help = clean(o.help, 500) || undefined;
+    out.push({ id, label, help, type, options: options?.length ? options : undefined, max, required: o.required === true });
+    if (out.length >= 60) break;
   }
   return out;
 }
@@ -520,39 +537,56 @@ function questionKey(q: FormQuestion): string {
   return `qa:${crypto.createHash("sha1").update(text).digest("hex").slice(0, 20)}`;
 }
 
+type Written = { answer: string | string[]; basis: AnswerBasis };
+
 /**
  * Answers for a form's own questions: saved ones first (per job, so filling again costs nothing),
- * the rest written in one AI call (Gemini, or Claude when Gemini can't). An empty answer means
- * "the profile doesn't say: leave it for the candidate".
+ * the rest written in one AI call. An empty answer means "the profile doesn't say: leave it for the
+ * candidate"; basis "unsure" means it's a likely answer the candidate confirms once.
  */
 export async function answersFor(
   jobId: number | null,
   questions: FormQuestion[],
   fresh = false,
-): Promise<{ answers: Record<string, string>; by: string | null; saved: number }> {
-  const answers: Record<string, string> = {};
+): Promise<{ answers: Record<string, string | string[]>; basis: Record<string, AnswerBasis>; by: string | null; saved: number }> {
+  const answers: Record<string, string | string[]> = {};
+  const basis: Record<string, AnswerBasis> = {};
   const todo: FormQuestion[] = [];
   let saved = 0;
   for (const q of questions) {
     const hit = jobId && !fresh ? cachedAi(jobId, questionKey(q)) : null;
     if (hit) {
-      answers[q.id] = (JSON.parse(hit.content) as { answer?: string }).answer ?? "";
+      const w = JSON.parse(hit.content) as Partial<Written>;
+      answers[q.id] = w.answer ?? "";
+      basis[q.id] = w.basis ?? "known";
       saved++;
     } else todo.push(q);
   }
-  if (!todo.length) return { answers, by: null, saved };
-  if (!aiReady()) throw new Error("Connect Gemini (or Claude) in ColdDoor → Settings to have these answered.");
+  if (!todo.length) return { answers, basis, by: null, saved };
+  if (!aiReady() && !(getSettings().forms_by_claude && claudeConnected())) throw new Error("Connect Gemini (or Claude) in ColdDoor → Settings to have these answered.");
   const a = getAnswers();
   // answers you typed on other forms count as facts too (personal ones never go to the AI)
   const standard = { ...Object.fromEntries((Object.keys(ANSWER_LABELS) as (keyof typeof ANSWER_LABELS)[]).map((k) => [ANSWER_LABELS[k], a[k]])), ...savedForAi() };
   const j = jobId ? jobDetail(jobId) : null;
-  const out = await formAnswers(getProfile(), standard, j, todo);
+  const v = fillValues();
+  const facts = { name: v.full_name, email: v.email, phone: v.dial_code && !/^\+/.test(v.phone) ? `${v.dial_code} ${v.phone}` : v.phone, location: v.location, source: j?.source ?? null };
+  // by question, not by the page's field ids: those can differ when the form is filled again
+  const out = await writing(`answers:${jobId}:${todo.map(questionKey).sort().join()}`, async () => {
+    const written = await formAnswers(getProfile(), standard, j, todo, facts);
+    const byQuestion = new Map<string, Written>();
+    for (const q of todo) {
+      const w: Written = { answer: written.answers[q.id] ?? "", basis: written.basis[q.id] ?? "known" };
+      byQuestion.set(questionKey(q), w);
+      if (jobId) saveAi(jobId, questionKey(q), JSON.stringify({ ...w, question: q.label }), written.model);
+    }
+    return { byQuestion, model: written.model };
+  });
   for (const q of todo) {
-    const answer = out.answers[q.id] ?? "";
-    answers[q.id] = answer;
-    if (jobId) saveAi(jobId, questionKey(q), JSON.stringify({ answer, question: q.label }), out.model);
+    const w = out.byQuestion.get(questionKey(q));
+    answers[q.id] = w?.answer ?? "";
+    basis[q.id] = w?.basis ?? "known";
   }
-  return { answers, by: writerName(out.model), saved };
+  return { answers, basis, by: writerName(out.model), saved };
 }
 
 // ---------------------------------------------------------------- what you already did at this company

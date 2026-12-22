@@ -224,8 +224,12 @@ export interface Settings {
   claude_daily_usd: number; // Claude's spending limit for any 24 hours, in US dollars
   claude_monthly_usd: number; // Claude's budget for the calendar month, in US dollars (0 = only the 24-hour limit)
   auto_submit: boolean; // "Fill these for me" also submits an application when nothing is missing and there's no CAPTCHA (off until you switch it on)
-  auto_consent: boolean; // …and ticks plain privacy / data-processing consent boxes, as you allowed once for all (never legal statements)
+  auto_consent: boolean; // the extension makes every choice for you: privacy and consent boxes, "I confirm this is true", "prefer not to say" (never agreements that give rights away)
   ai_form_answers: boolean; // the browser extension asks the AI to answer an application form's own questions
+  forms_by_claude: boolean; // application forms are answered by Claude first (your Claude credits), Gemini when Claude can't
+  apply_daily: boolean; // the extension starts today's list by itself once a day, while the browser is open
+  apply_daily_hour: number; // from this hour (your time)
+  job_max_age_days: number; // jobs posted longer ago than this are hidden (and never suggested), unless saved or applied
   ai_classify_replies: boolean; // replies the rules can't sort are sorted by Gemini (a few tokens each, never Claude)
   fetch_minutes: number; // owner: how often the scheduled refresh checks for new jobs (20, 30 or 60)
   linkedin_alert_emails: boolean; // read the job lists in your LinkedIn job-alert emails (Gmail, read-only)
