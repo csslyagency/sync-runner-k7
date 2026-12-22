@@ -1,7 +1,7 @@
 import Database from "libsql";
 import fs from "node:fs";
 import path from "node:path";
-import { currentTenant, multiUser, NoTenantError, readsThisRender } from "./tenant";
+import { currentTenant, multiUser, NoTenantError, readsThisRender, type Tenant } from "./tenant";
 
 // Turso rewrites unquoted keyword-like column names in CREATE TABLE to capitals (key → KEY),
 // and results then come back as row.KEY; the quotes around "key" below keep it lowercase.
@@ -304,6 +304,20 @@ export function toPositional(sql: string): Positional | null {
 const REMOTE_IDLE_MS = 30_000;
 const STALE = /stream not found|stream expired|invalid baton|baton.*(expired|invalid)/i;
 
+/**
+ * A fault on the way to the database, not an answer from it: the session was dropped, the connection
+ * closed or the service was briefly away (22 Dec: "connection closed before message completed"
+ * stopped two workspaces mid-pass). Whether the statement ran is unknown, so only reads, and work
+ * that's safe to run twice, may be tried again.
+ */
+export const connectionLost = (err: unknown): boolean =>
+  STALE.test(String(err)) || /connection (closed|reset|refused|aborted)|closed before message|broken pipe|error sending request|operation timed out|dns error|unexpected eof|end of file before|status=(429|50[0234])/i.test(String(err));
+
+/** The next question for this database opens a new connection. */
+export function forgetConnection(t: Tenant): void {
+  (globalThis as GlobalWithDb).__flTenantDbs?.delete(t.localPath ? `file:${t.localPath}` : t.dbUrl);
+}
+
 const inTransaction = (conn: Conn) => {
   try {
     return Boolean((conn as unknown as { inTransaction: boolean }).inTransaction);
@@ -311,6 +325,17 @@ const inTransaction = (conn: Conn) => {
     return false;
   }
 };
+
+// one statement is tried at most twice: the new connection it's tried on doesn't try again itself
+let tryingAgain = false;
+function onFreshConnection<T>(work: (conn: Conn) => T): T {
+  tryingAgain = true;
+  try {
+    return work(freshConnection());
+  } finally {
+    tryingAgain = false;
+  }
+}
 
 function freshConnection(): Conn {
   if (multiUser()) {
@@ -360,7 +385,8 @@ export function withPing(conn: Conn): Conn {
   return conn;
 }
 
-const READS = { test: (sql: string) => /^\s*(SELECT|WITH)\b/i.test(sql) && !/\b(INSERT|UPDATE|DELETE|REPLACE)\s+(INTO|OR|FROM|[a-z_]+\s+SET)\b/i.test(sql) };
+/** A statement that only reads. */
+export const isRead = (sql: string): boolean => /^\s*(SELECT|WITH)\b/i.test(sql) && !/\b(INSERT|UPDATE|DELETE|REPLACE)\s+(INTO|OR|FROM|[a-z_]+\s+SET)\b/i.test(sql);
 const copy = (v: unknown): unknown => (Array.isArray(v) ? v.map((r) => ({ ...(r as object) })) : v && typeof v === "object" ? { ...v } : v);
 
 let connections = 0;
@@ -369,7 +395,8 @@ let connections = 0;
 export function wrapConnection(conn: Conn, remote: boolean = Boolean(TURSO_URL && REMOTE)): Conn {
   const id = ++connections; // part of what a render remembers: two people's databases never share an answer
   const prepare = conn.prepare.bind(conn) as (sql: string) => unknown;
-  const canRetry = (err: unknown) => Boolean(remote && STALE.test(String(err)) && !inTransaction(conn));
+  // a dropped session never ran the statement; after any other fault only a read is asked again
+  const canRetry = (err: unknown, reads = false) => Boolean(remote && !tryingAgain && (reads ? connectionLost(err) : STALE.test(String(err))) && !inTransaction(conn));
   const kept = keeper<Record<string, (...args: unknown[]) => unknown>>(remote);
   const exec = conn.exec.bind(conn);
   (conn as unknown as { exec: (sql: string) => unknown }).exec = (sql: string) => {
@@ -380,12 +407,12 @@ export function wrapConnection(conn: Conn, remote: boolean = Boolean(TURSO_URL &
     const known = kept.get(sql);
     if (known) return known;
     const p = toPositional(sql);
-    const reads = READS.test(sql);
+    const reads = isRead(sql);
     let stmt: Record<string, (...args: unknown[]) => unknown>;
     try {
       stmt = prepare(p ? p.sql : sql) as typeof stmt;
     } catch (err) {
-      if (canRetry(err)) return freshConnection().prepare(sql);
+      if (canRetry(err, true)) return onFreshConnection((c) => c.prepare(sql)); // preparing changes nothing
       throw err;
     }
     const order = (args: unknown[]) => {
@@ -413,7 +440,7 @@ export function wrapConnection(conn: Conn, remote: boolean = Boolean(TURSO_URL &
           if (key) seen!.set(key, copy(out));
           return out;
         } catch (err) {
-          if (m !== "iterate" && canRetry(err)) return (freshConnection().prepare(sql) as unknown as typeof stmt)[m](...args);
+          if (m !== "iterate" && canRetry(err, reads)) return onFreshConnection((c) => (c.prepare(sql) as unknown as typeof stmt)[m](...args));
           throw err;
         }
       };
