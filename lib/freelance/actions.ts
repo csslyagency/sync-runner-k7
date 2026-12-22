@@ -3,6 +3,7 @@ import { redirect } from "next/navigation";
 import { addNote, advanceTo, clientForOpportunity, createClient, CrmError, isStage, setStage, updateClient, type ClientInput } from "./crm";
 import { profileFromForm, saveBusinessProfile } from "./profile";
 import { archiveProposal, getProposal, markProposalSent, ProposalError, saveProposal, writeProposal } from "./proposals";
+import { sendProposal, setMailboxChoice, type MailboxKind } from "./mailbox";
 import { getOpportunity, rescoreOpportunities, setOpportunityStatus, type OpportunityStatus } from "./store";
 
 /** Freelance & Contractor actions: app/actions.ts runs them only inside such a workspace. */
@@ -132,4 +133,21 @@ export async function addClientNoteAction(clientId: number, _prev: string | null
   }
   refresh();
   return "Added.";
+}
+
+/** Send it now from the chosen mailbox (your press is the only thing that sends). */
+export async function sendProposalAction(proposalId: number): Promise<string> {
+  try {
+    const from = await sendProposal(id(proposalId));
+    refresh();
+    return `Sent from ${from}.`;
+  } catch (e) {
+    return explain(e) ?? `Couldn't send it: ${e instanceof Error ? e.message.slice(0, 160) : "try again"}.`;
+  }
+}
+
+/** Settings: send from the personal Gmail or the business address (or neither). */
+export async function setMailboxAction(kind: string): Promise<void> {
+  setMailboxChoice(kind === "personal" || kind === "business" ? (kind as MailboxKind) : null);
+  refresh();
 }

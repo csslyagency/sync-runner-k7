@@ -94,6 +94,15 @@ Other findings:
 
 Not built yet: the business mailbox (sending from the workspace's own email, and syncing client replies), automation, analytics charts, and the extension's workspace selector (phases 10, 13–15).
 
+## Fixes and the mailbox (22 Dec, later)
+
+- **Google sign-in and new workspaces failed** on the live site with "stream not found": Turso drops a connection that sits idle a few seconds, and the accounts database only checked after 30. Now any question on it that finds the connection dropped is asked again once on a new one (`retrying`, `lib/accounts.ts`), and the Google callback sends any failure back to the sign-in page with a message instead of a bare error page.
+- **The business type is gone from setting up and Settings** (optional underneath; proposals describe the sender from the business profile).
+- **Settings → Workspace** in both workspaces: switch to the other one, and choose whether sign-in opens the last one straight away.
+- **Sending email** (Freelance Settings): proposals go from your **personal Gmail** (the one connected in Regular Jobs, read from there, sharing its daily limit) or a **business address** connected in this workspace only (Google Workspace or Gmail, with an app password). The proposal editor then has *Send from …*: one proposal at a time, only when you press it (after a confirmation), never while Gmail's limit pause is on for that address, never to an address that bounced, never past about 100 in 24 hours. Sent proposals record the address they went from (`sent_via`); the client card moves to Submitted. Without a chosen mailbox, proposals are copied into your own email as before.
+- Not yet: replies to proposals sent from a business address aren't read yet (Regular Jobs' Gmail check reads only its own address).
+- Tests: 13 more checks (`mailbox-test`: the retry, setting up without a type, both mailboxes through a local stand-in mail server, the pause, no double send, bounced addresses), all 20 suites, and the browser test (37 checks) now covers the switch and the mailbox section.
+
 ## Release notes (22 Dec)
 
 - After signing in, everyone now sees the workspace chooser (*Regular Jobs* or *Freelance & Contractor*); *Next time, open the workspace I was in* skips it. Regular Jobs is unchanged.

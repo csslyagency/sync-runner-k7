@@ -51,7 +51,7 @@ export async function checkDeliveryAction(...args: Parameters<typeof impl.checkD
 }
 
 export async function connectGmailAction(...args: Parameters<typeof impl.connectGmailAction>) {
-  return withUser(() => impl.connectGmailAction(...args));
+  return withUser(() => impl.connectGmailAction(...args), { workspace: "any" }); // saved in the current workspace's own database
 }
 
 export async function gasScriptAction(...args: Parameters<typeof impl.gasScriptAction>) {
@@ -446,4 +446,12 @@ export async function setClientStageAction(...args: Parameters<typeof freelance.
 
 export async function addClientNoteAction(...args: Parameters<typeof freelance.addClientNoteAction>) {
   return withUser(() => freelance.addClientNoteAction(...args), { workspace: "freelance" });
+}
+
+export async function sendProposalAction(...args: Parameters<typeof freelance.sendProposalAction>) {
+  return withUser(() => freelance.sendProposalAction(...args), { workspace: "freelance" });
+}
+
+export async function setMailboxAction(...args: Parameters<typeof freelance.setMailboxAction>) {
+  return withUser(() => freelance.setMailboxAction(...args), { workspace: "freelance" });
 }

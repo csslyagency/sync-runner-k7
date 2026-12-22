@@ -109,12 +109,14 @@ export function tenantIn(u: UserRow, w: Workspace): Tenant {
 }
 
 /** A new Freelance & Contractor workspace: its own (empty) database, owned by this person. */
-export async function createFreelanceWorkspace(userId: number, input: { name: string; profileType: string }): Promise<Workspace> {
+export async function createFreelanceWorkspace(userId: number, input: { name: string; profileType?: string }): Promise<Workspace> {
   const u = getUser(userId);
   if (!u || u.status !== "active") throw new AccountError("Sign in again.");
   const name = input.name.replace(/\s+/g, " ").trim().slice(0, 80);
   if (!name) throw new AccountError("Give the workspace a name (your name or your business's).");
-  if (!isProfileType(input.profileType)) throw new AccountError("Pick what kind of business this is.");
+  // the kind of business is optional (22 Dec: no longer asked when setting up)
+  const kind = input.profileType ? input.profileType : null;
+  if (kind !== null && !isProfileType(kind)) throw new AccountError("Pick what kind of business this is.");
   const owned = (homeDb().prepare("SELECT COUNT(*) AS n FROM workspaces WHERE owner_user_id = ? AND archived_at IS NULL").get(userId) as { n: number }).n;
   if (owned >= MAX_FREELANCE_WORKSPACES) throw new AccountError(`You have ${owned} freelance workspaces already, the most one account can have.`);
   const db = await createPersonalDatabase({ workspace: true });
@@ -124,7 +126,7 @@ export async function createFreelanceWorkspace(userId: number, input: { name: st
     id = (
       homeDb()
         .prepare("INSERT INTO workspaces (kind, name, profile_type, owner_user_id, db_name, db_url, secret_material, created_at) VALUES ('freelance', ?, ?, ?, ?, ?, NULL, ?) RETURNING id")
-        .get(name, input.profileType, userId, db.name, db.url, at) as { id: number }
+        .get(name, kind, userId, db.name, db.url, at) as { id: number }
     ).id;
     homeDb().prepare("INSERT INTO workspace_members (workspace_id, user_id, role, created_at) VALUES (?, ?, 'owner', ?)").run(id, userId, at);
   } catch (e) {
@@ -141,8 +143,8 @@ export function updateWorkspace(userId: number, id: number, input: { name?: stri
   if (!w || w.kind === "jobs" || w.role !== "owner") throw new AccountError("Only the workspace's owner can change it.");
   const name = input.name === undefined ? w.name : input.name.replace(/\s+/g, " ").trim().slice(0, 80);
   if (!name) throw new AccountError("Give the workspace a name.");
-  const type = input.profileType === undefined ? w.profile_type : input.profileType;
-  if (!isProfileType(type)) throw new AccountError("Pick what kind of business this is.");
+  const type = input.profileType === undefined ? w.profile_type : input.profileType || null;
+  if (type !== null && !isProfileType(type)) throw new AccountError("Pick what kind of business this is.");
   homeDb().prepare("UPDATE workspaces SET name = ?, profile_type = ? WHERE id = ?").run(name, type, id);
   forgetWorkspaces(userId);
   return openableWorkspace(userId, id)!;
