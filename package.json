@@ -8,6 +8,7 @@
     "build": "node scripts/pack-extension.mjs && next build",
     "pack-extension": "node scripts/pack-extension.mjs",
     "start": "next start -p 4930",
+    "test": "node --import tsx --import ./tests/guard.mjs --test --test-reporter=spec \"tests/*.test.ts\"",
     "typecheck": "tsc --noEmit",
     "autopilot": "tsx scripts/autopilot.ts",
     "ingest": "tsx scripts/ingest.ts",
