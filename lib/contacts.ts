@@ -1,6 +1,7 @@
 import dns from "node:dns/promises";
 import { db } from "./db";
 import { getJson, getText } from "./http";
+import { robotsAllows } from "./robots";
 import { pool, type RunLogger } from "./runner";
 import { getSettings } from "./settings";
 import { extractEmails, firstName, isGenericEmail } from "./text";
@@ -36,6 +37,7 @@ const SITE_PATHS = ["", "/careers", "/jobs", "/about", "/contact", "/team"];
 export async function emailsOnSite(domain: string): Promise<string[]> {
   const found = new Set<string>();
   for (const path of SITE_PATHS) {
+    if (!(await robotsAllows(domain, path || "/"))) continue;
     const r = await getText(`https://${domain}${path}`, { timeoutMs: 8000, maxBytes: 600_000 });
     if (!r.ok) continue;
     const mailtos = [...r.text.matchAll(/mailto:([^"'?>\s]+)/gi)].map((m) => decodeURIComponent(m[1]).toLowerCase());

@@ -2,6 +2,7 @@ import crypto from "node:crypto";
 import { aiReady, fundingRounds, QuotaError } from "../ai";
 import { get, sourceCode } from "../freelance/fetch";
 import { getText } from "../http";
+import { mayRead } from "../robots";
 import type { RunLogger } from "../runner";
 import { pool } from "../runner";
 import { checkedWithinDays, markChecked, upsertCompany } from "./store";
@@ -76,6 +77,7 @@ const looksLike = (domain: string, name: string) => {
 };
 
 async function pageNames(domain: string, name: string): Promise<boolean> {
+  if (!(await mayRead(`https://${domain}/`))) return false;
   const r = await getText(`https://${domain}`, { timeoutMs: 6000, maxBytes: 120_000 });
   if (!r.ok) return false;
   const first = name.toLowerCase().split(/\s+/)[0];

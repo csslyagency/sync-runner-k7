@@ -21,7 +21,14 @@ export default async function DailyPage() {
       <PageHeader
         eyebrow="Daily searches"
         title="Ten minutes every morning"
-        subtitle="LinkedIn, Naukri, Wellfound, Indeed and Glassdoor don't allow automated collection, so ColdDoor doesn't read them. Each link opens a live search, newest first."
+        subtitle={
+          <>
+            LinkedIn, Naukri, Wellfound, Indeed and Glassdoor don&apos;t allow automated collection, so ColdDoor doesn&apos;t read them. Each link opens a live search, newest first.{" "}
+            <Link href="/sources" className="font-medium text-brand-600 hover:underline">
+              What ColdDoor does read
+            </Link>
+          </>
+        }
       />
 
       <section className="card p-5 sm:p-6">

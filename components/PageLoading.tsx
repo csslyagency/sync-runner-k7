@@ -14,6 +14,7 @@ import Outbox from "@/app/(app)/outbox/outline";
 import Profile from "@/app/(app)/profile/outline";
 import Replies from "@/app/(app)/replies/outline";
 import Settings from "@/app/(app)/settings/outline";
+import Sources from "@/app/(app)/sources/outline";
 import Startup from "@/app/(app)/startups/[id]/outline";
 import Startups from "@/app/(app)/startups/outline";
 import Welcome from "@/app/(app)/welcome/outline";
@@ -31,7 +32,7 @@ import WorkSources from "@/app/(app)/f/sources/outline";
 
 const PAGES: Record<string, ComponentType> = {
   "/": Matches, "/account": Account, "/admin": Admin, "/alerts": Alerts, "/daily": Daily, "/dashboard": Dashboard, "/fit": Fit, "/guides": Guides, "/health": Health,
-  "/jobs": Jobs, "/outbox": Outbox, "/profile": Profile, "/replies": Replies, "/settings": Settings, "/startups": Startups, "/welcome": Welcome,
+  "/jobs": Jobs, "/outbox": Outbox, "/profile": Profile, "/replies": Replies, "/settings": Settings, "/sources": Sources, "/startups": Startups, "/welcome": Welcome,
 };
 
 /** Contractor and Freelance (/c and /f): the same pages, so the same outlines. */

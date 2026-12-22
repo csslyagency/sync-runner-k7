@@ -8,7 +8,7 @@ import { pool, sleep, type RunLogger } from "../runner";
 import { decodeEntities, stripTags, truncate } from "../text";
 import { boardsIn, NOT_ROLE, parseDate, place, readBoard, ROLE, type Provider } from "./ats";
 import { classifyVisa, experienceAsk } from "./hn";
-import { robotsAllows } from "./jsonld";
+import { robotsAllows } from "../robots";
 import { upsertCompany, upsertJob } from "./store";
 
 /**

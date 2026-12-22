@@ -2,7 +2,9 @@ import { homeDb, tursoUsage } from "./accounts";
 import { db } from "./db";
 import { ALL_SOURCES, BOARDS, BOARD_IDS, SOURCE_EVERY, SOURCE_NAMES } from "./ingest/names";
 import { freelanceDb } from "./freelance/schema";
-import { SOURCES } from "./freelance/sources";
+import { integratedSources } from "./freelance/sources";
+import { HEALTH_ID, JOB_SOURCES } from "./job-sources";
+import type { FactsId } from "./source-facts";
 import { toLookAt } from "./freelance/store";
 import { leaseHeld, recentRuns, sourceHealth, STALE_AFTER_MS, type PipelineRun, type RunStatus, type SourceHealth } from "./scheduler";
 import { currentTenant, type Tenant } from "./tenant";
@@ -185,6 +187,17 @@ export function jobSources(known: Map<string, SourceHealth>): { id: string; name
   ];
 }
 
+/** How each source on a "Job sources" page was last read, by its id there. Only the ones read for everybody have a record. */
+export function sourceStates(area: "jobs" | "freelance"): Map<FactsId, SourceLine> {
+  const known = sourceHealth(area);
+  return new Map(
+    (area === "jobs" ? JOB_SOURCES : integratedSources()).flatMap((s) => {
+      const id = (area === "jobs" && HEALTH_ID[s.id]) || s.id;
+      return s.everyMinutes && known.has(id) ? [[s.id, sourceLines([{ id, name: s.name, everyMinutes: s.everyMinutes }], known)[0]] as const] : [];
+    }),
+  );
+}
+
 // ---------------------------------------------------------------- the page
 
 export interface QueueLine {
@@ -214,7 +227,7 @@ export async function healthReport(me: Tenant): Promise<HealthReport> {
   const stages: StageName[] = owner ? (free ? ["freelance", "jobs", "autopilot"] : ["jobs", "autopilot", "freelance"]) : [own];
   const known = sourceHealth(free ? "freelance" : "jobs");
   const sources = free
-    ? sourceLines(SOURCES.filter((s) => s.status === "integrated").map((s) => ({ id: s.id, name: s.name, everyMinutes: s.everyMinutes ?? 60 })), known)
+    ? sourceLines(integratedSources().map((s) => ({ id: s.id, name: s.name, everyMinutes: s.everyMinutes ?? 60 })), known)
     : sourceLines(jobSources(known), known);
   const feed = (
     free

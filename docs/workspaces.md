@@ -97,34 +97,9 @@ Risks found: everything assumed one product per database (pages, actions, schedu
 - **Paid services:** X's search API is paid; nothing paid is switched on without your yes.
 - **Release:** this branch isn't deployed. It needs the Turso platform token on Vercel (already there for sign-ups) and nothing else.
 
-## Platform capability matrix (checked 22 Dec 2026)
+## Platform capability matrix
 
-Checked against each platform's own developer pages and terms, with a few read-only requests to the public feeds (no sign-ups, no credentials). The same list is in the app (*Job sources*, `lib/freelance/sources.ts`).
-
-| Platform | What's there | Access | Status |
-|---|---|---|---|
-| Company job boards | Contract, freelance and part-time roles on companies' own careers pages | The ~56,000 Greenhouse, Lever, Ashby, Workable… boards ColdDoor already reads for Regular Jobs; the role must be labelled contract/freelance/part-time by its board, or say so in its title | **Read automatically** (hourly, from the run's own catalogue copy) |
-| Himalayas | Remote contractor and part-time roles | Public jobs API; keep its application link, link to Himalayas, remove expired roles | **Read automatically** (hourly) |
-| Jobicy | Remote contract roles | Public API, at most hourly; credit with a link, Apply goes to Jobicy's job page | **Read automatically** (hourly) |
-| Remote OK | Remote roles, a few contract or part-time | Public API; link back (followed) and name Remote OK; no logo | **Read automatically** (hourly) |
-| We Work Remotely | Remote roles, about a fifth contract | Public RSS; listings link back to WWR (its API is partner-only) | **Read automatically** (hourly) |
-| Hacker News | Contract, freelance, part-time and consulting posts in *Who is hiring?*; *SEEKING FREELANCER* posts | Official Firebase and Algolia APIs | **Read automatically** (every 6 h) |
-| OpenTrain AI | Paid AI-training and data work, remote, contract and part-time | Public jobs API (600 requests a minute); its terms let anyone repost listings; it asks for "via OpenTrain", its apply link kept and closed jobs removed | **Read automatically** (hourly, newest 100) |
-| AI Trainer (aitrainer.work) | AI-training gigs gathered from 20+ platforms | Open data, CC BY 4.0: each listing linked to its page, credit with a link; read once or twice a day | **Read automatically** (twice a day, newest 200) |
-| RemoteJobs.org | Remote contract, part-time and temporary roles | Free API (200 requests an hour); a visible link back and each application link kept; listings reach the API about 3 days after posting | **Read automatically** (every 3 h) |
-| 4 Day Week | Contract, freelance and part-time roles at shorter-week companies | Free v2 API (60 a minute); link back to 4dayweek.io | **Read automatically** (every 3 h) |
-| Google for Jobs (JSearch) | Contract and part-time roles posted on LinkedIn, Naukri, Indeed and company sites | The JSearch API on RapidAPI (vendor's own terms), with each workspace's own free key: 200 requests a month, hard-limited, no card | **Needs your key**, then read twice a day |
-| Upwork | Projects | GraphQL API with a key Upwork approves after review; job RSS ended in 2024; personal use, no caching over 24 h; proposals cost Connects | Needs your credentials |
-| Freelancer.com | Projects, contests | API with an app token, and its user agreement wants written permission for automated access; bids limited, extras paid | Needs credentials and permission |
-| Discord | Job channels | A bot each server's admins add; message text needs a privileged setting | Needs credentials |
-| X | Hiring posts | Search API paid per post read; commercial use needs the enterprise plan | Needs credentials, paid: not switched on |
-| Product Hunt | Launches (possible clients), no jobs | Developer token, non-commercial by default | Needs credentials |
-| Fiverr, Guru, Malt, Workana, Truelancer, Twine, Flexiple, Lemon.io, Gun.io, Indie Hackers, Instahyre | Projects, vetted roles, posts | No public feed (or a licence needed) | Manual only |
-| Reddit | [Hiring] posts (r/forhire and others) | No new API access since late 2026, RSS ended, public API closing in 2027 | Not possible |
-| LinkedIn, Toptal, Contra, PeoplePerHour, Arc.dev, Braintrust, Wellfound, Indeed, Naukri, Cutshort | Jobs, projects | Their terms forbid scrapers, robots or automated access (LinkedIn, Indeed and Naukri listings arrive through Google for Jobs instead; Wellfound startups' roles through their own boards) | Not allowed |
-| Arbeitnow, Get on Board | European roles; Latin American tech roles | Free APIs, but Arbeitnow asks commercial users for a fee and Get on Board wants listings unchanged and taken down within 24 h; both had almost no remote contract work (3 in 600; 2 in 30 days) | Not read (listed as look-yourself) |
-| Remotive | Remote roles | Its free API may not be shown behind a sign-in (ColdDoor needs one), and listed only 13 roles | Not used |
-| GitHub issue job boards | Mostly Brazilian roles (PJ = contractor) | Public API | Possible later (narrow audience) |
+Moved to [`docs/sources.md`](sources.md), written from the list the app itself shows (*Job sources*), with both products side by side and each platform's own pages read again on 23 December 2026.
 
 Other findings:
 

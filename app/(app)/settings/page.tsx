@@ -728,14 +728,19 @@ export default async function SettingsPage() {
 
       {/* More job sources: with accounts, the owner's keys read jobs for everyone's catalogue */}
       {owner && (
-      <Card className="p-5 sm:p-6">
+      <Card className="scroll-mt-24 p-5 sm:p-6">
+        <div id="sources" className="scroll-mt-24" />
         <div className="flex flex-wrap items-start justify-between gap-2">
           <div>
             <h2 className="font-semibold">More job sources (optional, free keys)</h2>
             <p className="mt-1 max-w-2xl text-sm text-muted">
               ColdDoor already reads Hacker News (YC startups&apos; job ads too), remote boards and companies&apos; own careers pages with no keys. These two job-search APIs add many more India
               roles; each needs a free key of your own, and they appear under Jobs after the next refresh.
-              {accounts ? " As the owner, your keys read these jobs once for everyone; nobody else sees the keys." : ""}
+              {accounts ? " As the owner, your keys read these jobs once for everyone; nobody else sees the keys." : ""}{" "}
+              <Link href="/sources" className="font-medium text-brand-600 hover:underline">
+                Every source, and what each allows
+              </Link>
+              .
             </p>
           </div>
         </div>
@@ -748,6 +753,9 @@ export default async function SettingsPage() {
                 developer.adzuna.com
               </a>
               , then copy the Application ID and Key.
+            </p>
+            <p className="mb-3 rounded-xl border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-900">
+              Adzuna&apos;s terms ask for its commercial licence when its listings are shown behind a sign-in, as they are here. Agree that with Adzuna before you add a key.
             </p>
             <SourceKeyForm which="adzuna" connected={adzunaOn} />
           </div>

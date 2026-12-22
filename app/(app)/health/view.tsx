@@ -7,6 +7,7 @@ import { Card, EmptyState, Icon, PageHeader, Section, Stat, type IconName } from
 import { healthReport, inWords, type SourceState, type StageReport } from "@/lib/health";
 import { minutes, RUN_WORDS, took, whatItDid } from "@/lib/health-words";
 import { runAs, type Tenant } from "@/lib/tenant";
+import { baseOf } from "@/lib/workspace-types";
 
 const STATE: Record<SourceState, { label: string; cls: string; icon: IconName }> = {
   ok: { label: "Working", cls: "border-emerald-200 bg-emerald-50 text-emerald-700", icon: "check" },
@@ -119,7 +120,17 @@ export async function HealthView({ me }: { me: Tenant | null }) {
         )}
       </Section>
 
-      <Section title="Sources" description={free ? "The shared ones are read once for everybody, then given to each workspace." : "Read once for everybody, then given to each account."}>
+      <Section
+        title="Sources"
+        description={
+          <>
+            {free ? "The shared ones are read once for everybody, then given to each workspace." : "Read once for everybody, then given to each account."}{" "}
+            <Link href={me.workspace ? `${baseOf(me.workspace.mode)}/sources` : "/sources"} className="font-medium text-brand-600 hover:underline">
+              What each one allows
+            </Link>
+          </>
+        }
+      >
         <ul className="divide-y divide-line">
           {r.sources.map((s) => {
             const st = STATE[s.state];

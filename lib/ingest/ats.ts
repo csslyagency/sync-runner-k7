@@ -5,7 +5,8 @@ import { decodeEntities, extractEmails, isGenericEmail, stripTags, truncate } fr
 import type { CompanyRow, JobSource } from "../types";
 import { classifyVisa, experienceAsk } from "./hn";
 import { fetchKeka, fetchWorkday, fetchZohoRecruit, touchJob } from "./ats-more";
-import { jobPostingsIn, robotsAllows, type PostingLike } from "./jsonld";
+import { robotsAllows } from "../robots";
+import { jobPostingsIn, type PostingLike } from "./jsonld";
 import { checkedWithinDays, closeUnseen, lastChecked, markChecked, upsertCompany, upsertJob } from "./store";
 
 /**

@@ -4,7 +4,7 @@
  * as plain text, shown as text, and never followed as an instruction.
  */
 
-import { UA } from "../http";
+import { readBody, UA } from "../http";
 
 export interface Budget {
   min: number | null;
@@ -37,6 +37,7 @@ export interface Found {
 }
 
 const TEXT_MAX = 4000;
+const MOST = 40_000_000; // bytes of one answer
 
 /** Tests point every source at a local stand-in: https://host/path → $BASE/host/path. */
 export function address(url: string): string {
@@ -86,7 +87,9 @@ export async function get(url: string, kind: "json" | "text", { body, timeoutMs 
   });
   if (r.status === 429) throw new SourceError(`${host} asks to be read less often`, "rate_limited", retryAfter(r.headers.get("retry-after")));
   if (!r.ok) throw new SourceError(`${host} answered ${r.status}`, `http_${r.status}`, r.status === 503 ? retryAfter(r.headers.get("retry-after")) : null);
-  return kind === "json" ? r.json() : r.text();
+  const { text, whole } = await readBody(r, MOST);
+  if (!whole) throw new SourceError(`${host} sent more than ColdDoor reads`, "format");
+  return kind === "json" ? JSON.parse(text) : text;
 }
 
 /** Jobicy asks automated readers to keep off the start of the hour: waits until its first minute is over. */
