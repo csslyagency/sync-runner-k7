@@ -20,25 +20,35 @@ export const REPLY_KINDS: { key: ReplyKind; label: string; chip: string }[] = [
 ];
 export const kindLabel = (k: string | null) => REPLY_KINDS.find((x) => x.key === k)?.label ?? "Unsorted";
 
-const OOO = /\b(out of (the )?office|on (annual |parental |maternity |paternity )?leave|on vacation|on holiday|away (until|from)|limited access to (my )?e-?mail|back (in the office )?on)\b/i;
-const AUTO =
+export const OOO = /\b(out of (the )?office|on (annual |parental |maternity |paternity )?leave|on vacation|on holiday|away (until|from)|limited access to (my )?e-?mail|back (in the office )?on)\b/i;
+export const AUTO =
   /\b(thank(s| you) for (applying|your application|your interest|reaching out to us)|we('ve| have) received your (application|email|message|resume|cv)|this is an automated|automatic(ally)? generated|do not reply|no-?reply|will review your (application|profile) and)\b/i;
-const REJECTION =
+export const REJECTION =
   /\b(unfortunately|regret to|not (be )?moving forward|(decided|chosen) (not )?to (move forward|proceed|pursue|go) with|other candidates|(position|role) (has been|was|is now) filled|no longer (hiring|available|open|considering)|not a (good |strong )?(fit|match)|won'?t be (moving|proceeding|able to offer)|not hiring (right now|at the moment)|keep your (details|profile|resume) on file)\b/i;
 const INTERVIEW =
   /\b(interview|schedule (a|some|the) (call|time|chat|meeting)|book (a|some) (time|slot|call)|calendly\.com|cal\.com\/|zcal\.co|availability (for|this|next)|when (are|would) you (be )?(free|available)|let'?s (set up|schedule|hop on|find a time)|(quick|short|intro) (call|chat)|time to (chat|talk|connect|meet)|next round|technical (round|assessment|test)|take-?home)\b/i;
-const INFO =
+export const INFO =
   /\b(could you (please )?(share|send|tell)|can you (please )?(share|send|tell)|please (share|send|provide)|send (us|me) your|your (portfolio|resume|cv|github)|salary expectations?|expected (ctc|salary|compensation)|notice period|more (info|information|details) (about|on)|a few (more )?questions|fill (out|in) (this|the)|what is your (current|expected))\b/i;
-const POSITIVE =
+export const POSITIVE =
   /\b(thanks for reaching out|thank you for reaching out|great to hear|(would )?love to (chat|talk|connect|learn more)|interested in (talking|chatting|your profile|learning more)|impressive|keen to|happy to (chat|talk|connect)|let'?s talk|sounds (great|good)|forwarded (your|this) (email|note|profile) to|looping in|cc'?ing)\b/i;
+
+/** Someone asks for a time, whatever polite words come before it. "Are you available for a three-month contract?" isn't that. */
+const ASKS_TIME =
+  /\b(calendly\.com|cal\.com\/|zcal\.co|are you (free|available) (on|at|this|next|tomorrow|today|(for|to) (a |an )?(quick |short |brief |first |video |phone )?(call|chat|meeting|meet|interview|talk|speak|connect|catch up|zoom))|when (are|would) you (be )?(free|available)|what (time|day)s? (work|suit)|(share|send|let me know) (me |us )?your availability)\b/i;
+/** An interview, a call, a meeting: they want to talk. */
+export const asksToMeet = (t: string): boolean => INTERVIEW.test(t) || ASKS_TIME.test(t);
+
+/** "Thank you for applying, we'll be in touch": a machine's receipt, unless it also asks for a time. */
+export const isReceipt = (t: string): boolean => AUTO.test(t) && !ASKS_TIME.test(t);
 
 /** What a reply is, from its subject and text (rules; the AI can sort the unsorted ones if you switch it on). */
 export function classifyReply(subject: string, text: string, automatic = false): ReplyKind {
   const t = `${subject}\n${text}`;
   if (OOO.test(t) && (automatic || OOO.test(subject) || text.length < 600)) return "ooo";
-  if (automatic || AUTO.test(t)) return "auto";
+  // a form letter that says no is a "no": it used to pass for a receipt, and the follow-up still went out
   if (REJECTION.test(t)) return "rejection";
-  if (INTERVIEW.test(t)) return "interview";
+  if (automatic || isReceipt(t)) return "auto";
+  if (asksToMeet(t)) return "interview";
   if (INFO.test(t)) return "info";
   if (POSITIVE.test(t)) return "positive";
   return "other";

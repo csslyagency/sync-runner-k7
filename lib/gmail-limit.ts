@@ -39,9 +39,15 @@ export function noticeText(raw: string): string {
   return decoded.join("\n");
 }
 
-/** "limit": the account's sending limit; "bounce": the address (or its server) refused it. */
-export function noticeKind(raw: string): "limit" | "bounce" {
-  return LIMIT_TEXT.test(noticeText(raw)) ? "limit" : "bounce";
+/** "Not delivered yet": Gmail keeps trying for days, and says so again if it fails for good. */
+const DELAY_TEXT = /delivery status notification \(delay\)|^action:\s*delayed\b|\bwill (keep trying|retry)\b[^.\n]{0,40}\b(hours?|days?)\b|temporary problem delivering/im;
+const FAILED_TEXT = /delivery status notification \(failure\)|^action:\s*failed\b/im;
+
+/** "limit": the account's sending limit; "delay": nothing is wrong yet; "bounce": the address (or its server) refused it. */
+export function noticeKind(raw: string): "limit" | "bounce" | "delay" {
+  const t = noticeText(raw);
+  if (LIMIT_TEXT.test(t)) return "limit";
+  return DELAY_TEXT.test(t) && !FAILED_TEXT.test(t) ? "delay" : "bounce";
 }
 
 /** Until when this Gmail sends nothing (a limit notice less than 24 hours old), or null. */

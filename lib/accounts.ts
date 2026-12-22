@@ -160,7 +160,8 @@ CREATE TABLE IF NOT EXISTS mailbox_sends (
   mailbox TEXT NOT NULL,
   recipient TEXT NOT NULL,
   at TEXT NOT NULL,
-  state TEXT NOT NULL
+  state TEXT NOT NULL,
+  letter TEXT
 );
 CREATE INDEX IF NOT EXISTS mailbox_sends_day ON mailbox_sends (mailbox, at);
 CREATE INDEX IF NOT EXISTS mailbox_sends_person ON mailbox_sends (mailbox, recipient);
@@ -265,6 +266,7 @@ export function homeDb(): Conn {
     addColumns(conn, "workspaces", { mode: "TEXT" });
     // when a workspace has something to do by itself next (lib/freelance/automation.ts); empty: nothing
     addColumns(conn, "workspace_feeds", { next_work_at: "TEXT" });
+    addColumns(conn, "mailbox_sends", { letter: "TEXT" });
     // one ColdDoor account per Google account (after the columns exist, so older databases work too)
     conn.exec("CREATE UNIQUE INDEX IF NOT EXISTS users_google_sub ON users (google_sub) WHERE google_sub IS NOT NULL");
     g.__flHome = { conn, at: Date.now() };

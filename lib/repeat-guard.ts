@@ -58,6 +58,13 @@ export function addressUsed(address: string): boolean {
 /** An email of this job search to that address that went out or is on its way: for client work that sends from the same Gmail. */
 export const wroteTo = (address: string): boolean => emailsTo(address).length > 0;
 
+/** Of these Message-IDs (in lower case), the ones that are emails of this job search: an answer to one of them is an answer to it. */
+export function lettersAmong(messageIds: string[]): string[] {
+  if (!messageIds.length) return [];
+  const rows = db().prepare("SELECT DISTINCT lower(trim(message_id)) AS id FROM drafts WHERE message_id IS NOT NULL AND lower(trim(message_id)) IN (SELECT value FROM json_each(?))").all(JSON.stringify(messageIds)) as { id: string }[];
+  return rows.map((r) => r.id);
+}
+
 const day = (iso: string | null) => (iso ? ` on ${iso.slice(0, 10)}` : "");
 
 /**

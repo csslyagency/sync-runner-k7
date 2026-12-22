@@ -93,13 +93,24 @@ export interface LookFor {
   since: string;
 }
 
+/** An email's copy in Sent mail: when it went, and Gmail's number for the conversation. */
+export interface SentCopy {
+  at: string;
+  thread: string | null;
+}
+
+/** When each of these went out, for whoever needs no more than that. */
+export async function findSent(items: LookFor[], creds?: { address: string; password: string }): Promise<Map<string, string>> {
+  return new Map([...(await findSentCopies(items, creds))].map(([key, copy]) => [key, copy.at]));
+}
+
 /**
  * Which of these emails your Gmail's Sent mail has, and when each went out: by its Message-ID, else
  * (Gmail may give an email another one) by its address since the moment it was handed over. One
  * sign-in, read-only. Throws when Gmail can't be asked or its search can't be trusted.
  */
-export async function findSent(items: LookFor[], creds?: { address: string; password: string }): Promise<Map<string, string>> {
-  const out = new Map<string, string>();
+export async function findSentCopies(items: LookFor[], creds?: { address: string; password: string }): Promise<Map<string, SentCopy>> {
+  const out = new Map<string, SentCopy>();
   if (!items.length) return out;
   await withGmail(async (c) => {
     const lock = await c.getMailboxLock(await allMail(c), { readOnly: true });
@@ -113,9 +124,12 @@ export async function findSent(items: LookFor[], creds?: { address: string; pass
         const since = Date.parse(x.since);
         if (!found.length && /^[^\s@"()<>,;:\\]+@[a-z0-9.-]+\.[a-z]{2,}$/i.test(x.to) && Number.isFinite(since)) found = await uids(`to:${x.to.toLowerCase()} after:${Math.floor(since / 1000) - 60}`);
         if (!found.length) continue;
-        let at: string | null = null;
-        for await (const m of c.fetch([found[0]], { uid: true, internalDate: true }, { uid: true })) if (m.internalDate) at = new Date(m.internalDate).toISOString();
-        out.set(x.key, at ?? x.since);
+        const copy: SentCopy = { at: x.since, thread: null };
+        for await (const m of c.fetch([found[0]], { uid: true, internalDate: true, threadId: true }, { uid: true })) {
+          if (m.internalDate) copy.at = new Date(m.internalDate).toISOString();
+          copy.thread = m.threadId ?? null;
+        }
+        out.set(x.key, copy);
       }
     } finally {
       lock.release();

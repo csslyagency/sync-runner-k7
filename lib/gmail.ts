@@ -1,3 +1,4 @@
+import type { ImapFlow } from "imapflow";
 import { classifyReply, cleanSnippet, type ReplyKind } from "./replies";
 import { cancelScheduled } from "./mailer";
 import { db, now } from "./db";
@@ -5,6 +6,8 @@ import { gmailAddress, gmailPassword, gmailReady } from "./gmail-account";
 import { allMail, explainGmailError, GmailError, withGmail } from "./gmail-imap";
 import { bounceGuard, forgetBounce, rememberBounce } from "./delivery";
 import { LIMIT_NOTE, noteGmailLimit, noticeKind } from "./gmail-limit";
+import { mailboxLetters } from "./mailbox-ledger";
+import { bareSubject, FREEMAIL, isAutomatic, parseHeaders } from "./reply-headers";
 import { getSettings, putSetting, saveSettings, setting } from "./settings";
 import type { DraftRow } from "./types";
 
@@ -14,8 +17,8 @@ import type { DraftRow } from "./types";
  * Brevo sends from its own address with Reply-To set to your Gmail, so answers land there.
  * With a Google app password (Settings → Gmail replies), ColdDoor signs in to Gmail over
  * IMAP, opens All Mail READ-ONLY (nothing is marked read, moved or deleted) and looks only at
- * messages from the people you emailed: sender, subject, date and the reply headers. It never
- * downloads a message body.
+ * messages from the people you emailed: sender, subject, date and the reply headers. The text is
+ * read only of what turned out to be a reply, and a short preview of it is kept.
  *
  * A message counts as their reply when it comes after your email and either answers it
  * (In-Reply-To/References name your email's Message-ID), comes from the exact address you
@@ -25,10 +28,8 @@ import type { DraftRow } from "./types";
 
 const EVERY_MS = 10 * 60_000;
 const WINDOW_DAYS = 60;
-const FREEMAIL =
-  /^(gmail|googlemail|yahoo|ymail|outlook|hotmail|live|msn|icloud|me|mac|aol|proton|protonmail|pm|zoho|zohomail|yandex|gmx|mail|rediffmail|qq|163|126|fastmail|hey|tutanota)\.[a-z.]+$/;
 
-export { explainGmailError, gmailAddress, gmailReady, GmailError };
+export { bareSubject, explainGmailError, gmailAddress, gmailReady, GmailError, isAutomatic, parseHeaders };
 
 /** Google's answers, in words that say who Settings can say straight away whether it works. */
 export async function checkGmail(address: string, password: string): Promise<string> {
@@ -36,37 +37,6 @@ export async function checkGmail(address: string, password: string): Promise<str
 }
 
 // ---------------------------------------------------------------- reading replies
-
-/** "Re: Fwd:  Quick question " → "quick question" */
-export function bareSubject(s: string): string {
-  return s
-    .replace(/^(\s*(re|fwd?|aw|sv|antw|wg|tr|rif)\s*(\[\d+\])?\s*:\s*)+/i, "")
-    .replace(/\s+/g, " ")
-    .trim()
-    .toLowerCase();
-}
-
-export function parseHeaders(buf: Buffer | undefined): Record<string, string> {
-  const out: Record<string, string> = {};
-  if (!buf) return out;
-  const unfolded = buf.toString("utf8").replace(/\r?\n[ \t]+/g, " ");
-  for (const line of unfolded.split(/\r?\n/)) {
-    const i = line.indexOf(":");
-    if (i > 0) out[line.slice(0, i).trim().toLowerCase()] = line.slice(i + 1).trim();
-  }
-  return out;
-}
-
-/** Out-of-office notes, ATS acknowledgements and other machine answers. */
-export function isAutomatic(h: Record<string, string>, subject: string): boolean {
-  const auto = (h["auto-submitted"] ?? "").toLowerCase();
-  if (auto && auto !== "no") return true;
-  if (h["x-autoreply"] || h["x-autorespond"] || h["x-autoresponse"]) return true;
-  if (/^(auto_reply|bulk|junk|list)$/i.test(h["precedence"] ?? "")) return true;
-  return /^(auto(matic)?[\s-]*(reply|response|antwort)|out of (the )?office|ooo\b|away from|on (annual )?leave|on vacation|réponse automatique|automatische antwort|abwesend|abwesenheit|risposta automatica|respuesta automática)/i.test(
-    subject.trim(),
-  );
-}
 
 const ids = (s: string | undefined) => (s ?? "").match(/<[^<>\s]+>/g)?.map((x) => x.toLowerCase()) ?? [];
 
@@ -88,6 +58,8 @@ export interface MailMsg {
   at: string;
   subject: string;
   headers: Record<string, string>;
+  /** Gmail has it under Sent: yours, whatever address it shows (an alias) */
+  mine?: boolean;
   /** where it is in All Mail, to read its text */
   uid?: number;
   messageId?: string;
@@ -101,7 +73,9 @@ export function matchReplies(
   rows: Sent[],
   messages: MailMsg[],
   self: string[] = [],
-): { replies: { target: Sent; msg: MailMsg }[]; automatic: { target: Sent; note: string }[] } {
+  /** is this Message-ID an email of client work from the same Gmail? */
+  clientWork: (messageId: string) => boolean = () => false,
+): { replies: { target: Sent; msg: MailMsg }[]; automatic: { target: Sent; note: string; msg: MailMsg }[] } {
   const mine = new Set(self.map((x) => x.trim().toLowerCase()).filter(Boolean));
   const byAddress = new Map<string, Sent[]>();
   const byDomain = new Map<string, Sent[]>();
@@ -113,10 +87,10 @@ export function matchReplies(
     if (r.message_id) byMessageId.set(r.message_id.trim().toLowerCase(), r);
   }
   const replies: { target: Sent; msg: MailMsg }[] = [];
-  const automatic: { target: Sent; note: string }[] = [];
+  const automatic: { target: Sent; note: string; msg: MailMsg }[] = [];
   const seen = new Set<number>();
   for (const m of [...messages].sort((a, b) => a.at.localeCompare(b.at))) {
-    if (mine.has(m.from)) continue; // your own messages in the thread (a nudge you sent by hand) aren't their reply
+    if (m.mine || mine.has(m.from)) continue; // your own messages in the thread (a nudge you sent by hand) aren't their reply
     if (/^(mailer-daemon|postmaster)@/i.test(m.from)) continue; // bounce notices are handled apart
     const refs = [...ids(m.headers["in-reply-to"]), ...ids(m.headers["references"])];
     const domain = m.from.split("@")[1] ?? "";
@@ -125,6 +99,8 @@ export function matchReplies(
       const r = byMessageId.get(ref);
       if (r) candidates.set(r.id, r);
     }
+    // it answers a proposal or application you sent as client work: it's shown there
+    if (!candidates.size && refs.some(clientWork)) continue;
     for (const r of byAddress.get(m.from) ?? []) candidates.set(r.id, r);
     for (const r of byDomain.get(domain) ?? []) {
       const ours = bareSubject(r.subject);
@@ -137,7 +113,7 @@ export function matchReplies(
     const root = target.kind === "followup" && target.parent_id ? target.parent_id : target.id;
     if (seen.has(root)) continue;
     if (isAutomatic(m.headers, m.subject)) {
-      automatic.push({ target, note: `Automatic answer ${m.at.slice(0, 10)}: “${m.subject.slice(0, 120)}”` });
+      automatic.push({ target, note: `Automatic answer ${m.at.slice(0, 10)}: “${m.subject.slice(0, 120)}”`, msg: m });
       continue;
     }
     seen.add(root);
@@ -171,9 +147,32 @@ export interface Notice {
   failed: string[];
   /** the Message-IDs it refers to (the email it's about) */
   refs: string[];
-  /** a bad address, or the account's sending limit */
-  kind: "bounce" | "limit";
+  /** a bad address, the account's sending limit, or only "not yet: Gmail keeps trying" */
+  kind: "bounce" | "limit" | "delay";
 }
+
+/** What these notices from mailer-daemon (All Mail, by uid) say, the newest 200: about which email, and whether it's the address, the account's limit, or only a delay. */
+export async function noticesOf(c: ImapFlow, uids: number[]): Promise<Notice[]> {
+  const out: Notice[] = [];
+  const list = [...uids].sort((a, b) => b - a).slice(0, 200);
+  if (!list.length) return out;
+  // the start of each notice says what it's about
+  for await (const m of c.fetch(list, { uid: true, envelope: true, internalDate: true, headers: ["x-failed-recipients", "in-reply-to", "references"], source: { maxLength: 16_000 } }, { uid: true })) {
+    const h = parseHeaders(m.headers);
+    const failed = (h["x-failed-recipients"] ?? "")
+      .split(",")
+      .map((x) => x.trim().toLowerCase())
+      .filter((x) => x.includes("@"));
+    const refs = ids(`${h["in-reply-to"] ?? ""} ${h["references"] ?? ""}`);
+    const when = m.internalDate ?? m.envelope?.date;
+    const kind = noticeKind(`${m.envelope?.subject ?? ""}\n${m.source ? m.source.toString("utf8") : ""}`);
+    if ((failed.length || refs.length) && when) out.push({ at: new Date(when).toISOString(), failed, refs, kind });
+  }
+  return out;
+}
+
+/** The email a thread began with: a follow-up belongs to the first one. */
+const rootOf = (r: Sent): number => (r.kind === "followup" && r.parent_id ? r.parent_id : r.id);
 
 /** Reads replies once (at most every 10 minutes unless forced) and records them. */
 export async function syncReplies({ force = false }: { force?: boolean } = {}): Promise<ReplySync> {
@@ -218,34 +217,17 @@ export async function syncReplies({ force = false }: { force?: boolean } = {}): 
         // emails sent from your Gmail bounce back as notices from mailer-daemon
         if (rows.some((r) => r.provider === "gmail")) {
           const dsn = await c.search({ gmraw: `from:(mailer-daemon OR postmaster) after:${after}` }, { uid: true });
-          const dsnList = [...(dsn || [])].sort((a, b) => b - a).slice(0, 200);
-          if (dsnList.length)
-            for await (const m of c.fetch(
-              dsnList,
-              // the start of each notice says what it's about: a bad address, or the account's sending limit
-              { uid: true, envelope: true, internalDate: true, headers: ["x-failed-recipients", "in-reply-to", "references"], source: { maxLength: 16_000 } },
-              { uid: true },
-            )) {
-              const h = parseHeaders(m.headers);
-              const failed = (h["x-failed-recipients"] ?? "")
-                .split(",")
-                .map((x) => x.trim().toLowerCase())
-                .filter((x) => x.includes("@"));
-              const refs = [...`${h["in-reply-to"] ?? ""} ${h["references"] ?? ""}`.matchAll(/<[^<>\s]+>/g)].map((x) => x[0].toLowerCase());
-              const when = m.internalDate ?? m.envelope?.date;
-              const kind = noticeKind(`${m.envelope?.subject ?? ""}\n${m.source ? m.source.toString("utf8") : ""}`);
-              if ((failed.length || refs.length) && when) bounces.push({ at: new Date(when).toISOString(), failed, refs, kind });
-            }
+          bounces.push(...(await noticesOf(c, dsn || [])));
         }
         if (!uids.size) return [];
         const list = [...uids].sort((a, b) => b - a).slice(0, 800); // newest first; plenty for a few hundred threads
         const out: MailMsg[] = [];
         const want = ["in-reply-to", "references", "auto-submitted", "x-autoreply", "x-autorespond", "x-autoresponse", "precedence"];
-        for await (const m of c.fetch(list, { uid: true, envelope: true, internalDate: true, headers: want }, { uid: true })) {
+        for await (const m of c.fetch(list, { uid: true, envelope: true, internalDate: true, labels: true, headers: want }, { uid: true })) {
           const from = m.envelope?.from?.[0]?.address?.toLowerCase();
           const when = m.internalDate ?? m.envelope?.date;
           if (!from || !when) continue;
-          out.push({ from, at: new Date(when).toISOString(), subject: m.envelope?.subject ?? "", headers: parseHeaders(m.headers), uid: m.uid, messageId: m.envelope?.messageId ?? undefined });
+          out.push({ from, at: new Date(when).toISOString(), subject: m.envelope?.subject ?? "", headers: parseHeaders(m.headers), mine: m.labels?.has("\\Sent") ?? false, uid: m.uid, messageId: m.envelope?.messageId ?? undefined });
         }
         return out;
       } finally {
@@ -265,11 +247,21 @@ export async function syncReplies({ force = false }: { force?: boolean } = {}): 
     const why = bounceGuard();
     if (why && !getSettings().automation_paused) saveSettings({ automation_paused: true, automation_note: why });
   }
-  const found = matchReplies(rows, messages, [gmailAddress(), getSettings().sender_email]);
+  const known = new Set(rows.map((r) => r.message_id?.trim().toLowerCase()));
+  const answered = [...new Set(messages.flatMap((m) => (m.mine ? [] : [...ids(m.headers["in-reply-to"]), ...ids(m.headers["references"]).slice(-30)])))].filter((id) => !known.has(id));
+  const clientWork = mailboxLetters(gmailAddress(), answered);
+  const found = matchReplies(rows, messages, [gmailAddress(), getSettings().sender_email], (id) => clientWork.has(id));
   // each new reply's own words, for the Replies page (a second short read of just those messages)
-  const texts = found.replies.length ? await replyTexts(found.replies.map((x) => x.msg.uid).filter((u): u is number => typeof u === "number")).catch(() => new Map<number, string>()) : new Map<number, string>();
-  for (const a of found.automatic) {
-    if (a.target.reply_note === a.note) continue;
+  const newAutomatic = found.automatic.filter((a) => a.target.reply_note !== a.note);
+  const toRead = [...found.replies, ...newAutomatic].map((x) => x.msg.uid).filter((u): u is number => typeof u === "number");
+  const texts = toRead.length ? await replyTexts(toRead).catch(() => new Map<number, string>()) : new Map<number, string>();
+  for (const a of newAutomatic) {
+    // a form letter that says no: the thread is over, and nothing follows up on it
+    const text = (a.msg.uid !== undefined ? texts.get(a.msg.uid) : undefined) ?? "";
+    if (classifyReply(a.msg.subject, text, true) === "rejection" && !found.replies.some((r) => rootOf(r.target) === rootOf(a.target))) {
+      found.replies.push({ target: a.target, msg: a.msg });
+      continue;
+    }
     conn.prepare("UPDATE drafts SET reply_note = ?, updated_at = ? WHERE id = ?").run(a.note, now(), a.target.id);
     result.automatic++;
   }
@@ -304,28 +296,34 @@ async function sortReply(subject: string, text: string): Promise<ReplyKind> {
 }
 
 /** The text of these messages (All Mail, by uid), as a short preview each: plain text if there is some, else the HTML's words. */
-export async function replyTexts(uids: number[]): Promise<Map<number, string>> {
-  const out = new Map<number, string>();
-  if (!uids.length) return out;
-  await withGmail(async (c) => {
+export async function replyTexts(uids: number[], creds?: { address: string; password: string }): Promise<Map<number, string>> {
+  if (!uids.length) return new Map();
+  return withGmail(async (c) => {
     const lock = await c.getMailboxLock(await allMail(c), { readOnly: true });
     try {
-      const parts = new Map<number, { part: string; html: boolean }>();
-      for await (const m of c.fetch(uids.slice(0, 40), { uid: true, bodyStructure: true }, { uid: true })) {
-        const pick = textPart(m.bodyStructure);
-        if (pick && m.uid) parts.set(m.uid, pick);
-      }
-      for (const [uid, p] of parts) {
-        const dl = await c.download(String(uid), p.part, { uid: true, maxBytes: 40_000 });
-        if (!("content" in dl) || !dl.content) continue;
-        const chunks: Buffer[] = [];
-        for await (const chunk of dl.content) chunks.push(Buffer.from(chunk as Uint8Array));
-        out.set(uid, cleanSnippet(Buffer.concat(chunks).toString("utf8"), { html: p.html }));
-      }
+      return await textsOf(c, uids);
     } finally {
       lock.release();
     }
-  });
+  }, creds);
+}
+
+/** The same, for someone who has the mailbox open already. */
+export async function textsOf(c: ImapFlow, uids: number[]): Promise<Map<number, string>> {
+  const out = new Map<number, string>();
+  if (!uids.length) return out;
+  const parts = new Map<number, { part: string; html: boolean }>();
+  for await (const m of c.fetch(uids.slice(0, 40), { uid: true, bodyStructure: true }, { uid: true })) {
+    const pick = textPart(m.bodyStructure);
+    if (pick && m.uid) parts.set(m.uid, pick);
+  }
+  for (const [uid, p] of parts) {
+    const dl = await c.download(String(uid), p.part, { uid: true, maxBytes: 40_000 });
+    if (!("content" in dl) || !dl.content) continue;
+    const chunks: Buffer[] = [];
+    for await (const chunk of dl.content) chunks.push(Buffer.from(chunk as Uint8Array));
+    out.set(uid, cleanSnippet(Buffer.concat(chunks).toString("utf8"), { html: p.html }));
+  }
   return out;
 }
 

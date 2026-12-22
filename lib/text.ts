@@ -172,6 +172,13 @@ export function daysAgo(iso: string | null | undefined): number | null {
   return Number.isFinite(t) ? (Date.now() - t) / 86_400_000 : null;
 }
 
+/** A letter without its writer's contact details, for asking an AI what kind of answer it is. A booking link still says it's one. */
+export const hideContacts = (text: string): string =>
+  text
+    .replace(/\bhttps?:\/\/\S{1,500}/gi, (u) => (/calendly\.com|cal\.com\/|zcal\.co|calendar\.(?:google|app)|meet\.google|zoom\.us/i.test(u) ? "(booking link)" : "(link)"))
+    .replace(/[^\s@<>()"',;:]{1,64}@[a-z0-9.-]{1,120}\.[a-z]{2,24}/gi, "(address)")
+    .replace(/(?<![\w.])\+?\(?\d[\d\s().-]{7,18}\d(?!\w)/g, "(number)");
+
 /** Takes anything that looks like a service's key out of a text before it's shown, logged or stored. */
 export const hideKeys = (text: string): string => text.replace(/\b(?:AIza|AQ\.|sk-ant-|sk-|xkeysib-|xsmtpsib-|ya29\.|ghp_|github_pat_)[\w.-]{12,}/g, "(key)");
 
