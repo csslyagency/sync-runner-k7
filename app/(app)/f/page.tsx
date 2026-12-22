@@ -2,6 +2,9 @@ import Link from "@/components/Link";
 import { WorkspacePage } from "@/components/WorkspacePage";
 import { Icon } from "@/components/ui";
 import { KEEP_BOTH } from "@/lib/freelance/actions";
+import { AUTO_MODES } from "@/lib/freelance/auto-modes";
+import { waitingCounts } from "@/lib/freelance/automation";
+import { getAutomation } from "@/lib/freelance/work-settings";
 import { pipelineSummary, stageLabel, type Stage } from "@/lib/freelance/crm";
 import { activeMailbox } from "@/lib/freelance/mailbox";
 import { getBusinessProfile, profileGaps } from "@/lib/freelance/profile";
@@ -47,6 +50,8 @@ export default async function WorkspaceOverview({ searchParams }: { searchParams
   const box = activeMailbox();
   const found = Boolean(counts.lastFound);
   const crm = pipelineSummary();
+  const waits = waitingCounts();
+  const auto = getAutomation();
   const sums = (m: Record<string, number>) =>
     Object.entries(m)
       .map(([cur, n]) => `${cur} ${n.toLocaleString("en", { maximumFractionDigits: 0 })}`)
@@ -86,6 +91,31 @@ export default async function WorkspaceOverview({ searchParams }: { searchParams
               <p className="mt-1 text-2xl font-semibold tabular-nums">{x.n.toLocaleString("en")}</p>
             </Link>
           ))}
+        </section>
+      )}
+      {(waits.ready > 0 || waits.planned > 0 || waits.unsure > 0 || auto.mode !== "off" || auto.stoppedAt) && (
+        <section className="card flex flex-wrap items-center gap-x-4 gap-y-3 p-5">
+          <div className="min-w-0 flex-1 basis-72">
+            <h2 className="font-semibold">{words.Pieces}</h2>
+            <p className="mt-1 text-sm text-muted">
+              {[
+                waits.ready && `${waits.ready} ready for your OK`,
+                waits.planned && `${waits.planned} planned`,
+                waits.unsure && `${waits.unsure} not sure ${waits.unsure === 1 ? "it" : "they"} went out`,
+              ]
+                .filter(Boolean)
+                .join(" · ") || "Nothing waits for you."}{" "}
+              {auto.stoppedAt ? "Everything automatic is stopped here." : auto.mode === "off" ? "" : `${AUTO_MODES[auto.mode].on}.`}
+            </p>
+          </div>
+          {(waits.ready > 0 || waits.unsure > 0) && (
+            <Link href={`${at}/proposals`} className="btn btn-sm btn-primary">
+              Look at them
+            </Link>
+          )}
+          <Link href={`${at}/automation`} className="btn btn-sm">
+            Automation
+          </Link>
         </section>
       )}
       {crm.total > 0 && (

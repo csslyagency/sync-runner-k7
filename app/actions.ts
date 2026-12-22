@@ -504,6 +504,54 @@ export async function sendProposalAction(page: number, ...args: Parameters<typeo
   return onPage(page, () => freelance.sendProposalAction(...args));
 }
 
+export async function takeBackProposalAction(page: number, ...args: Parameters<typeof freelance.takeBackProposalAction>) {
+  return onPage(page, () => freelance.takeBackProposalAction(...args));
+}
+
+export async function settleProposalAction(page: number, ...args: Parameters<typeof freelance.settleProposalAction>) {
+  return onPage(page, () => freelance.settleProposalAction(...args));
+}
+
+export async function lookInSentAction(page: number) {
+  return onPage(page, () => freelance.lookInSentAction());
+}
+
+export async function approveReadyAction(page: number) {
+  return onPage(page, () => freelance.approveReadyAction());
+}
+
+export async function keepDraftAction(page: number, ...args: Parameters<typeof freelance.keepDraftAction>) {
+  return onPage(page, () => freelance.keepDraftAction(...args));
+}
+
+export async function saveAutomationAction(page: number, ...args: Parameters<typeof freelance.saveAutomationAction>) {
+  return onPage(page, () => freelance.saveAutomationAction(...args));
+}
+
+export async function stopWorkAction(page: number, ...args: Parameters<typeof freelance.stopWorkAction>) {
+  return onPage(page, () => freelance.stopWorkAction(...args));
+}
+
+export async function workNowAction(page: number) {
+  return onPage(page, () => freelance.workNowAction());
+}
+
+export async function saveIdentityAction(page: number, ...args: Parameters<typeof freelance.saveIdentityAction>) {
+  return onPage(page, () => freelance.saveIdentityAction(...args));
+}
+
+export async function saveWorkFileAction(page: number, ...args: Parameters<typeof freelance.saveWorkFileAction>) {
+  return onPage(page, () => freelance.saveWorkFileAction(...args));
+}
+
+export async function copyResumeAction(page: number) {
+  return onPage(page, () => freelance.copyResumeAction());
+}
+
+export async function removeWorkFileAction(page: number) {
+  return onPage(page, () => freelance.removeWorkFileAction());
+}
+
 export async function setMailboxAction(page: number, ...args: Parameters<typeof freelance.setMailboxAction>) {
   return onPage(page, () => freelance.setMailboxAction(...args));
 }

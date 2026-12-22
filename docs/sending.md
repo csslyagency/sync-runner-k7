@@ -1,5 +1,8 @@
 # Sending: what limits it, and what happens to each email
 
+The job search comes first; contractor and freelance letters are under [Client work](#client-work),
+and what stops everything under [The three stops](#the-three-stops).
+
 Code: `lib/mailer.ts` (planning, limits), `lib/send-state.ts` (one hand-over per email, unknown
 outcomes), `lib/gas.ts` + `lib/gas-script.ts` (Google's own sender), `lib/capacity.ts` (the numbers
 in Settings), `lib/repeat-guard.ts` (nobody gets two), `lib/email-check.ts` (is the address usable),
@@ -107,6 +110,96 @@ To move from version 1 to 2 without losing or repeating anything:
 The queue lives in the script's own storage and stays through the update. Don't create a second
 project next to the old one: two projects would hold two queues.
 
+## Client work
+
+Code, all in `lib/freelance/`: `channel.ts` (where a letter goes), `outbox.ts` (approve, plan, send,
+settle), `sends.ts` (one row per approval), `mailbox.ts` (which address), `automation.ts` (working by
+itself), `outbox-list.ts` (the Outbox page). Shared with the job search: `lib/mailbox-ledger.ts`.
+
+### Where a letter goes
+
+| The listing says | What ColdDoor does |
+| --- | --- |
+| "Send your application to work@…", in its own words | By email, to that address |
+| An address, without asking for applications there | You see the address; whether to use it is yours to say |
+| An application form or a careers page | Prepares the text. You open the page and submit it |
+| Upwork, Freelancer and other marketplaces | Prepares the text. Bids, credits and terms are always yours |
+| Nothing usable | Prepares the text and opens the listing |
+
+Opening a page is never counted as having applied. "Sent by you" means you said so; "Submitted,
+confirmed" means you said they confirmed it.
+
+### What an approval holds on to
+
+Pressing **Send now** or **Send at a good time** writes down an exact copy: from which address, the
+name shown, where answers go, to whom, subject, text, and the PDF (by its fingerprint). That copy is
+what goes, once. If something it relies on changes before its time, it comes back to Drafts with the
+reason: another address was chosen, the PDF was replaced, the listing was taken down, the
+person was written to meanwhile, or it waited more than four days.
+
+| State | Means |
+| --- | --- |
+| Planned | Approved, with a time. **Take it back** works until it leaves |
+| Being sent | Handed to Gmail a moment ago |
+| Sent | Gmail accepted it |
+| Sent, confirmed | Its copy is in Sent mail |
+| Not sure it went out | The line broke before Gmail answered. Never sent again by itself; Sent mail or you settle it |
+| Didn't go out | Refused, or certainly never left |
+| Came back | The address doesn't take email; it isn't written to again |
+| Sent by you / Submitted, confirmed | You sent it / they confirmed it |
+| Trial run | It would have gone. Nothing was sent |
+
+Planned letters leave with the first scheduled run after their time (about every 20 minutes), not
+from Google's script. The time is within 9 to 17 on a weekday where the client is when the listing
+says where that is; otherwise in your own day. The editor and the Outbox say which of the two it was.
+
+### One mailbox, one count
+
+A workspace sends from the address you pick for it, and from no other: your personal Gmail (the one
+connected in Regular Jobs, only if you choose it, and only you can) or an address of its own. If the
+same Gmail serves the job search and one or more workspaces, they share
+
+- the 100 in any 24 hours, planned emails included,
+- the 24-hour pause after Gmail's own limit notice,
+- the rule that nobody gets a second first email, and
+- bounces.
+
+For that, the accounts database keeps one line per email: a keyed fingerprint of the mailbox and of
+the recipient, the time and the state. No address, name, subject or workspace can be read from it. A
+workspace is told "me@… has written to them before", never which workspace did.
+
+### Working by itself
+
+**Automation** in each workspace's menu. Off until its owner switches it on, for that workspace only.
+
+| Setting | Does |
+| --- | --- |
+| Off | Nothing by itself |
+| Write drafts | Writes for the best new matches; you do the rest |
+| Write, check, and wait for my OK | Runs every check too, and lists the ones that are ready |
+| Trial run | Everything sending by itself would do, except send. The Outbox shows to whom and when |
+| Send by itself | Needs one more yes, for that one address. Another address needs a new yes |
+
+It starts at 5 written and 5 sent a day (20 is the most), matches of 60 or more, posted in the last
+72 hours, 9 to 17, weekdays. It writes only what could go by itself, and these always wait for you:
+an address that isn't given for applications, a form or marketplace, a match or kind of work it isn't
+sure about, pay or terms that look wrong, a request for something your profile doesn't have, a note
+or test planted for applicants, figures that are in neither your profile nor the post, a very short
+text, an address whose mail server refuses it. It never writes follow-ups.
+
+When the AI's free quota is used up it rests for three hours and says so; what's planned still goes.
+
+### The three stops
+
+| Stop | Where | Stops |
+| --- | --- | --- |
+| Take it back | The letter | That one |
+| Stop everything here | Automation | Writing and sending by itself in that workspace. What's planned waits. A run at work hears it within seconds |
+| Emergency stop | Admin, the owner only | All automatic writing, planning and sending in every account and workspace, the job search's autopilot included. Emails already waiting at Google or Brevo are taken back |
+
+After any of them you can still write and send single letters by hand. Finding listings and reading
+replies go on.
+
 ## Business addresses (contractor and freelance pages)
 
 For a domain of your own, mailbox providers look for these DNS records before they trust an email.
@@ -126,5 +219,7 @@ all three plus one-click unsubscribe. A plain @gmail.com address needs none of t
 
 `npm test` runs `tests/sending.test.ts` against stand-ins for a mail server, a mailbox, Google's
 script and Brevo: lines that drop before and after the message was taken, answers that never come,
-outages, two runs at once, a changed sender, bounces, and the sums above. Nothing in the tests can
-reach a real mail server (`tests/guard.mjs`).
+outages, two runs at once, a changed sender, bounces, and the sums above. `tests/work-sending.test.ts`
+does the same for client work: exact copies, one email per approval, the shared mailbox, what waits
+for you and why, trial runs, consent per address, and all three stops, also half-way through a run.
+Nothing in the tests can reach a real mail server (`tests/guard.mjs`).

@@ -3,12 +3,17 @@ import { JSearchForm } from "@/components/JSearchForm";
 import { LocalWhen } from "@/components/LocalWhen";
 import { JSEARCH_COUNTRIES, jsearchSettings, jsearchUsage } from "@/lib/freelance/jsearch";
 import { UseMailbox } from "@/components/MailboxChoice";
-import { mailboxes } from "@/lib/freelance/mailbox";
+import { IdentityForm, WorkFileForm } from "@/components/SenderForms";
+import { getAutomation } from "@/lib/freelance/work-settings";
+import { identity, mailboxes, type Mailbox } from "@/lib/freelance/mailbox";
+import { hasResume, workFile } from "@/lib/freelance/work-file";
 import { collectedKinds } from "@/lib/freelance/store";
 import Link from "@/components/Link";
 import { WorkspacePage } from "@/components/WorkspacePage";
 import { ArchiveWorkspace, KindsForm, WorkspaceModeForm, WorkspaceNameForm } from "@/components/WorkspaceSettings";
 import { Dot } from "@/components/ui";
+import { FILE_MAX_MB } from "@/lib/freelance/file-limit";
+import { GMAIL_MAX } from "@/lib/mailer";
 import { secretHint, secretSource } from "@/lib/secrets";
 import { requireFreelance } from "@/lib/session";
 import { WorkspaceSwitch } from "@/components/WorkspaceSwitch";
@@ -16,6 +21,18 @@ import { baseOf, MODES } from "@/lib/workspace-types";
 import { openableWorkspace } from "@/lib/workspaces";
 
 export const metadata = { title: "Workspace settings" };
+
+/** Why nothing can be sent from it just now, if that's so. */
+function MailboxNote({ m }: { m: Mailbox }) {
+  if (m.blocked) return <p className="text-xs text-red-700">A blocked (work) address: nothing is sent from it.</p>;
+  if (m.pausedUntil)
+    return (
+      <p className="text-xs text-amber-800">
+        Gmail&apos;s sending limit was reached: it can send again after <LocalWhen iso={new Date(m.pausedUntil).toISOString()} />.
+      </p>
+    );
+  return null;
+}
 
 /** Settings of one workspace of client work: kept in its own database, apart from every other. */
 export default async function WorkspaceSettingsPage({ searchParams }: { searchParams: Promise<{ saved?: string }> }) {
@@ -27,6 +44,11 @@ export default async function WorkspaceSettingsPage({ searchParams }: { searchPa
   const key = (name: "gemini_api_key" | "anthropic_api_key") => ({ on: Boolean(secretSource(name)), hint: secretHint(name) });
   const gemini = key("gemini_api_key");
   const box = mailboxes();
+  const who = identity();
+  const file = workFile();
+  const auto = getAutomation();
+  const byItself = auto.mode === "auto" && !auto.stoppedAt;
+  const from = box.chosen && !box.someoneElses ? (box[box.chosen]?.address ?? null) : null;
   const claude = key("anthropic_api_key");
   const js = { on: Boolean(secretSource("jsearch_api_key")), hint: secretHint("jsearch_api_key"), usage: jsearchUsage(), search: jsearchSettings() };
   return (
@@ -135,17 +157,28 @@ export default async function WorkspaceSettingsPage({ searchParams }: { searchPa
         <div>
           <h2 className="font-semibold">Sending email</h2>
           <p className="mt-1 text-sm text-muted">
-            Where {words.pieces} are sent from when you press Send. It can differ from the address you sign in with. Nothing is ever sent by itself, and nothing goes while Gmail&apos;s limit pause is on.
+            Where {words.pieces} are sent from. It can differ from the address you sign in with, and one address never stands in for the other.{" "}
+            {byItself ? "Some go by themselves, as you allowed under " : "Nothing goes until you approve it, unless you allow it under "}
+            <Link href={`${baseOf(w.mode)}/automation`} className="underline underline-offset-4">
+              Automation
+            </Link>
+            .
           </p>
         </div>
+        {box.someoneElses && (
+          <p className="rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-900">Another member of this workspace chose their own Gmail here, and only they can send from it. Choosing one below changes that for everyone in this workspace.</p>
+        )}
         <div className="grid gap-4 lg:grid-cols-2">
           <div className="space-y-2 rounded-xl border border-line p-4">
             <h3 className="text-sm font-semibold">Your personal Gmail</h3>
             {box.personal ? (
               <>
-                <Dot ok={box.personal.ready} label={`${box.personal.address} (connected in Regular Jobs)`} />
-                <p className="text-xs text-muted">Shares that Gmail&apos;s daily limit with your job search: {box.personal.sent24} sent in the last 24 hours.</p>
-                {box.personal.ready && <UseMailbox kind="personal" chosen={box.chosen === "personal"} />}
+                <Dot ok={box.personal.ready && !box.personal.blocked} label={`${box.personal.address} (connected in Regular Jobs)`} />
+                <p className="text-xs text-muted">
+                  Shared with your job search if you choose it: one daily limit ({box.personal.sent24} of {GMAIL_MAX} sent in the last 24 hours, everything together), and nobody hears from it twice, whichever of the two wrote.
+                </p>
+                <MailboxNote m={box.personal} />
+                {box.personal.ready && !box.personal.blocked && <UseMailbox kind="personal" chosen={box.chosen === "personal" && !box.someoneElses} />}
               </>
             ) : (
               <p className="text-sm text-muted">Not connected. Connect Gmail in Regular Jobs&apos; Settings (Replies), then choose it here.</p>
@@ -157,10 +190,29 @@ export default async function WorkspaceSettingsPage({ searchParams }: { searchPa
               A Google Workspace or Gmail address for this workspace only (for example {w.mode === "contractor" ? "you@yourname.dev" : "you@yourstudio.com"}), with its own daily limit. Google shows the 16-letter app
               password under Google Account → Security → App passwords (2-step verification must be on).
             </p>
-            {box.business && <Dot ok={box.business.ready} label={`${box.business.address} (this workspace)`} />}
-            {box.business?.ready && <UseMailbox kind="business" chosen={box.chosen === "business"} />}
+            {box.business && (
+              <>
+                <Dot ok={box.business.ready && !box.business.blocked} label={`${box.business.address} (this workspace): ${box.business.sent24} of ${GMAIL_MAX} sent in the last 24 hours`} />
+                <MailboxNote m={box.business} />
+              </>
+            )}
+            {box.business?.ready && !box.business.blocked && <UseMailbox kind="business" chosen={box.chosen === "business"} />}
             <ConnectGmailForm defaultAddress={box.business?.address ?? ""} stacked />
           </div>
+        </div>
+        <div className="space-y-3 border-t border-line pt-4">
+          <h3 className="text-sm font-semibold">Who it&apos;s from</h3>
+          <IdentityForm name={who.name} replyTo={who.replyTo} from={from} />
+        </div>
+        <div id="file" className="scroll-mt-24 space-y-3 border-t border-line pt-4">
+          <div>
+            <h3 className="text-sm font-semibold">A PDF to send along</h3>
+            <p className="mt-1 text-sm text-muted">
+              {w.mode === "contractor" ? "Your CV" : "A one-page introduction or a CV"}, up to {FILE_MAX_MB} MB. It goes with every email from here, unless you leave it off that one. It&apos;s this workspace&apos;s own: your job search&apos;s résumé is never
+              attached here by itself.
+            </p>
+          </div>
+          <WorkFileForm file={file && { name: file.name, kb: Math.max(1, Math.round(file.size / 1024)) }} hasResume={hasResume()} />
         </div>
       </section>
 

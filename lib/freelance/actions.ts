@@ -4,8 +4,13 @@ import { addNote, advanceTo, clientForOpportunity, createClient, CrmError, isSta
 import { myResumeProfile } from "./from-resume";
 import { isKind, tidyKinds } from "./kinds";
 import { getBusinessProfile, profileFromForm, saveBusinessProfile, type BusinessProfile } from "./profile";
-import { archiveProposal, getProposal, markProposalSent, ProposalError, saveProposal, writeProposal } from "./proposals";
-import { sendProposal, setMailboxChoice, type MailboxKind } from "./mailbox";
+import { approveReady, saveAutomation, stopWork, workOn } from "./automation";
+import { archiveProposal, getProposal, holdProposal, markProposalSent, ProposalError, saveProposal, writeProposal } from "./proposals";
+import { saveIdentity, setMailboxChoice, type MailboxKind } from "./mailbox";
+import { approve, lookInSent, sendNow, settleByHand, takeBack } from "./outbox";
+import { liveSend } from "./sends";
+import { FILE_MAX_MB } from "./file-limit";
+import { copyResume, FILE_MAX, removeWorkFile, saveWorkFile } from "./work-file";
 import { addListing, collectedKinds, getOpportunity, rescoreOpportunities, setCollectedKinds, setOpportunityKind, setOpportunityStatus, takeFound, type OpportunityStatus } from "./store";
 import { httpUrl, plainText } from "./fetch";
 import { getWorkSearch, saveWorkSearch, searchFromForm } from "./search";
@@ -139,25 +144,33 @@ export async function rewriteProposalAction(proposalId: number): Promise<string>
   } catch (e) {
     return explain(e) ?? `The AI couldn't write it just now: ${e instanceof Error ? e.message.slice(0, 160) : "try again in a minute"}.`;
   }
-  if (pr.status === "draft") archiveProposal(pr.id);
+  if (pr.status === "draft" && !liveSend(pr.id)) archiveProposal(pr.id);
   refresh();
   redirect(`${base()}/proposals/${next}`);
 }
 
+/** What the editor holds: the text, the address when it has that field, and whether your file goes along. */
+const edited = (form: FormData) => ({
+  subject: String(form.get("subject") ?? ""),
+  body: String(form.get("body") ?? ""),
+  ...(form.has("to") ? { to: String(form.get("to") ?? "").slice(0, 320) } : {}),
+  ...(form.has("has_file") ? { attach: form.get("attach") === "on" } : {}),
+});
+
 export async function saveProposalAction(proposalId: number, _prev: string | null, form: FormData): Promise<string> {
   try {
-    const pr = saveProposal(id(proposalId), { subject: String(form.get("subject") ?? ""), body: String(form.get("body") ?? "") });
+    const pr = saveProposal(id(proposalId), edited(form));
     refresh();
-    return pr.unchecked.length ? `Saved. Check these figures before you send it: ${pr.unchecked.join(", ")}.` : "Saved.";
+    return pr.unchecked.length || pr.checks.length ? "Saved. There's something to check before you send it: see above." : "Saved.";
   } catch (e) {
     return explain(e) ?? "Couldn't save it. Try again.";
   }
 }
 
-/** You sent it yourself (email app or the project's page). */
-export async function markProposalSentAction(proposalId: number): Promise<string | null> {
+/** You sent it yourself (email app or the project's page). `confirmed`: they confirmed that it arrived. */
+export async function markProposalSentAction(proposalId: number, confirmed = false): Promise<string | null> {
   try {
-    markProposalSent(id(proposalId));
+    markProposalSent(id(proposalId), { confirmed: confirmed === true });
   } catch (e) {
     return explain(e) ?? "Couldn't mark it. Try again.";
   }
@@ -165,8 +178,12 @@ export async function markProposalSentAction(proposalId: number): Promise<string
   return null;
 }
 
-export async function archiveProposalAction(proposalId: number): Promise<void> {
-  archiveProposal(id(proposalId));
+export async function archiveProposalAction(proposalId: number): Promise<string | null> {
+  try {
+    archiveProposal(id(proposalId));
+  } catch (e) {
+    return explain(e) ?? "Couldn't put it away. Try again.";
+  }
   refresh();
   redirect(`${base()}/proposals`);
 }
@@ -217,20 +234,159 @@ export async function addClientNoteAction(clientId: number, _prev: string | null
   return "Added.";
 }
 
-/** Send it now from the chosen mailbox (your press is the only thing that sends). */
-export async function sendProposalAction(proposalId: number): Promise<string> {
+export interface SendAnswer {
+  /** sent, planned, unsure: it's on its way or may be. back: nothing went, and it's a draft */
+  did: "sent" | "planned" | "unsure" | "back";
+  line: string;
+}
+
+/**
+ * Sends exactly what's on screen: the text is saved first, then it goes from the chosen mailbox, now
+ * or at the next good moment. Your press is what approves it.
+ */
+export async function sendProposalAction(proposalId: number, when: "now" | "later", form: FormData): Promise<SendAnswer> {
+  const pid = id(proposalId);
   try {
-    const from = await sendProposal(id(proposalId));
+    if (getProposal(pid)?.status === "draft" && !liveSend(pid)) saveProposal(pid, edited(form));
+    if (when === "later") {
+      const s = await approve(pid, { when: "later" });
+      refresh();
+      return { did: "planned", line: `Approved. It goes from ${s.from} at the time below, with the first run after it.` };
+    }
+    const w = await sendNow(pid);
     refresh();
-    return `Sent from ${from}.`;
+    return { did: w.did === "waits" ? "planned" : w.did, line: w.line };
   } catch (e) {
-    return explain(e) ?? `Couldn't send it: ${e instanceof Error ? e.message.slice(0, 160) : "try again"}.`;
+    refresh();
+    return { did: "back", line: explain(e) ?? `Couldn't send it: ${e instanceof Error ? e.message.slice(0, 160) : "try again"}.` };
+  }
+}
+
+/** A planned one, taken back: it's a draft again. */
+export async function takeBackProposalAction(proposalId: number): Promise<string | null> {
+  const done = takeBack(id(proposalId));
+  refresh();
+  return done ? null : "Too late: it's on its way, or it went already.";
+}
+
+/** "Not sure it went out": you looked in Sent mail yourself. */
+export async function settleProposalAction(sendId: number, went: boolean): Promise<string | null> {
+  const done = settleByHand(id(sendId), went === true);
+  refresh();
+  return done ? null : "It isn't waiting for an answer any more. Reload the page.";
+}
+
+/** "Look now": asks Sent mail what became of the ones that aren't sure or confirmed. */
+export async function lookInSentAction(): Promise<string> {
+  let problem = "";
+  const r = await lookInSent((line) => (problem ||= line), { force: true });
+  refresh();
+  const said = [r.went && `${r.went} did go out`, r.didnt && `${r.didnt} didn't, and ${r.didnt === 1 ? "is a draft" : "are drafts"} again`, r.confirmed && `${r.confirmed} confirmed`, r.unsure && `${r.unsure} still not sure`].filter(Boolean).join(", ");
+  return said ? `${said[0].toUpperCase()}${said.slice(1)}.${problem ? ` ${problem}` : ""}` : problem || "Nothing new in Sent mail.";
+}
+
+/** Approves everything that passed its checks: each goes at its own good time. */
+export async function approveReadyAction(): Promise<string> {
+  try {
+    const r = await approveReady();
+    refresh();
+    return r.planned ? `${r.planned} approved. Their times are under Planned.${r.problem ? ` One couldn't be: ${r.problem}` : ""}` : (r.problem ?? "None is ready just now.");
+  } catch (e) {
+    return explain(e) ?? "Couldn't approve them. Try again.";
+  }
+}
+
+/** It isn't for sending by itself after all: it waits with your other drafts. */
+export async function keepDraftAction(proposalId: number): Promise<void> {
+  const pr = getProposal(id(proposalId));
+  if (pr?.held === "") holdProposal(pr.id, "You kept this one back.");
+  refresh();
+}
+
+/** The Automation page's form. */
+export async function saveAutomationAction(_prev: string | null, form: FormData): Promise<string> {
+  try {
+    const said = saveAutomation({
+      mode: form.get("mode"),
+      drafts: form.get("drafts") ?? undefined,
+      sends: form.get("sends") ?? undefined,
+      minScore: form.get("minScore") ?? undefined,
+      maxAgeHours: form.get("maxAgeHours") ?? undefined,
+      start: form.get("start") ?? undefined,
+      end: form.get("end") ?? undefined,
+      weekdays: form.has("hours") ? form.get("weekdays") === "on" : undefined,
+      allow: form.get("allow") ? String(form.get("allow")) : null,
+    });
+    refresh();
+    return said;
+  } catch (e) {
+    return explain(e) ?? "Couldn't save it. Try again.";
+  }
+}
+
+/** Stops everything automatic in this workspace, or lets it go on. */
+export async function stopWorkAction(on: boolean): Promise<void> {
+  stopWork(on === true);
+  refresh();
+}
+
+/** "Do a turn now": the same turn the scheduled run takes, as far as a page's time allows. */
+export async function workNowAction(): Promise<string> {
+  try {
+    const r = await workOn({ until: Date.now() + 60_000 });
+    refresh();
+    const did = [r.written && `${r.written} written`, r.ready && `${r.ready} ready for your OK`, r.trial && `${r.trial} would have been sent`, r.planned && `${r.planned} planned`, r.sent && `${r.sent} sent`, r.held && `${r.held} waiting for you`, r.back && `${r.back} back in Drafts`, r.unsure && `${r.unsure} not sure`, r.later && `${r.later} couldn't be checked just now, so ${r.later === 1 ? "it's" : "they're"} looked at again on the next turn`].filter(Boolean);
+    return `${did.length ? `Done: ${did.join(", ")}.` : r.note ? "" : "Done: nothing new that fits."}${r.note ? ` ${r.note}` : ""}`.trim();
+  } catch (e) {
+    return explain(e) ?? `It stopped: ${e instanceof Error ? e.message.slice(0, 160) : "try again"}.`;
   }
 }
 
 /** Settings: send from the personal Gmail or the business address (or neither). */
-export async function setMailboxAction(kind: string): Promise<void> {
-  setMailboxChoice(kind === "personal" || kind === "business" ? (kind as MailboxKind) : null);
+export async function setMailboxAction(kind: string): Promise<string | null> {
+  try {
+    setMailboxChoice(kind === "personal" || kind === "business" ? (kind as MailboxKind) : null);
+  } catch (e) {
+    return explain(e) ?? "Couldn't change it. Try again.";
+  }
+  refresh();
+  return null;
+}
+
+/** Settings: the name emails come from, and where answers go. */
+export async function saveIdentityAction(_prev: string | null, form: FormData): Promise<string> {
+  const problem = saveIdentity({ name: form.get("name"), replyTo: form.get("replyTo") });
+  refresh();
+  return problem ?? "Saved. Emails you approve from now on use it; ones already approved keep what they had.";
+}
+
+/** Settings: the PDF that goes along with emails. */
+export async function saveWorkFileAction(_prev: string | null, form: FormData): Promise<string> {
+  const file = form.get("file");
+  if (!(file instanceof File) || file.size === 0) return "Choose a PDF first.";
+  if (file.size > FILE_MAX) return `That PDF is over ${FILE_MAX_MB} MB. Use a smaller one.`;
+  try {
+    const f = saveWorkFile(file.name, new Uint8Array(await file.arrayBuffer()), "upload");
+    refresh();
+    return `Saved: ${f.name} goes along with every email, unless you leave it off that one.`;
+  } catch (e) {
+    return explain(e) ?? "Couldn't save it. Try again.";
+  }
+}
+
+/** Settings: a copy of your Regular Jobs résumé, because you asked for it. */
+export async function copyResumeAction(): Promise<string> {
+  try {
+    const f = copyResume();
+    refresh();
+    return `Copied: ${f.name}. Changing your résumé in Regular Jobs doesn't change this copy.`;
+  } catch (e) {
+    return explain(e) ?? "Couldn't copy it. Try again.";
+  }
+}
+
+export async function removeWorkFileAction(): Promise<void> {
+  removeWorkFile();
   refresh();
 }
 

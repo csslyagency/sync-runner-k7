@@ -1,6 +1,6 @@
 "use client";
 
-import { useTransition } from "react";
+import { useState, useTransition } from "react";
 import { setMailboxAction } from "@/app/actions";
 import { Spinner } from "./ui";
 import { useHere } from "./workspace-here";
@@ -9,11 +9,25 @@ import { useHere } from "./workspace-here";
 export function UseMailbox({ kind, chosen }: { kind: "personal" | "business"; chosen: boolean }) {
   const here = useHere();
   const [pending, start] = useTransition();
+  const [problem, setProblem] = useState<string | null>(null);
   if (chosen) return <span className="chip border-emerald-200 bg-emerald-50 text-emerald-700">{here.words.Pieces} are sent from here</span>;
   return (
-    <button type="button" className="btn btn-sm" disabled={pending} aria-busy={pending || undefined} onClick={() => start(() => setMailboxAction(here.id, kind))}>
-      {pending && <Spinner />}
-      Send {here.words.pieces} from this
-    </button>
+    <span className="inline-flex flex-col gap-1">
+      <button
+        type="button"
+        className="btn btn-sm w-fit"
+        disabled={pending}
+        aria-busy={pending || undefined}
+        onClick={() =>
+          start(async () => {
+            setProblem(await setMailboxAction(here.id, kind));
+          })
+        }
+      >
+        {pending && <Spinner />}
+        Send {here.words.pieces} from this
+      </button>
+      {problem && <span className="text-xs text-red-700">{problem}</span>}
+    </span>
   );
 }

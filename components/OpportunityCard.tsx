@@ -5,11 +5,10 @@ import { setOpportunityKindAction, setOpportunityStatusAction, writeProposalActi
 import { CLASS_LABEL, FREELANCE_CLASSES, FRESHNESS_LABEL } from "@/lib/freelance/classify";
 import { WORK_CHIP, WORK_LABEL } from "@/lib/freelance/kinds";
 import { sayFacts, sayPay } from "@/lib/freelance/say";
+import { SOURCE_NAME } from "@/lib/freelance/source-names";
 import type { Opportunity } from "@/lib/freelance/store";
 import { Icon, Spinner } from "./ui";
 import { useHere } from "./workspace-here";
-
-const SOURCE_NAME: Record<string, string> = { manual: "you", jsearch: "Google for Jobs", opentrain: "OpenTrain", aitrainer: "aitrainer.work", remotejobs: "RemoteJobs.org", fourdayweek: "4 Day Week", boards: "the company's careers page", himalayas: "Himalayas", jobicy: "Jobicy", remoteok: "Remote OK", weworkremotely: "We Work Remotely", hn: "Hacker News" };
 
 function age(iso: string | null): string {
   const t = Date.parse(iso ?? "");

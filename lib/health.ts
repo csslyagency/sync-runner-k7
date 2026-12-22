@@ -2,12 +2,16 @@ import { homeDb, tursoUsage } from "./accounts";
 import { db } from "./db";
 import { draftSql } from "./draft-sql";
 import { ALL_SOURCES, BOARDS, BOARD_IDS, SOURCE_EVERY, SOURCE_NAMES } from "./ingest/names";
+import type { AutoMode } from "./freelance/auto-modes";
 import { freelanceDb } from "./freelance/schema";
 import { integratedSources } from "./freelance/sources";
 import { HEALTH_ID, JOB_SOURCES } from "./job-sources";
 import type { FactsId } from "./source-facts";
 import { toLookAt } from "./freelance/store";
+import { workDays, type WorkDay } from "./freelance/work-days";
+import { getAutomation } from "./freelance/work-settings";
 import { leaseHeld, recentRuns, sourceHealth, STALE_AFTER_MS, type PipelineRun, type RunStatus, type SourceHealth } from "./scheduler";
+import { stoppedForAll } from "./stop";
 import { currentTenant, type Tenant } from "./tenant";
 import { baseOf, MODES } from "./workspace-types";
 
@@ -215,6 +219,10 @@ export interface HealthReport {
   mine: { updatedAt: string | null; failures: number; problem: string | null; added: number | null };
   queues: QueueLine[];
   autopilot: { status: string; at: string; message: string } | null;
+  /** client work: what this workspace does by itself */
+  work: { mode: AutoMode; stopped: boolean; next: string | null; lastDay: WorkDay | null } | null;
+  /** the owner: how often that happened anywhere, and with what result */
+  workRuns: { runs: number; failed: number; lastAt: string | null; written: number; planned: number; sent: number; held: number; unsure: number } | null;
   plan: Awaited<ReturnType<typeof tursoUsage>>;
 }
 
@@ -241,6 +249,8 @@ export async function healthReport(me: Tenant): Promise<HealthReport> {
     mine: { updatedAt: feed?.checked_at ?? null, failures: feed?.failures ?? 0, problem: feed?.failures ? inWords(feed.last_error?.split(":")[0] ?? null) : null, added: feed?.added ?? null },
     queues: free ? freelanceQueues() : jobQueues(),
     autopilot: free ? null : ((db().prepare("SELECT status, COALESCE(finished_at, started_at) AS at, COALESCE(message, '') AS message FROM runs WHERE kind = 'autopilot' ORDER BY id DESC LIMIT 1").get() as HealthReport["autopilot"] | undefined) ?? null),
+    work: free ? ownWork(me.workspace!.id) : null,
+    workRuns: owner ? workRuns() : null,
     plan: owner ? await tursoUsage() : null,
   };
 }
@@ -268,10 +278,41 @@ function jobQueues(): QueueLine[] {
 function freelanceQueues(): QueueLine[] {
   const conn = freelanceDb(); // makes the tables in a workspace nothing was opened in yet
   const o = toLookAt();
-  const p = conn.prepare("SELECT COUNT(*) AS n, MIN(created_at) AS at FROM proposals WHERE status = 'draft'").get() as { n: number; at: string | null };
+  const p = conn
+    .prepare(
+      `SELECT COALESCE(SUM(held = ''), 0) AS ready, MIN(CASE WHEN held = '' THEN created_at END) AS readyAt, COALESCE(SUM(held IS NULL OR held <> ''), 0) AS drafts, MIN(CASE WHEN held IS NULL OR held <> '' THEN created_at END) AS draftsAt
+         FROM proposals WHERE status = 'draft' AND NOT EXISTS (SELECT 1 FROM proposal_sends s WHERE s.proposal_id = proposals.id AND s.state IN ('scheduled', 'sending', 'unknown'))`,
+    )
+    .get() as { ready: number; readyAt: string | null; drafts: number; draftsAt: string | null };
+  const s = conn
+    .prepare(
+      `SELECT COALESCE(SUM(state = 'scheduled'), 0) AS planned, MIN(CASE WHEN state = 'scheduled' THEN due_at END) AS plannedAt, COALESCE(SUM(state = 'unknown'), 0) AS unsure, MIN(CASE WHEN state = 'unknown' THEN claimed_at END) AS unsureAt
+         FROM proposal_sends WHERE state IN ('scheduled', 'unknown')`,
+    )
+    .get() as { planned: number; plannedAt: string | null; unsure: number; unsureAt: string | null };
   const mode = currentTenant()?.workspace?.mode ?? "combined";
+  const at = baseOf(mode);
+  const { Pieces } = MODES[mode];
   return [
-    { label: "Opportunities to look at", count: o.count, at: o.oldest, when: "oldest", href: `${baseOf(mode)}/opportunities?age=all` },
-    { label: `${MODES[mode].Pieces} not sent yet`, count: Number(p.n), at: p.at, when: "oldest", href: `${baseOf(mode)}/proposals` },
+    { label: "Opportunities to look at", count: o.count, at: o.oldest, when: "oldest", href: `${at}/opportunities?age=all` },
+    { label: `${Pieces} ready for your OK`, count: Number(p.ready), at: p.readyAt, when: "oldest", href: `${at}/proposals` },
+    { label: `${Pieces} to finish and send`, count: Number(p.drafts), at: p.draftsAt, when: "oldest", href: `${at}/proposals` },
+    { label: "Planned", count: Number(s.planned), at: s.plannedAt, when: "next", href: `${at}/outbox?view=planned` },
+    { label: "Not sure they went out", count: Number(s.unsure), at: s.unsureAt, when: "oldest", href: `${at}/outbox?view=unsure` },
   ];
+}
+
+/** What a workspace of client work does by itself, in a line (its Automation page says more). */
+function ownWork(workspaceId: number): NonNullable<HealthReport["work"]> {
+  const a = getAutomation();
+  const next = (homeDb().prepare("SELECT next_work_at FROM workspace_feeds WHERE workspace_id = ?").get(workspaceId) as { next_work_at: string | null } | undefined)?.next_work_at ?? null;
+  const [day] = workDays(1);
+  return { mode: a.mode, stopped: Boolean(a.stoppedAt || stoppedForAll()), next, lastDay: day ?? null };
+}
+
+/** The runs in which workspaces of client work did something by themselves, over the last 24 hours (they're recorded only then). */
+function workRuns(at = Date.now()): NonNullable<HealthReport["workRuns"]> {
+  const rows = recentRuns("freelance_work", 90).filter((r) => at - Date.parse(r.started_at) < 24 * 60 * MIN);
+  const total = (k: string) => rows.reduce((n, r) => n + (parse(r.counts)[k] ?? 0), 0);
+  return { runs: rows.length, failed: rows.filter((r) => r.status === "failed").length + total("failedWorkspaces"), lastAt: rows[0]?.started_at ?? null, written: total("written"), planned: total("planned"), sent: total("sent"), held: total("held"), unsure: total("unsure") };
 }

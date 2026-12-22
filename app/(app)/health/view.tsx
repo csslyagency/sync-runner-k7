@@ -6,6 +6,7 @@ import { LocalWhen } from "@/components/LocalWhen";
 import { Card, EmptyState, Icon, PageHeader, Section, Stat, type IconName } from "@/components/ui";
 import { healthReport, inWords, type SourceState, type StageReport } from "@/lib/health";
 import { minutes, RUN_WORDS, took, whatItDid } from "@/lib/health-words";
+import { AUTO_MODES } from "@/lib/freelance/auto-modes";
 import { runAs, type Tenant } from "@/lib/tenant";
 import { baseOf } from "@/lib/workspace-types";
 
@@ -201,6 +202,20 @@ export async function HealthView({ me }: { me: Tenant | null }) {
             {r.autopilot.message && `. ${r.autopilot.message.slice(0, 240)}`}
           </p>
         )}
+        {r.work && me.workspace && (
+          <p className="mt-3 border-t border-line pt-3 text-sm text-muted">
+            By itself: {r.work.stopped ? "stopped" : r.work.mode === "off" ? "nothing (that's how every workspace starts)" : AUTO_MODES[r.work.mode].label.toLowerCase()}.{" "}
+            {r.work.next && !r.work.stopped && (
+              <>
+                Next turn from <LocalWhen iso={r.work.next} />, with the first run after that.{" "}
+              </>
+            )}
+            {r.work.lastDay && `On ${r.work.lastDay.day}: ${r.work.lastDay.drafted} written by itself, ${r.work.lastDay.sent} sent. `}
+            <Link href={`${baseOf(me.workspace.mode)}/automation`} className="font-medium text-brand-600 hover:underline">
+              Automation
+            </Link>
+          </p>
+        )}
       </Section>
 
       {owner && (
@@ -226,6 +241,22 @@ export async function HealthView({ me }: { me: Tenant | null }) {
                   {s.runs.length > 0 && <RunsTable s={s} />}
                 </div>
               ))}
+              {r.workRuns && (
+                <div>
+                  <h3 className="text-sm font-semibold">Client work by itself</h3>
+                  <p className="mt-0.5 text-sm text-muted">
+                    {r.workRuns.runs ? (
+                      <>
+                        {r.workRuns.runs} run{r.workRuns.runs === 1 ? "" : "s"} in 24 hours had something to do, the last one <LocalTime iso={r.workRuns.lastAt} />: {r.workRuns.written} written, {r.workRuns.held} left for their owners, {r.workRuns.planned} planned,{" "}
+                        {r.workRuns.sent} sent{r.workRuns.unsure ? `, ${r.workRuns.unsure} not sure` : ""}
+                        {r.workRuns.failed ? `, ${r.workRuns.failed} failed` : ""}.
+                      </>
+                    ) : (
+                      "Nothing to do in the last 24 hours. It runs after each check for listings, only where something is planned or switched on."
+                    )}
+                  </p>
+                </div>
+              )}
             </div>
           </Section>
 

@@ -1,5 +1,6 @@
 import { AppChrome } from "@/components/AppChrome";
 import { authEnabled } from "@/lib/auth";
+import { senderReady } from "@/lib/freelance/mailbox";
 import { discoveryStale } from "@/lib/scheduler";
 import { chromeStatus } from "@/lib/secrets";
 import { signedIn } from "@/lib/session";
@@ -12,13 +13,14 @@ export default async function AppLayout({ children }: { children: React.ReactNod
   const me = await signedIn();
   // One small query: no network calls to AI or email services on every page view.
   const st = chromeStatus();
-  const smtp = Boolean(smtpConfig());
+  // client work: the address its letters go from, whichever one was chosen (nothing stands in for it)
+  const mail = me?.workspace ? senderReady() : st.sender.via === "gmail" ? st.sender.ok : st.brevo || Boolean(smtpConfig());
   const workspaces = me ? workspacesOf(me.userId).map(({ id, kind, mode, name }) => ({ id, kind, mode, name })) : [];
   frameReady(); // the page's own queries can start
   return (
     <AppChrome
       ai={st.gemini}
-      mail={st.sender.via === "gmail" ? st.sender.ok : st.brevo || smtp}
+      mail={mail}
       mailLabel={st.sender.via === "gmail" ? "Gmail" : "Brevo"}
       toReview={st.toReview}
       signOut={authEnabled() || Boolean(me)}

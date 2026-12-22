@@ -13,6 +13,8 @@ export const VISIT_AFTER_MS = 45 * 60_000;
 export const TRIGGER_AFTER_MS = 10 * 60_000;
 /** Vercel stops a function after 5 minutes; workspaces not reached go first next time. */
 const BUDGET_MS = 3 * 60_000;
+/** Nothing new is written or sent after this much of those 5 minutes: one answer from the AI may take two. */
+const WORK_UNTIL_MS = 2.5 * 60_000;
 
 /** The shared pool lives next to the job catalogue: without its address nothing can be read here. */
 export const canPassHere = (): boolean => Boolean(process.env.FOUNDERLINE_CATALOG_DB_URL?.trim());
@@ -20,8 +22,16 @@ export const canPassHere = (): boolean => Boolean(process.env.FOUNDERLINE_CATALO
 export async function topUp(trigger: "visit" | "web_cron", quietMs: number): Promise<"started" | "recent"> {
   const last = lastBegan("freelance");
   if (last !== null && Date.now() - last < quietMs) return "recent";
+  const began = Date.now();
   const { freelancePass } = await import("./pass");
-  await freelancePass({ budgetMs: BUDGET_MS, trigger });
+  const { workPass } = await import("./work-pass");
+  let fresh: number[] = [];
+  try {
+    fresh = (await freelancePass({ budgetMs: BUDGET_MS, trigger })).fresh;
+  } finally {
+    const left = WORK_UNTIL_MS - (Date.now() - began);
+    if (left > 20_000) await workPass({ budgetMs: left, trigger, fresh });
+  }
   return "started";
 }
 

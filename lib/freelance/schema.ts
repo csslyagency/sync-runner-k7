@@ -1,16 +1,26 @@
 import { addColumns, db } from "../db";
+import { mailboxKey } from "../mailbox-key";
+import { noteMailboxSend } from "../mailbox-ledger";
 import { putSetting, setting } from "../settings";
 import { currentTenant, tenantBag } from "../tenant";
 
 /**
  * Columns that came after a table was first made. A new workspace's tables get them at once (more(),
- * in SCHEMA); an older one's are altered. Nothing is ever renamed or dropped.
+ * in SCHEMA); an older one's are altered. Nothing is ever renamed or dropped. No name may be an SQL
+ * word: Turso hands such a column back in capitals (tests/sql-names.test.ts).
  */
 const ADDED: Record<string, Record<string, string>> = {
   proposals: {
     // 22 Dec (the mailbox): which address a proposal went from, and its Message-ID
     sent_via: "TEXT",
     message_id: "TEXT",
+    // 23 Dec (automation): written by itself, and why it waits for you; who gave the address (the
+    // post, or you); what to look at before it goes; whether your file goes along
+    auto: "INTEGER",
+    held: "TEXT",
+    to_by: "TEXT",
+    checks: "TEXT",
+    with_file: "INTEGER",
   },
   opportunities: {
     // the shared pool (lib/freelance/pool.ts): what the listing said when it was last written down, so
@@ -128,6 +138,65 @@ CREATE TABLE IF NOT EXISTS proposals (
 );
 CREATE INDEX IF NOT EXISTS proposals_status ON proposals (status, updated_at);
 CREATE INDEX IF NOT EXISTS proposals_client ON proposals (client_id);
+
+-- what was approved to go, exactly as it was approved, and what became of it (lib/freelance/outbox.ts).
+-- The address, sender, text and file never change afterwards; only the state and its times do.
+CREATE TABLE IF NOT EXISTS proposal_sends (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  proposal_id INTEGER NOT NULL,
+  opportunity_id INTEGER,
+  client_id INTEGER,
+  channel TEXT NOT NULL,
+  state TEXT NOT NULL,
+  auto INTEGER NOT NULL DEFAULT 0,
+  mailbox TEXT,
+  mailbox_user INTEGER,
+  from_email TEXT,
+  from_name TEXT,
+  reply_to TEXT,
+  to_email TEXT,
+  to_key TEXT,
+  subject TEXT NOT NULL,
+  body TEXT NOT NULL,
+  file_ref TEXT,
+  file_name TEXT,
+  file_hash TEXT,
+  due_at TEXT,
+  due_why TEXT,
+  claim TEXT,
+  claimed_at TEXT,
+  message_id TEXT,
+  said TEXT,
+  error TEXT,
+  approved_at TEXT,
+  sent_at TEXT,
+  confirmed_at TEXT,
+  looked_at TEXT,
+  replied_at TEXT,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS proposal_sends_queue ON proposal_sends (state, due_at);
+CREATE INDEX IF NOT EXISTS proposal_sends_proposal ON proposal_sends (proposal_id);
+-- a proposal is on its way once, and a person is written to once
+CREATE UNIQUE INDEX IF NOT EXISTS proposal_sends_live ON proposal_sends (proposal_id)
+  WHERE state IN ('scheduled', 'sending', 'unknown', 'accepted', 'confirmed', 'manual', 'submitted');
+CREATE UNIQUE INDEX IF NOT EXISTS proposal_sends_person ON proposal_sends (to_key)
+  WHERE to_key IS NOT NULL AND state IN ('scheduled', 'sending', 'unknown', 'accepted', 'confirmed', 'manual', 'submitted', 'bounced');
+
+-- what the automation did each day (UTC), for its page
+CREATE TABLE IF NOT EXISTS work_days (
+  day TEXT PRIMARY KEY,
+  runs INTEGER NOT NULL DEFAULT 0,
+  fits INTEGER NOT NULL DEFAULT 0,
+  drafted INTEGER NOT NULL DEFAULT 0,
+  held INTEGER NOT NULL DEFAULT 0,
+  planned INTEGER NOT NULL DEFAULT 0,
+  sent INTEGER NOT NULL DEFAULT 0,
+  trial INTEGER NOT NULL DEFAULT 0,
+  failed INTEGER NOT NULL DEFAULT 0,
+  unsure INTEGER NOT NULL DEFAULT 0
+);
 `;
 
 /** After the columns exist. Chosen from the query plans of the pass (docs/freelance-pipeline.md). */
@@ -136,8 +205,33 @@ CREATE INDEX IF NOT EXISTS opportunities_link ON opportunities (link_key) WHERE 
 CREATE INDEX IF NOT EXISTS opportunities_expires ON opportunities (expires_at) WHERE expires_at IS NOT NULL;
 `;
 
+/**
+ * What was sent before proposal_sends existed gets its row there. Adds only: one that has a row is
+ * left alone, so it can stop half-way and run again.
+ */
+function fillSends(c: ReturnType<typeof db>): void {
+  c.exec(`INSERT INTO proposal_sends (proposal_id, opportunity_id, client_id, channel, state, mailbox, from_email, to_email, subject, body, message_id, approved_at, sent_at, created_at, updated_at)
+    SELECT p.id, p.opportunity_id, p.client_id, p.channel, CASE WHEN p.sent_via IS NULL THEN 'manual' ELSE 'accepted' END,
+           CASE WHEN p.sent_via LIKE 'personal:%' THEN 'personal' WHEN p.sent_via LIKE 'business:%' THEN 'business' END,
+           CASE WHEN instr(p.sent_via, ':') > 0 THEN substr(p.sent_via, instr(p.sent_via, ':') + 1) END,
+           p.to_email, p.subject, p.body, p.message_id, p.sent_at, p.sent_at, COALESCE(p.sent_at, p.updated_at), p.updated_at
+      FROM proposals p WHERE p.status = 'sent' AND NOT EXISTS (SELECT 1 FROM proposal_sends s WHERE s.proposal_id = p.id)`);
+  const open = c.prepare("SELECT id, from_email, to_email, sent_at FROM proposal_sends WHERE to_key IS NULL AND to_email IS NOT NULL AND channel = 'email' AND state <> 'dryrun' ORDER BY id").all() as {
+    id: number;
+    from_email: string | null;
+    to_email: string;
+    sent_at: string | null;
+  }[];
+  const space = currentTenant()?.workspace?.id ?? 0;
+  for (const r of open) {
+    // the first email to a person carries their key; a second one from before this rule keeps none
+    c.prepare("UPDATE OR IGNORE proposal_sends SET to_key = ? WHERE id = ?").run(mailboxKey(r.to_email), r.id);
+    if (r.from_email && r.sent_at) noteMailboxSend(`w${space}:${r.id}`, { from: r.from_email, to: r.to_email, at: r.sent_at, state: "sent" });
+  }
+}
+
 /** Bump when SCHEMA, ADDED or INDEXES change: a workspace that has this version skips the checks. */
-const FREELANCE_SCHEMA_VERSION = "4";
+const FREELANCE_SCHEMA_VERSION = "5";
 
 type Bag = { __flFreelanceReady?: boolean };
 
@@ -169,6 +263,7 @@ export function freelanceDb() {
       c.exec(SCHEMA);
       for (const [table, columns] of Object.entries(ADDED)) addColumns(c, table, columns);
       c.exec(INDEXES);
+      fillSends(c);
       putSetting("freelance_schema", FREELANCE_SCHEMA_VERSION);
     }
     bag.__flFreelanceReady = true;

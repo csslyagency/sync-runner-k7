@@ -39,6 +39,8 @@ export interface PassResult {
   listings: { read: number; added: number; changed: number; closed: number };
   workspaces: { total: number; given: number; upToDate: number; failed: number; left: number };
   added: number;
+  /** which workspaces were given something new, for what they do by themselves next (lib/freelance/work-pass.ts) */
+  fresh: number[];
 }
 
 const HOUR = 3_600_000;
@@ -159,6 +161,7 @@ export async function freelancePass({ log = () => {}, budgetMs = 10 * 60_000, tr
     listings: { read: 0, added: 0, changed: 0, closed: 0 },
     workspaces: { total: 0, given: 0, upToDate: 0, failed: 0, left: 0 },
     added: 0,
+    fresh: [],
   };
   const spaces = allFreelanceWorkspaces();
   r.workspaces.total = spaces.length;
@@ -255,6 +258,7 @@ export async function freelancePass({ log = () => {}, budgetMs = 10 * 60_000, tr
         saveFeed(x.w.id, { cursor: Math.max(d.upTo, x.f?.cursor ?? 0), full: x.full, was: x.f?.filled_at ?? null, taken }, now());
         r.workspaces.given++;
         r.added += taken.added;
+        if (taken.added) r.fresh.push(x.w.id);
         log(`${line}: ${taken.added} new, ${taken.updated} changed, ${taken.unchanged} already here, ${taken.repeats} repeats, ${taken.skipped} not its kind of work or too old${taken.closed ? `, ${taken.closed} taken down` : ""}${note}`);
       } catch (err) {
         if (err instanceof LeaseLost) throw err;

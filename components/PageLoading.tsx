@@ -18,9 +18,11 @@ import Sources from "@/app/(app)/sources/outline";
 import Startup from "@/app/(app)/startups/[id]/outline";
 import Startups from "@/app/(app)/startups/outline";
 import Welcome from "@/app/(app)/welcome/outline";
+import WorkAutomation from "@/app/(app)/f/automation/outline";
 import WorkClient from "@/app/(app)/f/clients/[id]/outline";
 import WorkClients from "@/app/(app)/f/clients/outline";
 import WorkOpportunities from "@/app/(app)/f/opportunities/outline";
+import WorkOutbox from "@/app/(app)/f/outbox/outline";
 import WorkOverview from "@/app/(app)/f/outline";
 import WorkProfile from "@/app/(app)/f/profile/outline";
 import WorkProposal from "@/app/(app)/f/proposals/[id]/outline";
@@ -37,7 +39,7 @@ const PAGES: Record<string, ComponentType> = {
 
 /** Contractor and Freelance (/c and /f): the same pages, so the same outlines. */
 const WORK_PAGES: Record<string, ComponentType> = {
-  "": WorkOverview, "/clients": WorkClients, "/health": Health, "/opportunities": WorkOpportunities, "/profile": WorkProfile, "/proposals": WorkProposals,
+  "": WorkOverview, "/automation": WorkAutomation, "/clients": WorkClients, "/health": Health, "/opportunities": WorkOpportunities, "/outbox": WorkOutbox, "/profile": WorkProfile, "/proposals": WorkProposals,
   "/review": WorkReview, "/searches": WorkSearches, "/settings": WorkSettings, "/sources": WorkSources,
 };
 

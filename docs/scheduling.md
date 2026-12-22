@@ -4,12 +4,13 @@ ColdDoor looks for new work every 20 minutes, at best. This page says what does 
 starts it, what it costs, and what happens when a part is late. The **Health** page (in the menu)
 shows how it really went: times between checks, failures, sources, queues.
 
-## The three pieces of work
+## The four pieces of work
 
 | Work | Code | Meant | One at a time | Time limit |
 |---|---|---|---|---|
 | Find jobs: shared catalogue, then every account | `scripts/refresh-all.ts` → `lib/refresh.ts` | every 20 min (60 min for board directory and funding, once a day for everything) | lease `jobs-refresh` | 45 min |
 | Find freelance and contract work: shared pool, then every workspace | `scripts/freelance-pass.ts` → `lib/freelance/pass.ts` | every 20 min; each source at its own pace | lease `freelance-pass` | 10 min |
+| What client-work workspaces do by themselves: send planned letters, settle unsure ones, write and check where that's switched on | the same script, then `lib/freelance/work-pass.ts` | right after the listings, for workspaces whose time has come | lease `freelance-work`, and each workspace's own lock | 6 min |
 | Everyone's email autopilot | `scripts/autopilot-all.ts` → `lib/autopilot-all.ts` | when new jobs arrived, else once an hour | lease `autopilots`, and each account's own lock | 25 min |
 
 They are independent: each has its own lease, its own record and its own checkpoint per account or
@@ -17,7 +18,8 @@ workspace (`account_feeds`, `workspace_feeds`). A run that is killed, or an acco
 doesn't answer, loses nothing: the next run carries on from the checkpoint. A lease that isn't
 renewed runs out after 5 minutes.
 
-Emails leave at their planned minute from Google (the sender script) or Brevo, not from these runs.
+The job search's emails leave at their planned minute from Google (the sender script) or Brevo, not
+from these runs. Client-work letters leave with the first run after their time (docs/sending.md).
 
 ## What starts them
 

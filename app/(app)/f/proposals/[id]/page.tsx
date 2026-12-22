@@ -2,10 +2,14 @@ import { notFound } from "next/navigation";
 import Link from "@/components/Link";
 import { ProposalEditor } from "@/components/ProposalEditor";
 import { WorkspacePage } from "@/components/WorkspacePage";
+import { chosenBox, fullNote, pausedNote } from "@/lib/freelance/mailbox";
+import { planTime } from "@/lib/freelance/outbox";
 import { channelFor, getProposal } from "@/lib/freelance/proposals";
+import { SEND_STATE } from "@/lib/freelance/send-states";
+import { liveSend } from "@/lib/freelance/sends";
 import { getOpportunity } from "@/lib/freelance/store";
+import { workFile } from "@/lib/freelance/work-file";
 import { requireFreelance } from "@/lib/session";
-import { activeMailbox } from "@/lib/freelance/mailbox";
 import { baseOf, MODES } from "@/lib/workspace-types";
 
 export const metadata = { title: "Proposal" };
@@ -17,25 +21,42 @@ export default async function ProposalPage({ params }: { params: Promise<{ id: s
   const p = getProposal(Number((await params).id));
   if (!p || p.status === "archived") notFound();
   const o = p.opportunityId ? getOpportunity(p.opportunityId) : null;
-  const box = activeMailbox();
-  const how = o ? channelFor(o).how : p.channel === "email" && p.toEmail ? `Send it by email to ${p.toEmail}.` : "Send it where the client asked.";
+  const live = liveSend(p.id);
+  const route = o ? channelFor(o) : null;
+  const byEmail = route?.via !== "marketplace";
+  const box = chosenBox();
+  const ready = box?.password ? box : null;
+  const draft = p.status === "draft" && !live;
+  const how = p.toBy === "you" && p.toEmail ? `It goes by email to ${p.toEmail}, the address you gave.` : (route?.how ?? (p.toEmail ? `Send it by email to ${p.toEmail}.` : "Send it where the client asked."));
   return (
     <WorkspacePage
       w={w}
       className="space-y-5"
-      eyebrow={`${one} · ${p.status === "sent" ? "sent" : "draft"} · ${w.name}`}
+      eyebrow={`${one} · ${live ? SEND_STATE[live.state].label.toLowerCase() : p.status} · ${w.name}`}
       title={o?.title ?? p.subject}
       subtitle={
         <>
           {o?.client ? `${o.client} · ` : ""}
-          {p.model ? `Written by ${/claude/i.test(p.model) ? "Claude" : "Gemini"} from your ${words.profile.toLowerCase()}. ` : ""}
+          {p.model ? `Written by ${/claude/i.test(p.model) ? "Claude" : "Gemini"}${p.auto ? ", by itself," : ""} from your ${words.profile.toLowerCase()}. ` : ""}
+          {o?.closedAt ? "Its listing was taken down. " : ""}
           <Link href={`${baseOf(w.mode)}/proposals`} className="underline underline-offset-4">
             All {words.pieces}
           </Link>
         </>
       }
     >
-      <ProposalEditor p={p} applyUrl={o ? (o.applyUrl ?? o.url) : null} how={how} clientId={p.clientId} mailbox={box?.ready ? { address: box.address } : null} />
+      <ProposalEditor
+        key={`${p.id}:${live?.id ?? 0}`}
+        p={p}
+        live={live && { id: live.id, proposalId: p.id, state: live.state, auto: live.auto, from: live.from, to: live.to, file: live.file?.name ?? null, dueAt: live.dueAt, dueWhy: live.dueWhy, sentAt: live.sentAt, said: live.said, error: live.error }}
+        applyUrl={o ? (o.applyUrl ?? o.url) || null : null}
+        how={how}
+        byEmail={byEmail}
+        clientId={p.clientId}
+        mailbox={ready ? { address: ready.address, note: draft ? (pausedNote(ready) ?? fullNote(ready)) : null } : null}
+        file={workFile()?.name ?? null}
+        plan={draft && ready && p.channel === "email" ? planTime(ready, o) : null}
+      />
     </WorkspacePage>
   );
 }
