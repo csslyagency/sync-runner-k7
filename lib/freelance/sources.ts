@@ -100,6 +100,18 @@ export const SOURCES: SourceInfo[] = [
   },
   // ---- need something from you first
   {
+    id: "jsearch",
+    name: "Google for Jobs (JSearch)",
+    site: "https://rapidapi.com/letscrape-6bRBa3QguO5/api/jsearch",
+    offers: "Contract and part-time roles listed on Google for Jobs: posted on LinkedIn, Naukri, Indeed and companies' own sites",
+    status: "credentials",
+    access:
+      "Through the JSearch API on RapidAPI with your own free key (200 requests a month, no card), added in Settings. Searched twice a day within that limit. It's the permitted way to LinkedIn's listings: LinkedIn has no job API and forbids scrapers.",
+    apply: "Where the job was posted (LinkedIn, Naukri, the company's site…)",
+    everyMinutes: 720,
+    credit: "Google for Jobs",
+  },
+  {
     id: "upwork",
     name: "Upwork",
     site: "https://www.upwork.com",
@@ -158,15 +170,15 @@ export const SOURCES: SourceInfo[] = [
   { id: "instahyre", name: "Instahyre", site: "https://www.instahyre.com", offers: "India tech roles", status: "manual", access: "No documented feed.", apply: "Inside Instahyre" },
   // ---- not allowed (terms forbid automated reading, or the access is closing)
   { id: "reddit", name: "Reddit", site: "https://www.reddit.com", offers: "[Hiring] posts in r/forhire and similar", status: "restricted", access: "Reddit stopped new API access in 2026, ended RSS and is closing its public API in 2027.", apply: "Reply or message yourself, following each community's rules" },
-  { id: "linkedin", name: "LinkedIn", site: "https://www.linkedin.com", offers: "Jobs and posts", status: "restricted", access: "No search API; its terms forbid scrapers and bots. ColdDoor reads LinkedIn job-alert emails you receive (Regular Jobs) instead.", apply: "On LinkedIn" },
+  { id: "linkedin", name: "LinkedIn", site: "https://www.linkedin.com", offers: "Jobs and posts", status: "restricted", access: "No search API; its terms forbid scrapers and bots. Its listings reach you through Google for Jobs (JSearch, above) and the LinkedIn job-alert emails ColdDoor reads in Regular Jobs.", apply: "On LinkedIn" },
   { id: "toptal", name: "Toptal", site: "https://www.toptal.com", offers: "Vetted freelance contracts", status: "restricted", access: "Its terms forbid scrapers and robots.", apply: "Screening, then inside Toptal" },
   { id: "contra", name: "Contra", site: "https://contra.com", offers: "Projects", status: "restricted", access: "Its terms forbid robots and data mining.", apply: "A proposal on Contra" },
   { id: "pph", name: "PeoplePerHour", site: "https://www.peopleperhour.com", offers: "Projects", status: "restricted", access: "Its terms forbid crawling and scraping.", apply: "A proposal on PeoplePerHour (limited free credits)" },
   { id: "arc", name: "Arc.dev", site: "https://arc.dev", offers: "Remote contract and full-time roles", status: "restricted", access: "Its terms forbid scripts that scrape or monitor it.", apply: "Inside Arc after vetting" },
   { id: "braintrust", name: "Braintrust", site: "https://www.usebraintrust.com", offers: "Freelance and contract roles", status: "restricted", access: "Its terms forbid unauthorised tools and mirroring.", apply: "Inside Braintrust" },
-  { id: "wellfound", name: "Wellfound", site: "https://wellfound.com", offers: "Startup roles", status: "restricted", access: "Its terms forbid scraping and automated access.", apply: "On Wellfound" },
-  { id: "indeed", name: "Indeed", site: "https://www.indeed.com", offers: "All kinds of roles", status: "restricted", access: "Its terms forbid bots and scrapers.", apply: "On Indeed or the employer's site" },
-  { id: "naukri", name: "Naukri", site: "https://www.naukri.com", offers: "India roles", status: "restricted", access: "Its terms forbid automated crawling.", apply: "On Naukri" },
+  { id: "wellfound", name: "Wellfound", site: "https://wellfound.com", offers: "Startup roles", status: "restricted", access: "Its terms forbid scraping and automated access. Startups that use Greenhouse, Lever, Ashby or Workable have the same roles on those boards, which ColdDoor reads (Company job boards).", apply: "On Wellfound" },
+  { id: "indeed", name: "Indeed", site: "https://www.indeed.com", offers: "All kinds of roles", status: "restricted", access: "Its terms forbid bots and scrapers. Some of its listings reach you through Google for Jobs (JSearch).", apply: "On Indeed or the employer's site" },
+  { id: "naukri", name: "Naukri", site: "https://www.naukri.com", offers: "India roles", status: "restricted", access: "Its terms forbid automated crawling. Some of its listings reach you through Google for Jobs (JSearch).", apply: "On Naukri" },
   { id: "cutshort", name: "Cutshort", site: "https://cutshort.io", offers: "India tech roles", status: "restricted", access: "Its terms forbid automated data collection (an API only for its customers).", apply: "On Cutshort" },
   { id: "remotive", name: "Remotive", site: "https://remotive.com", offers: "Remote roles", status: "restricted", access: "Its free API may not be shown behind a sign-in (ColdDoor needs one), and listed only a handful of roles.", apply: "On Remotive" },
 ];

@@ -4,7 +4,10 @@ import { addNote, advanceTo, clientForOpportunity, createClient, CrmError, isSta
 import { profileFromForm, saveBusinessProfile } from "./profile";
 import { archiveProposal, getProposal, markProposalSent, ProposalError, saveProposal, writeProposal } from "./proposals";
 import { sendProposal, setMailboxChoice, type MailboxKind } from "./mailbox";
-import { getOpportunity, rescoreOpportunities, setOpportunityStatus, type OpportunityStatus } from "./store";
+import { getOpportunity, rescoreOpportunities, setOpportunityStatus, takeFound, type OpportunityStatus } from "./store";
+import { JSearchError, jsearchUsage, readJSearch, saveJSearchSettings } from "./jsearch";
+import { getSecret, setSecret } from "../secrets";
+import { putSetting } from "../settings";
 
 /** Freelance & Contractor actions: app/actions.ts runs them only inside such a workspace. */
 
@@ -150,4 +153,61 @@ export async function sendProposalAction(proposalId: number): Promise<string> {
 export async function setMailboxAction(kind: string): Promise<void> {
   setMailboxChoice(kind === "personal" || kind === "business" ? (kind as MailboxKind) : null);
   refresh();
+}
+
+// ---------------------------------------------------------------- Google for Jobs (JSearch), with this workspace's own key
+
+const jsearchProblem = (e: unknown) => (e instanceof JSearchError ? e.message : "JSearch couldn't be reached just now. Try again in a minute.");
+const usedLine = () => {
+  const u = jsearchUsage();
+  return `${u.month} of ${u.limit} requests used this month`;
+};
+
+/** Saves what to search for; with a new key, checks it by running the first search (2 requests). */
+export async function connectJSearchAction(_prev: string | null, form: FormData): Promise<string> {
+  const problem = saveJSearchSettings(String(form.get("words") ?? ""), String(form.get("country") ?? ""));
+  if (problem) return problem;
+  const key = String(form.get("api_key") ?? "").trim();
+  if (!key) {
+    refresh();
+    return getSecret("jsearch_api_key") ? "Saved. The next search uses these." : "Saved. Paste your RapidAPI key to start searching.";
+  }
+  if (!/^[A-Za-z0-9_-]{20,100}$/.test(key)) return "That doesn't look like a RapidAPI key. Copy the X-RapidAPI-Key value from JSearch's page on RapidAPI.";
+  let found;
+  try {
+    found = await readJSearch(key); // only the search is RapidAPI's to fail: what follows reports its own errors
+  } catch (e) {
+    if (e instanceof JSearchError && e.kind === "limit") {
+      setSecret("jsearch_api_key", key);
+      refresh();
+      return `Key saved, but nothing was searched: ${e.message}`;
+    }
+    return jsearchProblem(e);
+  }
+  setSecret("jsearch_api_key", key);
+  const r = takeFound(found);
+  refresh();
+  return `Connected. ${found.length} roles found, ${r.added} new on Opportunities. It searches twice a day from now on (${usedLine()}).`;
+}
+
+/** "Search now": one read (2 requests) outside the twice-a-day schedule. */
+export async function searchJSearchNowAction(): Promise<string> {
+  if (!getSecret("jsearch_api_key")) return "Add your RapidAPI key first.";
+  let found;
+  try {
+    found = await readJSearch();
+  } catch (e) {
+    return jsearchProblem(e);
+  }
+  const r = takeFound(found);
+  refresh();
+  return `${found.length} roles found, ${r.added} new (${usedLine()}).`;
+}
+
+/** Removes the key: nothing more is searched. Roles already found stay. */
+export async function removeJSearchKeyAction(): Promise<string> {
+  setSecret("jsearch_api_key", null);
+  putSetting("jsearch_error", "");
+  refresh();
+  return "Key removed. Roles already found stay on Opportunities.";
 }

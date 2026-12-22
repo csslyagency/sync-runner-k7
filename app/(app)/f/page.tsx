@@ -2,6 +2,7 @@ import Link from "@/components/Link";
 import { Icon, PageHeader } from "@/components/ui";
 import { getBusinessProfile, profileGaps } from "@/lib/freelance/profile";
 import { opportunityCounts } from "@/lib/freelance/store";
+import { integratedSources } from "@/lib/freelance/sources";
 import { activeMailbox } from "@/lib/freelance/mailbox";
 import { pipelineSummary, stageLabel, type Stage } from "@/lib/freelance/crm";
 import { secretSource } from "@/lib/secrets";
@@ -124,8 +125,8 @@ export default async function FreelanceOverview() {
             title="Opportunities"
             body={
               found
-                ? `${counts.open} to look at, ${counts.fresh} of them posted in the last 3 days. Five sources are checked every hour.`
-                : "Five sources are checked every hour by the scheduled run; the first ones arrive within the hour."
+                ? `${counts.open} to look at, ${counts.fresh} of them posted in the last 3 days. ${integratedSources().length} sources are checked by the scheduled run, most of them every hour.`
+                : `${integratedSources().length} sources are checked by the scheduled run, most of them every hour; the first listings arrive within the hour.`
             }
             href={found ? "/f/opportunities" : "/f/sources"}
             action={found ? "Look at them" : "See the sources"}

@@ -34,18 +34,18 @@ export interface Found {
   budget: Budget | null;
 }
 
-const UA = "ColdDoor/1.0 (job discovery; https://colddoor.vercel.app)";
+export const UA = "ColdDoor/1.0 (job discovery; https://colddoor.vercel.app)";
 const TEXT_MAX = 4000;
 
 /** Tests point every source at a local stand-in: https://host/path → $BASE/host/path. */
-function address(url: string): string {
+export function address(url: string): string {
   const base = process.env.COLDDOOR_FREELANCE_TEST_BASE?.trim();
   if (!base) return url;
   const u = new URL(url);
   return `${base}/${u.host}${u.pathname}${u.search}`;
 }
 
-async function get(url: string, kind: "json" | "text"): Promise<unknown> {
+export async function get(url: string, kind: "json" | "text"): Promise<unknown> {
   const r = await fetch(address(url), { headers: { "User-Agent": UA, Accept: kind === "json" ? "application/json" : "application/rss+xml, text/xml" }, signal: AbortSignal.timeout(25_000) });
   if (!r.ok) throw new Error(`${new URL(url).host} answered ${r.status}`);
   return kind === "json" ? r.json() : r.text();
@@ -78,7 +78,7 @@ export function plainText(html: string, max = TEXT_MAX): string {
   return text.length > max ? `${text.slice(0, max - 1)}…` : text;
 }
 
-const iso = (v: unknown): string | null => {
+export const iso = (v: unknown): string | null => {
   if (v === null || v === undefined || v === "") return null;
   const n = typeof v === "number" ? v : /^\d+$/.test(String(v)) ? Number(v) : NaN;
   const t = Number.isFinite(n) ? (n < 1e12 ? n * 1000 : n) : Date.parse(String(v));
@@ -88,7 +88,7 @@ const money = (v: unknown): number | null => {
   const n = Number(v);
   return Number.isFinite(n) && n > 0 ? n : null;
 };
-const budget = (min: unknown, max: unknown, currency: unknown, period: unknown): Budget | null => {
+export const budget = (min: unknown, max: unknown, currency: unknown, period: unknown): Budget | null => {
   const lo = money(min);
   const hi = money(max);
   if (lo === null && hi === null) return null;
@@ -96,12 +96,12 @@ const budget = (min: unknown, max: unknown, currency: unknown, period: unknown):
   const per = /hour/.test(p) ? "hour" : /day/.test(p) ? "day" : /week/.test(p) ? "week" : /month/.test(p) ? "month" : /year|annual/.test(p) ? "year" : /project|fixed/.test(p) ? "project" : null;
   return { min: lo, max: hi, currency: currency ? String(currency).toUpperCase().slice(0, 3) : null, period: per };
 };
-const words = (xs: unknown): string[] =>
+export const words = (xs: unknown): string[] =>
   (Array.isArray(xs) ? xs : [])
     .map((x) => String(x ?? "").replace(/-/g, " ").trim())
     .filter(Boolean)
     .slice(0, 12);
-const httpUrl = (v: unknown): string | null => {
+export const httpUrl = (v: unknown): string | null => {
   try {
     const u = new URL(String(v ?? ""));
     return u.protocol === "https:" || u.protocol === "http:" ? u.toString() : null;
