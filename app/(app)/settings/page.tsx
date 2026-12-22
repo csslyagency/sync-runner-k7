@@ -45,6 +45,7 @@ import { secretHint, secretSource } from "@/lib/secrets";
 import { multiUser } from "@/lib/tenant";
 import { getSettings, isWorkAddress, setting, smtpConfig } from "@/lib/settings";
 import { requireUser } from "@/lib/session";
+import { WorkspaceSwitch } from "@/components/WorkspaceSwitch";
 
 export const metadata = { title: "Settings" };
 
@@ -138,6 +139,7 @@ export default async function SettingsPage() {
   return (
     <div className="space-y-6">
       <PageHeader eyebrow="Settings" title="Connections and sending" subtitle="Connect Gemini to write personal emails, and Gmail (or Brevo) to send them. Your keys are stored encrypted in your own database." />
+      {me && <WorkspaceSwitch me={me} />}
 
       <div id="connections" className="grid scroll-mt-24 grid-cols-1 gap-4 lg:grid-cols-2">
         {/* Gemini */}

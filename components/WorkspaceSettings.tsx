@@ -2,33 +2,22 @@
 
 import { useActionState, useState, useTransition } from "react";
 import { archiveWorkspaceAction, renameWorkspaceAction } from "@/app/actions";
-import { PROFILE_TYPES } from "@/lib/workspace-types";
 import { Spinner } from "./ui";
 
 /** The freelance workspace's name and kind of business (its owner). */
 export function WorkspaceNameForm({ name, profileType }: { name: string; profileType: string | null }) {
   const [message, action, pending] = useActionState(renameWorkspaceAction, null);
   return (
-    <form action={action} className="grid gap-4 sm:grid-cols-[1fr_1fr_auto] sm:items-end">
+    <form action={action} className="grid gap-4 sm:grid-cols-[1fr_auto] sm:items-end">
       <label className="block">
         <span className="label">Workspace name</span>
         <input name="name" defaultValue={name} required maxLength={80} className="input" />
-      </label>
-      <label className="block">
-        <span className="label">What you are</span>
-        <select name="profileType" defaultValue={profileType ?? ""} required className="input">
-          {Object.entries(PROFILE_TYPES).map(([k, v]) => (
-            <option key={k} value={k}>
-              {v}
-            </option>
-          ))}
-        </select>
       </label>
       <button className="btn" disabled={pending} aria-busy={pending || undefined}>
         {pending && <Spinner />}
         Save
       </button>
-      {message && <p className={`text-sm sm:col-span-3 ${message === "Saved." ? "text-emerald-700" : "text-red-700"}`}>{message}</p>}
+      {message && <p className={`text-sm sm:col-span-2 ${message === "Saved." ? "text-emerald-700" : "text-red-700"}`}>{message}</p>}
     </form>
   );
 }

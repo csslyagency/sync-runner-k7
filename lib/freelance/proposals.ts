@@ -176,7 +176,7 @@ export async function writeProposal(opportunityId: number): Promise<Proposal> {
   const gaps = profileGaps(p).filter((g) => !/portfolio/.test(g) || (!p.experience && !p.portfolio.length && !p.caseStudies.length));
   if (gaps.length) throw new ProposalError(`Fill in your business profile first (${gaps.join(", ")}): a proposal can only use what's there.`);
   const ws = currentTenant()?.workspace;
-  const kind = ws && isProfileType(ws.profileType) ? PROFILE_TYPES[ws.profileType] : "Freelancer";
+  const kind = ws && isProfileType(ws.profileType) ? PROFILE_TYPES[ws.profileType] : "A freelancer, contractor or agency (the profile says which)";
   const route = channelFor(o);
   const signature = p.signature || p.displayName;
   const project = `${o.title}\nClient: ${o.client || "not named"}\nWhere: ${o.location || "not stated"}\nKind of work: ${o.employment || o.cls}\n${

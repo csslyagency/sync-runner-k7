@@ -12,7 +12,16 @@ export async function GET(req: Request) {
   const url = new URL(req.url);
   if (!multiUser()) return NextResponse.redirect(new URL("/login", url), 303);
   const jar = await cookies();
-  const out = await googleFinish(url.searchParams, jar.get(GOOGLE_STATE_COOKIE)?.value, jar.get(AUTH_COOKIE)?.value);
+  let out: Awaited<ReturnType<typeof googleFinish>>;
+  try {
+    out = await googleFinish(url.searchParams, jar.get(GOOGLE_STATE_COOKIE)?.value, jar.get(AUTH_COOKIE)?.value);
+  } catch (err) {
+    // a database or network hiccup: back to sign-in with a plain message, never a bare error page
+    console.error("[google] sign-in failed:", err instanceof Error ? err.message.slice(0, 200) : err);
+    const back = NextResponse.redirect(new URL("/login?error=google_failed", url), 303);
+    back.cookies.set(GOOGLE_STATE_COOKIE, "", { path: GOOGLE_COOKIE_PATH, maxAge: 0 });
+    return back;
+  }
   const go = (path: string) => NextResponse.redirect(new URL(path, url), 303);
 
   let res: NextResponse;

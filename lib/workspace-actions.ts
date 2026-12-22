@@ -46,7 +46,7 @@ export async function createFreelance(_prev: string | null, form: FormData): Pro
   const t = await me();
   let w: Workspace;
   try {
-    w = await createFreelanceWorkspace(t.userId, { name: String(form.get("name") ?? ""), profileType: String(form.get("profileType") ?? "") });
+    w = await createFreelanceWorkspace(t.userId, { name: String(form.get("name") ?? "") });
   } catch (e) {
     if (e instanceof AccountError) return e.message;
     console.error("New workspace:", (e as Error).message);
@@ -61,7 +61,7 @@ export async function renameWorkspace(_prev: string | null, form: FormData): Pro
   const t = await me();
   const id = t.workspace?.id ?? 0;
   try {
-    updateWorkspace(t.userId, id, { name: String(form.get("name") ?? ""), profileType: String(form.get("profileType") ?? "") });
+    updateWorkspace(t.userId, id, { name: String(form.get("name") ?? "") });
   } catch (e) {
     if (e instanceof AccountError) return e.message;
     throw e;

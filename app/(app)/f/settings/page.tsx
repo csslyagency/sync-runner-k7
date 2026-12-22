@@ -1,8 +1,11 @@
-import { ConnectKeyForm } from "@/components/Connections";
+import { ConnectGmailForm, ConnectKeyForm } from "@/components/Connections";
+import { UseMailbox } from "@/components/MailboxChoice";
+import { mailboxes } from "@/lib/freelance/mailbox";
 import { ArchiveWorkspace, WorkspaceNameForm } from "@/components/WorkspaceSettings";
 import { Dot, PageHeader } from "@/components/ui";
 import { secretHint, secretSource } from "@/lib/secrets";
 import { requireFreelance } from "@/lib/session";
+import { WorkspaceSwitch } from "@/components/WorkspaceSwitch";
 
 export const metadata = { title: "Freelance settings" };
 
@@ -12,6 +15,7 @@ export default async function FreelanceSettingsPage() {
   const w = me.workspace!;
   const key = (name: "gemini_api_key" | "anthropic_api_key") => ({ on: Boolean(secretSource(name)), hint: secretHint(name) });
   const gemini = key("gemini_api_key");
+  const box = mailboxes();
   const claude = key("anthropic_api_key");
   return (
     <div className="space-y-6">
@@ -20,8 +24,9 @@ export default async function FreelanceSettingsPage() {
         title="Settings"
         subtitle="Everything here belongs to this workspace only: its keys and limits are never used by Regular Jobs, and Regular Jobs' are never used here."
       />
+      <WorkspaceSwitch me={me} />
       <section className="card space-y-4 p-5 sm:p-6">
-        <h2 className="font-semibold">Workspace</h2>
+        <h2 className="font-semibold">This workspace's name</h2>
         <WorkspaceNameForm name={w.name} profileType={w.profileType} />
       </section>
 
@@ -44,12 +49,37 @@ export default async function FreelanceSettingsPage() {
         </div>
       </section>
 
-      <section className="card space-y-3 p-5 sm:p-6">
-        <h2 className="font-semibold">Sending email</h2>
-        <p className="text-sm text-muted">
-          This workspace will send from its own business mailbox, never from your Regular Jobs address. Connecting a mailbox here comes with proposals and client
-          emails; until then nothing is sent from this workspace.
-        </p>
+      <section id="mailbox" className="card scroll-mt-24 space-y-4 p-5 sm:p-6">
+        <div>
+          <h2 className="font-semibold">Sending email</h2>
+          <p className="mt-1 text-sm text-muted">
+            Where proposals are sent from when you press Send. Nothing is ever sent by itself, and nothing goes while Gmail&apos;s limit pause is on.
+          </p>
+        </div>
+        <div className="grid gap-4 lg:grid-cols-2">
+          <div className="space-y-2 rounded-xl border border-line p-4">
+            <h3 className="text-sm font-semibold">Your personal Gmail</h3>
+            {box.personal ? (
+              <>
+                <Dot ok={box.personal.ready} label={`${box.personal.address} (connected in Regular Jobs)`} />
+                <p className="text-xs text-muted">Shares that Gmail&apos;s daily limit with your job search: {box.personal.sent24} sent in the last 24 hours.</p>
+                {box.personal.ready && <UseMailbox kind="personal" chosen={box.chosen === "personal"} />}
+              </>
+            ) : (
+              <p className="text-sm text-muted">Not connected. Connect Gmail in Regular Jobs&apos; Settings (Replies), then choose it here.</p>
+            )}
+          </div>
+          <div className="space-y-2 rounded-xl border border-line p-4">
+            <h3 className="text-sm font-semibold">A business address</h3>
+            <p className="text-xs text-muted">
+              A Google Workspace or Gmail address for this workspace only (for example you@yourstudio.com), with its own daily limit. Google shows the 16-letter app
+              password under Google Account → Security → App passwords (2-step verification must be on).
+            </p>
+            {box.business && <Dot ok={box.business.ready} label={`${box.business.address} (this workspace)`} />}
+            {box.business?.ready && <UseMailbox kind="business" chosen={box.chosen === "business"} />}
+            <ConnectGmailForm defaultAddress={box.business?.address ?? ""} />
+          </div>
+        </div>
       </section>
 
       {w && (

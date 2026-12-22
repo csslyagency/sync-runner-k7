@@ -1,13 +1,26 @@
 "use client";
 
 import { useActionState, useState, useTransition } from "react";
-import { archiveProposalAction, markProposalSentAction, rewriteProposalAction, saveProposalAction } from "@/app/actions";
+import { archiveProposalAction, markProposalSentAction, rewriteProposalAction, saveProposalAction, sendProposalAction } from "@/app/actions";
 import type { Proposal } from "@/lib/freelance/proposals";
 import Link from "./Link";
 import { Icon, Spinner } from "./ui";
 
 /** A proposal: edit it, then send it yourself (your email app, or the project's page) and say so. */
-export function ProposalEditor({ p, applyUrl, how, clientId }: { p: Proposal; applyUrl: string | null; how: string; clientId: number | null }) {
+export function ProposalEditor({
+  p,
+  applyUrl,
+  how,
+  clientId,
+  mailbox,
+}: {
+  p: Proposal;
+  applyUrl: string | null;
+  how: string;
+  clientId: number | null;
+  /** the chosen mailbox, when one is connected: Send goes from it */
+  mailbox: { address: string } | null;
+}) {
   const [message, save, saving] = useActionState(saveProposalAction.bind(null, p.id), null);
   const [subject, setSubject] = useState(p.subject);
   const [body, setBody] = useState(p.body);
@@ -26,6 +39,14 @@ export function ProposalEditor({ p, applyUrl, how, clientId }: { p: Proposal; ap
     setCopied(true);
     setTimeout(() => setCopied(false), 2000);
   };
+  const sendNow = () =>
+    start(async () => {
+      if (!window.confirm(`Send it to ${p.toEmail} from ${mailbox?.address} now? Save your changes first if you made any.`)) return;
+      setProblem(null);
+      const msg = await sendProposalAction(p.id);
+      if (msg.startsWith("Sent")) setSent(true);
+      else setProblem(msg);
+    });
   const mailto = p.toEmail ? `mailto:${encodeURIComponent(p.toEmail)}?subject=${encodeURIComponent(subject)}&body=${encodeURIComponent(body)}` : null;
   return (
     <div className="space-y-5">
@@ -67,9 +88,16 @@ export function ProposalEditor({ p, applyUrl, how, clientId }: { p: Proposal; ap
       )}
       <section className="card space-y-3 p-5 sm:p-6">
         <h2 className="font-semibold">Send it yourself</h2>
-        <p className="text-sm text-muted">{how} ColdDoor doesn&apos;t send it for you: you read it, then send it.</p>
+        <p className="text-sm text-muted">
+          {how} {mailbox && p.channel === "email" ? `Send goes from ${mailbox.address}, only when you press it.` : "ColdDoor doesn't send it for you: you read it, then send it."}
+        </p>
         <div className="flex flex-wrap items-center gap-2">
-          {mailto && (
+          {mailbox && p.channel === "email" && p.toEmail && !sent && (
+            <button type="button" className="btn btn-primary" disabled={busy} aria-busy={busy || undefined} onClick={sendNow}>
+              {busy ? <Spinner /> : <Icon name="send" className="h-4 w-4" />} Send from {mailbox.address}
+            </button>
+          )}
+          {mailto && !mailbox && (
             <a href={mailto} className="btn btn-primary">
               <Icon name="mail" className="h-4 w-4" /> Open in your email app
             </a>

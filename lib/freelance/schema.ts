@@ -99,6 +99,10 @@ export function freelanceDb() {
   const bag = tenantBag<Bag>();
   if (!bag.__flFreelanceReady) {
     c.exec(SCHEMA);
+    // added 22 Dec (the mailbox): which address a proposal went from, and its Message-ID
+    const cols = new Set((c.prepare("PRAGMA table_info(proposals)").all() as { name: string }[]).map((x) => x.name));
+    if (!cols.has("sent_via")) c.exec("ALTER TABLE proposals ADD COLUMN sent_via TEXT");
+    if (!cols.has("message_id")) c.exec("ALTER TABLE proposals ADD COLUMN message_id TEXT");
     bag.__flFreelanceReady = true;
   }
   return c;

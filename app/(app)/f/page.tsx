@@ -2,6 +2,7 @@ import Link from "@/components/Link";
 import { Icon, PageHeader } from "@/components/ui";
 import { getBusinessProfile, profileGaps } from "@/lib/freelance/profile";
 import { opportunityCounts } from "@/lib/freelance/store";
+import { activeMailbox } from "@/lib/freelance/mailbox";
 import { pipelineSummary, stageLabel, type Stage } from "@/lib/freelance/crm";
 import { secretSource } from "@/lib/secrets";
 import { requireFreelance } from "@/lib/session";
@@ -36,6 +37,7 @@ export default async function FreelanceOverview() {
   const gaps = profileGaps(profile);
   const ai = Boolean(secretSource("gemini_api_key") || secretSource("anthropic_api_key"));
   const counts = opportunityCounts();
+  const box = activeMailbox();
   const found = Boolean(counts.lastFound);
   const crm = pipelineSummary();
   const sums = (m: Record<string, number>) =>
@@ -110,7 +112,13 @@ export default async function FreelanceOverview() {
             action={gaps.length ? "Fill it in" : "Edit"}
           />
           <Step done={ai} title="AI key for this workspace" body={ai ? "Connected. Its use counts here, not in Regular Jobs." : "Gemini (free) or Claude: this workspace's own key."} href="/f/settings#connections" action={ai ? "Change" : "Connect"} />
-          <Step done={false} title="Business email to send from" body="Not available yet: this workspace doesn't send any email until it has its own mailbox." />
+          <Step
+            done={Boolean(box?.ready)}
+            title="Email to send proposals from"
+            body={box?.ready ? `Proposals you send go from ${box.address}${box.kind === "personal" ? " (your personal Gmail)" : ""}.` : "Your personal Gmail or a business address. Until one is chosen, you copy proposals into your own email."}
+            href="/f/settings#mailbox"
+            action={box?.ready ? "Change" : "Choose"}
+          />
           <Step
             done={found}
             title="Opportunities"

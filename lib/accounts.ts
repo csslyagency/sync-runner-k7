@@ -123,15 +123,62 @@ const signupError = (code: SignupCode, message: string = SIGNUP_MESSAGES[code]) 
 type GlobalWithHome = typeof globalThis & { __flHome?: { conn: Conn; at: number }; __flHomeChecked?: string; __flUsers?: Map<number, { at: number; user: UserRow }> };
 const g = globalThis as GlobalWithHome;
 
+/** Turso drops a connection that sat idle for a few seconds; its next question then fails with one of these. */
+const STALE = /stream not found|stream expired|invalid baton|baton.*(expired|invalid)/i;
+
+/**
+ * Any question on the accounts database that finds its connection dropped (22 Dec: sign-ins with
+ * Google and new workspaces failed after a few idle seconds) is asked again once on a new one.
+ */
+export function retrying(conn: Conn): Conn {
+  const prepare = conn.prepare.bind(conn);
+  const exec = conn.exec.bind(conn);
+  const again = () => {
+    g.__flHome = undefined;
+    return homeDb();
+  };
+  (conn as unknown as { exec: (sql: string) => unknown }).exec = (sql: string) => {
+    try {
+      return exec(sql);
+    } catch (err) {
+      if (STALE.test(String(err))) return again().exec(sql);
+      throw err;
+    }
+  };
+  (conn as unknown as { prepare: (sql: string) => unknown }).prepare = (sql: string) => {
+    let stmt: Record<string, (...args: unknown[]) => unknown>;
+    try {
+      stmt = prepare(sql) as unknown as typeof stmt;
+    } catch (err) {
+      if (STALE.test(String(err))) return again().prepare(sql);
+      throw err;
+    }
+    for (const m of ["run", "get", "all"]) {
+      const f = stmt[m]?.bind(stmt);
+      if (!f) continue;
+      stmt[m] = (...args: unknown[]) => {
+        try {
+          return f(...args);
+        } catch (err) {
+          if (STALE.test(String(err))) return (again().prepare(sql) as unknown as typeof stmt)[m](...args);
+          throw err;
+        }
+      };
+    }
+    return stmt;
+  };
+  return conn;
+}
+
 export function homeDb(): Conn {
   const url = process.env.FOUNDERLINE_HOME_DB_URL?.trim();
   const token = process.env.FOUNDERLINE_GROUP_TOKEN?.trim();
   if (!url || !token) throw new AccountError("Accounts aren't set up (FOUNDERLINE_HOME_DB_URL / FOUNDERLINE_GROUP_TOKEN).");
   // a remote session idle for a while may have been dropped by Turso: replace it only when it was
   if (g.__flHome && Date.now() - g.__flHome.at > 30_000 && !stillOpen(g.__flHome.conn)) g.__flHome = undefined;
-  if (!g.__flHome && g.__flHomeChecked === url) g.__flHome = { conn: keepStatements(withPing(new Database(url, { authToken: token } as never))), at: Date.now() };
+  if (!g.__flHome && g.__flHomeChecked === url) g.__flHome = { conn: keepStatements(retrying(withPing(new Database(url, { authToken: token } as never)))), at: Date.now() };
   if (!g.__flHome) {
-    const conn = keepStatements(withPing(new Database(url, { authToken: token } as never)));
+    const conn = keepStatements(retrying(withPing(new Database(url, { authToken: token } as never))));
     conn.exec(HOME_SCHEMA);
     const cols = new Set((conn.prepare("PRAGMA table_info(users)").all() as { name: string }[]).map((c) => c.name));
     if (!cols.has("failed_logins")) conn.exec("ALTER TABLE users ADD COLUMN failed_logins INTEGER NOT NULL DEFAULT 0");
