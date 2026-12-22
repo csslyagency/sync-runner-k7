@@ -9,17 +9,11 @@
  * notes how many rows it read; when this month's reads head past the budget (Turso's free plan
  * blocks the databases at about 500 million), the in-between runs stop updating accounts and
  * everything falls back to hourly. lib/refresh.ts says what it does and how it recovers.
+ * --autopilot also runs everyone's email autopilot afterwards (on GitHub it's a step of its own).
  */
-import fs from "node:fs";
-import path from "node:path";
+import { failed, loadEnv } from "./env";
 
-const envFile = path.join(process.cwd(), ".env.local");
-if (fs.existsSync(envFile)) {
-  for (const line of fs.readFileSync(envFile, "utf8").split("\n")) {
-    const m = /^\s*([A-Z0-9_]+)\s*=\s*(.*?)\s*$/.exec(line);
-    if (m && !line.trim().startsWith("#") && process.env[m[1]] === undefined) process.env[m[1]] = m[2].replace(/^["']|["']$/g, "");
-  }
-}
+loadEnv();
 process.env.FOUNDERLINE_MULTI_USER = "1";
 
 /** A computer that just woke up has no network for a moment; GitHub's servers always do. */
@@ -36,7 +30,7 @@ async function waitForNetwork() {
 }
 
 async function main() {
-  const { ALL_SOURCES } = await import("../lib/ingest");
+  const { ALL_SOURCES } = await import("../lib/ingest/names");
   const { refreshAll } = await import("../lib/refresh");
   type Source = (typeof ALL_SOURCES)[number];
   const argv = process.argv.slice(2);
@@ -45,16 +39,16 @@ async function main() {
   console.log(`--- refresh for every account ${new Date().toISOString()}`);
   const r = await refreshAll({
     fast: argv.includes("--fast"),
-    autopilot: argv.includes("--autopilot"),
     emails: number("emails", 60),
-    budgetMs: number("minutes", 45) * 60_000,
     sources: argv.filter((a): a is Source => (ALL_SOURCES as string[]).includes(a)),
     log: (l) => console.log(l),
   });
   if (r.status !== "skipped") console.log(`\n${r.status}: ${r.message}`);
+  if (argv.includes("--autopilot")) {
+    const { autopilotAll } = await import("../lib/autopilot-all");
+    const a = await autopilotAll({ log: (l) => console.log(l), budgetMs: number("minutes", 25) * 60_000 });
+    console.log(`Autopilots: ${a.status}`);
+  }
 }
 
-main().catch((err) => {
-  console.error(err instanceof Error ? err.message.replace(/[^\s@]+@[^\s@]+/g, "(email)").slice(0, 300) : "failed");
-  process.exit(1);
-});
+main().catch(failed);

@@ -1,4 +1,5 @@
 import crypto from "node:crypto";
+import fs from "node:fs";
 import path from "node:path";
 import Database from "libsql";
 import { connectionLost, isRead, keepStatements, stillOpen, withPing } from "./db";
@@ -134,6 +135,8 @@ CREATE TABLE IF NOT EXISTS account_feeds (
   checked_at TEXT,
   filled_at TEXT,
   last_jobs INTEGER,
+  new_jobs_at TEXT,
+  autopilot_at TEXT,
   last_error TEXT,
   failures INTEGER NOT NULL DEFAULT 0
 );
@@ -451,9 +454,19 @@ export async function createPersonalDatabase({ workspace = false }: { workspace?
   return { name, url };
 }
 
+/** Deletes one account's (`fl-u-…`) or one freelance workspace's (`fl-w-…`) database, and nothing else. One that's gone already is fine. */
 export async function dropPersonalDatabase(name: string): Promise<void> {
-  if (!/^fl-u-[a-f0-9]+$/.test(name)) throw new AccountError("Only account databases can be deleted here.");
-  await turso(`/databases/${name}`, { method: "DELETE" });
+  if (!/^fl-[uw]-[a-f0-9]+$/.test(name)) throw new AccountError("Only account and workspace databases can be deleted here.");
+  const localDir = process.env.FOUNDERLINE_LOCAL_ACCOUNT_DIR?.trim(); // local tests: a file of their own (createPersonalDatabase)
+  if (localDir && !process.env.VERCEL) {
+    for (const end of ["", "-wal", "-shm"]) fs.rmSync(path.join(localDir, `${name}.db${end}`), { force: true });
+    return;
+  }
+  try {
+    await turso(`/databases/${name}`, { method: "DELETE" });
+  } catch (err) {
+    if (!/Turso said 404/.test(String(err))) throw err;
+  }
 }
 
 /** Rows read and written this month across every database (Turso's free plan blocks all of them past its limits). */
@@ -622,14 +635,19 @@ export async function deleteAccount(id: number): Promise<void> {
   const u = getUser(id);
   if (!u) return;
   if (u.role === "admin" && listUsers().filter((x) => x.role === "admin" && x.status === "active").length <= 1) throw new AccountError("You can't delete the last owner.");
-  if (/^fl-u-[a-f0-9]+$/.test(u.db_name)) await dropPersonalDatabase(u.db_name);
+  // closed first: nobody signs in and no scheduled run opens it while its databases go. If the database
+  // service stops half-way, the account is still listed (switched off) and Delete can be pressed again.
+  setUserStatus(id, "disabled");
   // the workspaces they own go with them (their databases too); memberships elsewhere are removed
   const owned = homeDb().prepare("SELECT id, db_name FROM workspaces WHERE owner_user_id = ?").all(id) as { id: number; db_name: string }[];
   for (const w of owned) {
     if (/^fl-w-[a-f0-9]+$/.test(w.db_name)) await dropPersonalDatabase(w.db_name);
     homeDb().prepare("DELETE FROM workspace_members WHERE workspace_id = ?").run(w.id);
+    homeDb().prepare("DELETE FROM workspace_feeds WHERE workspace_id = ?").run(w.id);
     homeDb().prepare("DELETE FROM workspaces WHERE id = ?").run(w.id);
   }
+  if (/^fl-u-[a-f0-9]+$/.test(u.db_name)) await dropPersonalDatabase(u.db_name);
+  homeDb().prepare("DELETE FROM account_feeds WHERE user_id = ?").run(id);
   homeDb().prepare("DELETE FROM workspace_members WHERE user_id = ?").run(id);
   homeDb().prepare("DELETE FROM extension_keys WHERE user_id = ?").run(id);
   homeDb().prepare("DELETE FROM password_resets WHERE user_id = ?").run(id);

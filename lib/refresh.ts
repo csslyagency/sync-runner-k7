@@ -3,14 +3,14 @@ import fs from "node:fs";
 import path from "node:path";
 import { homeDb, listUsers, tenantOf, type UserRow } from "./accounts";
 import { boardKey, readWatched, recordBoardChecks, runJobAlerts, type WatchedBoard } from "./alerts";
-import { runAutopilot } from "./autopilot";
 import { enrichCompanies, enrichmentCandidates } from "./contacts";
 import { db } from "./db";
 import { domainCandidates, findDomains } from "./domains";
-import { ALL_SOURCES, refreshStartups, SOURCE_NAMES, type Source, type SourceOutcome } from "./ingest";
+import { refreshStartups, type SourceOutcome } from "./ingest";
+import { ALL_SOURCES, SOURCE_EVERY, SOURCE_NAMES, type Source } from "./ingest/names";
 import { mergeDuplicateCompanies } from "./ingest/store";
 import { replayCatalog } from "./replay";
-import { getRun, pool, sleep, startRun } from "./runner";
+import { pool } from "./runner";
 import { beginRun, endRun, faultCode, LeaseLost, recordReads, sourceHealth, steady, takeLease, type Lease } from "./scheduler";
 import { rescoreAll } from "./score";
 import { getSecret } from "./secrets";
@@ -27,8 +27,11 @@ import { runAs, type Tenant } from "./tenant";
  *    copied in (matched by what each row is, never by row numbers) and their matches are scored.
  * 3. Contact emails are looked up once, in the catalogue, for everyone's best matches together (so
  *    two people interested in one startup don't both fetch its website). The catalogue is pushed.
- * 4. Each person gets those emails, is scored again and pushed; their checkpoint moves; with
- *    `autopilot` their autopilot then runs with their own keys and settings. Three people at a time.
+ * 4. Each person gets those emails, is scored again and pushed; their checkpoint moves and their job
+ *    alerts go out. Three people at a time.
+ *
+ * Writing and sending emails is a step of its own afterwards (lib/autopilot-all.ts), so a slow or
+ * failing one never holds up finding jobs, nor the other way round.
  *
  * Every run writes down which rows it changed (`catalog_changes`, one row per run) before it pushes
  * them. So a person whose database didn't answer, or a quick run that left the accounts for later,
@@ -45,12 +48,9 @@ export interface RefreshOptions {
   fast?: boolean;
   /** just these sources */
   sources?: Source[];
-  autopilot?: boolean;
   /** companies looked up for contact addresses, per person */
   emails?: number;
   log?: (line: string) => void;
-  /** no new account's autopilot is started after this long; the rest go first next time */
-  budgetMs?: number;
   /** tests bring their own jobs and look nothing up */
   collect?: typeof refreshStartups;
   lookUp?: { sites: typeof findDomains; emails: typeof enrichCompanies };
@@ -70,8 +70,6 @@ const DAY = 86_400_000;
 const HOUR = 3_600_000;
 const LEASE = "jobs-refresh";
 const CHANGES_KEPT = 8 * DAY;
-/** How often each source is meant to be read (minutes), for the Health page and for resting after failures. */
-const EVERY: Record<Source, number> = { hn: 20, boards: 20, apis: 20, funding: 60, directory: 60, yc: 1440, ats: 1440 };
 
 const CHANGES = `CREATE TABLE IF NOT EXISTS catalog_changes (
   seq INTEGER PRIMARY KEY,
@@ -96,10 +94,11 @@ function saveFeed(id: number, f: { cursor: number; filled: boolean; jobs: number
   const t = new Date().toISOString();
   homeDb()
     .prepare(
-      `INSERT INTO account_feeds (user_id, "cursor", checked_at, filled_at, last_jobs, last_error, failures) VALUES (?, ?, ?, ?, ?, NULL, 0)
-       ON CONFLICT (user_id) DO UPDATE SET "cursor" = excluded."cursor", checked_at = excluded.checked_at, filled_at = COALESCE(excluded.filled_at, account_feeds.filled_at), last_jobs = excluded.last_jobs, last_error = NULL, failures = 0`,
+      `INSERT INTO account_feeds (user_id, "cursor", checked_at, filled_at, last_jobs, new_jobs_at, last_error, failures) VALUES (?, ?, ?, ?, ?, ?, NULL, 0)
+       ON CONFLICT (user_id) DO UPDATE SET "cursor" = excluded."cursor", checked_at = excluded.checked_at, filled_at = COALESCE(excluded.filled_at, account_feeds.filled_at),
+         last_jobs = excluded.last_jobs, new_jobs_at = COALESCE(excluded.new_jobs_at, account_feeds.new_jobs_at), last_error = NULL, failures = 0`,
     )
-    .run(id, f.cursor, t, f.filled ? t : null, f.jobs);
+    .run(id, f.cursor, t, f.filled ? t : null, f.jobs, f.jobs ? t : null);
 }
 function noteFailure(id: number, err: unknown): void {
   homeDb()
@@ -138,7 +137,7 @@ const byIds = (conn: Conn, table: "companies" | "jobs" | "people", ids: Iterable
 
 // ---------------------------------------------------------------- the refresh
 
-export async function refreshAll({ fast = false, sources: picked = [], autopilot = false, emails: perPerson = 60, log = () => {}, budgetMs = 45 * 60_000, collect = refreshStartups, lookUp = { sites: findDomains, emails: enrichCompanies } }: RefreshOptions = {}): Promise<RefreshResult> {
+export async function refreshAll({ fast = false, sources: picked = [], emails: perPerson = 60, log = () => {}, collect = refreshStartups, lookUp = { sites: findDomains, emails: enrichCompanies } }: RefreshOptions = {}): Promise<RefreshResult> {
   const GROUP = process.env.FOUNDERLINE_GROUP_TOKEN?.trim();
   const CATALOG_URL = process.env.FOUNDERLINE_CATALOG_DB_URL?.trim();
   if (!GROUP || !CATALOG_URL || !process.env.FOUNDERLINE_HOME_DB_URL) throw new Error("FOUNDERLINE_GROUP_TOKEN, FOUNDERLINE_CATALOG_DB_URL and FOUNDERLINE_HOME_DB_URL are needed");
@@ -173,7 +172,7 @@ export async function refreshAll({ fast = false, sources: picked = [], autopilot
   }
 
   const health = beginRun("jobs", begun);
-  const counts: Record<string, number> = { sources: 0, failedSources: 0, companies: 0, jobs: 0, people: 0, accounts: 0, failedAccounts: 0, emails: 0 };
+  const counts: Record<string, number> = { every: fetchMinutes, sources: 0, failedSources: 0, companies: 0, jobs: 0, people: 0, accounts: 0, failedAccounts: 0, emails: 0 };
   let status: RefreshResult["status"] = "done";
   let message = "";
   let code: string | null = null;
@@ -192,7 +191,7 @@ export async function refreshAll({ fast = false, sources: picked = [], autopilot
   let noted = false;
   const known = sourceHealth("jobs");
   const noteReads = (which: SourceOutcome[]) =>
-    recordReads("jobs", which.map((o) => ({ source: o.source, everyMinutes: EVERY[o.source], startedAt: o.startedAt, ms: o.ms, count: o.count, error: o.error })), known);
+    recordReads("jobs", which.map((o) => ({ source: o.source, everyMinutes: SOURCE_EVERY[o.source], startedAt: o.startedAt, ms: o.ms, count: o.count, error: o.error })), known);
   try {
     // this one has the lease, so whatever still says "running" was cut off
     await ask("UPDATE runs SET status = 'failed', message = 'Interrupted', finished_at = ? WHERE kind = 'ingest' AND status = 'running'", [new Date().toISOString()]);
@@ -366,7 +365,6 @@ export async function refreshAll({ fast = false, sources: picked = [], autopilot
     log(`Emails: looked up ${ids.length} companies for ${works.length} accounts, ${counts.emails} found or guessed`);
 
     // ------------------------------------------------------------ 4. each person: emails in, pushed, autopilot
-    let late = 0;
     await pool(works, 3, async (w) => {
       try {
         const conn = runAs(w.local, () => db());
@@ -391,14 +389,6 @@ export async function refreshAll({ fast = false, sources: picked = [], autopilot
         log(`${w.label}: failed (${faultCode(err)}); it catches up next time`);
         return;
       }
-      if (autopilot && Date.now() - begun > budgetMs) late++;
-      else if (autopilot) {
-        try {
-          log(`${w.label} autopilot ${(await autopilotFor(w.remote)).replace(/[^\s@]+@[^\s@]+/g, "(email)")}`);
-        } catch (err) {
-          log(`${w.label} autopilot: not run (${/already running/.test(String(err)) ? "one is running" : faultCode(err)})`);
-        }
-      }
       // job alerts on Telegram (after the jobs above are in this person's database)
       try {
         const alerts = await runAs(w.remote, async () => {
@@ -411,9 +401,8 @@ export async function refreshAll({ fast = false, sources: picked = [], autopilot
         log(`${w.label} alerts: failed (${faultCode(err)})`);
       }
     });
-    if (late) log(`Out of time: ${late} autopilot${late === 1 ? "" : "s"} left for the next run`);
     message = `${full ? "full" : fast ? "fast" : "quick"} · ${summary.split(" · ").slice(0, 3).join(" · ")} · ${counts.emails} emails · ${ok} of ${users.length} accounts updated`;
-    status = failed.size && !ok ? "failed" : failed.size || counts.failedSources || late ? "partial" : "done";
+    status = failed.size && !ok ? "failed" : failed.size || counts.failedSources ? "partial" : "done";
     if (ok) {
       await ask("INSERT INTO runs (kind, status, message, started_at, finished_at) VALUES ('accounts', 'done', ?, ?, ?)", [`${ok} of ${users.length} accounts updated`, since, new Date().toISOString()]);
       await ask("DELETE FROM runs WHERE kind = 'accounts' AND id NOT IN (SELECT id FROM runs WHERE kind = 'accounts' ORDER BY id DESC LIMIT 50)");
@@ -463,18 +452,4 @@ function lendKeys(owner: UserRow | undefined): string[] {
     }
   }
   return lent;
-}
-
-/** One person's autopilot, waited for (25 minutes at most: it goes on, but this run doesn't wait longer). */
-async function autopilotFor(remote: Tenant): Promise<string> {
-  const until = Date.now() + 25 * 60_000;
-  return runAs(remote, async () => {
-    const id = startRun("autopilot", runAutopilot);
-    for (;;) {
-      await sleep(2000);
-      const run = getRun(id);
-      if (!run || run.status !== "running") return `${run?.status ?? "?"}: ${run?.message ?? ""}`;
-      if (Date.now() > until) return "still running after 25 minutes";
-    }
-  });
 }

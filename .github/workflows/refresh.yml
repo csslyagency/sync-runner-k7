@@ -1,9 +1,13 @@
-# Finds new jobs and companies, then runs the autopilot (replies, new emails, follow-ups,
-# approval, planning, upload to the Google sender), on GitHub's servers so no computer needs to be on.
-# With accounts (repository variable FOUNDERLINE_MULTI_USER = 1) it refreshes the shared job
-# catalogue once and then every person's own database (scripts/refresh-all.ts); otherwise the one
-# shared database (scripts/ingest.ts). A lock stops two refreshes from overlapping, and the
-# website's 07:00 IST run skips anyone whose autopilot already ran.
+# Three pieces of work, each with its own time limit, lease and record (docs/scheduling.md), so trouble
+# in one never stops the others:
+#   1. find new jobs and companies: the shared catalogue once, then every person's own database
+#      (scripts/refresh-all.ts);
+#   2. freelance and contract work for the other workspaces (scripts/freelance-pass.ts);
+#   3. everyone's email autopilot: replies, new emails, follow-ups, approval, planning, upload to the
+#      Google sender (scripts/autopilot-all.ts). A job of its own, so that a long one never makes the
+#      next search wait.
+# Without accounts (repository variable FOUNDERLINE_MULTI_USER not 1) it's one step over the one shared
+# database (scripts/ingest.ts). The website's 07:00 IST run skips anyone whose autopilot already ran.
 name: Refresh and autopilot
 
 on:
@@ -24,17 +28,17 @@ on:
         options: [quick, full]
         default: quick
 
-concurrency:
-  group: refresh
-  cancel-in-progress: false
-
 permissions:
   contents: read
 
 jobs:
   refresh:
     runs-on: ubuntu-latest
-    timeout-minutes: 80
+    timeout-minutes: 65
+    # one at a time; of those waiting GitHub keeps only the newest
+    concurrency:
+      group: refresh
+      cancel-in-progress: false
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -49,7 +53,8 @@ jobs:
           path: data/directory.db
           key: directory-${{ github.run_id }}
           restore-keys: directory-
-      - name: Refresh, then autopilot
+      - name: Find jobs
+        timeout-minutes: 45
         env:
           ACCOUNTS: ${{ vars.FOUNDERLINE_MULTI_USER }}
           # one shared database (before accounts)
@@ -68,9 +73,9 @@ jobs:
             # an outside trigger and GitHub's own schedule may both fire: a quick run skips itself when
             # another finished within the owner's interval (refresh-all.ts reads it from Settings)
             if [ "$MODE" = "full" ]; then
-              npx tsx scripts/refresh-all.ts --autopilot --emails=80
+              npx tsx scripts/refresh-all.ts --emails=80
             else
-              npx tsx scripts/refresh-all.ts --fast --autopilot --emails=40
+              npx tsx scripts/refresh-all.ts --fast --emails=40
             fi
           elif [ "$MODE" = "full" ]; then
             npx tsx scripts/ingest.ts --autopilot
@@ -81,6 +86,7 @@ jobs:
       # fails the other; each source is read no more often than it asks (lib/freelance/sources.ts)
       - name: Freelance & Contractor workspaces
         if: ${{ !cancelled() && vars.FOUNDERLINE_MULTI_USER == '1' }}
+        timeout-minutes: 12
         continue-on-error: true
         env:
           FOUNDERLINE_MULTI_USER: "1"
@@ -93,6 +99,31 @@ jobs:
         with:
           path: data/directory.db
           key: directory-${{ github.run_id }}
+
+  autopilots:
+    # everyone's email autopilot, each with their own settings, limits and keys (lib/autopilot-all.ts).
+    # After the search, but also when it failed: replies and follow-ups don't wait for new jobs.
+    needs: refresh
+    if: ${{ !cancelled() && vars.FOUNDERLINE_MULTI_USER == '1' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    concurrency:
+      group: autopilots
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci --no-audit --no-fund
+      - name: Email autopilots
+        env:
+          FOUNDERLINE_MULTI_USER: "1"
+          FOUNDERLINE_HOME_DB_URL: ${{ secrets.FOUNDERLINE_HOME_DB_URL }}
+          FOUNDERLINE_CATALOG_DB_URL: ${{ secrets.FOUNDERLINE_CATALOG_DB_URL }}
+          FOUNDERLINE_GROUP_TOKEN: ${{ secrets.FOUNDERLINE_GROUP_TOKEN }}
+        run: npx tsx scripts/autopilot-all.ts --minutes=25
 
   keepalive:
     # GitHub switches scheduled workflows off in public repositories after 60 days without
