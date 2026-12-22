@@ -5,6 +5,7 @@ import { addWatchAction, connectTelegramAction, disconnectTelegramAction, findTe
 import type { AlertPrefs } from "@/lib/alerts";
 import { ServerButton } from "./Connections";
 import { PasswordInput } from "./PasswordInput";
+import { KeepForm } from "./KeepForm";
 import { Spinner } from "./ui";
 
 const note = (message: string | null, good: (m: string) => boolean) =>
@@ -101,7 +102,7 @@ function Check({ name, label, hint, defaultChecked }: { name: string; label: str
 export function AlertFilters({ prefs }: { prefs: AlertPrefs }) {
   const [message, action, pending] = useActionState(saveAlertPrefsAction, null);
   return (
-    <form action={action} className="space-y-5">
+    <KeepForm action={action} saved={!pending && Boolean(message?.startsWith("Saved"))} className="space-y-5">
       <div className="grid gap-3 sm:grid-cols-2">
         <Check name="on" label="Send job alerts" defaultChecked={prefs.on} />
         <Check name="watched" label="New roles at companies I watch" defaultChecked={prefs.watched} />
@@ -160,6 +161,6 @@ export function AlertFilters({ prefs }: { prefs: AlertPrefs }) {
         </button>
         {note(message, (m) => m.startsWith("Saved"))}
       </div>
-    </form>
+    </KeepForm>
   );
 }

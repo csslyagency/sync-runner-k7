@@ -5,6 +5,7 @@ import { createClientAction, setClientStageAction } from "@/app/actions";
 import { WORK_CHIP, WORK_LABEL } from "@/lib/freelance/kinds";
 import { STAGES, type Client, type Stage } from "@/lib/freelance/stages";
 import Link from "./Link";
+import { KeepForm } from "./KeepForm";
 import { Icon, Spinner } from "./ui";
 import { useHere } from "./workspace-here";
 
@@ -156,7 +157,7 @@ export function AddClient() {
       </button>
     );
   return (
-    <form action={action} className="card grid gap-3 p-4 sm:grid-cols-3">
+    <KeepForm action={action} className="card grid gap-3 p-4 sm:grid-cols-3">
       <label className="block">
         <span className="label">Client</span>
         <input name="name" required maxLength={120} className="input" placeholder="Company or person" />
@@ -193,6 +194,6 @@ export function AddClient() {
         </button>
         {message && <span className="text-sm text-red-700">{message}</span>}
       </div>
-    </form>
+    </KeepForm>
   );
 }

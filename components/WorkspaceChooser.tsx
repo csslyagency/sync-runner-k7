@@ -2,6 +2,7 @@
 
 import { useActionState, useState, useTransition } from "react";
 import { createWorkspaceAction, setWorkspaceAutoOpenAction } from "@/app/actions";
+import { KeepForm } from "./KeepForm";
 import { Icon, Spinner } from "./ui";
 
 const WORDS = {
@@ -22,7 +23,7 @@ export function NewWorkspace({ mode, first, open: startOpen, defaultName }: { mo
       </button>
     );
   return (
-    <form action={action} className="space-y-3">
+    <KeepForm action={action} className="space-y-3">
       <label className="block">
         <span className="mb-1 block text-[13px] font-semibold text-white/70">{w.label}</span>
         <input name="name" required maxLength={80} defaultValue={defaultName} autoFocus={!startOpen} className="input border-white/15 bg-white/[0.06] text-white placeholder:text-white/35" placeholder={w.placeholder} />
@@ -36,7 +37,7 @@ export function NewWorkspace({ mode, first, open: startOpen, defaultName }: { mo
         {pending && <Spinner />}
         {pending ? "Setting it up (a few seconds)…" : w.set}
       </button>
-    </form>
+    </KeepForm>
   );
 }
 

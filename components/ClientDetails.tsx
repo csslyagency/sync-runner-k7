@@ -3,6 +3,7 @@
 import { useActionState } from "react";
 import { addClientNoteAction, updateClientAction } from "@/app/actions";
 import { STAGES, type Client } from "@/lib/freelance/stages";
+import { KeepForm } from "./KeepForm";
 import { Spinner } from "./ui";
 import { useHere } from "./workspace-here";
 
@@ -21,7 +22,7 @@ export function ClientForm({ c }: { c: Client }) {
   const here = useHere();
   const [message, action, pending] = useActionState(updateClientAction.bind(null, here.id, c.id), null);
   return (
-    <form action={action} className="card space-y-4 p-5 sm:p-6">
+    <KeepForm action={action} saved={!pending && Boolean(message?.startsWith("Saved"))} className="card space-y-4 p-5 sm:p-6">
       <div className="grid gap-4 sm:grid-cols-2">
         <Field label="Client">
           <input name="name" defaultValue={c.name} required maxLength={120} className="input" />
@@ -76,7 +77,7 @@ export function ClientForm({ c }: { c: Client }) {
         </button>
         {message && <span className={`text-sm ${message === "Saved." ? "text-emerald-700" : "text-red-700"}`}>{message}</span>}
       </div>
-    </form>
+    </KeepForm>
   );
 }
 

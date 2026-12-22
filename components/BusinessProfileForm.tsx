@@ -3,6 +3,7 @@
 import { useActionState, useRef, useState, useTransition } from "react";
 import { fillProfileFromResumeAction, saveBusinessProfileAction } from "@/app/actions";
 import type { BusinessProfile, PortfolioItem } from "@/lib/freelance/profile";
+import { KeepForm } from "./KeepForm";
 import { Icon, Spinner } from "./ui";
 import { useHere } from "./workspace-here";
 
@@ -84,7 +85,7 @@ export function BusinessProfileForm({ p }: { p: BusinessProfile }) {
       });
     });
   return (
-    <form ref={form} action={action} className="space-y-8">
+    <KeepForm ref={form} action={action} saved={!pending && Boolean(message?.startsWith("Saved"))} className="space-y-8">
       {one && (
         <section className="card flex flex-wrap items-center gap-x-4 gap-y-3 p-5 sm:p-6">
           <div className="min-w-0 flex-1 basis-72">
@@ -208,6 +209,6 @@ export function BusinessProfileForm({ p }: { p: BusinessProfile }) {
         </button>
         {message && <p className={`text-sm ${message.startsWith("Saved") ? "text-emerald-700" : "text-red-700"}`}>{message}</p>}
       </div>
-    </form>
+    </KeepForm>
   );
 }

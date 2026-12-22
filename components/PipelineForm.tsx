@@ -3,6 +3,7 @@
 import { useActionState } from "react";
 import { savePipelineAction } from "@/app/actions";
 import type { PipelinePrefs } from "@/lib/pipeline";
+import { KeepForm } from "./KeepForm";
 import { Spinner } from "./ui";
 
 const TIERS = ["Critical", "High", "Normal", "Low", "Optional"];
@@ -11,7 +12,7 @@ const TIERS = ["Critical", "High", "Normal", "Low", "Optional"];
 export function PipelineForm({ prefs, minScore, maxDays }: { prefs: PipelinePrefs; minScore: number; maxDays: number }) {
   const [message, action, pending] = useActionState(savePipelineAction, null);
   return (
-    <form action={action} className="space-y-5">
+    <KeepForm action={action} saved={!pending && Boolean(message?.startsWith("Saved"))} className="space-y-5">
       <div>
         <span className="label">Freshness bands (hours since the role was posted)</span>
         <div className="grid grid-cols-2 gap-2 sm:grid-cols-5">
@@ -64,6 +65,6 @@ export function PipelineForm({ prefs, minScore, maxDays }: { prefs: PipelinePref
         </button>
         {message && <p className={`text-sm ${message.startsWith("Saved") ? "text-emerald-700" : "text-red-700"}`}>{message}</p>}
       </div>
-    </form>
+    </KeepForm>
   );
 }

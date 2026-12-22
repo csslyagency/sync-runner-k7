@@ -4,6 +4,7 @@ import { useActionState, useState, useTransition } from "react";
 import { archiveWorkspaceAction, renameWorkspaceAction, saveKindsAction, setWorkspaceModeAction } from "@/app/actions";
 import { CLASS_LABEL, FREELANCE_CLASSES, type OpportunityClass } from "@/lib/freelance/classify";
 import { MODES, type WorkspaceMode } from "@/lib/workspace-types";
+import { KeepForm } from "./KeepForm";
 import { Spinner } from "./ui";
 import { useHere } from "./workspace-here";
 
@@ -78,7 +79,7 @@ export function KindsForm({ kinds }: { kinds: OpportunityClass[] }) {
 export function WorkspaceNameForm({ id, name }: { id: number; name: string }) {
   const [message, action, pending] = useActionState(renameWorkspaceAction.bind(null, id), null);
   return (
-    <form action={action} className="grid gap-4 sm:grid-cols-[1fr_auto] sm:items-end">
+    <KeepForm action={action} saved={!pending && Boolean(message?.startsWith("Saved"))} className="grid gap-4 sm:grid-cols-[1fr_auto] sm:items-end">
       <label className="block">
         <span className="label">Workspace name</span>
         <input name="name" defaultValue={name} required maxLength={80} className="input" />
@@ -88,7 +89,7 @@ export function WorkspaceNameForm({ id, name }: { id: number; name: string }) {
         Save
       </button>
       {message && <p className={`text-sm sm:col-span-2 ${message === "Saved." ? "text-emerald-700" : "text-red-700"}`}>{message}</p>}
-    </form>
+    </KeepForm>
   );
 }
 
