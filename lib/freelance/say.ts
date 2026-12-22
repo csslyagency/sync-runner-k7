@@ -2,14 +2,16 @@ import type { Facts, Pay } from "./facts";
 
 /** What a listing says, in a few words each: for its card. Text only, so the browser can use it too. */
 
-const PER: Record<string, string> = { hour: "an hour", day: "a day", week: "a week", month: "a month", year: "a year", project: "for the project" };
+const PER: Record<string, string> = { hour: "an hour", day: "a day", week: "a week", month: "a month", year: "a year", project: "for the project", piece: "for each piece" };
+/** "a word", "an article" */
+const each = (p: Pay) => (p.per === "piece" && p.of ? `${/^[aeiou]/.test(p.of) ? "an" : "a"} ${p.of}` : p.per ? PER[p.per] : "");
 const n = (v: number) => v.toLocaleString("en", { maximumFractionDigits: v < 100 ? 2 : 0 });
 
 /** "USD 50–70 an hour", in the listing's own currency */
 export function sayPay(p: Pay | null): string | null {
   if (!p || (p.min === null && p.max === null)) return null;
   const sum = p.min !== null && p.max !== null ? (p.min === p.max ? n(p.min) : `${n(p.min)}–${n(p.max)}`) : p.max === null ? `from ${n(p.min!)}` : `up to ${n(p.max)}`;
-  return [p.currency, sum, p.per ? PER[p.per] : ""].filter(Boolean).join(" ");
+  return [p.currency, sum, each(p)].filter(Boolean).join(" ");
 }
 
 export function sayFacts(f: Facts): string[] {

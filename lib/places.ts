@@ -43,15 +43,15 @@ const ALIASES: Record<string, Country> = {
 /** Cities that turn up alone on job posts, with the country they're in. */
 const CITIES: Record<Country, string> = {
   US: "new york|nyc|san francisco|sf|bay area|los angeles|seattle|austin|boston|chicago|denver|atlanta|miami|dallas|houston|san diego|san jose|palo alto|mountain view|menlo park|sunnyvale|philadelphia|portland|washington dc|washington, d.c.|brooklyn|raleigh|phoenix|nashville|salt lake city|minneapolis|detroit|pittsburgh|silicon valley|santa monica|irvine|charlotte|tampa|orlando|las vegas",
-  CA: "toronto|vancouver|montreal|montréal|ottawa|calgary|waterloo|edmonton", GB: "london|manchester|edinburgh|bristol|cambridge|oxford|leeds|birmingham|glasgow|belfast|liverpool", IE: "dublin|cork|galway",
-  DE: "berlin|munich|münchen|hamburg|cologne|köln|frankfurt|stuttgart|düsseldorf|leipzig", FR: "paris|lyon|toulouse|marseille|bordeaux|lille|nantes", NL: "amsterdam|rotterdam|utrecht|eindhoven|the hague|den haag", BE: "brussels|antwerp|ghent", LU: "luxembourg city",
-  ES: "madrid|barcelona|valencia|málaga|malaga|seville", PT: "lisbon|lisboa|porto", IT: "milan|milano|rome|turin|bologna", CH: "zurich|zürich|geneva|lausanne|basel|bern", AT: "vienna|wien|graz", SE: "stockholm|gothenburg|malmö", NO: "oslo", DK: "copenhagen", FI: "helsinki",
-  PL: "warsaw|krakow|kraków|wroclaw|wrocław|gdansk|poznan", CZ: "prague|brno", HU: "budapest", RO: "bucharest|cluj|cluj-napoca|iasi", BG: "sofia", GR: "athens|thessaloniki", RS: "belgrade", HR: "zagreb", UA: "kyiv|kiev|lviv", EE: "tallinn", LV: "riga", LT: "vilnius|kaunas", TR: "istanbul|ankara",
-  IN: "bengaluru|bangalore|hyderabad|pune|mumbai|navi mumbai|delhi|new delhi|delhi ncr|gurgaon|gurugram|noida|chennai|kolkata|ahmedabad|jaipur|kochi|indore|chandigarh|coimbatore|thiruvananthapuram|trivandrum|lucknow|bhubaneswar|nagpur|surat|vadodara|mohali", PK: "karachi|lahore|islamabad", BD: "dhaka", LK: "colombo", NP: "kathmandu",
+  CA: "toronto|vancouver|montreal|montréal|ottawa|calgary|waterloo|edmonton|halifax|winnipeg|quebec city|mississauga|ontario|british columbia|quebec|québec|alberta|manitoba|saskatchewan|nova scotia|new brunswick|newfoundland|prince edward island", GB: "london|manchester|edinburgh|bristol|cambridge|oxford|leeds|birmingham|glasgow|belfast|liverpool|sheffield|nottingham|newcastle upon tyne|cardiff|leicester|brighton|yorkshire|west midlands", IE: "dublin|cork|galway",
+  DE: "berlin|munich|münchen|hamburg|cologne|köln|frankfurt|stuttgart|düsseldorf|leipzig|dresden|hannover|hanover|nuremberg|nürnberg|bremen|dortmund|essen|münster|bavaria|bayern", FR: "paris|lyon|toulouse|marseille|bordeaux|lille|nantes", NL: "amsterdam|rotterdam|utrecht|eindhoven|the hague|den haag", BE: "brussels|bruxelles|antwerp|antwerpen|ghent|gent|leuven", LU: "luxembourg city",
+  ES: "madrid|barcelona|valencia|málaga|malaga|seville|sevilla|bilbao|zaragoza", PT: "lisbon|lisboa|porto", IT: "milan|milano|rome|roma|turin|torino|bologna|florence|firenze|naples|napoli", CH: "zurich|zürich|geneva|lausanne|basel|bern", AT: "vienna|wien|graz", SE: "stockholm|gothenburg|malmö", NO: "oslo", DK: "copenhagen", FI: "helsinki",
+  PL: "warsaw|warszawa|krakow|kraków|wroclaw|wrocław|gdansk|gdańsk|poznan|poznań|lodz|łódź|katowice", CZ: "prague|praha|brno|ostrava", SK: "bratislava|košice|kosice", SI: "ljubljana", HU: "budapest", RO: "bucharest|cluj|cluj-napoca|iasi", BG: "sofia", GR: "athens|thessaloniki", RS: "belgrade", HR: "zagreb", UA: "kyiv|kiev|lviv", EE: "tallinn", LV: "riga", LT: "vilnius|kaunas", TR: "istanbul|ankara",
+  IN: "bengaluru|bangalore|hyderabad|pune|mumbai|navi mumbai|delhi|new delhi|delhi ncr|gurgaon|gurugram|noida|chennai|kolkata|ahmedabad|jaipur|kochi|indore|chandigarh|coimbatore|thiruvananthapuram|trivandrum|lucknow|bhubaneswar|nagpur|surat|vadodara|mohali|visakhapatnam|mysore|mysuru|karnataka|maharashtra|telangana|tamil nadu|kerala|gujarat|west bengal|uttar pradesh|haryana|rajasthan|andhra pradesh", PK: "karachi|lahore|islamabad", BD: "dhaka", LK: "colombo", NP: "kathmandu",
   AE: "dubai|abu dhabi|sharjah", SA: "riyadh|jeddah|dammam|khobar", QA: "doha", KW: "kuwait city", BH: "manama", OM: "muscat", IL: "tel aviv|jerusalem|haifa", EG: "cairo", JO: "amman", LB: "beirut",
-  ZA: "cape town|johannesburg|durban|pretoria", NG: "lagos|abuja", KE: "nairobi", GH: "accra", MA: "casablanca|rabat",
+  ZA: "cape town|johannesburg|durban|pretoria", NG: "lagos|abuja|ibadan|port harcourt", KE: "nairobi|mombasa", RW: "kigali", UG: "kampala", TZ: "dar es salaam", ET: "addis ababa", SN: "dakar", TN: "tunis", GH: "accra", MA: "casablanca|rabat",
   SG: "", MY: "kuala lumpur|penang", ID: "jakarta|bali", TH: "bangkok|chiang mai", VN: "ho chi minh city|hanoi|saigon|da nang", PH: "manila|cebu|makati|taguig", HK: "", CN: "shanghai|beijing|shenzhen|guangzhou|hangzhou", JP: "tokyo|osaka|kyoto", KR: "seoul", TW: "taipei",
-  AU: "sydney|melbourne|brisbane|perth|adelaide|canberra", NZ: "auckland|wellington|christchurch", BR: "são paulo|sao paulo|rio de janeiro|belo horizonte|florianópolis|curitiba", AR: "buenos aires|córdoba", CL: "santiago", CO: "bogotá|bogota|medellín|medellin", PE: "lima", UY: "montevideo", MX: "mexico city|guadalajara|monterrey|cdmx", CR: "san josé, costa rica",
+  AU: "sydney|melbourne|brisbane|perth|adelaide|canberra|gold coast|hobart|new south wales|queensland|western australia|south australia|tasmania", NZ: "auckland|wellington|christchurch", BR: "são paulo|sao paulo|rio de janeiro|belo horizonte|florianópolis|curitiba", AR: "buenos aires|córdoba", CL: "santiago", CO: "bogotá|bogota|medellín|medellin", PE: "lima", UY: "montevideo", MX: "mexico city|guadalajara|monterrey|cdmx", CR: "san josé, costa rica",
 };
 const US_STATES =
   "alabama|alaska|arizona|arkansas|california|colorado|connecticut|delaware|florida|hawaii|idaho|illinois|indiana|iowa|kansas|kentucky|louisiana|maine|maryland|massachusetts|michigan|minnesota|mississippi|missouri|montana|nebraska|nevada|new hampshire|new jersey|new mexico|north carolina|north dakota|ohio|oklahoma|oregon|pennsylvania|rhode island|south carolina|south dakota|tennessee|texas|utah|vermont|virginia|washington state|west virginia|wisconsin|wyoming";
@@ -228,16 +228,26 @@ export function limitsIn(text: string): (Places & { said: string }) | null {
 
 // ---------------------------------------------------------------- time zones
 
+/** "London time", "five hours with New York": a city whose working day is meant. */
+const CITY_DAYS: [string, number][] = [
+  ["san francisco|los angeles|seattle|vancouver|california", -8], ["denver", -7], ["chicago|austin|dallas|houston|mexico city", -6], ["new york|nyc|boston|toronto|miami|atlanta|washington", -5], ["são paulo|sao paulo|buenos aires", -3],
+  ["london|dublin|lisbon|edinburgh|manchester", 0], ["berlin|paris|madrid|amsterdam|rome|milan|vienna|zurich|stockholm|oslo|copenhagen|warsaw|prague|brussels|budapest|barcelona|munich", 1], ["athens|helsinki|kyiv|bucharest|sofia|tallinn|riga|vilnius|cairo|johannesburg|cape town|tel aviv", 2],
+  ["istanbul|riyadh|nairobi", 3], ["dubai|abu dhabi", 4], ["mumbai|delhi|bangalore|bengaluru|hyderabad|pune|chennai", 5.5], ["bangkok|jakarta|hanoi", 7], ["singapore|beijing|shanghai|hong kong|manila|kuala lumpur|taipei|perth", 8], ["tokyo|seoul", 9], ["sydney|melbourne|brisbane", 10], ["auckland|wellington", 12],
+];
+const CITY_NAMES = CITY_DAYS.map(([names]) => names).join("|");
+const CITY_DAY = new RegExp(`\\b(${CITY_NAMES}) (?:time|hours|working hours|business hours|office hours)\\b|\\b(?:hours?|overlap\\w*|time ?zone)\\b[^.\\n]{0,25}\\b(?:with|of|as|in) (?:our (?:team|office) in )?(${CITY_NAMES})\\b`, "i");
+
 /** Hours from UTC, as posts abbreviate them; daylight saving makes each an hour more or less in summer. */
 const ZONES: [RegExp, number, string][] = [
-  [/\b(?:PST|PDT|PT)\b|\bpacific (?:standard |daylight )?time\b|\bwest coast (?:hours|time)\b/i, -8, "US Pacific"],
-  [/\b(?:MST|MDT)\b|\bmountain (?:standard |daylight )?time\b/i, -7, "US Mountain"],
-  [/\b(?:CST|CDT)\b|\bcentral (?:standard |daylight )time\b/i, -6, "US Central"],
-  [/\b(?:EST|EDT|ET)\b|\beastern (?:standard |daylight )?time\b|\beast coast (?:hours|time)\b/i, -5, "US Eastern"],
+  [/\b(?:PST|PDT)\b|(?:\d ?(?:[ap]\.?m\.? ?)?|\b(?:in|with|on|to) |\bET ?[/&] ?)\bPT\b(?! ?[<>/–-])|\bPT (?:hours|time|zone|business|working|working)\b|\bpacific (?:standard |daylight )?time\b|\bwest coast (?:hours|time)\b|\bUS pacific\b|\d\s?(?:[ap]\.?m\.?)? pacific\b(?=\s*(?:[,.;:)\n]|$|time|hours|business|working|or\b|and\b|to\b))/i, -8, "US Pacific"],
+  [/\b(?:MST|MDT)\b|\bmountain (?:standard |daylight )?time\b|\bUS mountain\b|\d\s?(?:[ap]\.?m\.?)? mountain\b(?=\s*(?:[,.;:)\n]|$|time|hours|business|working|or\b|and\b|to\b))/i, -7, "US Mountain"],
+  [/\b(?:CST|CDT)\b|\bcentral (?:standard |daylight )?time\b|\bUS central\b|\d\s?(?:[ap]\.?m\.?)? central\b(?=\s*(?:[,.;:)\n]|$|time|hours|business|working|or\b|and\b|to\b))(?! europe)/i, -6, "US Central"],
+  [/\b(?:EST|EDT)\b|(?:\d ?(?:[ap]\.?m\.? ?)?|\b(?:in|with|on|to) )\bET\b|\bET (?:hours|time|zone|business|working)\b|\beastern (?:standard |daylight )?time\b|\beast coast (?:hours|time)\b|\bUS eastern\b|\d\s?(?:[ap]\.?m\.?)? eastern\b(?=\s*(?:[,.;:)\n]|$|time|hours|business|working|or\b|and\b|to\b))(?! europe)/i, -5, "US Eastern"],
   [/\b(?:BRT)\b/i, -3, "Brazil"],
-  [/\b(?:CET|CEST)\b|\bcentral european (?:summer )?time\b/i, 1, "Central European"],
-  [/\b(?:EET|EEST)\b/i, 2, "Eastern European"],
-  [/\bGST\b|\bgulf (?:standard )?time\b/i, 4, "Gulf"],
+  [/\b(?:CET|CEST)\b|\bcentral european (?:summer |standard |working |business |office )?(?:time|hours)\b/i, 1, "Central European"],
+  [/\b(?:EET|EEST)\b|\beastern european (?:summer |standard |working |business |office )?(?:time|hours)\b/i, 2, "Eastern European"],
+  // "+ GST" is a tax in Australia, India, Singapore and Canada
+  [/(?:\d ?(?:[ap]\.?m\.? ?)?|\bhours? in |\boverlap with )\bGST\b|\bGST (?:hours|time|zone|business|working)\b|\bgulf (?:standard )?time\b/i, 4, "Gulf"],
   [/\bIST\b|\bindian? (?:standard )?time\b/i, 5.5, "India"],
   [/\bSGT\b|\bsingapore time\b/i, 8, "Singapore"],
   [/\bJST\b/i, 9, "Japan"],
@@ -284,13 +294,19 @@ export function zoneIn(text: string): Zone | null {
     }
   if (!base)
     for (const [re, off, name] of ZONES) {
-      const m = re.exec(t);
-      // "ET" and "PT" are only a time zone in capitals; "et" is French, "pt" is part-time
-      if (m && (m[0].length > 2 || m[0] === m[0].toUpperCase())) {
+      // the short forms count only in capitals: "ist" is German, "est." is when a firm began, "pt" is part-time
+      const m = [...t.matchAll(new RegExp(re, "gi"))].find((x) => !/(?:^|[^a-z])(?:[a-z]{2,4})$/i.test(x[0]) || /[A-Z]{2,4}$/.test(x[0]) || / (?:time|hours|pacific|mountain|central|eastern)$/i.test(x[0]));
+      if (m) {
         base = { from: off, to: off, name: `${name} time`, at: m.index, len: m[0].length };
         break;
       }
     }
+  if (!base) {
+    const m = CITY_DAY.exec(t);
+    const city = (m?.[1] ?? m?.[2])?.toLowerCase();
+    const off = city && CITY_DAYS.find(([names]) => names.split("|").includes(city))?.[1];
+    if (m && typeof off === "number") base = { from: off, to: off, name: `${m[1] ?? m[2]} time`, at: m.index, len: m[0].length };
+  }
   if (!base) return null;
   const around = t.slice(Math.max(0, base.at - 70), base.at + base.len + 50);
   const give = /(?:±|\+\/-|\+-|within|plus or minus)\s?(\d{1,2})(?:\s?[-–]\s?\d{1,2})?\s?(?:h|hrs?|hours?)\b/i.exec(around);

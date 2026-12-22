@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { classify, notAnOffer, riskFlags } from "../lib/freelance/classify";
 import { factsOf, hoursIn, modeOf, monthsIn, payIn, permitIn, whoIn, yearsIn } from "../lib/freelance/facts";
+import { sayPay } from "../lib/freelance/say";
 import { hoursApart, limitsIn, myCountries, offsetOf, openTo, placesIn, zoneIn } from "../lib/places";
 import { normalTitle, roleFor, tidyPresets, titleFit } from "../lib/roles";
 
@@ -24,9 +25,9 @@ test("pay is read as it's written: amount, currency and for how long, and nothin
     ["AED 15,000 a month plus visa", [15000, 15000, "AED", "month"]],
     ["from $40/h", [40, null, "USD", "hour"]],
     ["up to £90/hr", [null, 90, "GBP", "hour"]],
-    ["$90-110k", [90000, 110000, "USD", null]],
+    ["$90-110k", [90000, 110000, "USD", "year"]],
     ["monthly retainer of $2,500", [2500, 2500, "USD", "month"]],
-    ["Paying $25 per article", [25, 25, "USD", "project"]],
+    ["Paying $25 per article", [25, 25, "USD", "piece"]],
     ["CA$45/hour", [45, 45, "CAD", "hour"]],
     ["$45 AUD per hour", [45, 45, "AUD", "hour"]],
     ["CHF 110-130 / h", [110, 130, "CHF", "hour"]],
@@ -35,10 +36,33 @@ test("pay is read as it's written: amount, currency and for how long, and nothin
     ["We raised $12M Series A and process $3 billion a year", null],
     ["You will manage budgets of up to $50,000 per month in ad spend", null],
     ["registration fee of $50", null],
+    ["Fee: ₹1,50,000 total", [150000, 150000, "INR", "project"]],
+    ["R45 000 per month", [45000, 45000, "ZAR", "month"]],
+    ["Allowance: RM1,500 monthly", [1500, 1500, "MYR", "month"]],
+    ["Stipend: ₹15,000 per month", [15000, 15000, "INR", "month"]],
+    ["$1,000 learning stipend", null],
+    ["600 EUR/MD", [600, 600, "EUR", "day"]],
+    ["Day rate contract, €420 - €460, for an iOS developer", [420, 460, "EUR", "day"]],
+    ["Budget: up to SAR 19,000 per resource per month", [null, 19000, "SAR", "month"]],
+    ["We've put $35-45k aside for the whole package", [35000, 45000, "USD", "project"]],
+    ["Our cloud bill passed US$90,000 a month. Fee: US$12,000 for the engagement", [12000, 12000, "USD", "project"]],
+    ["our ad spend is roughly $30,000 per month", null],
+    ["a flat fee of $900", [900, 900, "USD", "project"]],
+    ["$110,000 - $125,000 + super", [110000, 125000, "USD", "year"]],
     ["$1,000 signing bonus", null],
     ["We have 40 people and 3,000 customers", null],
   ];
   for (const [text, want] of examples) assert.deepEqual(pay(text), want, text);
+});
+
+test("a plain dollar is the listing's own when it says where the work is, and pay by the piece says of what", () => {
+  const at = (location: string, text: string) => factsOf({ title: "", text, location, budget: null, postedAt: null }).pay;
+  assert.equal(at("Toronto, ON", "Pay is $32 an hour")?.currency, "CAD");
+  assert.equal(at("Perth WA, Australia", "$105 to $120 per hour + GST")?.currency, "AUD");
+  assert.equal(at("Austin, TX", "Pay is $32 an hour")?.currency, "USD");
+  assert.equal(at("Toronto, ON", "Pay is US$32 an hour")?.currency, "USD");
+  assert.deepEqual(payIn("We pay USD 0.07 per word"), { min: 0.07, max: 0.07, currency: "USD", per: "piece", of: "word" });
+  assert.equal(sayPay(payIn("We pay USD 0.07 per word")), "USD 0.07 a word");
 });
 
 test("length, hours and years: only when the post means the work, not its history or notice", () => {
@@ -51,11 +75,23 @@ test("length, hours and years: only when the post means the work, not its histor
   for (const [text, want] of years) assert.equal(yearsIn(text), want, text);
 });
 
+test("dates at both ends, a day's own hours, and lengths that aren't the work's", () => {
+  const months: [string, number | null][] = [["from the beginning of March until the end of June", 4], ["Period: 01.02. to 31.07.", 6], ["between Jan 2027 and Dec 2027", 12], ["We build an 18-month plan", null], ["can join within one month", null], ["5 years minimum", null], ["2-year fixed term", 24], ["Project length: min. 12 months", 12], ["less than 30 hrs/week, 1 to 3 months", 1]];
+  for (const [text, want] of months) assert.equal(monthsIn(text, Date.parse("2026-12-22")), want, text);
+  const hours: [string, number | null][] = [["one day (8 hours) a week", 8], ["part-time, 14:00 to 18:00, five days a week", 20], ["36.75 hours per week", 36.8], ["full-time (38 hours)", 38]];
+  for (const [text, want] of hours) assert.ok(want === null ? hoursIn(text) === null : Math.abs(hoursIn(text)! - want) < 0.1, `${text}: ${hoursIn(text)}`);
+  const years: [string, number | null][] = [["6+ years of backend work", 6], ["two years of study", null], ["Kotlin, 5+ years", 5], ["12 months post-registration experience", 1], ["for over 10+ years we have", null]];
+  for (const [text, want] of years) assert.equal(yearsIn(text), want, text);
+});
+
 test("where the work is done, and who may take it", () => {
   const modes: [string, string, unknown][] = [["Remote", "", "remote"], ["Berlin", "Hybrid work model", "hybrid"], ["London", "3 days per week in the office", "hybrid"], ["Dubai", "On-site at our clinic", "onsite"], ["", "remote is not possible", "onsite"], ["Pune", "Build things", null], ["", "We need a remote control app", null]];
   for (const [where, text, want] of modes) assert.equal(modeOf(where, text), want, `${where} | ${text}`);
   const who: [string, unknown][] = [["No agencies please", "individuals"], ["No recruitment agencies please", null], ["W2 only, no C2C", "employees"], ["C2C or W2 welcome", null], ["no freelancers, only agencies", "companies"], ["agencies welcome", null]];
+  who.push(["Please don't apply as a contractor", "employees"], ["We need an agency to run our ads", "companies"], ["Looking for a freelancer or small agency", null], ["we don't mind if you're a freelancer or an agency", null], ["If you're an agency, please skip this one", "individuals"], ["Offers from service providers only", "companies"]);
   for (const [text, want] of who) assert.equal(whoIn(text), want, text);
+  const days: [string, unknown][] = [["Tuesdays in our office, from home the other two days", "hybrid"], ["Work from home Monday to Friday", "remote"], ["No home office", "onsite"], ["studio-based role", "onsite"], ["remote, with one visit to our office a year", "remote"]];
+  for (const [text, want] of days) assert.equal(modeOf("", text), want, text);
   assert.deepEqual(permitIn("must have the right to work in the UK")?.in, ["GB"]);
   assert.deepEqual(permitIn("No visa sponsorship")?.in, []);
   assert.equal(permitIn("We sponsor visas"), null);
@@ -80,6 +116,8 @@ test("working days are compared in hours", () => {
   assert.equal(hoursApart(india, zoneIn("IST shift")!), 0);
   assert.equal(hoursApart(india, zoneIn("at least 4 hours overlap with PST")!), 10.5, "round the clock: 13.5 one way is 10.5 the other");
   assert.equal(zoneIn("at least 4 hours overlap with PST")?.overlap, 4);
+  const names: [string, string | null][] = [["$110 per hour + GST", null], ["billing is with GST", null], ["9am-5pm GST", "Gulf time"], ["PT<>EN interpreter", null], ["Das ist ein Projekt", null], ["est. 2014", null], ["11 to 4 Eastern", "US Eastern time"], ["five working hours with London", "London time"], ["6 pm to 9 pm Beijing time", "Beijing time"], ["10am-6pm PT", "US Pacific time"]];
+  for (const [text, want] of names) assert.equal(zoneIn(text)?.name ?? null, want, text);
 });
 
 test("a title is the role someone wants when it says the same thing in other words", () => {
@@ -127,6 +165,17 @@ test("the kind of work: clients' and employers' posts apart from self-promotion,
     ["Monthly retainer: SEO writer", "", "", "retainer"],
     ["Translator needed", "Freelance translators for a one-off project", "", "freelance"],
     ["Nurse", "Contract", "Contract", "contract"],
+    ["Backend engineer", "We can't work with contractors. Permanent role with pension.", "Contract", "full_time"],
+    ["Backend engineer", "This is not a permanent role but a 6 month contract.", "", "contract"],
+    ["React developer", "Full-time hours, 9 months contract, C2C or W2.", "Full-time", "contract"],
+    ["Teacher, maternity cover", "January to July", "Full-time", "fixed_term"],
+    ["Site supervisor", "Main contractor seeks a site supervisor. Permanent.", "Full-time", "full_time"],
+    ["Content writer", "Need 10 articles. Budget: $400.", "", "freelance"],
+    ["Marketing manager", "You will manage a budget of $400,000. 25 days holiday.", "", "full_time"],
+    ["Security adviser", "You'd advise the board for 6 months", "Contract", "consulting"],
+    ["Hire dedicated developers from $18/hour", "Our services: web, mobile. Why choose us? Get a free quote.", "Contract", "irrelevant"],
+    ["Need your reels edited?", "Freelance editor here. First edit is free. DM me the word REELS.", "", "irrelevant"],
+    ["Event agency for a conference", "We're tendering the organisation to a professional event agency.", "", "agency"],
   ];
   for (const [title, text, label, want] of cases) assert.equal(kind(title, text, label), want, title);
   assert.ok(notAnOffer("For hire: designer", "Available for freelance projects. My rates start at $40/h."));

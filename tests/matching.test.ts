@@ -64,6 +64,7 @@ test("pay is compared in its own currency only, by the hour; another currency is
   assert.equal(judge({ text: "Rate: $200 a day" }, me).can, "no", "a day is eight hours");
   assert.equal(judge({ text: "Great pay" }, me).can, "yes", "a post that names no pay isn't ruled out");
   assert.equal(judge({ text: "Budget: $900 for the project" }, { currency: "USD", leastProject: 2000 }).can, "no");
+  assert.deepEqual(judge({ text: "We pay $25 per article." }, me).canWhy.filter((w) => /pays/.test(w)), ["It pays by the piece (USD 25 an article), so work out what an hour comes to."]);
 });
 
 test("hours, length, time zone and what you leave out", () => {

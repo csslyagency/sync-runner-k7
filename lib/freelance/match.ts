@@ -3,6 +3,7 @@ import { roleFor } from "../roles";
 import { fit, type OpportunityClass } from "./classify";
 import { hourly, type Facts, type KeptFacts, type Per } from "./facts";
 import type { Found } from "./fetch";
+import { sayPay } from "./say";
 import type { Me } from "./search";
 
 /**
@@ -119,7 +120,8 @@ export function matchOne(f: Pick<Found, "title" | "text" | "tags">, cls: Opportu
       } else {
         const theirs = hourly(top, pay.per);
         const mine = hourly(me.least!.amount, me.least!.per);
-        if (theirs === null || mine === null) check.push(`It pays ${money(top, pay.currency, pay.per)}: the post doesn't say for how long.`);
+        if (pay.per === "piece") check.push(`It pays by the piece (${sayPay(pay)}), so work out what an hour comes to.`);
+        else if (theirs === null || mine === null) check.push(`It pays ${money(top, pay.currency, pay.per)}: the post doesn't say for how long.`);
         else if (theirs < mine) no.push(`It pays up to ${money(top, pay.currency, pay.per)}, under the least you'd take.`);
         else good.push("pays your rate or more");
       }
