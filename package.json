@@ -24,7 +24,7 @@
     "@sparticuz/chromium": "^147.0.0",
     "imapflow": "^2.12.2",
     "libsql": "^0.5.29",
-    "next": "^16.5.1",
+    "next": "^16.5.3",
     "nodemailer": "^10.6.6",
     "puppeteer-core": "^26.1.0",
     "react": "^19.3.1",
