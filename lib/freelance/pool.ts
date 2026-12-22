@@ -1,6 +1,6 @@
 import { jsonChunks, jsonRows } from "../batch";
 import type { Found } from "./fetch";
-import { earliestPosted, expiryMoved, keyOf, prepareOne, type ListingKey, type Prepared } from "./prepare";
+import { contentHash, earliestPosted, expiryMoved, keyOf, prepareOne, tidyFound, type ListingKey, type Prepared } from "./prepare";
 
 /**
  * The shared pool of public freelance listings, one row per listing, next to the job catalogue
@@ -87,7 +87,8 @@ export function pourIn(c: PoolConn, reads: SourceRead[], seq: number, at = Date.
     out.set(read.source, n);
     const seen = new Set<string>();
     for (const raw of read.found) {
-      const { f, hash } = prepareOne(raw);
+      const f = tidyFound(raw);
+      const hash = contentHash(f);
       const key = keyOf(f);
       if (seen.has(key)) continue;
       seen.add(key);

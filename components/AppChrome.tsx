@@ -55,6 +55,7 @@ function workMenu(mode: WorkspaceMode): Menu {
       { href: `${at}/opportunities`, label: "Opportunities", short: "Work", icon: "briefcase" },
       { href: `${at}/proposals`, label: w.Pieces, short: w.Pieces, icon: "send" },
       { href: `${at}/clients`, label: "Clients", short: "Clients", icon: "list" },
+      { href: `${at}/searches`, label: "What you look for", short: "Searches", icon: "search" },
       { href: `${at}/sources`, label: "Job sources", short: "Sources", icon: "globe" },
       { href: `${at}/profile`, label: w.profile, short: "Profile", icon: "user" },
       { href: `${at}/settings`, label: "Settings", short: "Settings", icon: "settings" },

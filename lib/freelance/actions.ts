@@ -6,7 +6,9 @@ import { isKind, tidyKinds } from "./kinds";
 import { getBusinessProfile, profileFromForm, saveBusinessProfile, type BusinessProfile } from "./profile";
 import { archiveProposal, getProposal, markProposalSent, ProposalError, saveProposal, writeProposal } from "./proposals";
 import { sendProposal, setMailboxChoice, type MailboxKind } from "./mailbox";
-import { collectedKinds, getOpportunity, rescoreOpportunities, setCollectedKinds, setOpportunityKind, setOpportunityStatus, takeFound, type OpportunityStatus } from "./store";
+import { addListing, collectedKinds, getOpportunity, rescoreOpportunities, setCollectedKinds, setOpportunityKind, setOpportunityStatus, takeFound, type OpportunityStatus } from "./store";
+import { httpUrl, plainText } from "./fetch";
+import { getWorkSearch, saveWorkSearch, searchFromForm } from "./search";
 import { JSearchError, jsearchUsage, readJSearch, saveJSearchSettings } from "./jsearch";
 import { getSecret, setSecret } from "../secrets";
 import { currentTenant } from "../tenant";
@@ -30,6 +32,35 @@ export async function saveBusinessProfileAction(_prev: string | null, form: Form
   rescoreOpportunities(); // ranked again by the new skills and services
   refresh();
   return `Saved. ${MODES[mode()].Pieces} are written from this, and only this.`;
+}
+
+/** Searches: what this workspace looks for. What's already here is compared again at once. */
+export async function saveWorkSearchAction(_prev: string | null, form: FormData): Promise<string> {
+  const r = searchFromForm(form, getWorkSearch());
+  if ("error" in r) return r.error;
+  saveWorkSearch(r.search);
+  const n = rescoreOpportunities();
+  refresh();
+  return ["Saved.", n ? `The ${n.toLocaleString("en")} ${n === 1 ? "listing" : "listings"} here ${n === 1 ? "was" : "were"} compared again.` : "", ...r.notes].filter(Boolean).join(" ");
+}
+
+/** A listing you found yourself: only what you pasted is kept, and its link is never opened. */
+export async function addListingAction(_prev: string | null, form: FormData): Promise<string> {
+  const field = (k: string, max: number) => plainText(String(form.get(k) ?? "").slice(0, 20_000), max);
+  const title = field("title", 200);
+  const text = field("text", 4000);
+  const typed = String(form.get("url") ?? "").trim().slice(0, 1000);
+  const url = typed ? httpUrl(/^[a-z][a-z0-9+.-]*:/i.test(typed) ? typed : `https://${typed}`) : null;
+  if (!title) return "Give it a title.";
+  if (typed && !url) return "That link doesn't look right. It starts with https://";
+  if (url && new URL(url).username) return "Leave the user name and password out of the link.";
+  if (!url && !text) return "Add its link, or paste what it says.";
+  const posted = String(form.get("posted") ?? "").trim();
+  if (posted && !/^\d{4}-\d\d-\d\d$/.test(posted)) return "Pick the day it was posted, or leave it empty.";
+  const kind = String(form.get("kind") ?? "");
+  addListing({ url: url ?? "", applyUrl: null, title, client: field("client", 120), text, postedAt: posted || null, expiresAt: null, employment: "", tags: [], location: "", budget: null }, isKind(kind) ? kind : null);
+  refresh();
+  redirect(`${base()}/opportunities?view=saved`);
 }
 
 /** "Fill in from my résumé": what the form could hold, for you to check and save. Nothing is stored here. */

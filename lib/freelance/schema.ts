@@ -23,6 +23,13 @@ const ADDED: Record<string, Record<string, string>> = {
     // when. What the rules made of it stays beside it, untouched.
     kind_set: "TEXT",
     kind_set_at: "TEXT",
+    // 23 Dec (matching): what the post says about the deal (lib/freelance/facts.ts, as JSON), whether
+    // you may take it and why not, what it asks for that you haven't named, and how much there was to go on
+    facts: "TEXT",
+    can: "TEXT",
+    can_why: "TEXT",
+    missing: "TEXT",
+    sure: "TEXT",
   },
   clients: { work: "TEXT", work_at: "TEXT" },
 };
@@ -130,7 +137,7 @@ CREATE INDEX IF NOT EXISTS opportunities_expires ON opportunities (expires_at) W
 `;
 
 /** Bump when SCHEMA, ADDED or INDEXES change: a workspace that has this version skips the checks. */
-const FREELANCE_SCHEMA_VERSION = "3";
+const FREELANCE_SCHEMA_VERSION = "4";
 
 type Bag = { __flFreelanceReady?: boolean };
 

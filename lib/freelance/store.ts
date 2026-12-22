@@ -2,12 +2,16 @@ import { jsonChunks, jsonRows } from "../batch";
 import { parseJson } from "../db";
 import { currentTenant } from "../tenant";
 import { setting } from "../settings";
-import { fit, FREELANCE_CLASSES, freshness, type Freshness, type OpportunityClass } from "./classify";
+import { classify, FREELANCE_CLASSES, freshness, riskFlags, type Freshness, type OpportunityClass } from "./classify";
+import { factsOf, hourly, type Facts, type KeptFacts, type WorkMode } from "./facts";
 import type { Budget, Found } from "./fetch";
 import { belongs, KINDS_OF, tidyKinds, workSql, type Belongs } from "./kinds";
-import { earliestPosted, expiryMoved, keyOf, placesDiffer, prepareFound, type ListingKey, type Prepared } from "./prepare";
+import { keptFacts, matchOne, type Match } from "./match";
+import { earliestPosted, expiryMoved, keyOf, placesDiffer, prepareFound, prepareOne, tidyPosted, type ListingKey, type Prepared } from "./prepare";
 import { getBusinessProfile } from "./profile";
 import { freelanceDb, putWorkSetting } from "./schema";
+import { getWorkSearch, meFrom, type Me } from "./search";
+import { myCountries } from "../places";
 
 /**
  * A contractor or freelance workspace's opportunities, in its own database (lib/freelance/schema.ts:
@@ -44,6 +48,13 @@ export interface Opportunity {
   flags: string[];
   score: number | null;
   scoreWhy: string[];
+  /** what it says about pay, length, hours and place; null until it's been read by the present rules */
+  facts: KeptFacts | null;
+  /** may you take it, by what the post says and the limits you set */
+  can: Match["can"] | null;
+  canWhy: string[];
+  missing: string[];
+  sure: Match["sure"] | null;
   alsoOn: { source: string; url: string }[];
   status: OpportunityStatus;
   firstSeenAt: string;
@@ -77,6 +88,11 @@ interface Row {
   first_seen_at: string;
   closed_at: string | null;
   kind_set: OpportunityClass | null;
+  facts: string | null;
+  can: Match["can"] | null;
+  can_why: string | null;
+  missing: string | null;
+  sure: Match["sure"] | null;
 }
 
 const fromRow = (r: Row): Opportunity => ({
@@ -101,6 +117,11 @@ const fromRow = (r: Row): Opportunity => ({
   flags: parseJson<string[]>(r.flags, []),
   score: r.score,
   scoreWhy: parseJson<string[]>(r.score_why, []),
+  facts: parseJson<KeptFacts | null>(r.facts, null),
+  can: r.can,
+  canWhy: parseJson<string[]>(r.can_why, []),
+  missing: parseJson<string[]>(r.missing, []),
+  sure: r.sure,
   alsoOn: parseJson<{ source: string; url: string }[]>(r.also_on, []),
   status: r.status,
   firstSeenAt: r.first_seen_at,
@@ -157,15 +178,16 @@ interface Known {
   status: OpportunityStatus;
   content_hash: string | null;
   also_on: string;
+  kind_set: OpportunityClass | null;
 }
 
-const KNOWN = "o.id, o.source, o.external_id, o.fingerprint, o.link_key, o.location, o.posted_at, o.expires_at, o.closed_at, o.status, o.content_hash, o.also_on";
+const KNOWN = "o.id, o.source, o.external_id, o.fingerprint, o.link_key, o.location, o.posted_at, o.expires_at, o.closed_at, o.status, o.content_hash, o.also_on, o.kind_set";
 // the keys come first and each is looked up by index, so the reads grow with the delivery, not with the workspace
 const FIND = `SELECT ${KNOWN} FROM json_each(?) AS k CROSS JOIN opportunities AS o WHERE o.source = k.value->>0 AND o.external_id = k.value->>1
 UNION ALL SELECT ${KNOWN} FROM json_each(?) AS k CROSS JOIN opportunities AS o WHERE o.fingerprint = k.value
 UNION ALL SELECT ${KNOWN} FROM json_each(?) AS k CROSS JOIN opportunities AS o WHERE o.link_key = k.value`;
 
-const FIELDS = ["source", "external_id", "url", "apply_url", "title", "client", "description", "posted_at", "expires_at", "employment", "tags", "location", "budget", "class", "confidence", "reason", "flags", "score", "score_why", "fingerprint", "link_key", "content_hash", "also_on"] as const;
+const FIELDS = ["source", "external_id", "url", "apply_url", "title", "client", "description", "posted_at", "expires_at", "employment", "tags", "location", "budget", "class", "confidence", "reason", "flags", "score", "score_why", "facts", "can", "can_why", "missing", "sure", "fingerprint", "link_key", "content_hash", "also_on"] as const;
 const ADD = `INSERT INTO opportunities (${FIELDS.join(", ")}, first_seen_at, updated_at)
 SELECT ${FIELDS.map((f) => `v->>'${f}'`).join(", ")}, ?, ? FROM (SELECT value AS v FROM json_each(?)) WHERE true
 ON CONFLICT (source, external_id) DO NOTHING`;
@@ -205,6 +227,42 @@ function findKnown(c: ReturnType<typeof conn>, items: Prepared[]): Known[] {
 /** A fingerprint with a client or a title in it. */
 const meaningful = (fp: string) => fp.replace(/\|/g, "").trim() !== "";
 
+/** You, as listings are compared with: what you look for and your profile. */
+export const whoIsLooking = (): Me => meFrom(getWorkSearch(), getBusinessProfile());
+
+/** The columns that say how a listing suits you. */
+function judged(f: Pick<Found, "title" | "text" | "tags">, cls: OpportunityClass, facts: Facts, me: Me) {
+  const m = matchOne(f, cls, facts, me);
+  return { score: m.score, score_why: JSON.stringify(m.why), facts: JSON.stringify(keptFacts(facts, me)), can: m.can, can_why: JSON.stringify(m.canWhy), missing: JSON.stringify(m.missing), sure: m.sure };
+}
+
+/** What a row says of its listing: everything but where it came from and its dates. */
+function listed(p: Prepared, me: Me, kind: OpportunityClass | null = null) {
+  const { f } = p;
+  return {
+    url: f.url,
+    apply_url: f.applyUrl,
+    title: f.title,
+    client: f.client,
+    description: f.text,
+    employment: f.employment,
+    tags: JSON.stringify(f.tags),
+    location: f.location,
+    budget: f.budget ? JSON.stringify(f.budget) : null,
+    class: p.cls,
+    confidence: p.confidence,
+    reason: p.reason,
+    flags: JSON.stringify(p.flags),
+    ...judged(f, kind ?? p.cls, p.facts, me),
+    fingerprint: p.fingerprint,
+    link_key: p.linkKey,
+    content_hash: p.hash,
+  };
+}
+
+/** Bump when the rules for kinds, facts or fit change: a workspace's listings are then read again by them, once. */
+const RULES = "2";
+
 type Link = { source: string; url: string };
 /** An opening that's here or about to be, for spotting the same one from another source. */
 interface Opening {
@@ -224,7 +282,11 @@ interface Opening {
  */
 export function takePrepared(items: Prepared[], { at = Date.now(), closed = [] }: { at?: number; closed?: ListingKey[] } = {}): Taken {
   const c = conn();
-  const profile = getBusinessProfile();
+  if (setting("match_rules") !== RULES) {
+    rescoreOpportunities({ kinds: true });
+    putWorkSetting("match_rules", RULES);
+  }
+  const me = whoIsLooking();
   const now = new Date(at).toISOString();
   const past = new Date(at - 1).toISOString();
   const oldest = at - KEEP_DAYS * 86_400_000;
@@ -258,29 +320,6 @@ export function takePrepared(items: Prepared[], { at = Date.now(), closed = [] }
       t.skipped++;
       continue;
     }
-    const content = () => {
-      const s = fit(f, profile);
-      return {
-        url: f.url,
-        apply_url: f.applyUrl,
-        title: f.title,
-        client: f.client,
-        description: f.text,
-        employment: f.employment,
-        tags: JSON.stringify(f.tags),
-        location: f.location,
-        budget: f.budget ? JSON.stringify(f.budget) : null,
-        class: p.cls,
-        confidence: p.confidence,
-        reason: p.reason,
-        flags: JSON.stringify(p.flags),
-        score: s.score,
-        score_why: JSON.stringify(s.why),
-        fingerprint: p.fingerprint,
-        link_key: p.linkKey,
-        content_hash: p.hash,
-      };
-    };
     if (had) {
       const postedAt = earliestPosted(had.posted_at, f.postedAt);
       // a new one that turned out not to be this kind of work after all goes; yours stays, whatever it says now
@@ -288,7 +327,7 @@ export function takePrepared(items: Prepared[], { at = Date.now(), closed = [] }
       const moved = postedAt !== had.posted_at || expiryMoved(had.expires_at, expiresAt) || had.closed_at !== null;
       // what you applied to stays as it was when you did; what you dismissed needs no upkeep
       if (had.content_hash !== p.hash && (had.status === "new" || had.status === "saved")) {
-        rewrite.push({ id: had.id, posted_at: postedAt, expires_at: expiresAt, ...content() });
+        rewrite.push({ id: had.id, posted_at: postedAt, expires_at: expiresAt, ...listed(p, me, had.kind_set) });
         t.updated++;
       } else if (moved && had.status !== "dismissed") {
         dates.push({ id: had.id, posted_at: postedAt, expires_at: expiresAt });
@@ -307,7 +346,7 @@ export function takePrepared(items: Prepared[], { at = Date.now(), closed = [] }
     }
     const o: Opening = { source: f.source, location: f.location, also: [], id: null };
     remember(o, fpKey(p.fingerprint), linkKey(p.linkKey));
-    add.push({ row: { source: f.source, external_id: f.externalId, posted_at: f.postedAt, expires_at: f.expiresAt, ...content() }, o });
+    add.push({ row: { source: f.source, external_id: f.externalId, posted_at: f.postedAt, expires_at: f.expiresAt, ...listed(p, me) }, o });
   }
 
   for (const part of jsonChunks(add.map(({ row, o }) => ({ ...row, also_on: JSON.stringify(o.also) })))) t.added += c.prepare(ADD).run(now, now, part).changes;
@@ -323,21 +362,57 @@ export function takePrepared(items: Prepared[], { at = Date.now(), closed = [] }
   return t;
 }
 
+/** Listings you added yourself. */
+export const BY_HAND = "manual";
+/**
+ * One you found yourself: kept under Saved whatever the rules make of it, and only once. `kind` is
+ * what you say it is; without it the rules sort it, and one they'd call a permanent job or not an
+ * offer at all is kept as unclear.
+ */
+export function addListing(found: Omit<Found, "source" | "externalId">, kind: OpportunityClass | null): { id: number; already: boolean } {
+  const c = conn();
+  const p = prepareOne({ ...found, source: BY_HAND, externalId: "" });
+  p.f.externalId = p.linkKey ?? p.hash; // the same link, or the same words, is the same listing
+  const known = findKnown(c, [p]).find((k) => (p.linkKey !== null && k.link_key === p.linkKey) || (k.source === BY_HAND && k.external_id === p.f.externalId));
+  const t = new Date().toISOString();
+  if (known) {
+    if (known.status === "new" || known.status === "dismissed") setOpportunityStatus(known.id, "saved");
+    return { id: known.id, already: true };
+  }
+  const said = kind ?? (FREELANCE_CLASSES.includes(p.cls) ? null : "uncertain");
+  const row = { source: BY_HAND, external_id: p.f.externalId, posted_at: p.f.postedAt, expires_at: null, also_on: "[]", ...listed(p, whoIsLooking(), said) };
+  c.prepare(ADD).run(t, t, JSON.stringify([row]));
+  const { id } = c.prepare("SELECT id FROM opportunities WHERE source = ? AND external_id = ?").get(BY_HAND, p.f.externalId) as { id: number };
+  c.prepare("UPDATE opportunities SET status = 'saved', kind_set = ?, kind_set_at = ?, updated_at = ? WHERE id = ?").run(said, said ? t : null, t, id);
+  return { id, already: false };
+}
+
 /** Takes listings straight from a source (this workspace's own Google for Jobs searches). */
 export const takeFound = (found: Found[], at = Date.now()): Taken => takePrepared(prepareFound(found), { at });
 
-/** Ranks everything again after the business profile changed; only scores that differ are written. */
-export function rescoreOpportunities(): number {
+/**
+ * Compares everything again after your profile or what you look for changed; only what differs is
+ * written. With `kinds` (the rules themselves changed) the kind of work and the warning signs of the
+ * ones you haven't touched are worked out again too, and one that turns out not to be work on offer
+ * (somebody advertising their own services) goes with the next tidying, as it would from its source.
+ */
+export function rescoreOpportunities({ kinds = false }: { kinds?: boolean } = {}): number {
   const c = conn();
-  const profile = getBusinessProfile();
-  const rows = c.prepare("SELECT id, title, description, tags, score, score_why FROM opportunities WHERE status <> 'dismissed'").all() as { id: number; title: string; description: string; tags: string; score: number | null; score_why: string }[];
+  const me = whoIsLooking();
+  const past = new Date(Date.now() - 1).toISOString();
+  const rows = c
+    .prepare("SELECT id, source, url, apply_url, title, description, employment, tags, location, budget, posted_at, expires_at, class, confidence, reason, flags, status, kind_set, score, score_why, facts, can, can_why, missing, sure FROM opportunities WHERE status <> 'dismissed'")
+    .all() as Row[];
+  const SAME = ["posted_at", "expires_at", "class", "confidence", "reason", "flags", "score", "score_why", "facts", "can", "can_why", "missing", "sure"] as const;
   const changed = rows.flatMap((r) => {
-    const s = fit({ title: r.title, text: r.description, tags: parseJson<string[]>(r.tags, []) }, profile);
-    const why = JSON.stringify(s.why);
-    return s.score === r.score && why === r.score_why ? [] : [{ id: r.id, score: s.score, score_why: why }];
+    const f = { title: r.title, text: r.description, tags: parseJson<string[]>(r.tags, []), employment: r.employment, source: r.source, location: r.location, budget: parseJson<Budget | null>(r.budget, null), postedAt: r.posted_at, url: r.url, applyUrl: r.apply_url };
+    const again = kinds && r.status === "new";
+    const k = again ? classify(f) : { cls: r.class, confidence: r.confidence, reason: r.reason };
+    const next: Record<string, unknown> = { id: r.id, posted_at: kinds ? tidyPosted(r.posted_at) : r.posted_at, expires_at: again && !r.kind_set && !FREELANCE_CLASSES.includes(k.cls) ? past : r.expires_at, class: k.cls, confidence: k.confidence, reason: k.reason, flags: again ? JSON.stringify(riskFlags(f)) : r.flags, ...judged(f, r.kind_set ?? k.cls, factsOf(f), me) };
+    return SAME.every((x) => next[x] === r[x]) ? [] : [next];
   });
-  for (const part of jsonChunks(changed, { maxRows: 2000 }))
-    c.prepare("UPDATE opportunities SET score = j.v->>'score', score_why = j.v->>'score_why' FROM (SELECT value AS v FROM json_each(?)) AS j WHERE opportunities.id = j.v->>'id'").run(part);
+  const set = SAME.map((x) => `${x} = j.v->>'${x}'`).join(", ");
+  for (const part of jsonChunks(changed, { maxRows: 1000 })) c.prepare(`UPDATE opportunities SET ${set} FROM (SELECT value AS v FROM json_each(?)) AS j WHERE opportunities.id = j.v->>'id'`).run(part);
   return rows.length;
 }
 
@@ -352,50 +427,84 @@ export interface OpportunityFilter {
   work?: Belongs["work"] | "";
   /** those of a kind this workspace doesn't collect (kept from when it did), instead of its own */
   other?: boolean;
+  /** "new" (the default): the latest posted first whatever its source, the better fit first when two were posted together */
+  sort?: "new" | "fit";
+  /** "" (the default): all but the ones that aren't open to you; "no": only those; "all": everything */
+  can?: "" | "no" | "all";
+  q?: string;
+  mode?: WorkMode | "";
+  /** open to people in this country or region, as lib/places.ts names them; "anyone": with no limit at all */
+  place?: string;
+  /** pays at least this: only listings that name their pay in this currency */
+  pay?: { amount: number | null; currency: string; per: "hour" | "day" | "month" } | null;
+  length?: "" | "short" | "medium" | "long";
+  /** hours a week at most: only listings that say */
+  hours?: number | null;
+  /** hours between your working day and theirs at most: only listings that name one */
+  apart?: number | null;
 }
 export const PAGE_SIZE = 30;
+/** Contract lengths to filter by, in months. */
+export const LENGTHS: Record<"short" | "medium" | "long", { label: string; sql: string }> = {
+  short: { label: "Up to 3 months", sql: "facts->>'$.months' <= 3" },
+  medium: { label: "3 to 6 months", sql: "facts->>'$.months' > 3 AND facts->>'$.months' <= 6" },
+  long: { label: "Longer than 6 months", sql: "facts->>'$.months' > 6" },
+};
 
 /** What kind it is: what you said, else what the rules made of it. */
 const KIND = "COALESCE(kind_set, class)";
 /** SQL for "one of these kinds" (they're our own words, never typed in). */
 const oneOf = (kinds: OpportunityClass[]) => `${KIND} IN (${kinds.map((k) => `'${k}'`).join(", ")})`;
+/** The post, or a limit you set, says it isn't for you. Not known yet: not hidden. */
+const NOT_OPEN = "COALESCE(can, '') = 'no'";
 
 export function listOpportunities(f: OpportunityFilter): { rows: Opportunity[]; total: number } {
   const c = conn();
   const where: string[] = [];
   const args: (string | number)[] = [];
-  if (f.view === "open") where.push("status = 'new'", f.other ? `NOT ${oneOf(collectedKinds())}` : oneOf(collectedKinds()));
-  else {
-    where.push("status = ?");
-    args.push(f.view);
+  const only = (sql: string, ...values: (string | number)[]) => {
+    where.push(sql);
+    args.push(...values);
+  };
+  if (f.view === "open") {
+    only("status = 'new'");
+    only(f.other ? `NOT ${oneOf(collectedKinds())}` : oneOf(collectedKinds()));
+    if (f.can === "no") only(NOT_OPEN);
+    else if (f.can !== "all") only(`NOT ${NOT_OPEN}`);
+  } else only("status = ?", f.view);
+  if (f.cls) only(`${KIND} = ?`, f.cls);
+  if (f.work) only(`${workSql()} = ?`, f.work);
+  if (f.source) only("source = ?", f.source);
+  if (f.age === "fresh" && f.view === "open") only("(posted_at IS NULL OR posted_at >= ?)", new Date(Date.now() - 72 * 3_600_000).toISOString());
+  if (f.q?.trim()) {
+    const like = `%${f.q.trim().slice(0, 80).replace(/[\\%_]/g, "\\$&")}%`;
+    only("(title LIKE ? ESCAPE '\\' OR client LIKE ? ESCAPE '\\' OR description LIKE ? ESCAPE '\\')", like, like, like);
   }
-  if (f.cls) {
-    where.push(`${KIND} = ?`);
-    args.push(f.cls);
+  if (f.mode) only("facts->>'$.mode' = ?", f.mode);
+  if (f.place === "anyone") only("facts->>'$.anywhere' = 1");
+  else if (f.place) {
+    const { countries } = myCountries([f.place]);
+    if (countries.length) only(`(facts->>'$.anywhere' = 1 OR ${countries.map(() => "facts->'$.only' LIKE ?").join(" OR ")})`, ...countries.map((x) => `%"${x}"%`));
   }
-  if (f.work) {
-    where.push(`${workSql()} = ?`);
-    args.push(f.work);
+  if (f.pay?.currency) {
+    only("facts->>'$.pay.currency' = ?", f.pay.currency);
+    const least = hourly(f.pay.amount, f.pay.per);
+    if (least) only("facts->>'$.hr' >= ?", Math.floor(least * 100) / 100);
   }
-  if (f.source) {
-    where.push("source = ?");
-    args.push(f.source);
-  }
-  if (f.age === "fresh" && f.view === "open") {
-    where.push("(posted_at IS NULL OR posted_at >= ?)");
-    args.push(new Date(Date.now() - 72 * 3_600_000).toISOString());
-  }
+  if (f.length) only(`(${LENGTHS[f.length].sql})`);
+  if (f.hours) only("facts->>'$.hours' <= ?", f.hours);
+  if (f.apart !== null && f.apart !== undefined) only("facts->>'$.apart' <= ?", f.apart);
   const sql = where.join(" AND ");
   const total = (c.prepare(`SELECT COUNT(*) AS n FROM opportunities WHERE ${sql}`).get(...args) as { n: number }).n;
-  const rows = c
-    .prepare(`SELECT * FROM opportunities WHERE ${sql} ORDER BY COALESCE(score, -1) DESC, COALESCE(posted_at, first_seen_at) DESC, id DESC LIMIT ? OFFSET ?`)
-    .all(...args, PAGE_SIZE, Math.max(0, f.page - 1) * PAGE_SIZE) as Row[];
+  // by when it was posted, never by when it was found: an old post that arrives today isn't new
+  const order = f.sort === "fit" ? "COALESCE(score, -1) DESC, posted_at IS NULL, posted_at DESC, id DESC" : "posted_at IS NULL, posted_at DESC, COALESCE(score, -1) DESC, id DESC";
+  const rows = c.prepare(`SELECT * FROM opportunities WHERE ${sql} ORDER BY ${order} LIMIT ? OFFSET ?`).all(...args, PAGE_SIZE, Math.max(0, f.page - 1) * PAGE_SIZE) as Row[];
   return { rows: rows.map(fromRow), total };
 }
 
 /** How many wait to be looked at, and since when (the Health page). */
 export function toLookAt(): { count: number; oldest: string | null } {
-  const r = conn().prepare(`SELECT COUNT(*) AS n, MIN(first_seen_at) AS at FROM opportunities WHERE status = 'new' AND ${oneOf(collectedKinds())}`).get() as { n: number; at: string | null };
+  const r = conn().prepare(`SELECT COUNT(*) AS n, MIN(first_seen_at) AS at FROM opportunities WHERE status = 'new' AND ${oneOf(collectedKinds())} AND NOT ${NOT_OPEN}`).get() as { n: number; at: string | null };
   return { count: Number(r.n), oldest: r.at };
 }
 
@@ -406,7 +515,13 @@ export function setOpportunityStatus(id: number, status: OpportunityStatus): voi
 /** What you say a listing is ("Unclear" or wrong ones), or null to go by the rules again. Its own label and words stay as they were. */
 export function setOpportunityKind(id: number, kind: OpportunityClass | null): void {
   const t = new Date().toISOString();
-  conn().prepare("UPDATE opportunities SET kind_set = ?, kind_set_at = ?, updated_at = ? WHERE id = ?").run(kind, kind ? t : null, t, id);
+  const c = conn();
+  c.prepare("UPDATE opportunities SET kind_set = ?, kind_set_at = ?, updated_at = ? WHERE id = ?").run(kind, kind ? t : null, t, id);
+  // an agency's project suits a business, not one person: whether it's open to you may change with it
+  const o = getOpportunity(id);
+  if (!o) return;
+  const j = judged({ title: o.title, text: o.description, tags: o.tags }, o.cls, factsOf({ title: o.title, text: o.description, location: o.location, budget: o.budget, postedAt: o.postedAt }), whoIsLooking());
+  c.prepare("UPDATE opportunities SET score = ?, score_why = ?, facts = ?, can = ?, can_why = ?, missing = ?, sure = ? WHERE id = ?").run(j.score, j.score_why, j.facts, j.can, j.can_why, j.missing, j.sure, id);
 }
 
 /** How many of a status are contractor work, freelance work, or unclear. */
@@ -417,6 +532,8 @@ export interface OpportunityCounts {
   fresh: number;
   /** to look at, of other kinds (kept from when it collected them) */
   other: number;
+  /** of its kinds, but the post or a limit you set says it isn't for you (not counted in the others) */
+  notOpen: number;
   saved: number;
   applied: number;
   byClass: Record<string, number>;
@@ -430,18 +547,19 @@ export function opportunityCounts(): OpportunityCounts {
   const mine = new Set(collectedKinds());
   const rows = conn()
     .prepare(
-      `SELECT status, ${KIND} AS cls, source, ${workSql()} AS work, COUNT(*) AS n, SUM(posted_at IS NULL OR posted_at >= ?) AS fresh, MAX(first_seen_at) AS newest
-       FROM opportunities GROUP BY 1, 2, 3, 4`,
+      `SELECT status, ${KIND} AS cls, source, ${workSql()} AS work, ${NOT_OPEN} AS shut, COUNT(*) AS n, SUM(posted_at IS NULL OR posted_at >= ?) AS fresh, MAX(first_seen_at) AS newest
+       FROM opportunities GROUP BY 1, 2, 3, 4, 5`,
     )
-    .all(new Date(Date.now() - 72 * 3_600_000).toISOString()) as { status: OpportunityStatus; cls: OpportunityClass; source: string; work: Belongs["work"]; n: number; fresh: number; newest: string | null }[];
+    .all(new Date(Date.now() - 72 * 3_600_000).toISOString()) as { status: OpportunityStatus; cls: OpportunityClass; source: string; work: Belongs["work"]; shut: number; n: number; fresh: number; newest: string | null }[];
   const none = (): WorkCounts => ({ contractor: 0, freelance: 0, unclear: 0 });
-  const r: OpportunityCounts = { open: 0, fresh: 0, other: 0, saved: 0, applied: 0, byClass: {}, bySource: {}, byWork: { new: none(), saved: none(), dismissed: none(), applied: none() }, lastFound: null };
+  const r: OpportunityCounts = { open: 0, fresh: 0, other: 0, notOpen: 0, saved: 0, applied: 0, byClass: {}, bySource: {}, byWork: { new: none(), saved: none(), dismissed: none(), applied: none() }, lastFound: null };
   for (const x of rows) {
-    r.byWork[x.status][x.work] += x.n;
+    if (x.status !== "new" || !x.shut) r.byWork[x.status][x.work] += x.n;
     if (x.newest && (!r.lastFound || x.newest > r.lastFound)) r.lastFound = x.newest;
     if (x.status === "saved") r.saved += x.n;
     else if (x.status === "applied") r.applied += x.n;
     else if (x.status === "new" && !mine.has(x.cls)) r.other += x.n;
+    else if (x.status === "new" && x.shut) r.notOpen += x.n;
     else if (x.status === "new") {
       r.open += x.n;
       r.fresh += x.fresh;

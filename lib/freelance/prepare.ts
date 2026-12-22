@@ -1,6 +1,7 @@
 import crypto from "node:crypto";
 import { safeText } from "../batch";
 import { classify, fingerprint, riskFlags, type OpportunityClass } from "./classify";
+import { factsOf, type Facts } from "./facts";
 import type { Found } from "./fetch";
 
 /**
@@ -15,6 +16,8 @@ export interface Prepared {
   confidence: number;
   reason: string;
   flags: string[];
+  /** what it says about pay, length, hours and place */
+  facts: Facts;
   /** the same role on another source has the same one (client and title, tidied) */
   fingerprint: string;
   /** where its Apply button really goes, tidied: two sources that lead to one page have the same opening */
@@ -67,10 +70,26 @@ export function contentHash(f: Found): string {
     .digest("base64url");
 }
 
+const DAY = 86_400_000;
+/**
+ * When it was posted, in one form (UTC), so listings from every source sort together. A bare day
+ * stays a day. A time still to come is a clock or a time zone off: it counts as now; days ahead, as
+ * not known. Nothing gets a date from when ColdDoor found it.
+ */
+export function tidyPosted(v: string | null, at = Date.now()): string | null {
+  const t = Date.parse(v ?? "");
+  if (!v || !Number.isFinite(t)) return null;
+  if (t > at + 60_000) return t - at <= 1.1 * DAY ? new Date(at).toISOString() : null;
+  return /^\d{4}-\d\d-\d\d$/.test(v.trim()) ? v.trim() : new Date(t).toISOString();
+}
+
+/** A listing as it's kept: text a database takes, and one form of date. */
+export const tidyFound = (found: Found): Found => ({ ...tidy(found), postedAt: tidyPosted(found.postedAt) });
+
 export function prepareOne(found: Found): Prepared {
-  const f = tidy(found);
+  const f = tidyFound(found);
   const k = classify(f);
-  return { f, cls: k.cls, confidence: k.confidence, reason: k.reason, flags: riskFlags(f), fingerprint: fingerprint(f), linkKey: canonicalUrl(f.applyUrl ?? f.url), hash: contentHash(f) };
+  return { f, cls: k.cls, confidence: k.confidence, reason: k.reason, flags: riskFlags(f), facts: factsOf(f), fingerprint: fingerprint(f), linkKey: canonicalUrl(f.applyUrl ?? f.url), hash: contentHash(f) };
 }
 
 /** Every listing once (a source can give the same one twice in a read; the first answer counts). */

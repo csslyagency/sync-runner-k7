@@ -421,6 +421,14 @@ export async function fillProfileFromResumeAction(page: number) {
   return onPage(page, () => freelance.fillProfileFromResumeAction());
 }
 
+export async function saveWorkSearchAction(page: number, ...args: Parameters<typeof freelance.saveWorkSearchAction>) {
+  return onPage(page, () => freelance.saveWorkSearchAction(...args));
+}
+
+export async function addListingAction(page: number, ...args: Parameters<typeof freelance.addListingAction>) {
+  return onPage(page, () => freelance.addListingAction(...args));
+}
+
 export async function saveKindsAction(page: number, ...args: Parameters<typeof freelance.saveKindsAction>) {
   return onPage(page, () => freelance.saveKindsAction(...args));
 }

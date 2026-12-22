@@ -1,10 +1,15 @@
+import { AddListingForm } from "@/components/AddListingForm";
+import { FilterForm } from "@/components/FilterForm";
 import Link from "@/components/Link";
 import { OpportunityCard } from "@/components/OpportunityCard";
 import { WorkspacePage } from "@/components/WorkspacePage";
-import { CLASS_LABEL, FREELANCE_CLASSES, type OpportunityClass } from "@/lib/freelance/classify";
+import { CLASS_LABEL, FREELANCE_CLASSES, FRESHNESS_LABEL, type Freshness, type OpportunityClass } from "@/lib/freelance/classify";
 import { WORK_LABEL, type Belongs } from "@/lib/freelance/kinds";
+import { opening } from "@/lib/freelance/say";
+import { getWorkSearch } from "@/lib/freelance/search";
 import { integratedSources, SOURCES } from "@/lib/freelance/sources";
-import { listOpportunities, opportunityCounts, PAGE_SIZE, type OpportunityFilter } from "@/lib/freelance/store";
+import { BY_HAND, LENGTHS, listOpportunities, opportunityCounts, PAGE_SIZE, type OpportunityFilter } from "@/lib/freelance/store";
+import { myCountries } from "@/lib/places";
 import { requireFreelance } from "@/lib/session";
 import { baseOf, MODES } from "@/lib/workspace-types";
 
@@ -19,7 +24,19 @@ const VIEWS: { id: OpportunityFilter["view"]; label: string }[] = [
 
 const WORKS: Belongs["work"][] = ["contractor", "freelance", "unclear"];
 
-type Search = { view?: string; cls?: string; source?: string; age?: string; page?: string; work?: string; other?: string };
+/** How recently they were posted, newest first; a time that isn't known comes last. */
+const BANDS: Freshness[] = ["critical", "very_high", "high", "normal", "low", "optional", "old", "unknown"];
+/** What the filter panel holds, as it's written in the address. */
+const PANEL = ["q", "mode", "place", "pay", "per", "cur", "length", "hours", "apart"] as const;
+const FIELDS = ["view", "cls", "source", "age", "work", "other", "sort", "can", ...PANEL] as const;
+type Search = Partial<Record<(typeof FIELDS)[number] | "page" | "add", string>>;
+const DEFAULTS: Search = { view: "open", age: "fresh", per: "hour", page: "1" };
+
+/** A number typed into the panel; nothing, or something else, filters nothing. */
+const num = (v: string | undefined, max: number): number | null => {
+  const n = Number(String(v ?? "").replace(/[, ]/g, ""));
+  return v && Number.isFinite(n) && n > 0 && n <= max ? n : null;
+};
 
 export default async function OpportunitiesPage({ searchParams }: { searchParams: Promise<Search> }) {
   const me = await requireFreelance();
@@ -27,8 +44,17 @@ export default async function OpportunitiesPage({ searchParams }: { searchParams
   const at = baseOf(w.mode);
   const sp = await searchParams;
   const counts = opportunityCounts();
-  // the shared sources, and any this workspace reads with its own key (Google for Jobs) once it has listings
-  const sources = [...integratedSources(), ...SOURCES.filter((s) => s.status !== "integrated" && counts.bySource[s.id])];
+  // the shared sources, any this workspace reads with its own key (Google for Jobs) once it has listings, and what you added yourself
+  const sources = [
+    ...integratedSources().map(({ id, name }) => ({ id, name })),
+    ...SOURCES.filter((s) => s.status !== "integrated" && counts.bySource[s.id]).map(({ id, name }) => ({ id, name })),
+    ...(counts.bySource[BY_HAND] ? [{ id: BY_HAND, name: "Added by you" }] : []),
+  ];
+  const looking = getWorkSearch();
+  const typed = (k: (typeof PANEL)[number], max = 60) => (typeof sp[k] === "string" ? sp[k]!.trim().slice(0, max) : "");
+  const cur = /^[a-z]{3}$/i.test(typed("cur")) ? typed("cur").toUpperCase() : "";
+  const per = sp.per === "day" || sp.per === "month" ? sp.per : "hour";
+  const place = typed("place");
   const f: OpportunityFilter = {
     view: VIEWS.some((v) => v.id === sp.view) ? (sp.view as OpportunityFilter["view"]) : "open",
     cls: FREELANCE_CLASSES.includes(sp.cls as OpportunityClass) ? (sp.cls as OpportunityClass) : "",
@@ -37,15 +63,33 @@ export default async function OpportunitiesPage({ searchParams }: { searchParams
     page: Math.max(1, Math.min(200, Number(sp.page) || 1)),
     work: w.mode === "combined" && WORKS.includes(sp.work as Belongs["work"]) ? (sp.work as Belongs["work"]) : "",
     other: sp.other === "1" && counts.other > 0,
+    sort: sp.sort === "fit" ? "fit" : "new",
+    can: sp.can === "no" || sp.can === "all" ? sp.can : "",
+    q: typed("q", 80),
+    mode: sp.mode === "remote" || sp.mode === "hybrid" || sp.mode === "onsite" ? sp.mode : "",
+    place: place === "anyone" || myCountries([place]).countries.length ? place : "",
+    pay: cur ? { amount: num(sp.pay, 10_000_000), currency: cur, per } : null,
+    length: Object.hasOwn(LENGTHS, sp.length ?? "") ? (sp.length as keyof typeof LENGTHS) : "",
+    hours: num(sp.hours, 80),
+    apart: num(sp.apart, 12),
   };
+  const now: Search = {
+    view: f.view, cls: f.cls, source: f.source, age: f.age, work: f.work, other: f.other ? "1" : "", sort: f.sort === "fit" ? "fit" : "", can: f.can,
+    q: f.q, mode: f.mode, place: f.place, cur, pay: cur && f.pay?.amount ? String(f.pay.amount) : "", per: cur ? per : "", length: f.length, hours: f.hours ? String(f.hours) : "", apart: f.apart ? String(f.apart) : "",
+  };
+  const filtered = PANEL.filter((k) => k !== "per" && now[k]).length;
+  const notUsed = [place && !f.place ? `“${place}” isn't a country or region ColdDoor knows` : "", typed("pay") && !cur ? "pay needs its currency beside it" : ""].filter(Boolean);
   const { rows, total } = listOpportunities(f);
-  const href = (patch: Partial<Record<keyof Search, string>>) => {
+  const href = (patch: Search) => {
     const q = new URLSearchParams();
-    const next = { view: f.view, cls: f.cls, source: f.source, age: f.age, work: f.work, other: f.other ? "1" : "", ...patch } as Record<string, string>;
-    for (const [k, v] of Object.entries(next)) if (v && !(k === "view" && v === "open") && !(k === "age" && v === "fresh") && !(k === "page" && v === "1")) q.set(k, v);
+    for (const [k, v] of Object.entries({ ...now, ...patch })) if (v && DEFAULTS[k as keyof Search] !== v) q.set(k, v);
     const s = q.toString();
     return `${at}/opportunities${s ? `?${s}` : ""}`;
   };
+  const clear = Object.fromEntries(PANEL.map((k) => [k, ""])) as Search;
+  // newest first is told in bands; "best fit first" is one list
+  const groups: { title: string | null; rows: typeof rows }[] =
+    f.view === "open" && f.sort === "new" ? BANDS.map((band) => ({ title: FRESHNESS_LABEL[band], rows: rows.filter((o) => o.freshness === band) })).filter((g) => g.rows.length) : [{ title: null, rows }];
   const pill = (on: boolean) => `rounded-full border px-3 py-1 text-sm transition ${on ? "border-brand-200 bg-brand-50 font-medium text-brand-700" : "border-line bg-white text-muted hover:text-ink"}`;
   const work = counts.byWork[f.view === "open" ? "new" : f.view];
   const what = w.mode === "contractor" ? "Contract, fixed-term, part-time and consulting work" : w.mode === "freelance" ? "Freelance projects, agency work and retainers" : "Contract, freelance, part-time and consulting work";
@@ -63,7 +107,7 @@ export default async function OpportunitiesPage({ searchParams }: { searchParams
             </Link>
           </>
         ) : (
-          `${what} from sources that allow it, checked through the day. Best fit for your ${MODES[w.mode].profile.toLowerCase()} first.`
+          `${what} from sources that allow it, checked through the day. The latest posted come first, whichever source they're from.`
         )
       }
     >
@@ -115,19 +159,131 @@ export default async function OpportunitiesPage({ searchParams }: { searchParams
           </Link>
         )}
       </div>
+      <div className="flex flex-wrap items-start gap-3">
+        <details className="card min-w-0 flex-1 basis-72 p-0 open:basis-full" open={filtered > 0 || undefined}>
+          <summary className="flex cursor-pointer flex-wrap items-center gap-2 px-4 py-3 text-sm font-medium sm:px-5">
+            Search and filter
+            {filtered > 0 && <span className="chip border-brand-200 bg-brand-50 text-brand-700">{filtered} on</span>}
+          </summary>
+          <FilterForm now={{ ...Object.fromEntries(PANEL.map((k) => [k, now[k] ?? ""])), per }} action={`${at}/opportunities`} className="grid gap-4 border-t border-line p-4 sm:grid-cols-2 sm:p-5 lg:grid-cols-4">
+            {(["view", "cls", "source", "age", "work", "other", "sort", "can"] as const).filter((k) => now[k] && now[k] !== DEFAULTS[k]).map((k) => (
+              <input key={k} type="hidden" name={k} value={now[k]} />
+            ))}
+            <label className="block sm:col-span-2">
+              <span className="label">Words</span>
+              <input name="q" defaultValue={f.q} maxLength={80} className="input" placeholder="In the title, the client's name or the text" />
+            </label>
+            <label className="block">
+              <span className="label">Where the work is done</span>
+              <select name="mode" defaultValue={f.mode} className="input">
+                <option value="">Any, or not said</option>
+                <option value="remote">Remote</option>
+                <option value="hybrid">Partly at an office</option>
+                <option value="onsite">On site</option>
+              </select>
+            </label>
+            <label className="block">
+              <span className="label">Open to people in</span>
+              <input name="place" defaultValue={place} className="input" list="work-places" placeholder="A country or region" />
+              <datalist id="work-places">
+                {[...new Set(["anyone", ...looking.places, "Europe", "United States", "United Kingdom", "India", "Asia", "Middle East", "Latin America"])].map((p) => (
+                  <option key={p} value={p} />
+                ))}
+              </datalist>
+            </label>
+            <div className="sm:col-span-2">
+              <span className="label" id="pay-label">
+                Pays at least
+              </span>
+              <div className="grid grid-cols-[1fr_5rem_7.5rem] gap-2" role="group" aria-labelledby="pay-label">
+                <input name="pay" defaultValue={now.pay} className="input" inputMode="decimal" aria-label="Amount" placeholder="Any" />
+                <input name="cur" defaultValue={cur} maxLength={3} className="input uppercase" aria-label="Currency" placeholder={looking.currency || "USD"} />
+                <select name="per" defaultValue={per} className="input" aria-label="For each">
+                  <option value="hour">an hour</option>
+                  <option value="day">a day</option>
+                  <option value="month">a month</option>
+                </select>
+              </div>
+            </div>
+            <label className="block">
+              <span className="label">Length</span>
+              <select name="length" defaultValue={f.length} className="input">
+                <option value="">Any, or not said</option>
+                {Object.entries(LENGTHS).map(([id, l]) => (
+                  <option key={id} value={id}>
+                    {l.label}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <div className="grid grid-cols-2 gap-2">
+              <label className="block">
+                <span className="label">Hours a week</span>
+                <input name="hours" defaultValue={now.hours} className="input" inputMode="decimal" placeholder="up to" />
+              </label>
+              <label className="block">
+                <span className="label">Hours apart</span>
+                <input name="apart" defaultValue={now.apart} className="input" inputMode="decimal" placeholder="up to" disabled={!looking.zone} title={looking.zone ? undefined : "Set your time zone under What you look for"} />
+              </label>
+            </div>
+            <p className="text-xs text-muted sm:col-span-2 lg:col-span-3">
+              Pay, length, hours and time zone only find listings that say them. Pay is compared in its own currency, never converted.
+              {!looking.zone && " For hours apart, set your time zone under What you look for."}
+              {notUsed.length > 0 && <span className="block text-amber-800">Not used: {notUsed.join("; ")}.</span>}
+            </p>
+            <div className="flex flex-wrap items-center justify-end gap-2">
+              {filtered > 0 && (
+                <Link href={href({ ...clear, page: "1" })} className="btn btn-sm btn-ghost">
+                  Clear
+                </Link>
+              )}
+              <button className="btn btn-sm btn-primary">Show</button>
+            </div>
+          </FilterForm>
+        </details>
+        <details className="card min-w-0 flex-1 basis-72 p-0 open:basis-full" open={sp.add === "1" || undefined}>
+          <summary className="cursor-pointer px-4 py-3 text-sm font-medium sm:px-5">Add one you found yourself</summary>
+          <div className="border-t border-line p-4 sm:p-5">
+            <AddListingForm />
+          </div>
+        </details>
+      </div>
+      <div className="flex flex-wrap items-center gap-x-4 gap-y-2 text-sm">
+        <span className="tabular-nums text-muted">
+          {total.toLocaleString("en")} {total === 1 ? "listing" : "listings"}
+        </span>
+        <span className="flex items-center gap-2" role="group" aria-label="Order">
+          <Link href={href({ sort: "", page: "1" })} aria-current={f.sort === "new" ? "true" : undefined} className={pill(f.sort === "new")}>
+            Latest first
+          </Link>
+          <Link href={href({ sort: "fit", page: "1" })} aria-current={f.sort === "fit" ? "true" : undefined} className={pill(f.sort === "fit")}>
+            Best fit first
+          </Link>
+        </span>
+        {f.view === "open" && !f.other && (counts.notOpen > 0 || f.can) && (
+          <Link href={href({ can: f.can ? "" : "no", page: "1", ...(f.can ? {} : { age: "all" }) })} className="ml-auto font-medium text-brand-700 underline underline-offset-4">
+            {f.can ? "Back to the ones open to you" : `${counts.notOpen.toLocaleString("en")} not open to you, and why`}
+          </Link>
+        )}
+      </div>
       {rows.length ? (
-        <ul className="space-y-3">
-          {rows.map((o) => (
-            <OpportunityCard key={o.id} o={o} />
-          ))}
-        </ul>
+        groups.map((g) => (
+          <section key={g.title ?? "all"} className="space-y-3" aria-label={g.title ?? undefined}>
+            {g.title && <h2 className="pt-1 text-[13px] font-semibold uppercase tracking-wide text-muted">{g.title}</h2>}
+            <ul className="space-y-3">
+              {g.rows.map((o) => (
+                <OpportunityCard key={o.id} o={{ ...o, description: opening(o.description) }} />
+              ))}
+            </ul>
+          </section>
+        ))
       ) : (
         <div className="card p-6 text-sm text-muted">
           {counts.lastFound
             ? f.view === "open"
               ? f.age === "fresh"
-                ? "Nothing posted in the last 3 days matches these filters. Try older ones, or another kind."
-                : "Nothing matches these filters."
+                ? "Nothing posted in the last 3 days matches this. Try older ones, or fewer filters."
+                : "Nothing matches this. Try fewer filters."
               : "None here yet."
             : "No opportunities yet. The sources are checked every hour; the first ones arrive within the hour of setting up this workspace."}
         </div>
@@ -140,7 +296,7 @@ export default async function OpportunitiesPage({ searchParams }: { searchParams
           <span className="flex gap-2">
             {f.page > 1 && (
               <Link href={href({ page: String(f.page - 1) })} className="btn btn-sm">
-                Newer
+                {f.sort === "fit" ? "Back" : "Newer"}
               </Link>
             )}
             {f.page * PAGE_SIZE < total && (
