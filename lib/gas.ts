@@ -1,3 +1,4 @@
+import { gmailLimitUntil } from "./gmail-limit";
 import crypto from "node:crypto";
 import MailComposer from "nodemailer/lib/mail-composer";
 import { db, now, parseJson } from "./db";
@@ -171,6 +172,17 @@ export async function syncGoogle(log: RunLogger = () => {}): Promise<GasSync> {
   const out = { ...none };
   // emails about roles that went old or closed don't go out; ones already at Google are cancelled below
   const held = holdStaleEmails(log);
+  // Gmail's own sending limit was reached (lib/gmail-limit.ts): nothing goes out before it lifts.
+  // Planned and uploaded emails due before then are planned again after it; the uploaded ones are
+  // no longer waiting here, so they're cancelled at Google below.
+  const pause = gmailLimitUntil();
+  if (pause) {
+    const paused = conn
+      .prepare("UPDATE drafts SET status = 'approved', sent_at = NULL, provider_ref = NULL, message_id = NULL, updated_at = ? WHERE status = 'scheduled' AND provider = 'gmail' AND sent_at < ?")
+      .run(now(), new Date(pause).toISOString()).changes;
+    out.replanned += paused;
+    if (paused) log(`Gmail's sending limit: ${paused} email${paused === 1 ? "" : "s"} due before ${new Date(pause).toISOString().slice(0, 16).replace("T", " ")} UTC will be planned after that`);
+  }
   // planned, never uploaded, and its time is (nearly) here: planned again instead of sent late
   out.replanned += conn
     .prepare("UPDATE drafts SET status = 'approved', sent_at = NULL, updated_at = ? WHERE status = 'scheduled' AND provider = 'gmail' AND provider_ref IS NULL AND sent_at <= ?")

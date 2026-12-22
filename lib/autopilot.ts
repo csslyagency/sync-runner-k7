@@ -1,3 +1,4 @@
+import { gmailLimitUntil } from "./gmail-limit";
 import { HOSTED_BUDGET_S, isHosted } from "./hosted";
 import { aiReady } from "./ai";
 import { autoApprove, createDraftsDetailed, createDueFollowups, dueFollowups, firstDraftsToday, nextCompaniesToDraft } from "./drafts";
@@ -98,6 +99,10 @@ async function checkReplies(log: RunLogger): Promise<{ ok: boolean; note: string
       log(`Replies in Gmail: ${who}${r.cancelled ? ` (${r.cancelled} follow-up${r.cancelled === 1 ? "" : "s"} called off)` : ""}`);
     } else if (!r.bounced.length) log(`Gmail checked: no new replies to ${r.checked} sent email${r.checked === 1 ? "" : "s"}${r.automatic ? ` (${r.automatic} automatic answer${r.automatic === 1 ? "" : "s"} noted)` : ""}`);
     if (r.bounced.length) log(`Bounced (Gmail's notices): ${r.bounced.join(", ")} (back in To review)`);
+    if (r.limited?.length) {
+      const until = gmailLimitUntil();
+      log(`Gmail's sending limit: ${r.limited.length} email${r.limited.length === 1 ? " wasn't" : "s weren't"} sent (the addresses are fine)${until ? `; nothing goes out from your Gmail until ${new Date(until).toISOString().slice(0, 16).replace("T", " ")} UTC` : ""}`);
+    }
     return { ok: true, note: r.replies.length ? `${r.replies.length} new repl${r.replies.length === 1 ? "y" : "ies"} found in Gmail` : "" };
   } catch (err) {
     const why = err instanceof Error ? err.message : String(err);

@@ -56,6 +56,16 @@ export function rememberBounce(email: string, at: string, reason: string | null)
   putSetting("bounced_emails", JSON.stringify(all));
 }
 
+/** Takes back a bounce remembered from one notice (it turned out not to be about the address). */
+export function forgetBounce(email: string, at: string): boolean {
+  const all = parseJson<Bounced>(setting("bounced_emails"), {});
+  const key = email.trim().toLowerCase();
+  if (all[key]?.at !== at) return false;
+  delete all[key];
+  putSetting("bounced_emails", JSON.stringify(all));
+  return true;
+}
+
 const EVERY_MS = 10 * 60_000;
 
 /** True when it's been a while and there are emails whose delivery Brevo may have news about. */

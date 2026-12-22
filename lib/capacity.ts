@@ -1,3 +1,4 @@
+import { gmailLimitUntil } from "./gmail-limit";
 import { db } from "./db";
 import { firstDraftsToday } from "./drafts";
 import { freshJobSql } from "./freshness";
@@ -16,9 +17,11 @@ import { tenantBag } from "./tenant";
  * that it was the 30 a day the autopilot writes.
  */
 
-export type Binding = "send-cap" | "write-cap" | "matches" | "none";
+export type Binding = "gmail-limit" | "send-cap" | "write-cap" | "matches" | "none";
 
 export interface Capacity {
+  /** sending through Gmail (its limit counts any 24 hours) */
+  gmail: boolean;
   writtenToday: number;
   writeCap: number;
   sentToday: number;
@@ -64,14 +67,18 @@ export function sendingCapacity({ fresh = false }: { fresh?: boolean } = {}): Ca
   const r = readiness(s.min_score, trusted);
   const writtenToday = firstDraftsToday();
   const writeCap = Math.max(0, Math.min(300, s.auto_drafts_per_day));
+  const paused = gmail ? gmailLimitUntil() : null;
   const binding: Binding =
-    allowance.left <= 0 ? "send-cap" : writtenToday >= writeCap ? "write-cap" : r.ready === 0 ? "matches" : "none";
+    paused ? "gmail-limit" : allowance.left <= 0 ? "send-cap" : writtenToday >= writeCap ? "write-cap" : r.ready === 0 ? "matches" : "none";
   const advice: string[] = [];
   let headline: string;
-  if (binding === "send-cap") {
-    headline = allowance.warming
-      ? `Today's send limit (${allowance.cap}) is reached: your Gmail is still warming up.`
-      : `Today's send limit (${allowance.cap}) is reached.`;
+  if (binding === "gmail-limit") {
+    headline = `Gmail's own sending limit was reached, so ColdDoor sends nothing from your Gmail until ${new Date(paused!).toISOString().slice(11, 16)} UTC on ${new Date(paused!).toISOString().slice(0, 10)}. Waiting emails go out after that.`;
+    advice.push("Gmail blocks sending for up to 24 hours once an account has sent too much in 24 hours; trying again sooner can make it last longer.");
+    advice.push(`Emails it refused are back in To review, marked "Not sent": their addresses are fine. Lowering "new emails a day" for a few days helps, and so do fewer bounces.`);
+  } else if (binding === "send-cap") {
+    const span = gmail ? "The limit for any 24 hours" : "Today's send limit";
+    headline = allowance.warming ? `${span} (${allowance.cap}) is reached: your Gmail is still warming up.` : `${span} (${allowance.cap}) is reached.`;
     if (allowance.warming) advice.push(`A new sender starts low and grows by 10 a day up to ${ceiling}, so Gmail doesn't flag a sudden burst.`);
     if (gmail) advice.push("A personal Gmail can send about 100 emails a day (Google Workspace about 1,500). ColdDoor never goes past Google's limit.");
   } else if (binding === "write-cap") {
@@ -90,6 +97,7 @@ export function sendingCapacity({ fresh = false }: { fresh?: boolean } = {}): Ca
     headline = `${r.ready >= 500 ? "500+" : r.ready} compan${r.ready === 1 ? "y is" : "ies are"} ready for a first email; ${Math.max(0, writeCap - writtenToday)} more can be written today.`;
   }
   const value: Capacity = {
+    gmail,
     writtenToday,
     writeCap,
     sentToday: allowance.used,

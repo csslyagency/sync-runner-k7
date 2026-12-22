@@ -232,6 +232,19 @@ Checked: 25 result sets identical between the old and new code on the same data 
 
 **Your steps for this one:** update the extension (step 4 above), then switch on what you want on the Dashboard. For Claude to answer forms, connect it in Settings → Claude first.
 
+## Gmail's sending limit (22 Dec)
+
+**What happened:** Gmail bounced a follow-up with "You have reached a limit for sending mail. Your message was not sent." That's Gmail's own limit on the account: after too much mail in a rolling 24 hours (or fewer, when Google lowers the limit for an account with many bounces), Gmail stops sending for 1 to 24 hours ([Gmail Help](https://support.google.com/mail/answer/22839)). The Google script sends through the Gmail API, which accepts the email and then bounces it, so ColdDoor had recorded it as sent.
+
+**What ColdDoor did wrong, now fixed:**
+- **It read the notice as a bad address.** Gmail's notices name the recipient, so the email was marked Bounced and the address remembered as one never to email again, although it was fine. Now the start of each notice is read (`lib/gmail-limit.ts`, quoted-printable and base64 parts too): a limit notice marks its email *Not sent: your Gmail had reached its daily sending limit (the address is fine)*, back in To review; a first email's waiting follow-up is skipped, since it would follow up on an email that never arrived. Notices an earlier version misread are put right on the next check: the email says what really happened and the address can be emailed again.
+- **It kept sending into the block.** Now nothing goes out from that Gmail for 24 hours after a limit notice: emails due meanwhile, including ones already waiting at Google, are planned again after it, and the Dashboard's sending panel says until when. (People report that trying during the block can make it last longer.)
+- **It counted its cap per calendar day (UTC)** while Gmail counts any 24 hours, so a busy evening and the next morning could together go well past the cap. For Gmail the planner now never puts more than the cap into any 24 hours, and the Dashboard shows *Sent in the last 24 hours*. Brevo keeps its calendar day.
+
+**Not automatic:** an email Gmail refused isn't sent again by itself. Gmail kept a copy in your Sent mail, and the one-email-per-person checks (ColdDoor's and the Google script's) count that copy, so it would be skipped as a repeat. Send it yourself from Gmail once the block lifts, if it still matters.
+
+**Tests:** 22 checks (reading the notices, plain and encoded; limit versus real bounces; putting right earlier readings; follow-ups of unsent first emails; the pause; the planner never exceeding the cap in any 24 hours; the 24-hour count; the Google sender during the pause) and every earlier suite (19 in all).
+
 ## Release (needs your approval)
 
 1. Merge the branch into `main` and push `main` to the public repository (the hourly runner uses it).

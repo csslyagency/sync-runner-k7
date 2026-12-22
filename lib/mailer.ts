@@ -1,3 +1,4 @@
+import { gmailLimitUntil } from "./gmail-limit";
 import crypto from "node:crypto";
 import { bouncedAddress } from "./delivery";
 import { BrevoError, cachedSenders, cancelBrevo, sendBrevo } from "./brevo";
@@ -88,10 +89,20 @@ export function sentOn(t = Date.now()): number {
 
 export const sentToday = () => sentOn();
 
+/** Sent (or due to go) in the 24 hours before t: what Gmail's limit counts. */
+export function sentInLast24h(t = Date.now()): number {
+  return (
+    db()
+      .prepare(`SELECT COUNT(*) AS n FROM drafts WHERE status IN ${SENT_LIKE} AND sent_at > ? AND sent_at <= ?`)
+      .get(new Date(t - DAY).toISOString(), new Date(t).toISOString()) as { n: number }
+  ).n;
+}
+
 export function dailyAllowance(): { cap: number; used: number; left: number; warming: boolean } {
   const s = getSettings();
   const cap = capForDay(s, utcDayStart(Date.now()), firstSendMs());
-  const used = sentToday();
+  // Gmail counts any 24 hours, not a calendar day (support.google.com/mail/answer/22839)
+  const used = s.send_via === "gmail" ? sentInLast24h() : sentToday();
   return { cap, used, left: Math.max(0, cap - used), warming: s.warmup && cap < s.daily_cap };
 }
 
@@ -269,16 +280,18 @@ const HORIZON_MS = 71 * 3_600_000; // Brevo schedules up to 72 hours ahead
 const STEP_MS = 5 * 60_000;
 const MIN_GAP_MS = 90_000;
 
-interface Slots {
+export interface Slots {
   taken: number[]; // sorted
   perDay: Map<number, number>;
   first: number | null;
 }
 
-function loadSlots(): Slots {
+export function loadSlots(): Slots {
+  // from the start of today, or 24 hours back if that's earlier (Gmail's limit counts any 24 hours)
+  const since = new Date(Math.min(Date.parse(dayBounds().start), Date.now() - DAY)).toISOString();
   const rows = db()
     .prepare(`SELECT sent_at FROM drafts WHERE status IN ${SENT_LIKE} AND sent_at >= ?`)
-    .all(dayBounds().start) as { sent_at: string }[];
+    .all(since) as { sent_at: string }[];
   const taken = rows.map((r) => Date.parse(r.sent_at)).filter(Number.isFinite).sort((a, b) => a - b);
   const perDay = new Map<number, number>();
   for (const t of taken) perDay.set(utcDayStart(t), (perDay.get(utcDayStart(t)) ?? 0) + 1);
@@ -298,10 +311,32 @@ function nearestGapConflict(taken: number[], t: number): number | null {
   return null;
 }
 
-/** Earliest send time for one email: recipient's working hours, under the day's cap, 90 s+ from any other. */
-function findSlot(slots: Slots, tz: string | null, s: Settings): number | null {
-  const start = Date.now() + 3 * 60_000;
-  const limit = Date.now() + HORIZON_MS;
+/** How many of the sorted times fall in (from, to]: binary searches. */
+function countIn(taken: number[], from: number, to: number): { n: number; first: number } {
+  const at = (x: number) => {
+    let lo = 0;
+    let hi = taken.length;
+    while (lo < hi) {
+      const mid = (lo + hi) >> 1;
+      if (taken[mid] <= x) lo = mid + 1;
+      else hi = mid;
+    }
+    return lo;
+  };
+  const a = at(from);
+  return { n: at(to) - a, first: a };
+}
+
+/**
+ * Earliest send time for one email: recipient's working hours, under the day's cap, 90 s+ from any
+ * other. From Gmail also: never more than the cap in any 24 hours (Gmail's own limit counts a
+ * rolling 24 hours, not a calendar day), and nothing while Gmail's limit is reached.
+ */
+export function findSlot(slots: Slots, tz: string | null, s: Settings, from = Date.now()): number | null {
+  const gmail = s.send_via === "gmail";
+  const pause = gmail ? gmailLimitUntil(from) : null;
+  const start = Math.max(from + 3 * 60_000, pause ?? 0);
+  const limit = Math.max(from, pause ?? 0) + HORIZON_MS;
   let t = start + Math.floor(Math.random() * 60_000);
   while (t < limit) {
     if (tz && !inWindow(t, tz, s)) {
@@ -309,9 +344,18 @@ function findSlot(slots: Slots, tz: string | null, s: Settings): number | null {
       continue;
     }
     const day = utcDayStart(t);
-    if ((slots.perDay.get(day) ?? 0) >= capForDay(s, day, slots.first ?? utcDayStart(Date.now()))) {
+    const cap = capForDay(s, day, slots.first ?? utcDayStart(from));
+    if ((slots.perDay.get(day) ?? 0) >= cap) {
       t = day + DAY + Math.floor(Math.random() * 60_000);
       continue;
+    }
+    if (gmail) {
+      const w = countIn(slots.taken, t - DAY, t);
+      if (w.n >= cap) {
+        // the earliest time the 24 hours before it hold one fewer
+        t = slots.taken[w.first + (w.n - cap)] + DAY + 1000 + Math.floor(Math.random() * 60_000);
+        continue;
+      }
     }
     const clash = nearestGapConflict(slots.taken, t);
     if (clash !== null) {
