@@ -2,6 +2,7 @@ import Link from "@/components/Link";
 import type { Capacity } from "@/lib/capacity";
 
 const TONE: Record<Capacity["binding"], string> = {
+  "gmail-limit": "border-red-200 bg-red-50 text-red-900",
   "send-cap": "border-amber-200 bg-amber-50 text-amber-900",
   "write-cap": "border-sky-200 bg-sky-50 text-sky-900",
   matches: "border-amber-200 bg-amber-50 text-amber-900",
@@ -34,10 +35,10 @@ export function CapacityPanel({ c, compact = false }: { c: Capacity; compact?: b
       <div className="grid grid-cols-2 gap-2 text-sm lg:grid-cols-4">
         <Stat label="New emails written today" value={`${c.writtenToday} of ${c.writeCap}`} note="the autopilot's daily count" hot={c.binding === "write-cap"} />
         <Stat
-          label="Sent today"
+          label={c.gmail ? "Sent in the last 24 hours" : "Sent today"}
           value={`${c.sentToday} of ${c.sendCap}`}
           note={c.warming ? `warming up, grows to ${c.ceiling}` : `your limit${c.ceiling < 100 ? "" : " (Gmail allows about 100)"}`}
-          hot={c.binding === "send-cap"}
+          hot={c.binding === "send-cap" || c.binding === "gmail-limit"}
         />
         <Stat label="Ready for a first email" value={c.ready >= 500 ? "500+" : String(c.ready)} note="recent role, trusted address" hot={c.binding === "matches"} />
         <Stat label="Good matches, no address yet" value={String(c.noAddress)} note={c.noWebsite ? `${c.noWebsite} with no known website` : "being looked up"} />

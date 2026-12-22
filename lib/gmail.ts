@@ -3,7 +3,8 @@ import { cancelScheduled } from "./mailer";
 import { db, now } from "./db";
 import { gmailAddress, gmailPassword, gmailReady } from "./gmail-account";
 import { allMail, explainGmailError, GmailError, withGmail } from "./gmail-imap";
-import { bounceGuard, rememberBounce } from "./delivery";
+import { bounceGuard, forgetBounce, rememberBounce } from "./delivery";
+import { LIMIT_NOTE, noteGmailLimit, noticeKind } from "./gmail-limit";
 import { getSettings, putSetting, saveSettings, setting } from "./settings";
 import type { DraftRow } from "./types";
 
@@ -159,6 +160,19 @@ export interface ReplySync {
   automatic: number;
   cancelled: number;
   bounced: string[];
+  /** not sent: Gmail's own sending limit (the addresses are fine) */
+  limited?: string[];
+}
+
+/** A mailer-daemon notice about an email sent from your Gmail. */
+export interface Notice {
+  at: string;
+  /** the addresses it names (X-Failed-Recipients) */
+  failed: string[];
+  /** the Message-IDs it refers to (the email it's about) */
+  refs: string[];
+  /** a bad address, or the account's sending limit */
+  kind: "bounce" | "limit";
 }
 
 /** Reads replies once (at most every 10 minutes unless forced) and records them. */
@@ -191,7 +205,7 @@ export async function syncReplies({ force = false }: { force?: boolean } = {}): 
   const terms = [...addresses, ...domains];
 
   let messages: MailMsg[];
-  const bounces: { at: string; failed: string[] }[] = [];
+  const bounces: Notice[] = [];
   try {
     messages = await withGmail(async (c) => {
       const lock = await c.getMailboxLock(await allMail(c), { readOnly: true });
@@ -206,13 +220,21 @@ export async function syncReplies({ force = false }: { force?: boolean } = {}): 
           const dsn = await c.search({ gmraw: `from:(mailer-daemon OR postmaster) after:${after}` }, { uid: true });
           const dsnList = [...(dsn || [])].sort((a, b) => b - a).slice(0, 200);
           if (dsnList.length)
-            for await (const m of c.fetch(dsnList, { uid: true, envelope: true, internalDate: true, headers: ["x-failed-recipients"] }, { uid: true })) {
-              const failed = (parseHeaders(m.headers)["x-failed-recipients"] ?? "")
+            for await (const m of c.fetch(
+              dsnList,
+              // the start of each notice says what it's about: a bad address, or the account's sending limit
+              { uid: true, envelope: true, internalDate: true, headers: ["x-failed-recipients", "in-reply-to", "references"], source: { maxLength: 16_000 } },
+              { uid: true },
+            )) {
+              const h = parseHeaders(m.headers);
+              const failed = (h["x-failed-recipients"] ?? "")
                 .split(",")
                 .map((x) => x.trim().toLowerCase())
                 .filter((x) => x.includes("@"));
+              const refs = [...`${h["in-reply-to"] ?? ""} ${h["references"] ?? ""}`.matchAll(/<[^<>\s]+>/g)].map((x) => x[0].toLowerCase());
               const when = m.internalDate ?? m.envelope?.date;
-              if (failed.length && when) bounces.push({ at: new Date(when).toISOString(), failed });
+              const kind = noticeKind(`${m.envelope?.subject ?? ""}\n${m.source ? m.source.toString("utf8") : ""}`);
+              if ((failed.length || refs.length) && when) bounces.push({ at: new Date(when).toISOString(), failed, refs, kind });
             }
         }
         if (!uids.size) return [];
@@ -237,7 +259,8 @@ export async function syncReplies({ force = false }: { force?: boolean } = {}): 
   }
 
   const result: ReplySync = { checked: rows.length, replies: [], automatic: 0, cancelled: 0, bounced: [] };
-  result.bounced = applyBounces(rows, bounces);
+  result.limited = applyLimitNotices(rows, bounces.filter((b) => b.kind === "limit"));
+  result.bounced = applyBounces(rows, bounces.filter((b) => b.kind === "bounce" && b.failed.length));
   if (result.bounced.length) {
     const why = bounceGuard();
     if (why && !getSettings().automation_paused) saveSettings({ automation_paused: true, automation_note: why });
@@ -395,8 +418,48 @@ async function backfillReplyPreviews(limit = 15): Promise<number> {
   return rows.length;
 }
 
+/**
+ * Gmail's "limit for sending mail" notices: the email it's about wasn't sent, its address is fine,
+ * and nothing goes out from this Gmail for 24 hours (lib/gmail-limit.ts). An earlier ColdDoor read
+ * such a notice as a bad address; those are put right here too. Returns the addresses concerned.
+ */
+export function applyLimitNotices(rows: Sent[], notices: Pick<Notice, "at" | "failed" | "refs">[]): string[] {
+  const conn = db();
+  const out = new Set<string>();
+  const DAY = 86_400_000;
+  for (const n of notices) {
+    noteGmailLimit(n.at);
+    const about = rows.filter(
+      (r) =>
+        r.provider === "gmail" &&
+        r.sent_at <= n.at &&
+        ((r.message_id && n.refs.includes(r.message_id.toLowerCase())) || (n.failed.includes(r.to_email) && Date.parse(n.at) - Date.parse(r.sent_at) < 2 * DAY)),
+    );
+    for (const r of about) {
+      const changed = conn.prepare("UPDATE drafts SET status = 'failed', error = ?, updated_at = ? WHERE id = ? AND status = 'sent'").run(LIMIT_NOTE, now(), r.id).changes;
+      if (!changed) continue;
+      out.add(r.to_email);
+      // its follow-up would follow up on an email that never arrived
+      if (r.kind === "first")
+        conn
+          .prepare("UPDATE drafts SET status = 'skipped', error = ?, updated_at = ? WHERE parent_id = ? AND status IN ('draft', 'approved', 'scheduled')")
+          .run("Not sent: the first email never went out (Gmail's sending limit)", now(), r.id);
+    }
+    // put right: an earlier reading marked the address bad and remembered it
+    for (const addr of n.failed) {
+      const fixed = conn
+        .prepare(
+          "UPDATE drafts SET delivery = NULL, delivery_at = NULL, delivery_note = NULL, error = ?, updated_at = ? WHERE lower(trim(to_email)) = ? AND status = 'failed' AND delivery = 'bounced' AND delivery_at = ? AND delivery_note LIKE 'Gmail:%'",
+        )
+        .run(LIMIT_NOTE, now(), addr, n.at).changes;
+      if (forgetBounce(addr, n.at) || fixed) out.add(addr);
+    }
+  }
+  return [...out];
+}
+
 /** Gmail's bounce notices for emails sent from your Gmail: each one marks that email Bounced, like Brevo's reports do. */
-export function applyBounces(rows: Sent[], bounces: { at: string; failed: string[] }[]): string[] {
+export function applyBounces(rows: Sent[], bounces: Pick<Notice, "at" | "failed">[]): string[] {
   const conn = db();
   const out: string[] = [];
   for (const b of bounces) {
