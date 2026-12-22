@@ -1,4 +1,4 @@
-import { getJson } from "../http";
+import { get } from "../freelance/fetch";
 import type { RunLogger } from "../runner";
 import {
   domainOf,
@@ -211,9 +211,7 @@ function pickContact(emails: string[], domain: string | null): string | null {
 }
 
 export async function collectHackerNews(log: RunLogger, { threads = 2 } = {}): Promise<{ posts: number; kept: number }> {
-  const list = await getJson<{ hits: AlgoliaHit[] }>(
-    "https://hn.algolia.com/api/v1/search_by_date?tags=story,author_whoishiring&hitsPerPage=20",
-  );
+  const list = (await get("https://hn.algolia.com/api/v1/search_by_date?tags=story,author_whoishiring&hitsPerPage=20", "json")) as { hits?: AlgoliaHit[] } | null;
   const hiring = (list?.hits ?? []).filter((h) => /who is hiring/i.test(h.title)).slice(0, Math.max(1, threads));
   if (!hiring.length) throw new Error("Could not find a 'Who is hiring?' thread on Hacker News");
   let posts = 0;
@@ -223,7 +221,7 @@ export async function collectHackerNews(log: RunLogger, { threads = 2 } = {}): P
     const started = now();
     const board = `hn:${thread.objectID}`;
     log(`Reading "${thread.title}" (${thread.num_comments} comments)`);
-    const item = await getJson<AlgoliaItem>(`https://hn.algolia.com/api/v1/items/${thread.objectID}`, { timeoutMs: 90_000 });
+    const item = (await get(`https://hn.algolia.com/api/v1/items/${thread.objectID}`, "json", { timeoutMs: 90_000 })) as AlgoliaItem | null;
     const children = item?.children ?? [];
     for (const c of children) {
       if (!c.text || !c.author) continue;

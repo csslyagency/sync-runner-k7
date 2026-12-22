@@ -1,46 +1,38 @@
 import crypto from "node:crypto";
 import { aiReady, fundingRounds, QuotaError } from "../ai";
+import { get, sourceCode } from "../freelance/fetch";
 import { getText } from "../http";
 import type { RunLogger } from "../runner";
 import { pool } from "../runner";
-import { robotsAllows } from "./jsonld";
 import { checkedWithinDays, markChecked, upsertCompany } from "./store";
 
 /**
- * Recently funded startups, from public news feeds (made for feed readers): Inc42 (and its weekly
- * funding round-up), Entrackr, YourStory, Economic Times funding, TechCrunch (venture and funding),
- * Crunchbase News, TheSaaSNews, EU-Startups, and Google News searches for rounds in India and the US.
+ * Recently funded startups, from public news feeds: Entrackr, YourStory, Economic Times funding,
+ * TechCrunch (venture and funding), TheSaaSNews and EU-Startups. Only the feeds are read, never the
+ * articles behind them (TechCrunch's terms allow its feeds and keep robots off its pages).
  * Gemini's light model reads the headlines in one batch and says who raised what; each startup's
- * website comes from the article's links or a few likely domains whose page names the company.
- * Feeds that refuse automated readers (Entrackr, FinSMEs, VentureBeat on 12 Dec) aren't used.
+ * website comes from the links in the feed or a few likely domains whose page names the company.
+ * Not used (checked 12 and 23 Dec 2026): Google News, whose feeds say they're only for a personal
+ * feed reader; Inc42 and Crunchbase News, whose terms rule robots out; FinSMEs and VentureBeat,
+ * which refuse automated readers.
  */
-
-const gnews = (gl: "IN" | "US") =>
-  `https://news.google.com/rss/search?q=${encodeURIComponent(
-    'startup (raises OR raised OR secures OR bags) ("pre-seed" OR seed OR "Series A" OR "Series B" OR funding) when:3d',
-  )}&hl=en-${gl}&gl=${gl}&ceid=${gl}:en`;
 
 const FEEDS = [
   // India
-  { name: "Inc42", url: "https://inc42.com/feed/" },
-  { name: "Inc42 funding round-up", url: "https://inc42.com/tag/funding-galore/feed/" },
   { name: "Entrackr", url: "https://entrackr.com/rss" },
   { name: "YourStory", url: "https://yourstory.com/feed" },
   { name: "Economic Times funding", url: "https://economictimes.indiatimes.com/tech/funding/rssfeeds/78570540.cms" },
-  { name: "Google News India", url: gnews("IN") },
   // global
   { name: "TechCrunch venture", url: "https://techcrunch.com/category/venture/feed/" },
   { name: "TechCrunch funding", url: "https://techcrunch.com/tag/funding/feed/" },
-  { name: "Crunchbase News", url: "https://news.crunchbase.com/feed/" },
   { name: "TheSaaSNews", url: "https://www.thesaasnews.com/rss" },
   { name: "EU-Startups", url: "https://www.eu-startups.com/feed/" },
-  { name: "Google News US", url: gnews("US") },
 ];
 
 const FUNDING_WORDS = /\b(raises?|raised|secures?|bags|nets|lands|closes|funding|pre-?seed|seed round|series [a-f])\b/i;
 const MEDIA = /(techcrunch|inc42|yourstory|google|twitter|x\.com|linkedin|facebook|instagram|youtube|crunchbase|medium|bloomberg|reuters|forbes|economictimes|livemint|moneycontrol|businesswire|prnewswire|apple\.com|wikipedia|github\.com|tracxn|pitchbook)/i;
 
-type Item = { title: string; link: string | null; date: string; feed: string };
+type Item = { title: string; link: string | null; date: string; feed: string; sites: string[] };
 
 const decode = (s: string) =>
   s
@@ -63,7 +55,10 @@ function parseFeed(xml: string, feed: string): Item[] {
     const title = decode(/<title\b[^>]*>([\s\S]*?)<\/title>/.exec(body)?.[1] ?? "").replace(/\s+-\s+[^-]{2,40}$/, ""); // "… - TechCrunch"
     const link = decode(/<link\b[^>]*>([\s\S]*?)<\/link>/.exec(body)?.[1] ?? "") || null;
     const when = Date.parse(decode(/<pubDate>([\s\S]*?)<\/pubDate>/.exec(body)?.[1] ?? ""));
-    if (title && FUNDING_WORDS.test(title)) out.push({ title, link, date: Number.isFinite(when) ? new Date(when).toISOString() : new Date().toISOString(), feed });
+    if (!title || !FUNDING_WORDS.test(title)) continue;
+    // the other sites its text links to: the startup's own is usually among them
+    const sites = [...new Set([...body.matchAll(/href=(?:["']|&quot;|&#34;)https?:\/\/(?:www\.)?([a-z0-9.-]+\.[a-z]{2,})(?=[/"'?#&])/gi)].map((l) => l[1].toLowerCase()))];
+    out.push({ title, link, date: Number.isFinite(when) ? new Date(when).toISOString() : new Date().toISOString(), feed, sites });
   }
   return out;
 }
@@ -88,24 +83,11 @@ async function pageNames(domain: string, name: string): Promise<boolean> {
   return head.includes(name.toLowerCase()) || (first.length >= 4 && head.includes(first));
 }
 
-/** The startup's own website: from the article's outbound links, else a few likely domains that name it. */
-async function findSite(name: string, articleUrl: string | null): Promise<string | null> {
-  if (articleUrl && !/news\.google\.com/.test(articleUrl)) {
-    try {
-      const host = new URL(articleUrl).hostname;
-      if (await robotsAllows(host, new URL(articleUrl).pathname)) {
-        const r = await getText(articleUrl, { timeoutMs: 8000, maxBytes: 600_000 });
-        if (r.ok) {
-          const domains = [...r.text.matchAll(/href="https?:\/\/(?:www\.)?([a-z0-9.-]+\.[a-z]{2,})(?:[/"?#])/gi)].map((m) => m[1].toLowerCase());
-          const hit = domains.find((d) => !d.endsWith(host.replace(/^www\./, "")) && !MEDIA.test(d) && looksLike(d, name));
-          if (hit) return hit;
-        }
-      }
-    } catch {
-      // fall through to likely domains
-    }
-  }
-  // short names ("Exa", "TBX") match too many unrelated sites: only the article's own link counts for them
+/** The startup's own website: among the feed's own links, else a few likely domains that name it. */
+async function findSite(name: string, sites: string[]): Promise<string | null> {
+  const linked = sites.find((d) => !MEDIA.test(d) && looksLike(d, name));
+  if (linked) return linked;
+  // short names ("Exa", "TBX") match too many unrelated sites: only a link counts for them
   for (const s of slugs(name).slice(0, 2).filter((x) => x.length >= 5)) {
     for (const d of [`${s}.com`, `${s}.ai`, `${s}.io`, `${s}.co`, `${s}.in`, `${s}.app`, `get${s}.com`, `try${s}.com`]) {
       if (await pageNames(d, name)) return d;
@@ -117,14 +99,10 @@ async function findSite(name: string, articleUrl: string | null): Promise<string
 /** Reads the feeds, records each new round once, and returns the startups to look at next. */
 export async function collectFunding(log: RunLogger, { maxNew = 120 } = {}): Promise<{ headlines: number; rounds: number; withSite: number; companyIds: number[] }> {
   const items: Item[] = [];
-  for (const f of FEEDS) {
-    const r = await getText(f.url, { timeoutMs: 15_000, maxBytes: 2_000_000, accept: "application/rss+xml,application/xml,text/xml" });
-    if (!r.ok) {
-      log(`  ${f.name}: HTTP ${r.status}, skipped`);
-      continue;
-    }
-    items.push(...parseFeed(r.text, f.name));
-  }
+  const faults: unknown[] = [];
+  const answers = await Promise.all(FEEDS.map((f) => get(f.url, "text").catch((err: unknown) => (faults.push(err), log(`  ${f.name}: ${sourceCode(err)}, skipped`), ""))));
+  if (faults.length === FEEDS.length) throw faults[0]; // told on the Health page, rather than "no news"
+  FEEDS.forEach((f, i) => items.push(...parseFeed(String(answers[i]), f.name)));
   const seen = new Set<string>();
   const fresh = items.filter((it) => {
     const key = crypto.createHash("sha1").update(it.title.toLowerCase().replace(/[^a-z0-9]/g, "")).digest("hex").slice(0, 16);
@@ -167,7 +145,7 @@ export async function collectFunding(log: RunLogger, { maxNew = 120 } = {}): Pro
     async (r) => {
       const it = fresh[r.i];
       count++;
-      const domain = await findSite(r.company, it.link);
+      const domain = await findSite(r.company, it.sites);
       if (!domain) {
         markChecked("funding", it.key, false, `${r.company}: no website found`);
         return;

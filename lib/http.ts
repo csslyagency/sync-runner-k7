@@ -1,7 +1,7 @@
-/** Polite HTTP helpers: browser-like UA, timeouts, size caps. No personal data is ever sent. */
+/** Polite HTTP helpers: ColdDoor's own name, timeouts, size caps. No personal data is ever sent. */
 
-const UA =
-  "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Safari/537.36";
+/** What ColdDoor calls itself to every site it reads (every hiring system answers it; checked 23 Dec 2026). */
+export const UA = "ColdDoor/1.0 (job discovery; https://colddoor.vercel.app)";
 
 export async function getText(
   url: string,

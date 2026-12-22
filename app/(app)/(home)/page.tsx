@@ -230,7 +230,7 @@ export default async function Home({ searchParams }: { searchParams: Promise<{ f
           </Link>
 
           <p className="px-1 text-xs leading-relaxed text-faint">
-            Sources: Hacker News &ldquo;Who is hiring?&rdquo;, YC&apos;s job board, companies&apos; own careers pages and remote boards. No LinkedIn scraping. Nothing is
+            Sources: Hacker News &ldquo;Who is hiring?&rdquo;, YC startups&apos; job ads there, companies&apos; own careers pages and remote boards. No LinkedIn scraping. Nothing is
             sent until you approve it, or until you switch on automatic sending in Settings.
           </p>
         </aside>

@@ -7,11 +7,11 @@ import { enrichCompanies, enrichmentCandidates } from "./contacts";
 import { db } from "./db";
 import { domainCandidates, findDomains } from "./domains";
 import { refreshStartups, type SourceOutcome } from "./ingest";
-import { ALL_SOURCES, SOURCE_EVERY, SOURCE_NAMES, type Source } from "./ingest/names";
+import { ALL_SOURCES, BOARDS, BOARD_IDS, SOURCE_EVERY, SOURCE_NAMES, ycPagesAllowed, type BoardId, type Source } from "./ingest/names";
 import { mergeDuplicateCompanies } from "./ingest/store";
 import { replayCatalog } from "./replay";
 import { pool } from "./runner";
-import { beginRun, endRun, faultCode, LeaseLost, recordReads, sourceHealth, steady, takeLease, type Lease } from "./scheduler";
+import { beginRun, dueNow, endRun, faultCode, LeaseLost, recordReads, sourceHealth, steady, takeLease, type Lease } from "./scheduler";
 import { rescoreAll } from "./score";
 import { getSecret } from "./secrets";
 import { setting } from "./settings";
@@ -191,7 +191,7 @@ export async function refreshAll({ fast = false, sources: picked = [], emails: p
   let noted = false;
   const known = sourceHealth("jobs");
   const noteReads = (which: SourceOutcome[]) =>
-    recordReads("jobs", which.map((o) => ({ source: o.source, everyMinutes: SOURCE_EVERY[o.source], startedAt: o.startedAt, ms: o.ms, count: o.count, error: o.error })), known);
+    recordReads("jobs", which.map((o) => ({ ...o, everyMinutes: o.source in BOARDS ? BOARDS[o.source as BoardId].everyMinutes : SOURCE_EVERY[o.source as Source] })), known);
   try {
     // this one has the lease, so whatever still says "running" was cut off
     await ask("UPDATE runs SET status = 'failed', message = 'Interrupted', finished_at = ? WHERE kind = 'ingest' AND status = 'running'", [new Date().toISOString()]);
@@ -210,8 +210,13 @@ export async function refreshAll({ fast = false, sources: picked = [], emails: p
 
     // a source that keeps failing rests between tries; the daily full refresh tries every one
     const resting = (s: Source) => fast && (known.get(s)?.failures ?? 0) > 0 && Date.parse(known.get(s)?.next_due_at ?? "") > Date.now();
-    const wanted: Source[] = picked.length ? picked : fast ? (accountsDue ? ["hn", "boards", "apis", "funding", "directory"] : ["hn", "boards", "apis"]) : ALL_SOURCES;
-    const sources = wanted.filter((s) => !resting(s));
+    const wanted: Source[] = picked.length ? picked : fast ? (accountsDue ? ["hn", "boards", "apis", "funding", "directory"] : ["hn", "boards", "apis"]) : ALL_SOURCES.filter((s) => s !== "yc" || ycPagesAllowed());
+    // the remote boards and job APIs, one by one: each has its own interval; the daily full run also tries the
+    // ones that failed, and reads the long lists all the way down
+    const boards = dueNow(BOARD_IDS, known, { failing: full });
+    if (full && !boards.includes("himalayas")) boards.push("himalayas");
+    const noneDue = (s: Source) => (s === "boards" || s === "apis") && !boards.some((b) => BOARDS[b].of === s);
+    const sources = wanted.filter((s) => !resting(s) && !noneDue(s));
     for (const s of wanted) if (resting(s)) log(`${SOURCE_NAMES[s]}: resting after ${known.get(s)!.failures} failed reads`);
 
     // ------------------------------------------------------------ 1. jobs, once, into the catalogue
@@ -224,9 +229,13 @@ export async function refreshAll({ fast = false, sources: picked = [], emails: p
     const lent = lendKeys(users.find((u) => u.role === "admin"));
     // Job alerts: everyone's watched companies (one read per board, quick runs too), into the catalogue
     const watchedBoards = new Map<string, WatchedBoard>();
+    // …and the job titles they're after, when a job API is about to be searched (titles only, and never logged)
+    const titles: string[][] = [];
+    const searching = sources.includes("apis") && lent.some((k) => /^(?:ADZUNA|JOOBLE)/.test(k));
     for (const u of users) {
+      const theirs = createClient({ url: u.db_url, authToken: GROUP });
       try {
-        const rs = await createClient({ url: u.db_url, authToken: GROUP }).execute("SELECT * FROM watched_boards");
+        const rs = await theirs.execute("SELECT * FROM watched_boards");
         for (const r of rs.rows) {
           const b = r as unknown as WatchedBoard;
           watchedBoards.set(boardKey(b), b);
@@ -234,17 +243,28 @@ export async function refreshAll({ fast = false, sources: picked = [], emails: p
       } catch {
         // no watch list in this account yet
       }
+      if (searching)
+        try {
+          const p = await theirs.execute("SELECT preferences_json FROM profile WHERE id = 1");
+          const roles = (JSON.parse(String(p.rows[0]?.[0] ?? "{}")) as { roles?: unknown }).roles;
+          if (Array.isArray(roles)) titles.push(roles.filter((r): r is string => typeof r === "string").slice(0, 3));
+        } catch {
+          // no profile yet
+        }
     }
+    const roles = [0, 1, 2].flatMap((i) => titles.flatMap((t) => t[i] ?? [])); // everyone's first before anyone's second
     const since = new Date().toISOString();
     const seq = Date.now(); // this run's place in the list of changes
     let summary: string;
     try {
-      summary = await runAs(catalogTenant, () => collect(log, sources, { catalog: true, onSource: (r) => void outcomes.push(r) }));
+      summary = await runAs(catalogTenant, () => collect(log, sources, { catalog: true, onSource: (r) => void outcomes.push(r), boards, deep: full, lastRead: (id) => Date.parse(known.get(id)?.last_success_at ?? "") || null, roles }));
     } finally {
       for (const env of lent) delete process.env[env];
     }
-    counts.sources = outcomes.filter((o) => o.count !== null).length;
-    counts.failedSources = outcomes.length - counts.sources;
+    // each board counts for itself, so "the remote boards" as a whole only does when it failed as a whole
+    const told = outcomes.filter((o) => o.count === null || (o.source !== "boards" && o.source !== "apis"));
+    counts.sources = told.filter((o) => o.count !== null).length;
+    counts.failedSources = told.length - counts.sources;
     const watchResults = watchedBoards.size
       ? await runAs(catalogTenant, () => readWatched([...watchedBoards.values()]))
       : new Map<string, { status: number; total: number; kept: number }>();

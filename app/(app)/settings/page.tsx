@@ -733,7 +733,7 @@ export default async function SettingsPage() {
           <div>
             <h2 className="font-semibold">More job sources (optional, free keys)</h2>
             <p className="mt-1 max-w-2xl text-sm text-muted">
-              ColdDoor already reads Hacker News, YC, remote boards and companies&apos; own careers pages with no keys. These two job-search APIs add many more India
+              ColdDoor already reads Hacker News (YC startups&apos; job ads too), remote boards and companies&apos; own careers pages with no keys. These two job-search APIs add many more India
               roles; each needs a free key of your own, and they appear under Jobs after the next refresh.
               {accounts ? " As the owner, your keys read these jobs once for everyone; nobody else sees the keys." : ""}
             </p>

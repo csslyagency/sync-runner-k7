@@ -1,6 +1,6 @@
 import { homeDb, tursoUsage } from "./accounts";
 import { db } from "./db";
-import { ALL_SOURCES, SOURCE_EVERY, SOURCE_NAMES } from "./ingest/names";
+import { ALL_SOURCES, BOARDS, BOARD_IDS, SOURCE_EVERY, SOURCE_NAMES } from "./ingest/names";
 import { freelanceDb } from "./freelance/schema";
 import { SOURCES } from "./freelance/sources";
 import { toLookAt } from "./freelance/store";
@@ -177,6 +177,14 @@ export function sourceLines(list: { id: string; name: string; everyMinutes: numb
   });
 }
 
+/** Regular Jobs' sources: each board by itself, a job API once it has a key, YC's pages once they're read, and "the boards" as a whole only when that failed. */
+export function jobSources(known: Map<string, SourceHealth>): { id: string; name: string; everyMinutes: number }[] {
+  return [
+    ...ALL_SOURCES.filter((id) => (id === "yc" ? known.has(id) : id === "boards" || id === "apis" ? (known.get(id)?.failures ?? 0) > 0 : true)).map((id) => ({ id, name: SOURCE_NAMES[id], everyMinutes: SOURCE_EVERY[id] })),
+    ...BOARD_IDS.filter((id) => BOARDS[id].of === "boards" || known.has(id)).map((id) => ({ id, name: BOARDS[id].name, everyMinutes: BOARDS[id].everyMinutes })),
+  ];
+}
+
 // ---------------------------------------------------------------- the page
 
 export interface QueueLine {
@@ -204,9 +212,10 @@ export async function healthReport(me: Tenant): Promise<HealthReport> {
   const report = (stage: StageName) => stageReport(stage, recentRuns(stage, RUNS_READ), leaseHeld(STAGES[stage].lease));
   const own: StageName = free ? "freelance" : "jobs";
   const stages: StageName[] = owner ? (free ? ["freelance", "jobs", "autopilot"] : ["jobs", "autopilot", "freelance"]) : [own];
+  const known = sourceHealth(free ? "freelance" : "jobs");
   const sources = free
-    ? sourceLines(SOURCES.filter((s) => s.status === "integrated").map((s) => ({ id: s.id, name: s.name, everyMinutes: s.everyMinutes ?? 60 })), sourceHealth("freelance"))
-    : sourceLines(ALL_SOURCES.map((id) => ({ id, name: SOURCE_NAMES[id], everyMinutes: SOURCE_EVERY[id] })), sourceHealth("jobs"));
+    ? sourceLines(SOURCES.filter((s) => s.status === "integrated").map((s) => ({ id: s.id, name: s.name, everyMinutes: s.everyMinutes ?? 60 })), known)
+    : sourceLines(jobSources(known), known);
   const feed = (
     free
       ? homeDb().prepare("SELECT checked_at, failures, last_error, last_added AS added FROM workspace_feeds WHERE workspace_id = ?").get(me.workspace!.id)

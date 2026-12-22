@@ -126,6 +126,11 @@ export function isDue(h: Pick<SourceHealth, "next_due_at"> | undefined, at = Dat
   return !Number.isFinite(due) || due - SLACK_MS <= at;
 }
 
+/** Which of these are due now; with `failing`, also the ones resting after a failed read. */
+export function dueNow<T extends string>(ids: T[], known: Map<string, SourceHealth>, { failing = false, at = Date.now() } = {}): T[] {
+  return ids.filter((id) => isDue(known.get(id), at) || (failing && (known.get(id)?.failures ?? 0) > 0));
+}
+
 /**
  * When to read it again. After a good read: when it asks. After failures: 15 minutes, then twice as
  * long each time up to 6 hours (one careful try each time, so a source that's down is hardly

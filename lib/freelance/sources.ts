@@ -60,9 +60,9 @@ export const SOURCES: SourceInfo[] = [
     site: "https://jobicy.com",
     offers: "Remote contract roles",
     status: "integrated",
-    access: "Its public jobs API, at most once an hour. Credited with a link; every Apply goes to Jobicy's job page.",
+    access: "Its public jobs API, every 2 hours (it asks for once an hour at most, and Regular Jobs reads it too). Credited with a link; every Apply goes to Jobicy's job page.",
     apply: "Jobicy's job page",
-    everyMinutes: 60,
+    everyMinutes: 120,
     credit: "Jobicy",
   },
   {

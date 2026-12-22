@@ -1,45 +1,52 @@
 import { enrichCompanies } from "../contacts";
 import { db } from "../db";
-import { sourceCode, type SourceCode } from "../freelance/fetch";
-import { ALL_SOURCES, SOURCE_NAMES, type Source } from "./names";
+import { sourceCode } from "../freelance/fetch";
+import { ALL_SOURCES, SOURCE_NAMES, ycPagesAllowed, type BoardId, type Source } from "./names";
 import type { RunLogger } from "../runner";
 import { rescoreAll } from "../score";
 import { getSettings } from "../settings";
 import { collectCompanyBoards, scanCompanySites } from "./ats";
-import { collectAdzuna, collectJooble } from "./apis";
+import { collectApis } from "./apis";
 import { collectBoards } from "./boards";
 import { collectDirectory } from "./directory";
+import type { SourceOutcome } from "./found";
 import { collectFunding } from "./funding";
 import { collectHackerNews } from "./hn";
+import { collectJobAds } from "./hn-jobs";
 import { mergeDuplicateCompanies } from "./store";
-import { collectYc } from "./yc";
+import { closeUnchecked, collectYc } from "./yc";
 
+export type { SourceOutcome } from "./found";
 
-
-/** How one source's read went, for the Health page. `count` is null when it failed. */
-export interface SourceOutcome {
-  source: Source;
-  startedAt: number;
-  ms: number;
-  count: number | null;
-  error?: SourceCode;
+export interface Collecting {
+  catalog?: boolean;
+  /** how each source's read went, and each board's own */
+  onSource?: (r: SourceOutcome) => void;
+  /** the remote boards and job APIs that are due (all of them unless told) */
+  boards?: BoardId[];
+  /** read long lists all the way down, not just what's new */
+  deep?: boolean;
+  lastRead?: (id: BoardId) => number | null;
+  /** job titles people are after, for the job APIs' searches */
+  roles?: string[];
 }
 
 /**
  * Pull fresh postings, score them, then look for founder emails at the best matches. With `onSource`
  * (the scheduled refresh) one source's trouble doesn't stop the others: it's noted and they go on.
  */
-export async function refreshStartups(log: RunLogger, sources: Source[] = ALL_SOURCES, { catalog = false, onSource }: { catalog?: boolean; onSource?: (r: SourceOutcome) => void } = {}): Promise<string> {
+export async function refreshStartups(log: RunLogger, sources: Source[] = ALL_SOURCES, { catalog = false, onSource, boards, deep, lastRead, roles }: Collecting = {}): Promise<string> {
   const s = getSettings();
   const parts: string[] = [];
   let read = 0;
-  const step = async (source: Source, work: () => Promise<number>) => {
-    if (!sources.includes(source)) return;
+  /** `work` says how much it read, or null when nothing of it answered */
+  const step = async (source: Source, work: () => Promise<number | null>) => {
+    if (!sources.includes(source) || (source === "yc" && !ycPagesAllowed())) return;
     const startedAt = Date.now();
     try {
       const count = await work();
-      read++;
-      onSource?.({ source, startedAt, ms: Date.now() - startedAt, count });
+      if (count !== null) read++;
+      onSource?.({ source, startedAt, ms: Date.now() - startedAt, count: count ?? 0 });
     } catch (err) {
       if (!onSource) throw err;
       const error = sourceCode(err);
@@ -51,7 +58,10 @@ export async function refreshStartups(log: RunLogger, sources: Source[] = ALL_SO
     const r = await collectHackerNews(log, { threads: s.hn_threads });
     parts.push(`HN: ${r.kept} job posts`);
     log(`Hacker News done: ${r.kept} of ${r.posts} posts stored`);
-    return r.kept;
+    const ads = await collectJobAds(log).catch((err: unknown) => log(`YC startups' job ads on Hacker News: failed (${sourceCode(err)})`));
+    if (ads?.added) parts.push(`YC startups' ads: ${ads.added} new`);
+    if (!ycPagesAllowed()) closeUnchecked();
+    return r.kept + (ads?.added ?? 0);
   });
   await step("yc", async () => {
     const r = await collectYc(log, { maxAgeDays: s.yc_max_age_days, maxCompanies: s.yc_max_companies });
@@ -60,17 +70,16 @@ export async function refreshStartups(log: RunLogger, sources: Source[] = ALL_SO
     return r.postings;
   });
   await step("boards", async () => {
-    const r = await collectBoards(log, { maxAgeDays: s.board_max_age_days });
+    const r = await collectBoards(log, { maxAgeDays: s.board_max_age_days, only: boards, deep, lastRead, onRead: onSource });
     parts.push(`Remote boards: ${r.jobs} jobs at ${r.companies} companies`);
     log(`Remote boards done: ${r.jobs} jobs at ${r.companies} companies (${r.withSite} with the company's website)`);
-    return r.jobs;
+    return r.read ? r.jobs : null;
   });
   await step("apis", async () => {
     // Free job APIs with India coverage; each runs only when you've added its free key in Settings.
-    const a = await collectAdzuna(log, { maxAgeDays: Math.min(s.board_max_age_days, 14) });
-    const jb = await collectJooble(log);
-    if (a.calls || jb.calls) parts.push(`Job APIs: ${a.jobs + jb.jobs} roles`);
-    return a.jobs + jb.jobs;
+    const r = await collectApis(log, { maxAgeDays: Math.min(s.board_max_age_days, 14), only: boards, roles, onRead: onSource });
+    if (r.keys) parts.push(`Job APIs: ${r.jobs} roles`);
+    return r.read || !r.keys ? r.jobs : null;
   });
   await step("ats", async () => {
     const sites = await scanCompanySites(log);

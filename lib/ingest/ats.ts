@@ -753,7 +753,11 @@ function boardsFromData(): BoardRef[] {
   return [...out.values()];
 }
 
-/** Reads each company website (home, careers, jobs) once a week for job-board links and a hiring inbox. */
+/**
+ * Reads each company website (home, careers, jobs) once a week for job-board links and a hiring inbox:
+ * companies with an open role, and the YC startups ColdDoor knows with or without one (their own
+ * careers pages are how it follows them).
+ */
 export async function scanCompanySites(
   log: RunLogger,
   { maxSites = 1500, companyIds }: { maxSites?: number; companyIds?: number[] } = {},
@@ -765,7 +769,7 @@ export async function scanCompanySites(
       : conn
           .prepare(
             `SELECT c.* FROM companies c WHERE c.domain IS NOT NULL
-               AND EXISTS (SELECT 1 FROM jobs j WHERE j.company_id = c.id AND j.closed_at IS NULL)
+               AND (c.batch IS NOT NULL OR EXISTS (SELECT 1 FROM jobs j WHERE j.company_id = c.id AND j.closed_at IS NULL))
              ORDER BY COALESCE(c.ai_score, c.best_score, 0) DESC`,
           )
           .all()

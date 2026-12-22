@@ -4,6 +4,8 @@
  * as plain text, shown as text, and never followed as an instruction.
  */
 
+import { UA } from "../http";
+
 export interface Budget {
   min: number | null;
   max: number | null;
@@ -34,7 +36,6 @@ export interface Found {
   budget: Budget | null;
 }
 
-export const UA = "ColdDoor/1.0 (job discovery; https://colddoor.vercel.app)";
 const TEXT_MAX = 4000;
 
 /** Tests point every source at a local stand-in: https://host/path → $BASE/host/path. */
@@ -75,12 +76,24 @@ export function retryAfter(value: string | null, at = Date.now()): number | null
   return Number.isFinite(ms) ? Math.min(86_400_000, Math.max(60_000, ms)) : null;
 }
 
-export async function get(url: string, kind: "json" | "text"): Promise<unknown> {
-  const host = new URL(url).host;
-  const r = await fetch(address(url), { headers: { "User-Agent": UA, Accept: kind === "json" ? "application/json" : "application/rss+xml, text/xml" }, signal: AbortSignal.timeout(25_000) });
+/** `body`: posted as JSON. A long thread takes its time: `timeoutMs`. */
+export async function get(url: string, kind: "json" | "text", { body, timeoutMs = 25_000 }: { body?: object; timeoutMs?: number } = {}): Promise<unknown> {
+  const host = new URL(url).host; // all an error ever names: some addresses hold a key
+  const r = await fetch(address(url), {
+    headers: { "User-Agent": UA, Accept: kind === "json" ? "application/json" : "application/rss+xml, text/xml", ...(body && { "content-type": "application/json" }) },
+    ...(body && { method: "POST", body: JSON.stringify(body) }),
+    signal: AbortSignal.timeout(timeoutMs),
+  });
   if (r.status === 429) throw new SourceError(`${host} asks to be read less often`, "rate_limited", retryAfter(r.headers.get("retry-after")));
   if (!r.ok) throw new SourceError(`${host} answered ${r.status}`, `http_${r.status}`, r.status === 503 ? retryAfter(r.headers.get("retry-after")) : null);
   return kind === "json" ? r.json() : r.text();
+}
+
+/** Jobicy asks automated readers to keep off the start of the hour: waits until its first minute is over. */
+export async function offTheHour(at = new Date()): Promise<void> {
+  const s = at.getUTCMinutes() * 60 + at.getUTCSeconds();
+  const left = s < 75 ? 75 - s : s > 3585 ? 3675 - s : 0;
+  if (left && !process.env.COLDDOOR_FREELANCE_TEST_BASE) await new Promise((r) => setTimeout(r, left * 1000));
 }
 
 const ENTITIES: Record<string, string> = { amp: "&", lt: "<", gt: ">", quot: '"', apos: "'", nbsp: " ", "#39": "'", "#x27": "'", "#x2F": "/", "#47": "/" };
@@ -210,6 +223,7 @@ interface JobicyJob {
 }
 
 export async function fromJobicy(): Promise<Found[]> {
+  await offTheHour();
   const data = (await get("https://jobicy.com/api/jobs?count=100&type=contract", "json")) as { jobs?: JobicyJob[] };
   return (data.jobs ?? []).flatMap((j) => {
     const url = httpUrl(j.url);
