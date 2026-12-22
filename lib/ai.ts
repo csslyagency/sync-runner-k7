@@ -451,6 +451,11 @@ async function call(opts: CallOptions): Promise<{ text: string; model: string }>
 }
 
 /** Like call(), for an answer in a JSON shape. A Gemini answer that doesn't fit the shape also goes to Claude. */
+/** Structured output from the current account's or workspace's own AI: Gemini, with Claude as its backup when set up. */
+export async function aiJson<T>(schema: z.ZodType<T>, opts: Omit<CallOptions, "json">): Promise<{ data: T; model: string }> {
+  return callJson(schema, opts);
+}
+
 async function callJson<T>(schema: z.ZodType<T>, opts: Omit<CallOptions, "json">): Promise<{ data: T; model: string }> {
   let geminiErr: unknown = new Error("Gemini isn't connected");
   if (geminiReady()) {

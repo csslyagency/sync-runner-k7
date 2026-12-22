@@ -411,3 +411,39 @@ export async function saveBusinessProfileAction(...args: Parameters<typeof freel
 export async function setOpportunityStatusAction(...args: Parameters<typeof freelance.setOpportunityStatusAction>) {
   return withUser(() => freelance.setOpportunityStatusAction(...args), { workspace: "freelance" });
 }
+
+export async function writeProposalAction(...args: Parameters<typeof freelance.writeProposalAction>) {
+  return withUser(() => freelance.writeProposalAction(...args), { workspace: "freelance" });
+}
+
+export async function rewriteProposalAction(...args: Parameters<typeof freelance.rewriteProposalAction>) {
+  return withUser(() => freelance.rewriteProposalAction(...args), { workspace: "freelance" });
+}
+
+export async function saveProposalAction(...args: Parameters<typeof freelance.saveProposalAction>) {
+  return withUser(() => freelance.saveProposalAction(...args), { workspace: "freelance" });
+}
+
+export async function markProposalSentAction(...args: Parameters<typeof freelance.markProposalSentAction>) {
+  return withUser(() => freelance.markProposalSentAction(...args), { workspace: "freelance" });
+}
+
+export async function archiveProposalAction(...args: Parameters<typeof freelance.archiveProposalAction>) {
+  return withUser(() => freelance.archiveProposalAction(...args), { workspace: "freelance" });
+}
+
+export async function createClientAction(...args: Parameters<typeof freelance.createClientAction>) {
+  return withUser(() => freelance.createClientAction(...args), { workspace: "freelance" });
+}
+
+export async function updateClientAction(...args: Parameters<typeof freelance.updateClientAction>) {
+  return withUser(() => freelance.updateClientAction(...args), { workspace: "freelance" });
+}
+
+export async function setClientStageAction(...args: Parameters<typeof freelance.setClientStageAction>) {
+  return withUser(() => freelance.setClientStageAction(...args), { workspace: "freelance" });
+}
+
+export async function addClientNoteAction(...args: Parameters<typeof freelance.addClientNoteAction>) {
+  return withUser(() => freelance.addClientNoteAction(...args), { workspace: "freelance" });
+}

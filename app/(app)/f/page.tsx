@@ -2,6 +2,7 @@ import Link from "@/components/Link";
 import { Icon, PageHeader } from "@/components/ui";
 import { getBusinessProfile, profileGaps } from "@/lib/freelance/profile";
 import { opportunityCounts } from "@/lib/freelance/store";
+import { pipelineSummary, stageLabel, type Stage } from "@/lib/freelance/crm";
 import { secretSource } from "@/lib/secrets";
 import { requireFreelance } from "@/lib/session";
 import { PROFILE_TYPES, isProfileType } from "@/lib/workspace-types";
@@ -36,6 +37,11 @@ export default async function FreelanceOverview() {
   const ai = Boolean(secretSource("gemini_api_key") || secretSource("anthropic_api_key"));
   const counts = opportunityCounts();
   const found = Boolean(counts.lastFound);
+  const crm = pipelineSummary();
+  const sums = (m: Record<string, number>) =>
+    Object.entries(m)
+      .map(([cur, n]) => `${cur} ${n.toLocaleString("en", { maximumFractionDigits: 0 })}`)
+      .join(" + ") || "none yet";
   return (
     <div className="space-y-6">
       <PageHeader
@@ -56,6 +62,41 @@ export default async function FreelanceOverview() {
               <p className="mt-1 text-2xl font-semibold tabular-nums">{v}</p>
             </Link>
           ))}
+        </section>
+      )}
+      {crm.total > 0 && (
+        <section className="card p-5 sm:p-6">
+          <div className="flex flex-wrap items-baseline justify-between gap-2">
+            <h2 className="font-semibold">Clients</h2>
+            <Link href="/f/clients" className="text-sm font-medium text-brand-700 underline underline-offset-4">
+              Open the board
+            </Link>
+          </div>
+          <div className="mt-3 flex flex-wrap gap-2 text-sm">
+            {(["proposal_drafted", "submitted", "replied", "meeting", "negotiation", "won", "lost"] as Stage[])
+              .filter((s) => crm.byStage[s])
+              .map((s) => (
+                <span key={s} className="chip border-line bg-white text-ink">
+                  {stageLabel(s)}: {crm.byStage[s]}
+                </span>
+              ))}
+          </div>
+          <p className="mt-3 text-sm text-muted">
+            Quoted, still open (estimates): <strong className="text-ink">{sums(crm.quoted)}</strong>. Confirmed by clients (won): <strong className="text-ink">{sums(crm.confirmed)}</strong>.
+          </p>
+          {crm.due.length > 0 && (
+            <p className="mt-2 text-sm text-amber-800">
+              Follow up today:{" "}
+              {crm.due.slice(0, 5).map((c, i) => (
+                <span key={c.id}>
+                  {i > 0 && ", "}
+                  <Link href={`/f/clients/${c.id}`} className="underline underline-offset-4">
+                    {c.name}
+                  </Link>
+                </span>
+              ))}
+            </p>
+          )}
         </section>
       )}
       <section className="card p-5 sm:p-6">

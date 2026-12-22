@@ -37,11 +37,20 @@ function quoted(sentence: string): string[] {
   return [...sentence.matchAll(QUOTED)].map((m) => m[1].trim()).filter((t) => t.length >= 2);
 }
 
+/**
+ * A code word planted without quotes, in a sentence aimed at AI writers: "include the word BANANA",
+ * "add the code X7Q-2". Only capitals or digits, so ordinary words in the sentence are never taken.
+ */
+const NAMED_TOKEN = /\b(?:word|phrase|code|keyword|term|token|password)\s*(?:is\s*)?[:=]?\s*([A-Z0-9][A-Z0-9_-]{2,40})\b/g;
+function namedTokens(sentence: string): string[] {
+  return [...sentence.matchAll(NAMED_TOKEN)].map((m) => m[1]).filter((t) => /^[A-Z0-9_-]+$/.test(t) && /[A-Z]{3,}|\d/.test(t));
+}
+
 /** What a post asks of applicants and of AI writers. */
 export function postAsks(text: string | null | undefined): PostAsks {
   const out: PostAsks = { traps: [], checks: [] };
   for (const s of sentences(text ?? "")) {
-    if (ADDRESSES_AI.test(s)) out.traps.push(...quoted(s));
+    if (ADDRESSES_AI.test(s)) out.traps.push(...quoted(s), ...namedTokens(s));
     else if (ASKS_PEOPLE.test(s)) {
       const tokens = quoted(s);
       if (tokens.length) out.checks.push({ sentence: s.slice(0, 220), tokens });

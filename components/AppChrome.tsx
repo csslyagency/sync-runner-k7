@@ -36,13 +36,15 @@ const MAIN = ["/dashboard", "/", "/jobs", "/outbox", "/replies", "/settings"];
 const FREELANCE_NAV: typeof NAV = [
   { href: "/f", label: "Overview", short: "Overview", icon: "chart" },
   { href: "/f/opportunities", label: "Opportunities", short: "Work", icon: "briefcase" },
+  { href: "/f/proposals", label: "Proposals", short: "Proposals", icon: "send" },
+  { href: "/f/clients", label: "Clients", short: "Clients", icon: "list" },
   { href: "/f/sources", label: "Job sources", short: "Sources", icon: "globe" },
   { href: "/f/profile", label: "Business profile", short: "Profile", icon: "user" },
   { href: "/f/settings", label: "Settings", short: "Settings", icon: "settings" },
 ];
 const FREELANCE_SECTIONS: Record<string, string> = { "/f": "Freelance & Contractor", "/f/profile": "You" };
-const FREELANCE_TABS = ["/f", "/f/opportunities", "/f/profile", "/f/settings"];
-const FREELANCE_MAIN = ["/f", "/f/opportunities", "/f/profile", "/f/settings"];
+const FREELANCE_TABS = ["/f", "/f/opportunities", "/f/proposals", "/f/clients", "/f/settings"];
+const FREELANCE_MAIN = ["/f", "/f/opportunities", "/f/proposals", "/f/clients"];
 
 /**
  * Fetches the main pages in the background, one at a time, once you've been quiet for a moment. Any

@@ -1,58 +1,16 @@
-import { db, parseJson } from "../db";
-import { tenantBag } from "../tenant";
+import { parseJson } from "../db";
 import { classify, fingerprint, fit, FREELANCE_CLASSES, freshness, riskFlags, type Freshness, type OpportunityClass } from "./classify";
 import type { Budget, Found } from "./fetch";
 import { getBusinessProfile } from "./profile";
+import { freelanceDb } from "./schema";
 
 /**
- * A Freelance & Contractor workspace's opportunities, in its own database. The table is made the
- * first time a freelance workspace uses it, so Regular Jobs databases never get it. One row per
- * listing; the same role from another source is kept once, with every source's link.
+ * A Freelance & Contractor workspace's opportunities, in its own database (lib/freelance/schema.ts:
+ * made only in freelance databases). One row per listing; the same role from another source is
+ * kept once, with every source's link.
  */
 
-const SCHEMA = `
-CREATE TABLE IF NOT EXISTS opportunities (
-  id INTEGER PRIMARY KEY AUTOINCREMENT,
-  source TEXT NOT NULL,
-  external_id TEXT NOT NULL,
-  url TEXT NOT NULL,
-  apply_url TEXT,
-  title TEXT NOT NULL,
-  client TEXT NOT NULL DEFAULT '',
-  description TEXT NOT NULL DEFAULT '',
-  posted_at TEXT,
-  expires_at TEXT,
-  employment TEXT NOT NULL DEFAULT '',
-  tags TEXT NOT NULL DEFAULT '[]',
-  location TEXT NOT NULL DEFAULT '',
-  budget TEXT,
-  class TEXT NOT NULL,
-  confidence REAL NOT NULL,
-  reason TEXT NOT NULL,
-  flags TEXT NOT NULL DEFAULT '[]',
-  score INTEGER,
-  score_why TEXT NOT NULL DEFAULT '[]',
-  fingerprint TEXT NOT NULL,
-  also_on TEXT NOT NULL DEFAULT '[]',
-  status TEXT NOT NULL DEFAULT 'new' CHECK (status IN ('new', 'saved', 'dismissed', 'applied')),
-  first_seen_at TEXT NOT NULL,
-  updated_at TEXT NOT NULL,
-  UNIQUE (source, external_id)
-);
-CREATE INDEX IF NOT EXISTS opportunities_list ON opportunities (status, posted_at);
-CREATE INDEX IF NOT EXISTS opportunities_fingerprint ON opportunities (fingerprint);
-`;
-
-type Bag = { __flOppReady?: boolean };
-function conn() {
-  const c = db();
-  const bag = tenantBag<Bag>();
-  if (!bag.__flOppReady) {
-    c.exec(SCHEMA);
-    bag.__flOppReady = true;
-  }
-  return c;
-}
+const conn = freelanceDb;
 
 export type OpportunityStatus = "new" | "saved" | "dismissed" | "applied";
 
@@ -283,4 +241,9 @@ export function opportunityCounts(): { open: number; fresh: number; saved: numbe
   const byClass = Object.fromEntries((c.prepare("SELECT class, COUNT(*) AS n FROM opportunities WHERE status = 'new' GROUP BY class").all() as { class: string; n: number }[]).map((x) => [x.class, x.n]));
   const bySource = Object.fromEntries((c.prepare("SELECT source, COUNT(*) AS n FROM opportunities WHERE status = 'new' GROUP BY source").all() as { source: string; n: number }[]).map((x) => [x.source, x.n]));
   return { open: r.open ?? 0, fresh: r.fresh ?? 0, saved: r.saved ?? 0, applied: r.applied ?? 0, byClass, bySource, lastFound: r.last };
+}
+
+export function getOpportunity(id: number): Opportunity | null {
+  const r = conn().prepare("SELECT * FROM opportunities WHERE id = ?").get(id) as Row | undefined;
+  return r ? fromRow(r) : null;
 }

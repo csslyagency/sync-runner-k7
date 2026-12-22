@@ -1,7 +1,7 @@
 "use client";
 
-import { useTransition } from "react";
-import { setOpportunityStatusAction } from "@/app/actions";
+import { useState, useTransition } from "react";
+import { setOpportunityStatusAction, writeProposalAction } from "@/app/actions";
 import { CLASS_LABEL, FRESHNESS_LABEL } from "@/lib/freelance/classify";
 import type { Opportunity } from "@/lib/freelance/store";
 import { Icon, Spinner } from "./ui";
@@ -35,7 +35,15 @@ const TONE: Record<string, string> = {
 /** One listing: the source's own link (each source asks for it), what kind of work, why it fits. */
 export function OpportunityCard({ o }: { o: Opportunity }) {
   const [pending, start] = useTransition();
+  const [writing, startWriting] = useTransition();
+  const [problem, setProblem] = useState<string | null>(null);
   const set = (status: string) => start(() => setOpportunityStatusAction(o.id, status));
+  const write = () =>
+    startWriting(async () => {
+      setProblem(null);
+      const why = await writeProposalAction(o.id); // opens the editor when it's written
+      if (why) setProblem(why);
+    });
   const source = SOURCE_NAME[o.source] ?? o.source;
   const pay = money(o.budget);
   return (
@@ -70,6 +78,12 @@ export function OpportunityCard({ o }: { o: Opportunity }) {
           {o.source === "hn" ? "Read the post" : "Open and apply"}
           <Icon name="external" className="h-3.5 w-3.5" />
         </a>
+        {o.status !== "applied" && o.status !== "dismissed" && (
+          <button type="button" className="btn btn-sm" disabled={writing} aria-busy={writing || undefined} onClick={write}>
+            {writing ? <Spinner /> : <Icon name="sparkles" className="h-3.5 w-3.5" />}
+            {writing ? "Writing a proposal (about 15 s)…" : "Write a proposal"}
+          </button>
+        )}
         {o.status !== "saved" && (
           <button type="button" className="btn btn-sm" disabled={pending} onClick={() => set("saved")}>
             {pending && <Spinner />}
@@ -112,6 +126,7 @@ export function OpportunityCard({ o }: { o: Opportunity }) {
           )}
         </span>
       </div>
+      {problem && <p className="mt-2 text-sm text-red-700">{problem}</p>}
     </li>
   );
 }

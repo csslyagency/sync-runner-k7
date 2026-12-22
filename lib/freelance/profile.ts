@@ -100,7 +100,7 @@ const items = (v: unknown, max: number): PortfolioItem[] =>
 export function profileFromForm(form: FormData): { profile: BusinessProfile } | { error: string } {
   const email = text(form.get("email"), 200);
   if (email && !/^[^@\s]+@[^@\s]+\.[a-z]{2,}$/i.test(email)) return { error: "That business email doesn't look right." };
-  const currency = text(form.get("currency"), 3).toUpperCase() || "USD";
+  const currency = text(form.get("currency"), 12).toUpperCase() || "USD";
   if (!/^[A-Z]{3}$/.test(currency)) return { error: "Currency is a three-letter code, like USD, EUR or INR." };
   const money = (k: string) => {
     const raw = text(form.get(k), 40);

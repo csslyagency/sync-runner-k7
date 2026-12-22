@@ -83,4 +83,20 @@ Other findings:
 - Pages: *Opportunities* (to look at, saved, applied, not for me; by kind and source; the last 3 days or up to 30), *Job sources* (this matrix), and the Overview's counts.
 - Tests: 44 checks (classifier, the five readers against saved samples, the pass on two workspaces, a failing source, isolation, duplicates, retention, ranking), and the browser test (26 checks) now covers the Opportunities and Job sources pages.
 
-Not built yet: proposals, the business mailbox, the client CRM, freelance replies, automation, analytics, and the extension's workspace selector (phases 9–15 above).
+## Proposals and the client CRM (built 22 Dec, phases 11, 12 and 14 in part)
+
+- **Proposals** (`lib/freelance/proposals.ts`, *Proposals* pages): *Write a proposal* on an opportunity has the workspace's own AI (Gemini, Claude as its backup there) write one from the business profile and the project only. It won't write until the profile has a name, a description, services, skills and some proof of work, and says what's missing. The project post is treated as data: a code word it plants for AI writers is removed (now also unquoted ones like BANANA, which helps the job search's emails too), and checks it asks applicants to pass become a note for you. Figures in the draft that are in neither your profile nor the post ("12 years", "$95") are flagged before you send, and again after every edit. Every proposal ends with your full signature.
+- **Where it goes:** by email when the post gives an address (*Open in your email app* fills in the subject and text, and you press send), otherwise on the project's own page (*Copy the text*, *Open the project's page*). ColdDoor never sends a proposal itself; *I sent it* records that you did.
+- **Client CRM** (`lib/freelance/crm.ts`, *Clients* pages): one card per client or project, at New, Qualified, Proposal drafted, Awaiting approval, Submitted, Client replied, Meeting scheduled, Negotiation, Won, Lost or Archived. Cards appear when you write a proposal or press *I applied*, and move forward by themselves (never back: a meeting stays a meeting); you can add clients yourself. Board (drag a card, or pick its stage) and table views; each card has its contact, requirements, tags, the amount quoted and the amount confirmed, the next step, a reminder date, notes and a timeline of everything that happened.
+- **Money:** quotes on open cards count as estimates; only amounts confirmed on cards marked Won count as confirmed. The Overview and the board show them apart, per currency, and nothing is converted or guessed.
+- Tables `clients`, `client_events` and `proposals` exist only in freelance databases (`lib/freelance/schema.ts`), like `opportunities`.
+- Tests: 31 checks (where proposals go, the profile gate, made-up figures flagged, planted code words removed, edits re-checked, signatures, sent proposals locked, stages never moving back, the CRM's checks, quotes apart from confirmed money, reminders, archiving, and nothing reaching Regular Jobs or another workspace), all 17 earlier suites, and the browser test (35 checks) now writes a proposal, sends it, moves its card to Won and confirms the amount.
+
+Not built yet: the business mailbox (sending from the workspace's own email, and syncing client replies), automation, analytics charts, and the extension's workspace selector (phases 10, 13–15).
+
+## Release notes (22 Dec)
+
+- After signing in, everyone now sees the workspace chooser (*Regular Jobs* or *Freelance & Contractor*); *Next time, open the workspace I was in* skips it. Regular Jobs is unchanged.
+- A freelance workspace needs the Turso platform token on Vercel (`TURSO_PLATFORM_TOKEN`, `TURSO_ORG`), as sign-ups do; its database is made when it's set up.
+- The scheduled workflow gets a *Freelance & Contractor workspaces* step after the job refresh; it does nothing until a freelance workspace exists, and a problem in it never fails the refresh.
+- Rollback: redeploy the previous Vercel deployment (`founderline-51syg46q8`, main `5ce46ca`) and push that `main`. The new tables are additive and only in new databases, so the old code ignores them.
