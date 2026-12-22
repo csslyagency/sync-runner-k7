@@ -10,7 +10,7 @@ export async function GET(req: Request) {
   if (!multiUser()) return NextResponse.redirect(new URL("/login", url), 303);
   const asked = url.searchParams.get("from");
   const from: GoogleFrom = asked === "signup" ? "signup" : asked === "account" ? "account" : "login";
-  const fallback = from === "account" ? "/account" : "/dashboard";
+  const fallback = from === "account" ? "/account" : "/start";
   const nextAsked = url.searchParams.get("next");
   const next = !nextAsked || nextAsked === "/" ? fallback : safePath(nextAsked, fallback);
 

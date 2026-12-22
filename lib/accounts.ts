@@ -63,6 +63,28 @@ CREATE TABLE IF NOT EXISTS extension_keys (
   last_used_at TEXT
 );
 CREATE INDEX IF NOT EXISTS extension_keys_user ON extension_keys (user_id);
+-- workspaces (lib/workspaces.ts): a person's Regular Jobs workspace is their own database (users.db_url,
+-- no row here); every other workspace (Freelance & Contractor) has a database of its own and a row here
+CREATE TABLE IF NOT EXISTS workspaces (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  kind TEXT NOT NULL CHECK (kind IN ('freelance')),
+  name TEXT NOT NULL,
+  profile_type TEXT,
+  owner_user_id INTEGER NOT NULL,
+  db_name TEXT NOT NULL UNIQUE,
+  db_url TEXT NOT NULL,
+  secret_material TEXT,
+  created_at TEXT NOT NULL,
+  archived_at TEXT
+);
+CREATE TABLE IF NOT EXISTS workspace_members (
+  workspace_id INTEGER NOT NULL,
+  user_id INTEGER NOT NULL,
+  role TEXT NOT NULL DEFAULT 'owner' CHECK (role IN ('owner', 'member')),
+  created_at TEXT NOT NULL,
+  PRIMARY KEY (workspace_id, user_id)
+);
+CREATE INDEX IF NOT EXISTS workspace_members_user ON workspace_members (user_id);
 -- "Forgot password": an HMAC of the emailed 6-digit code and its limits (lib/password-reset.ts)
 CREATE TABLE IF NOT EXISTS password_resets (
   user_id INTEGER PRIMARY KEY,
@@ -278,13 +300,17 @@ async function turso<T>(path: string, init: { method?: string; body?: unknown } 
   return json as T;
 }
 
-/** A new database for a new account: a copy of the job catalogue, so it starts with every job. */
-export async function createPersonalDatabase(): Promise<{ name: string; url: string }> {
-  const name = `fl-u-${crypto.randomBytes(5).toString("hex")}`;
+/**
+ * A new database for a new account: a copy of the job catalogue, so it starts with every job. A
+ * workspace's database (`fl-w-…`, lib/workspaces.ts) starts empty instead: its opportunities come
+ * from its own pipeline.
+ */
+export async function createPersonalDatabase({ workspace = false }: { workspace?: boolean } = {}): Promise<{ name: string; url: string }> {
+  const name = `${workspace ? "fl-w" : "fl-u"}-${crypto.randomBytes(5).toString("hex")}`;
   // local tests only (never on Vercel): new accounts get a file database in this folder
   const localDir = process.env.FOUNDERLINE_LOCAL_ACCOUNT_DIR?.trim();
   if (localDir && !process.env.VERCEL) return { name, url: path.join(localDir, `${name}.db`) };
-  const catalog = process.env.FOUNDERLINE_CATALOG_DB?.trim();
+  const catalog = workspace ? "" : process.env.FOUNDERLINE_CATALOG_DB?.trim();
   const res = await turso<{ database?: { Hostname?: string; Name?: string } }>("/databases", {
     method: "POST",
     body: { name, group: process.env.TURSO_GROUP?.trim() || "default", ...(catalog ? { seed: { type: "database", name: catalog } } : {}) },
@@ -481,6 +507,14 @@ export async function deleteAccount(id: number): Promise<void> {
   if (!u) return;
   if (u.role === "admin" && listUsers().filter((x) => x.role === "admin" && x.status === "active").length <= 1) throw new AccountError("You can't delete the last owner.");
   if (/^fl-u-[a-f0-9]+$/.test(u.db_name)) await dropPersonalDatabase(u.db_name);
+  // the workspaces they own go with them (their databases too); memberships elsewhere are removed
+  const owned = homeDb().prepare("SELECT id, db_name FROM workspaces WHERE owner_user_id = ?").all(id) as { id: number; db_name: string }[];
+  for (const w of owned) {
+    if (/^fl-w-[a-f0-9]+$/.test(w.db_name)) await dropPersonalDatabase(w.db_name);
+    homeDb().prepare("DELETE FROM workspace_members WHERE workspace_id = ?").run(w.id);
+    homeDb().prepare("DELETE FROM workspaces WHERE id = ?").run(w.id);
+  }
+  homeDb().prepare("DELETE FROM workspace_members WHERE user_id = ?").run(id);
   homeDb().prepare("DELETE FROM extension_keys WHERE user_id = ?").run(id);
   homeDb().prepare("DELETE FROM password_resets WHERE user_id = ?").run(id);
   homeDb().prepare("DELETE FROM users WHERE id = ?").run(id);
