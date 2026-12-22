@@ -407,3 +407,7 @@ export async function archiveWorkspaceAction() {
 export async function saveBusinessProfileAction(...args: Parameters<typeof freelance.saveBusinessProfileAction>) {
   return withUser(() => freelance.saveBusinessProfileAction(...args), { workspace: "freelance" });
 }
+
+export async function setOpportunityStatusAction(...args: Parameters<typeof freelance.setOpportunityStatusAction>) {
+  return withUser(() => freelance.setOpportunityStatusAction(...args), { workspace: "freelance" });
+}

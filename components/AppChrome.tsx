@@ -35,12 +35,14 @@ const MAIN = ["/dashboard", "/", "/jobs", "/outbox", "/replies", "/settings"];
 // a Freelance & Contractor workspace (lib/workspaces.ts) has its own pages under /f: only the ones built so far
 const FREELANCE_NAV: typeof NAV = [
   { href: "/f", label: "Overview", short: "Overview", icon: "chart" },
+  { href: "/f/opportunities", label: "Opportunities", short: "Work", icon: "briefcase" },
+  { href: "/f/sources", label: "Job sources", short: "Sources", icon: "globe" },
   { href: "/f/profile", label: "Business profile", short: "Profile", icon: "user" },
   { href: "/f/settings", label: "Settings", short: "Settings", icon: "settings" },
 ];
-const FREELANCE_SECTIONS: Record<string, string> = { "/f": "Freelance & Contractor" };
-const FREELANCE_TABS = ["/f", "/f/profile", "/f/settings"];
-const FREELANCE_MAIN = ["/f", "/f/profile", "/f/settings"];
+const FREELANCE_SECTIONS: Record<string, string> = { "/f": "Freelance & Contractor", "/f/profile": "You" };
+const FREELANCE_TABS = ["/f", "/f/opportunities", "/f/profile", "/f/settings"];
+const FREELANCE_MAIN = ["/f", "/f/opportunities", "/f/profile", "/f/settings"];
 
 /**
  * Fetches the main pages in the background, one at a time, once you've been quiet for a moment. Any

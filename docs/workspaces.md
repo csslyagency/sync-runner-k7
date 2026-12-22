@@ -46,6 +46,41 @@ Risks found: everything assumed one product per database (pages, actions, schedu
 - **Paid services:** X's search API is paid; nothing paid is switched on without your yes.
 - **Release:** this branch isn't deployed. It needs the Turso platform token on Vercel (already there for sign-ups) and nothing else.
 
-## Platform capability matrix
+## Platform capability matrix (checked 22 Dec 2026)
 
-Being researched from the platforms' own developer documentation and terms; added here when checked. Until a source is built and tested it's listed as *not integrated*.
+Checked against each platform's own developer pages and terms, with a few read-only requests to the public feeds (no sign-ups, no credentials). The same list is in the app (*Job sources*, `lib/freelance/sources.ts`).
+
+| Platform | What's there | Access | Status |
+|---|---|---|---|
+| Himalayas | Remote contractor and part-time roles | Public jobs API; keep its application link, link to Himalayas, remove expired roles | **Read automatically** (hourly) |
+| Jobicy | Remote contract roles | Public API, at most hourly; credit with a link, Apply goes to Jobicy's job page | **Read automatically** (hourly) |
+| Remote OK | Remote roles, a few contract or part-time | Public API; link back (followed) and name Remote OK; no logo | **Read automatically** (hourly) |
+| We Work Remotely | Remote roles, about a fifth contract | Public RSS; listings link back to WWR (its API is partner-only) | **Read automatically** (hourly) |
+| Hacker News | Contract, freelance, part-time and consulting posts in *Who is hiring?*; *SEEKING FREELANCER* posts | Official Firebase and Algolia APIs | **Read automatically** (every 6 h) |
+| Upwork | Projects | GraphQL API with a key Upwork approves after review; job RSS ended in 2024; personal use, no caching over 24 h; proposals cost Connects | Needs your credentials |
+| Freelancer.com | Projects, contests | API with an app token, and its user agreement wants written permission for automated access; bids limited, extras paid | Needs credentials and permission |
+| Discord | Job channels | A bot each server's admins add; message text needs a privileged setting | Needs credentials |
+| X | Hiring posts | Search API paid per post read; commercial use needs the enterprise plan | Needs credentials, paid: not switched on |
+| Product Hunt | Launches (possible clients), no jobs | Developer token, non-commercial by default | Needs credentials |
+| Fiverr, Guru, Malt, Workana, Truelancer, Twine, Flexiple, Lemon.io, Gun.io, Indie Hackers, Instahyre | Projects, vetted roles, posts | No public feed (or a licence needed) | Manual only |
+| Reddit | [Hiring] posts (r/forhire and others) | No new API access since late 2026, RSS ended, public API closing in 2027 | Not possible |
+| LinkedIn, Toptal, Contra, PeoplePerHour, Arc.dev, Braintrust, Wellfound, Indeed, Naukri, Cutshort | Jobs, projects | Their terms forbid scrapers, robots or automated access | Not allowed |
+| Remotive | Remote roles | Its free API may not be shown behind a sign-in (ColdDoor needs one), and listed only 13 roles | Not used |
+| GitHub issue job boards | Mostly Brazilian roles (PJ = contractor) | Public API | Possible later (narrow audience) |
+
+Other findings:
+
+- **Hacker News's freelancer thread** is posted by a regular member now and had no *SEEKING FREELANCER* posts in December 2026; the monthly *Who is hiring?* thread is the better source (20 of its 228 posts said contract, freelance, part-time or consulting in their first line).
+- **Reference resources:** `akhilsiraswal/job-monitor` (a GitHub Actions bot reading ATS boards every 20 minutes) has no licence, so its code isn't reused; ColdDoor already reads the same boards. The mindcase.co list is gathered from LinkedIn and its terms make the reuser responsible for LinkedIn's rules, so it isn't used. monid.ai is a people-search and email-lookup API (a key, 30 free calls a day; its terms page wasn't reachable), not a jobs source; not used.
+- **Polling:** the integrated sources are read hourly at most (Hacker News every 6 hours), each by itself: more often gains nothing (their feeds update hourly) and some ask for no more.
+
+## Freelance discovery (built 22 Dec, phases 5–7 in part)
+
+- `lib/freelance/fetch.ts`: one reader per integrated source, keeping the source's own link on every listing; their text is third-party content, kept as plain text and never followed as an instruction.
+- `lib/freelance/classify.ts`: the kind of work by rules (the source's own label first, then the title, then clear words in the text), with a confidence and a reason; full-time roles and internships stay out; posts that contradict their label are kept as *Unclear* for you to judge. Warning signs (a fee from you, crypto pay, chat-app-only contact, requests for documents or bank details) are shown on the listing. Freshness from the posting time (just posted, within the hour, … older). Fit against the business profile's skills and services, with the reasons.
+- `lib/freelance/store.ts`: each workspace's listings in its own database (`opportunities`, made only in freelance databases); the same role from another source is kept once with both links; expired ones and ones older than 30 days go unless saved or applied.
+- `scripts/freelance-pass.ts`, its own step in the scheduled workflow (`continue-on-error`, so it can't fail the job refresh): reads the sources that are due once and gives every open freelance workspace the new listings; logs counts only.
+- Pages: *Opportunities* (to look at, saved, applied, not for me; by kind and source; the last 3 days or up to 30), *Job sources* (this matrix), and the Overview's counts.
+- Tests: 44 checks (classifier, the five readers against saved samples, the pass on two workspaces, a failing source, isolation, duplicates, retention, ranking), and the browser test (26 checks) now covers the Opportunities and Job sources pages.
+
+Not built yet: proposals, the business mailbox, the client CRM, freelance replies, automation, analytics, and the extension's workspace selector (phases 9–15 above).

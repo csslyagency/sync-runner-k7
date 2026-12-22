@@ -77,6 +77,16 @@ jobs:
           else
             npx tsx scripts/ingest.ts hn boards apis funding directory --autopilot
           fi
+      # Freelance & Contractor workspaces (lib/workspaces.ts): their own step, so a problem in one never
+      # fails the other; each source is read no more often than it asks (lib/freelance/sources.ts)
+      - name: Freelance & Contractor workspaces
+        if: ${{ !cancelled() && vars.FOUNDERLINE_MULTI_USER == '1' }}
+        continue-on-error: true
+        env:
+          FOUNDERLINE_MULTI_USER: "1"
+          FOUNDERLINE_HOME_DB_URL: ${{ secrets.FOUNDERLINE_HOME_DB_URL }}
+          FOUNDERLINE_GROUP_TOKEN: ${{ secrets.FOUNDERLINE_GROUP_TOKEN }}
+        run: npx tsx scripts/freelance-pass.ts
       - uses: actions/cache/save@v4
         if: always() && hashFiles('data/directory.db') != ''
         with:

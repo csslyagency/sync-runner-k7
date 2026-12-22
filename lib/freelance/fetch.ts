@@ -1,0 +1,369 @@
+/**
+ * Readers for the freelance sources that allow it (lib/freelance/sources.ts): one request each per
+ * pass, at most as often as each source asks. What comes back is a third party's text: it's kept
+ * as plain text, shown as text, and never followed as an instruction.
+ */
+
+export interface Budget {
+  min: number | null;
+  max: number | null;
+  currency: string | null;
+  /** hour, day, week, month, year or project, as the post says */
+  period: string | null;
+}
+
+export interface Found {
+  source: string;
+  /** the source's own id for it */
+  externalId: string;
+  /** the listing on the source's own site (every listing links back there) */
+  url: string;
+  /** where to apply, when the source gives a separate link */
+  applyUrl: string | null;
+  title: string;
+  client: string;
+  /** plain text, shortened */
+  text: string;
+  postedAt: string | null;
+  expiresAt: string | null;
+  /** the kind of work as the source labels it (Contractor, Contract, Part Time…) */
+  employment: string;
+  tags: string[];
+  location: string;
+  /** only when the post gives one; never estimated */
+  budget: Budget | null;
+}
+
+const UA = "ColdDoor/1.0 (job discovery; https://colddoor.vercel.app)";
+const TEXT_MAX = 4000;
+
+/** Tests point every source at a local stand-in: https://host/path → $BASE/host/path. */
+function address(url: string): string {
+  const base = process.env.COLDDOOR_FREELANCE_TEST_BASE?.trim();
+  if (!base) return url;
+  const u = new URL(url);
+  return `${base}/${u.host}${u.pathname}${u.search}`;
+}
+
+async function get(url: string, kind: "json" | "text"): Promise<unknown> {
+  const r = await fetch(address(url), { headers: { "User-Agent": UA, Accept: kind === "json" ? "application/json" : "application/rss+xml, text/xml" }, signal: AbortSignal.timeout(25_000) });
+  if (!r.ok) throw new Error(`${new URL(url).host} answered ${r.status}`);
+  return kind === "json" ? r.json() : r.text();
+}
+
+const ENTITIES: Record<string, string> = { amp: "&", lt: "<", gt: ">", quot: '"', apos: "'", nbsp: " ", "#39": "'", "#x27": "'", "#x2F": "/", "#47": "/" };
+export function decodeEntities(s: string): string {
+  return s.replace(/&(#x[0-9a-f]+|#\d+|[a-z]+);/gi, (m, e: string) => {
+    if (ENTITIES[e] !== undefined) return ENTITIES[e];
+    if (/^#x/i.test(e)) return String.fromCodePoint(parseInt(e.slice(2), 16) || 32);
+    if (/^#\d/.test(e)) return String.fromCodePoint(Number(e.slice(1)) || 32);
+    return m;
+  });
+}
+
+/** HTML to plain text: tags dropped (breaks kept as line ends), entities decoded, spaces tidied. */
+export function plainText(html: string, max = TEXT_MAX): string {
+  const text = decodeEntities(
+    String(html ?? "")
+      .replace(/<!\[CDATA\[([\s\S]*?)\]\]>/g, "$1")
+      .replace(/<(script|style)[\s\S]*?<\/\1>/gi, " ")
+      .replace(/<(br|\/p|\/li|\/div|\/h\d)\s*\/?>/gi, "\n")
+      .replace(/<p[^>]*>/gi, "\n")
+      .replace(/<[^>]+>/g, " "),
+  )
+    .replace(/[ \t\f\v ]+/g, " ")
+    .replace(/ *\n */g, "\n")
+    .replace(/\n{3,}/g, "\n\n")
+    .trim();
+  return text.length > max ? `${text.slice(0, max - 1)}…` : text;
+}
+
+const iso = (v: unknown): string | null => {
+  if (v === null || v === undefined || v === "") return null;
+  const n = typeof v === "number" ? v : /^\d+$/.test(String(v)) ? Number(v) : NaN;
+  const t = Number.isFinite(n) ? (n < 1e12 ? n * 1000 : n) : Date.parse(String(v));
+  return Number.isFinite(t) && t > 0 ? new Date(t).toISOString() : null;
+};
+const money = (v: unknown): number | null => {
+  const n = Number(v);
+  return Number.isFinite(n) && n > 0 ? n : null;
+};
+const budget = (min: unknown, max: unknown, currency: unknown, period: unknown): Budget | null => {
+  const lo = money(min);
+  const hi = money(max);
+  if (lo === null && hi === null) return null;
+  const p = String(period ?? "").toLowerCase();
+  const per = /hour/.test(p) ? "hour" : /day/.test(p) ? "day" : /week/.test(p) ? "week" : /month/.test(p) ? "month" : /year|annual/.test(p) ? "year" : /project|fixed/.test(p) ? "project" : null;
+  return { min: lo, max: hi, currency: currency ? String(currency).toUpperCase().slice(0, 3) : null, period: per };
+};
+const words = (xs: unknown): string[] =>
+  (Array.isArray(xs) ? xs : [])
+    .map((x) => String(x ?? "").replace(/-/g, " ").trim())
+    .filter(Boolean)
+    .slice(0, 12);
+const httpUrl = (v: unknown): string | null => {
+  try {
+    const u = new URL(String(v ?? ""));
+    return u.protocol === "https:" || u.protocol === "http:" ? u.toString() : null;
+  } catch {
+    return null;
+  }
+};
+
+// ---------------------------------------------------------------- Himalayas
+
+interface HimalayasJob {
+  title?: string;
+  excerpt?: string;
+  description?: string;
+  companyName?: string;
+  employmentType?: string;
+  categories?: string[];
+  guid?: string;
+  applicationLink?: string;
+  minSalary?: number | null;
+  maxSalary?: number | null;
+  currency?: string;
+  salaryPeriod?: string;
+  locationRestrictions?: string[];
+  pubDate?: number;
+  expiryDate?: number;
+}
+
+export async function fromHimalayas(): Promise<Found[]> {
+  const out: Found[] = [];
+  for (const type of ["Contractor", "Part Time"]) {
+    const data = (await get(`https://himalayas.app/jobs/api/search?employment_type=${encodeURIComponent(type)}&sort=recent&page=1`, "json")) as { jobs?: HimalayasJob[] };
+    for (const j of data.jobs ?? []) {
+      const url = httpUrl(j.guid);
+      if (!url || !j.title) continue;
+      out.push({
+        source: "himalayas",
+        externalId: url,
+        url,
+        applyUrl: httpUrl(j.applicationLink),
+        title: plainText(j.title, 200),
+        client: plainText(j.companyName ?? "", 120),
+        text: plainText(`${j.excerpt ?? ""}\n\n${j.description ?? ""}`),
+        postedAt: iso(j.pubDate),
+        expiresAt: iso(j.expiryDate),
+        employment: j.employmentType ?? type,
+        tags: words(j.categories),
+        location: (j.locationRestrictions ?? []).join(", ") || "Anywhere",
+        budget: budget(j.minSalary, j.maxSalary, j.currency, j.salaryPeriod),
+      });
+    }
+  }
+  return out;
+}
+
+// ---------------------------------------------------------------- Jobicy
+
+interface JobicyJob {
+  id?: number | string;
+  url?: string;
+  jobTitle?: string;
+  companyName?: string;
+  jobIndustry?: string[];
+  jobType?: string[];
+  jobGeo?: string;
+  jobExcerpt?: string;
+  jobDescription?: string;
+  pubDate?: string;
+  expiryDate?: string;
+  salaryMin?: number;
+  salaryMax?: number;
+  salaryCurrency?: string;
+  salaryPeriod?: string;
+}
+
+export async function fromJobicy(): Promise<Found[]> {
+  const data = (await get("https://jobicy.com/api/jobs?count=100&type=contract", "json")) as { jobs?: JobicyJob[] };
+  return (data.jobs ?? []).flatMap((j) => {
+    const url = httpUrl(j.url);
+    if (!url || !j.jobTitle || j.id === undefined) return [];
+    return [
+      {
+        source: "jobicy",
+        externalId: String(j.id),
+        url,
+        applyUrl: null, // Jobicy asks that Apply goes to its job page
+        title: plainText(j.jobTitle, 200),
+        client: plainText(j.companyName ?? "", 120),
+        text: plainText(`${j.jobExcerpt ?? ""}\n\n${j.jobDescription ?? ""}`),
+        postedAt: iso(j.pubDate),
+        expiresAt: iso(j.expiryDate),
+        employment: (j.jobType ?? []).join(", "),
+        tags: words(j.jobIndustry),
+        location: j.jobGeo ?? "",
+        budget: budget(j.salaryMin, j.salaryMax, j.salaryCurrency, j.salaryPeriod),
+      },
+    ];
+  });
+}
+
+// ---------------------------------------------------------------- Remote OK
+
+interface RemoteOkJob {
+  id?: string | number;
+  url?: string;
+  position?: string;
+  company?: string;
+  description?: string;
+  date?: string;
+  tags?: string[];
+  location?: string;
+  salary_min?: number;
+  salary_max?: number;
+  legal?: string;
+}
+
+export async function fromRemoteOk(): Promise<Found[]> {
+  const data = (await get("https://remoteok.com/api", "json")) as RemoteOkJob[];
+  return (Array.isArray(data) ? data : []).flatMap((j) => {
+    if (j.legal !== undefined) return []; // the first entry is Remote OK's terms
+    const url = httpUrl(j.url);
+    if (!url || !j.position || j.id === undefined) return [];
+    const tags = words(j.tags);
+    const kind = tags.find((t) => /^(contract|contractor|freelance|part time|consulting)$/i.test(t)) ?? "";
+    return [
+      {
+        source: "remoteok",
+        externalId: String(j.id),
+        url,
+        applyUrl: null, // Remote OK asks for a link back to its own page
+        title: plainText(j.position, 200),
+        client: plainText(j.company ?? "", 120),
+        text: plainText(j.description ?? ""),
+        postedAt: iso(j.date),
+        expiresAt: null,
+        employment: kind,
+        tags,
+        location: j.location ?? "",
+        budget: budget(j.salary_min, j.salary_max, "USD", "year"),
+      },
+    ];
+  });
+}
+
+// ---------------------------------------------------------------- We Work Remotely (RSS)
+
+const tag = (item: string, name: string) => {
+  const m = new RegExp(`<${name}[^>]*>([\\s\\S]*?)</${name}>`).exec(item);
+  return m ? decodeEntities(m[1].replace(/<!\[CDATA\[([\s\S]*?)\]\]>/g, "$1")).trim() : "";
+};
+
+export async function fromWeWorkRemotely(): Promise<Found[]> {
+  const xml = String(await get("https://weworkremotely.com/remote-jobs.rss", "text"));
+  return [...xml.matchAll(/<item>([\s\S]*?)<\/item>/g)].flatMap(([, item]) => {
+    const url = httpUrl(tag(item, "link") || tag(item, "guid"));
+    const full = tag(item, "title");
+    if (!url || !full) return [];
+    const cut = full.indexOf(": ");
+    return [
+      {
+        source: "weworkremotely",
+        externalId: url,
+        url,
+        applyUrl: null, // links go back to We Work Remotely
+        title: plainText(cut > 0 ? full.slice(cut + 2) : full, 200),
+        client: plainText(cut > 0 ? full.slice(0, cut) : "", 120),
+        text: plainText(tag(item, "description")),
+        postedAt: iso(tag(item, "pubDate")),
+        expiresAt: iso(tag(item, "expires_at")),
+        employment: tag(item, "type"),
+        tags: tag(item, "skills")
+          .split(/,\s*|\s+and\s+/)
+          .map((s) => s.trim())
+          .filter(Boolean)
+          .slice(0, 12),
+        location: tag(item, "region"),
+        budget: null,
+      },
+    ];
+  });
+}
+
+// ---------------------------------------------------------------- Hacker News
+
+interface HnHit {
+  objectID: string;
+  title: string;
+  created_at_i: number;
+  num_comments?: number;
+}
+interface HnItem {
+  id: number;
+  text?: string | null;
+  created_at_i?: number;
+  author?: string;
+  children?: HnItem[];
+}
+
+const ALGOLIA = "https://hn.algolia.com/api/v1";
+
+async function newestThread(query: string, title: RegExp, extra = ""): Promise<HnHit | null> {
+  const data = (await get(`${ALGOLIA}/search_by_date?tags=story${extra}&query=${encodeURIComponent(query)}&hitsPerPage=10`, "json")) as { hits?: HnHit[] };
+  const hits = (data.hits ?? []).filter((h) => title.test(h.title ?? ""));
+  if (!hits.length) return null;
+  // the newest month; two threads for one month: the busier one
+  const month = (h: HnHit) => /\(([^)]+)\)/.exec(h.title)?.[1] ?? "";
+  hits.sort((a, b) => b.created_at_i - a.created_at_i);
+  const same = hits.filter((h) => month(h) === month(hits[0]));
+  return same.sort((a, b) => (b.num_comments ?? 0) - (a.num_comments ?? 0))[0];
+}
+
+/** The posts in a monthly thread that ask for contract, freelance, part-time or consulting work. */
+function hnPosts(thread: HnItem, keep: (first: string) => string | null): Found[] {
+  return (thread.children ?? []).flatMap((c) => {
+    if (!c.text || !c.id) return [];
+    const text = plainText(c.text);
+    const first = text.split("\n")[0].trim();
+    const employment = keep(first);
+    if (employment === null) return [];
+    const parts = first.split("|").map((s) => s.trim()).filter(Boolean);
+    const url = `https://news.ycombinator.com/item?id=${c.id}`;
+    return [
+      {
+        source: "hn",
+        externalId: String(c.id),
+        url,
+        applyUrl: null, // the post says how
+        title: (parts.length > 1 ? parts.slice(0, 3).join(" · ") : first).slice(0, 200),
+        client: parts.length > 1 ? parts[0].slice(0, 120) : "",
+        text,
+        postedAt: c.created_at_i ? new Date(c.created_at_i * 1000).toISOString() : null,
+        expiresAt: null,
+        employment,
+        tags: [],
+        location: parts.find((p) => /\b(remote|onsite|on-site|hybrid)\b/i.test(p))?.slice(0, 120) ?? "",
+        budget: null,
+      },
+    ];
+  });
+}
+
+export async function fromHackerNews(): Promise<Found[]> {
+  const out: Found[] = [];
+  const hiring = await newestThread("hiring", /^Ask HN: Who is hiring\? \(/, ",author_whoishiring");
+  if (hiring) {
+    const thread = (await get(`${ALGOLIA}/items/${hiring.objectID}`, "json")) as HnItem;
+    const kind = /\b(contract(or)?|freelance|part[- ]time|consult(ing|ant)?|fractional)\b/i;
+    out.push(...hnPosts(thread, (first) => kind.exec(first)?.[0] ?? null));
+  }
+  const free = await newestThread('"Freelancer? Seeking freelancer?"', /^Ask HN: Freelancer\? Seeking freelancer\?/);
+  if (free) {
+    const thread = (await get(`${ALGOLIA}/items/${free.objectID}`, "json")) as HnItem;
+    // only people looking for a freelancer; "SEEKING WORK" posts are freelancers advertising
+    out.push(...hnPosts(thread, (first) => (/^\s*SEEKING FREELANCER\b/i.test(first) ? "Freelance" : null)));
+  }
+  return out;
+}
+
+export const READERS: Record<string, () => Promise<Found[]>> = {
+  himalayas: fromHimalayas,
+  jobicy: fromJobicy,
+  remoteok: fromRemoteOk,
+  weworkremotely: fromWeWorkRemotely,
+  hn: fromHackerNews,
+};

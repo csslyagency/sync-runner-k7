@@ -1,0 +1,164 @@
+/**
+ * Where freelance, contract and consulting work can be found, and what each place allows
+ * (checked 22 Dec 2026 against each platform's own API pages and terms; docs/workspaces.md has the
+ * sources). Only the ones marked "integrated" are read, and only the way their terms allow: their
+ * own link on every listing, their name as the source, no more often than they ask.
+ */
+
+export type SourceStatus = "integrated" | "credentials" | "manual" | "restricted";
+
+export interface SourceInfo {
+  id: string;
+  name: string;
+  site: string;
+  /** what's found there */
+  offers: string;
+  status: SourceStatus;
+  /** how it's read, or why it isn't */
+  access: string;
+  /** how you apply there */
+  apply: string;
+  /** integrated ones: read at most this often (their own guidance), and credited like this */
+  everyMinutes?: number;
+  credit?: string;
+}
+
+export const SOURCE_STATUS_LABEL: Record<SourceStatus, string> = {
+  integrated: "Read automatically",
+  credentials: "Needs your credentials",
+  manual: "Manual only",
+  restricted: "Not allowed",
+};
+
+export const SOURCES: SourceInfo[] = [
+  // ---- read automatically: free public feeds whose terms allow it
+  {
+    id: "himalayas",
+    name: "Himalayas",
+    site: "https://himalayas.app",
+    offers: "Remote contractor and part-time roles",
+    status: "integrated",
+    access: "Its public jobs API. Shown with its own application link and a link to Himalayas; expired roles are removed.",
+    apply: "The role's own application link",
+    everyMinutes: 60,
+    credit: "Himalayas",
+  },
+  {
+    id: "jobicy",
+    name: "Jobicy",
+    site: "https://jobicy.com",
+    offers: "Remote contract roles",
+    status: "integrated",
+    access: "Its public jobs API, at most once an hour. Credited with a link; every Apply goes to Jobicy's job page.",
+    apply: "Jobicy's job page",
+    everyMinutes: 60,
+    credit: "Jobicy",
+  },
+  {
+    id: "remoteok",
+    name: "Remote OK",
+    site: "https://remoteok.com",
+    offers: "Remote roles (a few are contract or part-time)",
+    status: "integrated",
+    access: "Its public API. Every listing links back to Remote OK, which is named as the source (its logo isn't used).",
+    apply: "Remote OK's job page",
+    everyMinutes: 60,
+    credit: "Remote OK",
+  },
+  {
+    id: "weworkremotely",
+    name: "We Work Remotely",
+    site: "https://weworkremotely.com",
+    offers: "Remote contract roles",
+    status: "integrated",
+    access: "Its public RSS feed, which may be used when listings link back to it.",
+    apply: "We Work Remotely's job page",
+    everyMinutes: 60,
+    credit: "We Work Remotely",
+  },
+  {
+    id: "hn",
+    name: "Hacker News",
+    site: "https://news.ycombinator.com",
+    offers: "Contract, freelance and part-time posts in the monthly Who is hiring? thread; SEEKING FREELANCER posts",
+    status: "integrated",
+    access: "Its official public APIs (Firebase and Algolia).",
+    apply: "As the post says (usually an email or a link)",
+    everyMinutes: 360,
+    credit: "Hacker News",
+  },
+  // ---- need something from you first
+  {
+    id: "upwork",
+    name: "Upwork",
+    site: "https://www.upwork.com",
+    offers: "Hourly and fixed-price projects",
+    status: "credentials",
+    access: "Only through its API, with a key Upwork approves after review (its job RSS feeds ended in 2024). Personal use only; no caching over 24 hours.",
+    apply: "A proposal on Upwork (costs Connects): prepared here, sent by you there",
+  },
+  {
+    id: "freelancer",
+    name: "Freelancer.com",
+    site: "https://www.freelancer.com",
+    offers: "Fixed and hourly projects, contests",
+    status: "credentials",
+    access: "Its API needs an app token, and its user agreement wants Freelancer's written permission for automated access.",
+    apply: "A bid on Freelancer.com (limited free bids, paid upgrades): prepared here, sent by you there",
+  },
+  {
+    id: "discord",
+    name: "Discord",
+    site: "https://discord.com",
+    offers: "Job channels in communities",
+    status: "credentials",
+    access: "Only with a bot that each server's admins add, reading only the channels they allow.",
+    apply: "As the post says, yourself",
+  },
+  {
+    id: "x",
+    name: "X (Twitter)",
+    site: "https://x.com",
+    offers: "Hiring posts from founders and teams",
+    status: "credentials",
+    access: "Its search API is paid per post read, and commercial use needs its enterprise plan. Off unless you approve the cost.",
+    apply: "As the post says, yourself",
+  },
+  {
+    id: "producthunt",
+    name: "Product Hunt",
+    site: "https://www.producthunt.com",
+    offers: "New launches (possible clients), no job listings",
+    status: "credentials",
+    access: "Its API needs a developer token and is non-commercial by default.",
+    apply: "Contact the makers yourself",
+  },
+  // ---- manual: no permitted feed
+  { id: "fiverr", name: "Fiverr", site: "https://www.fiverr.com", offers: "Your gigs; buyer briefs sent to matched sellers", status: "manual", access: "No public feed; briefs reach sellers inside Fiverr.", apply: "Inside Fiverr" },
+  { id: "guru", name: "Guru", site: "https://www.guru.com", offers: "Fixed, hourly and task jobs", status: "manual", access: "No public feed.", apply: "A quote on Guru (limited free bids)" },
+  { id: "malt", name: "Malt", site: "https://www.malt.com", offers: "Freelance missions (Europe)", status: "manual", access: "No public feed for freelancers.", apply: "Inside Malt" },
+  { id: "workana", name: "Workana", site: "https://www.workana.com", offers: "Projects (Latin America)", status: "manual", access: "No public feed.", apply: "A proposal on Workana" },
+  { id: "truelancer", name: "Truelancer", site: "https://www.truelancer.com", offers: "Projects (mostly India)", status: "manual", access: "No public feed.", apply: "A proposal on Truelancer" },
+  { id: "twine", name: "Twine", site: "https://www.twine.net", offers: "Creative, tech and marketing jobs", status: "manual", access: "Its terms need a licence for data extraction.", apply: "Inside Twine" },
+  { id: "flexiple", name: "Flexiple", site: "https://flexiple.com", offers: "Vetted freelance roles", status: "manual", access: "Screening first; no public feed.", apply: "Inside Flexiple after screening" },
+  { id: "lemon", name: "Lemon.io", site: "https://lemon.io", offers: "Vetted contract developer roles", status: "manual", access: "Invite-only vetting; no public feed.", apply: "Matched after vetting" },
+  { id: "gunio", name: "Gun.io", site: "https://gun.io", offers: "Vetted contract developer roles", status: "manual", access: "Vetting first; no public feed.", apply: "Matched after vetting" },
+  { id: "indiehackers", name: "Indie Hackers", site: "https://www.indiehackers.com", offers: "Founder posts", status: "manual", access: "No official API or feed.", apply: "Yourself" },
+  { id: "instahyre", name: "Instahyre", site: "https://www.instahyre.com", offers: "India tech roles", status: "manual", access: "No documented feed.", apply: "Inside Instahyre" },
+  // ---- not allowed (terms forbid automated reading, or the access is closing)
+  { id: "reddit", name: "Reddit", site: "https://www.reddit.com", offers: "[Hiring] posts in r/forhire and similar", status: "restricted", access: "Reddit stopped new API access in 2026, ended RSS and is closing its public API in 2027.", apply: "Reply or message yourself, following each community's rules" },
+  { id: "linkedin", name: "LinkedIn", site: "https://www.linkedin.com", offers: "Jobs and posts", status: "restricted", access: "No search API; its terms forbid scrapers and bots. ColdDoor reads LinkedIn job-alert emails you receive (Regular Jobs) instead.", apply: "On LinkedIn" },
+  { id: "toptal", name: "Toptal", site: "https://www.toptal.com", offers: "Vetted freelance contracts", status: "restricted", access: "Its terms forbid scrapers and robots.", apply: "Screening, then inside Toptal" },
+  { id: "contra", name: "Contra", site: "https://contra.com", offers: "Projects", status: "restricted", access: "Its terms forbid robots and data mining.", apply: "A proposal on Contra" },
+  { id: "pph", name: "PeoplePerHour", site: "https://www.peopleperhour.com", offers: "Projects", status: "restricted", access: "Its terms forbid crawling and scraping.", apply: "A proposal on PeoplePerHour (limited free credits)" },
+  { id: "arc", name: "Arc.dev", site: "https://arc.dev", offers: "Remote contract and full-time roles", status: "restricted", access: "Its terms forbid scripts that scrape or monitor it.", apply: "Inside Arc after vetting" },
+  { id: "braintrust", name: "Braintrust", site: "https://www.usebraintrust.com", offers: "Freelance and contract roles", status: "restricted", access: "Its terms forbid unauthorised tools and mirroring.", apply: "Inside Braintrust" },
+  { id: "wellfound", name: "Wellfound", site: "https://wellfound.com", offers: "Startup roles", status: "restricted", access: "Its terms forbid scraping and automated access.", apply: "On Wellfound" },
+  { id: "indeed", name: "Indeed", site: "https://www.indeed.com", offers: "All kinds of roles", status: "restricted", access: "Its terms forbid bots and scrapers.", apply: "On Indeed or the employer's site" },
+  { id: "naukri", name: "Naukri", site: "https://www.naukri.com", offers: "India roles", status: "restricted", access: "Its terms forbid automated crawling.", apply: "On Naukri" },
+  { id: "cutshort", name: "Cutshort", site: "https://cutshort.io", offers: "India tech roles", status: "restricted", access: "Its terms forbid automated data collection (an API only for its customers).", apply: "On Cutshort" },
+  { id: "remotive", name: "Remotive", site: "https://remotive.com", offers: "Remote roles", status: "restricted", access: "Its free API may not be shown behind a sign-in (ColdDoor needs one), and listed only a handful of roles.", apply: "On Remotive" },
+];
+
+export const integratedSources = () => SOURCES.filter((s) => s.status === "integrated");
+export const sourceById = (id: string) => SOURCES.find((s) => s.id === id) ?? null;

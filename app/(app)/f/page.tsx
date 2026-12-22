@@ -1,6 +1,7 @@
 import Link from "@/components/Link";
 import { Icon, PageHeader } from "@/components/ui";
 import { getBusinessProfile, profileGaps } from "@/lib/freelance/profile";
+import { opportunityCounts } from "@/lib/freelance/store";
 import { secretSource } from "@/lib/secrets";
 import { requireFreelance } from "@/lib/session";
 import { PROFILE_TYPES, isProfileType } from "@/lib/workspace-types";
@@ -33,6 +34,8 @@ export default async function FreelanceOverview() {
   const profile = getBusinessProfile();
   const gaps = profileGaps(profile);
   const ai = Boolean(secretSource("gemini_api_key") || secretSource("anthropic_api_key"));
+  const counts = opportunityCounts();
+  const found = Boolean(counts.lastFound);
   return (
     <div className="space-y-6">
       <PageHeader
@@ -40,6 +43,21 @@ export default async function FreelanceOverview() {
         title={w.name}
         subtitle="Your freelance, contract, consulting and agency work, kept apart from your job search."
       />
+      {found && (
+        <section className="grid grid-cols-2 gap-3 sm:grid-cols-4">
+          {[
+            ["To look at", counts.open],
+            ["Last 3 days", counts.fresh],
+            ["Saved", counts.saved],
+            ["You applied", counts.applied],
+          ].map(([k, v]) => (
+            <Link key={String(k)} href={k === "Saved" ? "/f/opportunities?view=saved" : k === "You applied" ? "/f/opportunities?view=applied" : "/f/opportunities"} className="card p-4 transition hover:border-brand-200">
+              <p className="text-xs font-medium text-muted">{k}</p>
+              <p className="mt-1 text-2xl font-semibold tabular-nums">{v}</p>
+            </Link>
+          ))}
+        </section>
+      )}
       <section className="card p-5 sm:p-6">
         <h2 className="font-semibold">Set up this workspace</h2>
         <ul className="mt-1 divide-y divide-line">
@@ -52,7 +70,17 @@ export default async function FreelanceOverview() {
           />
           <Step done={ai} title="AI key for this workspace" body={ai ? "Connected. Its use counts here, not in Regular Jobs." : "Gemini (free) or Claude: this workspace's own key."} href="/f/settings#connections" action={ai ? "Change" : "Connect"} />
           <Step done={false} title="Business email to send from" body="Not available yet: this workspace doesn't send any email until it has its own mailbox." />
-          <Step done={false} title="Opportunity sources" body="Not running yet. Finding projects, contracts and clients in this workspace is the next part being built." />
+          <Step
+            done={found}
+            title="Opportunities"
+            body={
+              found
+                ? `${counts.open} to look at, ${counts.fresh} of them posted in the last 3 days. Five sources are checked every hour.`
+                : "Five sources are checked every hour by the scheduled run; the first ones arrive within the hour."
+            }
+            href={found ? "/f/opportunities" : "/f/sources"}
+            action={found ? "Look at them" : "See the sources"}
+          />
         </ul>
       </section>
       <p className="text-sm text-muted">
