@@ -3,6 +3,7 @@
 import { useActionState } from "react";
 import { saveLinkedInSearchesAction } from "@/app/actions";
 import type { LinkedInPrefs } from "@/lib/linkedin-searches";
+import { Select } from "./Select";
 import { Spinner } from "./ui";
 
 /** Daily searches → your LinkedIn roles, hiring phrases and filters. */
@@ -41,11 +42,11 @@ export function LinkedInSearchForm({ prefs, groupsText }: { prefs: LinkedInPrefs
       <div className="grid gap-4 sm:grid-cols-3">
         <label>
           <span className="label">Posted</span>
-          <select name="posted" defaultValue={prefs.posted} className="input">
+          <Select name="posted" defaultValue={prefs.posted} className="input">
             <option value="past-24h">Last 24 hours</option>
             <option value="past-week">Last week</option>
             <option value="past-month">Last month</option>
-          </select>
+          </Select>
         </label>
         <fieldset>
           <legend className="label">Workplace (jobs)</legend>

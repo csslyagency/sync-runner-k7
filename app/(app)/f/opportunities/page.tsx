@@ -2,6 +2,7 @@ import { AddListingForm } from "@/components/AddListingForm";
 import { FilterForm } from "@/components/FilterForm";
 import Link from "@/components/Link";
 import { OpportunityCard } from "@/components/OpportunityCard";
+import { Select } from "@/components/Select";
 import { WorkspacePage } from "@/components/WorkspacePage";
 import { inBands } from "@/lib/bands";
 import { CLASS_LABEL, FREELANCE_CLASSES, type OpportunityClass } from "@/lib/freelance/classify";
@@ -174,12 +175,12 @@ export default async function OpportunitiesPage({ searchParams }: { searchParams
             </label>
             <label className="block">
               <span className="label">Where the work is done</span>
-              <select name="mode" defaultValue={f.mode} className="input">
+              <Select name="mode" defaultValue={f.mode} className="input">
                 <option value="">Any, or not said</option>
                 <option value="remote">Remote</option>
                 <option value="hybrid">Partly at an office</option>
                 <option value="onsite">On site</option>
-              </select>
+              </Select>
             </label>
             <label className="block">
               <span className="label">Open to people in</span>
@@ -197,23 +198,23 @@ export default async function OpportunitiesPage({ searchParams }: { searchParams
               <div className="grid grid-cols-[1fr_5rem_7.5rem] gap-2" role="group" aria-labelledby="pay-label">
                 <input name="pay" defaultValue={now.pay} className="input" inputMode="decimal" aria-label="Amount" placeholder="Any" />
                 <input name="cur" defaultValue={cur} maxLength={3} className="input uppercase" aria-label="Currency" placeholder={looking.currency || "USD"} />
-                <select name="per" defaultValue={per} className="input" aria-label="For each">
+                <Select name="per" defaultValue={per} className="input" aria-label="For each">
                   <option value="hour">an hour</option>
                   <option value="day">a day</option>
                   <option value="month">a month</option>
-                </select>
+                </Select>
               </div>
             </div>
             <label className="block">
               <span className="label">Length</span>
-              <select name="length" defaultValue={f.length} className="input">
+              <Select name="length" defaultValue={f.length} className="input">
                 <option value="">Any, or not said</option>
                 {Object.entries(LENGTHS).map(([id, l]) => (
                   <option key={id} value={id}>
                     {l.label}
                   </option>
                 ))}
-              </select>
+              </Select>
             </label>
             <div className="grid grid-cols-2 gap-2">
               <label className="block">

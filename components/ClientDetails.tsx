@@ -4,6 +4,7 @@ import { useActionState } from "react";
 import { addClientNoteAction, updateClientAction } from "@/app/actions";
 import { STAGES, type Client } from "@/lib/freelance/stages";
 import { KeepForm } from "./KeepForm";
+import { Select } from "./Select";
 import { Spinner } from "./ui";
 import { useHere } from "./workspace-here";
 
@@ -28,13 +29,13 @@ export function ClientForm({ c }: { c: Client }) {
           <input name="name" defaultValue={c.name} required maxLength={120} className="input" />
         </Field>
         <Field label="Stage">
-          <select name="stage" defaultValue={c.stage} className="input">
+          <Select name="stage" defaultValue={c.stage} className="input">
             {STAGES.map((s) => (
               <option key={s.id} value={s.id}>
                 {s.label}
               </option>
             ))}
-          </select>
+          </Select>
         </Field>
         <Field label="Project" wide>
           <input name="project" defaultValue={c.project} maxLength={200} className="input" />

@@ -4,6 +4,7 @@ import { useActionState } from "react";
 import { addListingAction } from "@/app/actions";
 import { CLASS_LABEL, FREELANCE_CLASSES } from "@/lib/freelance/classify";
 import { KeepForm } from "./KeepForm";
+import { Select } from "./Select";
 import { Spinner } from "./ui";
 import { useHere } from "./workspace-here";
 
@@ -35,14 +36,14 @@ export function AddListingForm() {
       </label>
       <label className="block">
         <span className="label">Kind of work</span>
-        <select name="kind" defaultValue="" className="input">
+        <Select name="kind" defaultValue="" className="input">
           <option value="">Work it out from the text</option>
           {FREELANCE_CLASSES.map((c) => (
             <option key={c} value={c}>
               {CLASS_LABEL[c]}
             </option>
           ))}
-        </select>
+        </Select>
       </label>
       <label className="block">
         <span className="label">Posted on (optional)</span>

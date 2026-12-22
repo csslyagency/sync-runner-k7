@@ -5,6 +5,7 @@ import { saveWorkSearchAction } from "@/app/actions";
 import type { WorkSearch } from "@/lib/freelance/search";
 import { Field, PillChecks } from "./Field";
 import { KeepForm } from "./KeepForm";
+import { Select } from "./Select";
 import { Spinner } from "./ui";
 import { useInBrowser } from "./useInBrowser";
 import { useHere } from "./workspace-here";
@@ -97,11 +98,11 @@ export function WorkSearchForm({ s, groups, zones, currency, places }: { s: Work
             <input name="least" defaultValue={s.least ?? ""} className="input" inputMode="decimal" placeholder="35" />
           </Field>
           <Field label="For each">
-            <select name="leastPer" defaultValue={s.leastPer} className="input">
+            <Select name="leastPer" defaultValue={s.leastPer} className="input">
               <option value="hour">Hour</option>
               <option value="day">Day</option>
               <option value="month">Month</option>
-            </select>
+            </Select>
           </Field>
           <Field label="Currency">
             <input name="currency" defaultValue={s.currency || currency} maxLength={3} className="input uppercase" />
@@ -124,11 +125,11 @@ export function WorkSearchForm({ s, groups, zones, currency, places }: { s: Work
             <input name="years" defaultValue={s.years ?? ""} className="input" inputMode="decimal" />
           </Field>
           <Field label="You take on work as">
-            <select name="as" defaultValue={s.as} className="input">
+            <Select name="as" defaultValue={s.as} className="input">
               <option value="both">Either</option>
               <option value="individual">One person</option>
               <option value="company">A business or team</option>
-            </select>
+            </Select>
           </Field>
         </div>
       </section>

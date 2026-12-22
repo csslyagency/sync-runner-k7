@@ -4,6 +4,7 @@ import { useActionState } from "react";
 import { connectJSearchAction, removeJSearchKeyAction, searchJSearchNowAction } from "@/app/actions";
 import { ServerButton } from "./Connections";
 import { PasswordInput } from "./PasswordInput";
+import { Select } from "./Select";
 import { Spinner } from "./ui";
 import { useHere } from "./workspace-here";
 
@@ -42,13 +43,13 @@ export function JSearchForm({
           </label>
           <label className="block space-y-1 text-sm">
             <span className="font-medium">Country</span>
-            <select name="country" defaultValue={country} className="input">
+            <Select name="country" defaultValue={country} className="input">
               {countries.map(([code, name]) => (
                 <option key={code} value={code}>
                   {name}
                 </option>
               ))}
-            </select>
+            </Select>
           </label>
         </div>
         <PasswordInput

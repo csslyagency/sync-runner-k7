@@ -5,6 +5,7 @@ import { saveWishesAction } from "@/app/actions";
 import type { JobWishes } from "@/lib/types";
 import { Field, PillChecks } from "./Field";
 import { KeepForm } from "./KeepForm";
+import { Select } from "./Select";
 import { Spinner } from "./ui";
 
 export interface WishChoices {
@@ -42,10 +43,10 @@ export function JobWishesForm({ w, choices, places, saved }: { w: JobWishes; cho
           <input name="least" defaultValue={w.least ?? ""} className="input" inputMode="decimal" />
         </Field>
         <Field label="For each">
-          <select name="leastPer" defaultValue={w.leastPer} className="input">
+          <Select name="leastPer" defaultValue={w.leastPer} className="input">
             <option value="year">Year</option>
             <option value="month">Month</option>
-          </select>
+          </Select>
         </Field>
         <Field label="Currency">
           <input name="currency" defaultValue={w.currency} maxLength={3} className="input uppercase" placeholder="INR" />

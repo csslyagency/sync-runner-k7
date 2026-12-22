@@ -6,6 +6,7 @@ import { WORK_CHIP, WORK_LABEL } from "@/lib/freelance/kinds";
 import { STAGES, type Client, type Stage } from "@/lib/freelance/stages";
 import Link from "./Link";
 import { KeepForm } from "./KeepForm";
+import { Select } from "./Select";
 import { Icon, Spinner } from "./ui";
 import { useHere } from "./workspace-here";
 
@@ -176,13 +177,13 @@ export function AddClient() {
       </label>
       <label className="block">
         <span className="label">Stage</span>
-        <select name="stage" defaultValue="new" className="input">
+        <Select name="stage" defaultValue="new" className="input">
           {STAGES.filter((s) => s.id !== "archived").map((s) => (
             <option key={s.id} value={s.id}>
               {s.label}
             </option>
           ))}
-        </select>
+        </Select>
       </label>
       <div className="flex flex-wrap items-center gap-2 sm:col-span-3">
         <button className="btn btn-primary btn-sm" disabled={pending} aria-busy={pending || undefined}>

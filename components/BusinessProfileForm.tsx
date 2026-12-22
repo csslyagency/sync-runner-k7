@@ -4,6 +4,7 @@ import { useActionState, useRef, useState, useTransition } from "react";
 import { fillProfileFromResumeAction, saveBusinessProfileAction } from "@/app/actions";
 import type { BusinessProfile, PortfolioItem } from "@/lib/freelance/profile";
 import { KeepForm } from "./KeepForm";
+import { Select } from "./Select";
 import { Icon, Spinner } from "./ui";
 import { useHere } from "./workspace-here";
 
@@ -179,11 +180,11 @@ export function BusinessProfileForm({ p }: { p: BusinessProfile }) {
             <input name="hourlyRate" defaultValue={p.hourlyRate} className="input" placeholder="40" inputMode="decimal" />
           </Field>
           <Field label="For each">
-            <select name="ratePer" defaultValue={p.ratePer} className="input">
+            <Select name="ratePer" defaultValue={p.ratePer} className="input">
               <option value="hour">Hour</option>
               <option value="day">Day</option>
               <option value="month">Month</option>
-            </select>
+            </Select>
           </Field>
           <Field label="Currency">
             <input name="currency" defaultValue={p.currency} maxLength={3} className="input uppercase" />

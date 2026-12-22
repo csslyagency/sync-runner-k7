@@ -1,6 +1,7 @@
 import Link from "@/components/Link";
 import { FilterForm } from "@/components/FilterForm";
 import { JobCard } from "@/components/JobCard";
+import { Select } from "@/components/Select";
 import { EmptyState, Icon, PageHeader, Pills } from "@/components/ui";
 import { inBands } from "@/lib/bands";
 import { jobTabCounts, JOBS_PAGE, leftOutCount, listJobs, sourceBreakdown, type JobFilters, type JobTab } from "@/lib/jobs";
@@ -82,15 +83,15 @@ function parse(sp: SP, listBy: "new" | "match"): JobFilters {
   };
 }
 
-function Select({ name, value, options }: { name: string; value: string; options: string[][] }) {
+function Choice({ name, value, options }: { name: string; value: string; options: string[][] }) {
   return (
-    <select name={name} defaultValue={value} className="input sm:text-sm" aria-label={name}>
+    <Select name={name} defaultValue={value} className="input sm:text-sm" aria-label={name}>
       {options.map(([v, l]) => (
         <option key={v} value={v}>
           {l}
         </option>
       ))}
-    </select>
+    </Select>
   );
 }
 
@@ -201,14 +202,14 @@ export default async function JobsPage({ searchParams }: { searchParams: Promise
           <input name="q" defaultValue={f.q} placeholder="Search job titles and companies…" className="input pl-10" />
         </div>
         <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
-          <Select name="where" value={f.where} options={WHERE} />
-          <Select name="mode" value={f.mode} options={MODE} />
-          <Select name="exp" value={f.exp === null ? "" : String(f.exp)} options={EXP} />
-          <Select name="days" value={f.days ? String(f.days) : ""} options={DAYS} />
-          <Select name="added" value={f.added ? String(f.added) : ""} options={ADDED} />
-          <Select name="min" value={String(f.min)} options={MIN} />
-          <Select name="source" value={f.source} options={sources} />
-          <Select
+          <Choice name="where" value={f.where} options={WHERE} />
+          <Choice name="mode" value={f.mode} options={MODE} />
+          <Choice name="exp" value={f.exp === null ? "" : String(f.exp)} options={EXP} />
+          <Choice name="days" value={f.days ? String(f.days) : ""} options={DAYS} />
+          <Choice name="added" value={f.added ? String(f.added) : ""} options={ADDED} />
+          <Choice name="min" value={String(f.min)} options={MIN} />
+          <Choice name="source" value={f.source} options={sources} />
+          <Choice
             name="only"
             value={f.only ?? ""}
             options={[
@@ -227,7 +228,7 @@ export default async function JobsPage({ searchParams }: { searchParams: Promise
           </span>
           <span className="flex items-center gap-2">
             <span className="text-xs text-muted">Sort</span>
-            <Select
+            <Choice
               name="sort"
               value={f.sort}
               options={[

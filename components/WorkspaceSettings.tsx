@@ -17,14 +17,15 @@ const MODE_TEXT: Record<WorkspaceMode, { name: string; body: string }> = {
 /** What the workspace is for (its owner). Changing it moves nothing: only what's looked for from now on, and the address. */
 export function WorkspaceModeForm({ id, mode }: { id: number; mode: WorkspaceMode }) {
   const [message, action, pending] = useActionState(setWorkspaceModeAction.bind(null, id), null);
-  const [picked, setPicked] = useState<WorkspaceMode>(mode);
+  const [chosen, setChosen] = useState<WorkspaceMode | null>(null); // not saved yet
+  const picked = chosen ?? mode;
   return (
-    <form action={action} className="space-y-3">
+    <form action={action} onReset={() => setChosen(null)} className="space-y-3">
       <fieldset className="grid gap-2 lg:grid-cols-3">
         <legend className="sr-only">What this workspace is for</legend>
         {(Object.keys(MODE_TEXT) as WorkspaceMode[]).map((m) => (
           <label key={m} className={`flex cursor-pointer items-start gap-3 rounded-xl border p-3 transition ${picked === m ? "border-brand-300 bg-brand-50/60" : "border-line hover:border-brand-200"}`}>
-            <input type="radio" name="mode" value={m} checked={picked === m} onChange={() => setPicked(m)} className="mt-1 accent-brand-600" />
+            <input type="radio" name="mode" value={m} defaultChecked={mode === m} onChange={() => setChosen(m)} className="mt-1 accent-brand-600" />
             <span>
               <span className="block text-sm font-semibold">{MODE_TEXT[m].name}</span>
               <span className="mt-0.5 block text-xs leading-relaxed text-muted">{MODE_TEXT[m].body}</span>

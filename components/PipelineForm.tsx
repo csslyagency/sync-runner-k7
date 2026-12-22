@@ -4,6 +4,7 @@ import { useActionState } from "react";
 import { savePipelineAction } from "@/app/actions";
 import type { PipelinePrefs } from "@/lib/pipeline";
 import { KeepForm } from "./KeepForm";
+import { Select } from "./Select";
 import { Spinner } from "./ui";
 
 const TIERS = ["Critical", "High", "Normal", "Low", "Optional"];
@@ -30,10 +31,10 @@ export function PipelineForm({ prefs, minScore, maxDays }: { prefs: PipelinePref
       </div>
       <label className="block max-w-md">
         <span className="label">The Jobs page opens with</span>
-        <select name="listBy" defaultValue={prefs.listBy} className="input w-64">
+        <Select name="listBy" defaultValue={prefs.listBy} className="input w-64">
           <option value="new">The newest posted first</option>
           <option value="match">The best match first</option>
-        </select>
+        </Select>
         <span className="mt-1 block text-xs text-muted">By when a role was posted, never by when ColdDoor found it. You can change the order on the page at any time.</span>
       </label>
       <label className="block max-w-md">

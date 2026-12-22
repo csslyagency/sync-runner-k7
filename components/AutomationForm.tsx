@@ -6,6 +6,7 @@ import { AUTO_MODES, MOST_DRAFTS, MOST_SENDS, type AutoMode } from "@/lib/freela
 import { ServerButton } from "./Connections";
 import { Field } from "./Field";
 import { KeepForm } from "./KeepForm";
+import { Select } from "./Select";
 import { Spinner } from "./ui";
 import { useHere } from "./workspace-here";
 
@@ -34,11 +35,12 @@ const hour = (h: number) => `${String(h).padStart(2, "0")}:00`;
 export function AutomationForm({ a, box }: { a: AutomationShown; box: { address: string; mine: boolean } | null }) {
   const here = useHere();
   const [message, action, pending] = useActionState(saveAutomationAction.bind(null, here.id), null);
-  const [mode, setMode] = useState<AutoMode>(a.mode);
+  const [picked, setPicked] = useState<AutoMode | null>(null); // not saved yet
+  const mode = picked ?? a.mode;
   const ok = Boolean(message && /: saved\./.test(message));
   const askLeave = mode === "auto" && box?.mine && a.allowed !== box.address;
   return (
-    <KeepForm action={action} saved={ok && !pending} className="space-y-5">
+    <KeepForm action={action} saved={ok && !pending} onReset={() => setPicked(null)} className="space-y-5">
       <fieldset className="space-y-2">
         <legend className="label">How far may it go?</legend>
         {(Object.keys(AUTO_MODES) as AutoMode[]).map((m) => (
@@ -46,7 +48,7 @@ export function AutomationForm({ a, box }: { a: AutomationShown; box: { address:
             key={m}
             className="flex cursor-pointer items-start gap-3 rounded-xl border border-line bg-white p-3.5 transition hover:border-brand-200 has-[:checked]:border-brand-200 has-[:checked]:bg-brand-50"
           >
-            <input type="radio" name="mode" value={m} checked={mode === m} onChange={() => setMode(m)} className="mt-1 accent-brand-600" />
+            <input type="radio" name="mode" value={m} defaultChecked={a.mode === m} onChange={() => setPicked(m)} className="mt-1 accent-brand-600" />
             <span className="min-w-0">
               <span className="block text-sm font-semibold">{AUTO_MODES[m].label}</span>
               <span className="block text-sm text-muted">{AUTO_MODES[m].says}</span>
@@ -63,13 +65,13 @@ export function AutomationForm({ a, box }: { a: AutomationShown; box: { address:
             <input name="minScore" type="number" min={30} max={95} step={5} defaultValue={a.minScore} className="input" required />
           </Field>
           <Field label="Only listings posted within" hint="One without a posting time is left for you.">
-            <select name="maxAgeHours" defaultValue={String(a.maxAgeHours)} className="input">
+            <Select name="maxAgeHours" defaultValue={String(a.maxAgeHours)} className="input">
               {(AGES.some((x) => x.v === a.maxAgeHours) ? AGES : [...AGES, { v: a.maxAgeHours, label: `${a.maxAgeHours} hours` }]).map((x) => (
                 <option key={x.v} value={x.v}>
                   {x.label}
                 </option>
               ))}
-            </select>
+            </Select>
           </Field>
           {(mode === "auto" || mode === "dryrun") && (
             <Field label="Sent a day, at most" hint="The mailbox's own limit (100 in any 24 hours, over everything that uses it) stays on top of this.">
@@ -81,21 +83,21 @@ export function AutomationForm({ a, box }: { a: AutomationShown; box: { address:
               <legend className="label">Sending hours</legend>
               <input type="hidden" name="hours" value="1" />
               <div className="flex flex-wrap items-center gap-2 text-sm">
-                <select name="start" defaultValue={String(a.start)} className="input w-auto" aria-label="From">
+                <Select name="start" defaultValue={String(a.start)} className="input w-auto" aria-label="From">
                   {Array.from({ length: 23 }, (_, h) => (
                     <option key={h} value={h}>
                       {hour(h)}
                     </option>
                   ))}
-                </select>
+                </Select>
                 to
-                <select name="end" defaultValue={String(a.end)} className="input w-auto" aria-label="Until">
+                <Select name="end" defaultValue={String(a.end)} className="input w-auto" aria-label="Until">
                   {Array.from({ length: 24 }, (_, h) => (
                     <option key={h + 1} value={h + 1}>
                       {hour(h + 1)}
                     </option>
                   ))}
-                </select>
+                </Select>
                 <label className="inline-flex items-center gap-2 sm:ml-2">
                   <input type="checkbox" name="weekdays" defaultChecked={a.weekdays} className="accent-brand-600" /> Monday to Friday only
                 </label>

@@ -1,6 +1,7 @@
 import Link from "@/components/Link";
 import { LookInSent } from "@/components/OutboxButtons";
 import { LocalWhen } from "@/components/LocalWhen";
+import { Select } from "@/components/Select";
 import { WorkspacePage } from "@/components/WorkspacePage";
 import { EmptyState, Pills } from "@/components/ui";
 import { isOutboxView, listOutbox, OUTBOX_PAGE, OUTBOX_VIEWS, type OutboxFilter, type OutboxLine, type OutboxView } from "@/lib/freelance/outbox-list";
@@ -61,24 +62,24 @@ export default async function OutboxPage({ searchParams }: { searchParams: Promi
         </label>
         <label className="block">
           <span className="label">Source</span>
-          <select name="source" defaultValue={f.source} className="input">
+          <Select name="source" defaultValue={f.source} className="input">
             <option value="">Every source</option>
             {sources.map((x) => (
               <option key={x} value={x}>
                 {SOURCE_NAME[x] ?? x}
               </option>
             ))}
-          </select>
+          </Select>
         </label>
         <label className="block">
           <span className="label">When</span>
-          <select name="days" defaultValue={String(f.days)} className="input">
+          <Select name="days" defaultValue={String(f.days)} className="input">
             {DAYS.map((d) => (
               <option key={d.v} value={d.v}>
                 {d.label}
               </option>
             ))}
-          </select>
+          </Select>
         </label>
         <div className="flex gap-2">
           <button className="btn">Show</button>
