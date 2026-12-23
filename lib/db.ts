@@ -398,9 +398,22 @@ function keeper<T>(on: boolean) {
   };
 }
 
+const columnsOf = (conn: Pick<Conn, "prepare">, table: string) => new Set((conn.prepare(`PRAGMA table_info(${table})`).all() as { name: string }[]).map((c) => c.name));
+
+/** Every table's columns in one question: a database far away answers table by table slowly. */
+export function columnsNow(conn: Pick<Conn, "prepare">): (table: string) => Set<string> {
+  const all = new Map<string, Set<string>>();
+  try {
+    const rows = conn.prepare("SELECT m.name AS in_table, p.name AS col FROM sqlite_master m JOIN pragma_table_info(m.name) p WHERE m.type = 'table'").all() as { in_table: string; col: string }[];
+    for (const r of rows) (all.get(r.in_table) ?? all.set(r.in_table, new Set()).get(r.in_table)!).add(r.col);
+  } catch {
+    // it can't say it like that: each table is asked below
+  }
+  return (table) => all.get(table) ?? columnsOf(conn, table);
+}
+
 /** Columns that came after a table was first made. Only ever added; two servers starting together may both try, and that's fine. */
-export function addColumns(conn: Pick<Conn, "exec" | "prepare">, table: string, columns: Record<string, string>): void {
-  const have = new Set((conn.prepare(`PRAGMA table_info(${table})`).all() as { name: string }[]).map((c) => c.name));
+export function addColumns(conn: Pick<Conn, "exec" | "prepare">, table: string, columns: Record<string, string>, have = columnsOf(conn, table)): void {
   for (const [name, type] of Object.entries(columns)) {
     if (have.has(name)) continue;
     try {

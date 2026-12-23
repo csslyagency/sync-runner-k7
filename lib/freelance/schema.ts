@@ -1,4 +1,4 @@
-import { addColumns, db } from "../db";
+import { addColumns, columnsNow, db } from "../db";
 import { mailboxKey } from "../mailbox-key";
 import { noteMailboxSend } from "../mailbox-ledger";
 import { putSetting, setting } from "../settings";
@@ -300,7 +300,8 @@ export function freelanceDb() {
   if (!bag.__flFreelanceReady) {
     if (setting("freelance_schema") !== FREELANCE_SCHEMA_VERSION) {
       c.exec(SCHEMA);
-      for (const [table, columns] of Object.entries(ADDED)) addColumns(c, table, columns);
+      const have = columnsNow(c);
+      for (const [table, columns] of Object.entries(ADDED)) addColumns(c, table, columns, have(table));
       c.exec(INDEXES);
       fillSends(c);
       putSetting("freelance_schema", FREELANCE_SCHEMA_VERSION);

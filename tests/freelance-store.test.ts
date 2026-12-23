@@ -86,3 +86,32 @@ test("one that turns out to be full-time leaves the list", () => {
   take({ ...many[41], employment: "Full-Time" });
   assert.equal(row("m41"), undefined);
 });
+
+test("the columns of every table are read in one question, table by table only when that isn't possible", async () => {
+  const { columnsNow, addColumns } = await import("../lib/db");
+  inA(() => {
+    const real = db();
+    const asked: string[] = [];
+    const watched = (broken: boolean) => ({
+      prepare: (sql: string) => {
+        asked.push(sql);
+        if (broken && /pragma_table_info/.test(sql)) throw new Error("not authorized");
+        return real.prepare(sql);
+      },
+      exec: (sql: string) => {
+        asked.push(sql);
+        return real.exec(sql);
+      },
+    }) as unknown as typeof real;
+    const direct = new Set((real.prepare("PRAGMA table_info(opportunities)").all() as { name: string }[]).map((c) => c.name));
+    for (const broken of [false, true]) {
+      asked.length = 0;
+      const have = columnsNow(watched(broken));
+      assert.deepEqual([...have("opportunities")].sort(), [...direct].sort());
+      assert.ok(have("clients").has("work"));
+      assert.equal(asked.length, broken ? 3 : 1);
+      addColumns(watched(broken), "opportunities", { title: "TEXT" }, have("opportunities"));
+      assert.ok(!asked.some((sql) => /ALTER/.test(sql)), "what's there isn't added again");
+    }
+  });
+});
