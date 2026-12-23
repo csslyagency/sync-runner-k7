@@ -42,6 +42,8 @@ const ADDED: Record<string, Record<string, string>> = {
     sure: "TEXT",
   },
   clients: { work: "TEXT", work_at: "TEXT" },
+  // you said there's nothing to answer
+  work_replies: { done_at: "TEXT" },
   proposal_sends: {
     // 23 Dec (answers): Gmail's number for its conversation ('' once looked for in vain), and since
     // when answers to it are looked for
@@ -210,6 +212,7 @@ CREATE TABLE IF NOT EXISTS work_replies (
   at TEXT NOT NULL,
   seen_at TEXT,
   answered_at TEXT,
+  ${more("work_replies")}
   moved_from TEXT,
   trimmed_at TEXT,
   dropped_at TEXT,
@@ -267,7 +270,7 @@ function fillSends(c: ReturnType<typeof db>): void {
 }
 
 /** Bump when SCHEMA, ADDED or INDEXES change: a workspace that has this version skips the checks. */
-const FREELANCE_SCHEMA_VERSION = "6";
+const FREELANCE_SCHEMA_VERSION = "7";
 
 type Bag = { __flFreelanceReady?: boolean };
 

@@ -43,13 +43,14 @@ const headerOf = (raw: string, name: string): string => {
   const head = raw.split("\r\n\r\n")[0].replace(/\r\n[ \t]+/g, " ");
   return new RegExp(`^${name}:\\s*(.*)$`, "im").exec(head)?.[1]?.trim() ?? "";
 };
-const addressOf = (s: string) => /<([^<>]+)>/.exec(s)?.[1] ?? s.trim();
+const addressOf = (s: string) => /<([^<>]+)>\s*$/.exec(s)?.[1] ?? s.trim(); // the last one: a name can have <> in it too
 const str = (s: string) => (s ? `"${s.replace(/\\/g, "\\\\").replace(/"/g, '\\"')}"` : "NIL");
 const addressList = (s: string) => {
   if (!s) return "NIL";
   const parts = s.split(",").map((one) => {
     const [local, domain] = addressOf(one).split("@");
-    const name = /^\s*"?([^"<]*?)"?\s*</.exec(one)?.[1] ?? "";
+    const named = /^\s*(?:"((?:[^"\\]|\\.)*)"|([^"<]*?))\s*<[^<>]+>\s*$/.exec(one);
+    const name = named?.[1] ?? named?.[2] ?? "";
     return `(${str(name)} NIL ${str(local)} ${str(domain ?? "")})`;
   });
   return `(${parts.join("")})`;

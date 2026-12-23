@@ -27,6 +27,7 @@ import WorkOverview from "@/app/(app)/f/outline";
 import WorkProfile from "@/app/(app)/f/profile/outline";
 import WorkProposal from "@/app/(app)/f/proposals/[id]/outline";
 import WorkProposals from "@/app/(app)/f/proposals/outline";
+import WorkReplies from "@/app/(app)/f/replies/outline";
 import WorkReview from "@/app/(app)/f/review/outline";
 import WorkSearches from "@/app/(app)/f/searches/outline";
 import WorkSettings from "@/app/(app)/f/settings/outline";
@@ -40,7 +41,7 @@ const PAGES: Record<string, ComponentType> = {
 /** Contractor and Freelance (/c and /f): the same pages, so the same outlines. */
 const WORK_PAGES: Record<string, ComponentType> = {
   "": WorkOverview, "/automation": WorkAutomation, "/clients": WorkClients, "/health": Health, "/opportunities": WorkOpportunities, "/outbox": WorkOutbox, "/profile": WorkProfile, "/proposals": WorkProposals,
-  "/review": WorkReview, "/searches": WorkSearches, "/settings": WorkSettings, "/sources": WorkSources,
+  "/replies": WorkReplies, "/review": WorkReview, "/searches": WorkSearches, "/settings": WorkSettings, "/sources": WorkSources,
 };
 
 function outlineOf(path: string): ComponentType {

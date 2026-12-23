@@ -1,3 +1,4 @@
+import { FilterForm } from "@/components/FilterForm";
 import Link from "@/components/Link";
 import { LookInSent } from "@/components/OutboxButtons";
 import { LocalWhen } from "@/components/LocalWhen";
@@ -13,7 +14,7 @@ import { baseOf, MODES } from "@/lib/workspace-types";
 export const metadata = { title: "Outbox" };
 
 const DAYS = [
-  { v: 0, label: "Any time" },
+  { v: "", label: "Any time" },
   { v: 7, label: "Last 7 days" },
   { v: 30, label: "Last 30 days" },
   { v: 90, label: "Last 90 days" },
@@ -54,9 +55,9 @@ export default async function OutboxPage({ searchParams }: { searchParams: Promi
       actions={counts.unsure > 0 || counts.sent > 0 ? <LookInSent /> : undefined}
     >
       <Pills active={f.view} items={(Object.keys(OUTBOX_VIEWS) as OutboxView[]).filter((k) => k === "all" || k === f.view || counts[k] > 0).map((k) => ({ key: k, label: OUTBOX_VIEWS[k].label, href: link({ view: k }), count: counts[k] }))} />
-      <form action={`${at}/outbox`} className="card grid gap-3 p-4 sm:grid-cols-[1fr_auto_auto_auto] sm:items-end">
+      <FilterForm action={`${at}/outbox`} now={{ q: f.q, source: f.source, days: f.days ? String(f.days) : "" }} className="card grid grid-cols-2 items-end gap-3 p-4 sm:grid-cols-[1fr_auto_auto_auto]">
         {f.view !== "all" && <input type="hidden" name="view" value={f.view} />}
-        <label className="block">
+        <label className="col-span-2 block sm:col-span-1">
           <span className="label">Find</span>
           <input name="q" defaultValue={f.q} placeholder={`Client, ${w.mode === "contractor" ? "role" : "project"} or address`} className="input" maxLength={100} />
         </label>
@@ -73,7 +74,7 @@ export default async function OutboxPage({ searchParams }: { searchParams: Promi
         </label>
         <label className="block">
           <span className="label">When</span>
-          <Select name="days" defaultValue={String(f.days)} className="input">
+          <Select name="days" defaultValue={f.days ? String(f.days) : ""} className="input">
             {DAYS.map((d) => (
               <option key={d.v} value={d.v}>
                 {d.label}
@@ -89,12 +90,12 @@ export default async function OutboxPage({ searchParams }: { searchParams: Promi
             </Link>
           )}
         </div>
-      </form>
+      </FilterForm>
       {rows.length ? (
         <section className="card overflow-hidden" aria-label="What was sent">
           <ul className="divide-y divide-line">
             {rows.map((r) => (
-              <Line key={r.id} r={r} href={`${at}/proposals/${r.proposalId}`} />
+              <Line key={r.id} r={r} at={at} />
             ))}
           </ul>
         </section>
@@ -129,15 +130,20 @@ export default async function OutboxPage({ searchParams }: { searchParams: Promi
 }
 
 /** One of them. What was sent stays readable in full, whatever happened to the draft since. */
-function Line({ r, href }: { r: OutboxLine; href: string }) {
+function Line({ r, at }: { r: OutboxLine; at: string }) {
   const st = SEND_STATE[r.state];
   const time = r.sentAt ?? r.dueAt ?? r.createdAt;
   return (
     <li className="px-4 py-3.5 sm:px-5">
       <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
-        <Link href={href} className="min-w-0 flex-1 basis-60 font-medium hover:text-brand-700">
+        <Link href={`${at}/proposals/${r.proposalId}`} className="min-w-0 flex-1 basis-60 font-medium hover:text-brand-700">
           {r.title}
         </Link>
+        {r.repliedAt && (
+          <Link href={`${at}/replies?letter=${r.id}`} className={`chip ${TONE.good} hover:underline`}>
+            Answered <LocalWhen iso={r.repliedAt} dateOnly />
+          </Link>
+        )}
         <span className={`chip ${TONE[st.tone]}`} title={st.says}>
           {st.label}
         </span>

@@ -1,6 +1,7 @@
 import { AppChrome } from "@/components/AppChrome";
 import { authEnabled } from "@/lib/auth";
 import { senderReady } from "@/lib/freelance/mailbox";
+import { replyBadge } from "@/lib/freelance/replies";
 import { discoveryStale } from "@/lib/scheduler";
 import { chromeStatus } from "@/lib/secrets";
 import { signedIn } from "@/lib/session";
@@ -27,7 +28,7 @@ export default async function AppLayout({ children }: { children: React.ReactNod
       autopilot={st.autopilot}
       aiProblem={st.aiProblem}
       stale={me ? discoveryStale(me.workspace?.kind ?? "jobs") : null}
-      unreadReplies={st.unreadReplies}
+      unreadReplies={me?.workspace ? replyBadge().unread : st.unreadReplies}
       account={me ? { name: me.name, email: me.email, admin: me.role === "admin" } : undefined}
       workspace={me ? { id: me.workspace?.id ?? 0, kind: me.workspace?.kind ?? "jobs", mode: me.workspace?.mode ?? null, name: me.workspace?.name ?? "Regular Jobs" } : undefined}
       workspaces={workspaces}

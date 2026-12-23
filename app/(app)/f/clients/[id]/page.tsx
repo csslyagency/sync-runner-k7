@@ -4,8 +4,10 @@ import Link from "@/components/Link";
 import { WorkPicker } from "@/components/WorkPicker";
 import { WorkspacePage } from "@/components/WorkspacePage";
 import { Icon } from "@/components/ui";
-import { clientEvents, getClient, stageLabel } from "@/lib/freelance/crm";
+import { getClient, stageLabel } from "@/lib/freelance/crm";
 import { proposalsForClient } from "@/lib/freelance/proposals";
+import { replyKindLabel } from "@/lib/freelance/reply-kinds";
+import { clientTimeline, type TimelineLine } from "@/lib/freelance/timeline";
 import { requireFreelance } from "@/lib/session";
 import { areaOf, baseOf, MODES } from "@/lib/workspace-types";
 
@@ -18,7 +20,10 @@ export default async function ClientPage({ params }: { params: Promise<{ id: str
   const at = baseOf(w.mode);
   const c = getClient(Number((await params).id));
   if (!c) notFound();
-  const events = clientEvents(c.id);
+  const events = clientTimeline(c.id);
+  const one = MODES[w.mode].piece;
+  const name = (e: TimelineLine) =>
+    e.what === "note" ? "Note" : e.what === "stage" ? "Stage" : e.what === "value" ? "Amount" : e.what === "answer" ? `Answer · ${replyKindLabel(e.kind!, w.mode)}` : e.what === "you" ? "You" : `${one[0].toUpperCase()}${one.slice(1)}`;
   const proposals = proposalsForClient(c.id).filter((p) => p.status !== "archived");
   return (
     <WorkspacePage
@@ -72,11 +77,17 @@ export default async function ClientPage({ params }: { params: Promise<{ id: str
             <NoteForm id={c.id} />
             <ol className="space-y-2.5 border-t border-line pt-3">
               {events.map((e) => (
-                <li key={e.id} className="text-sm">
+                <li key={e.key} className="text-sm">
                   <span className="block text-xs text-faint">
-                    {when(e.at)} · {e.kind === "note" ? "Note" : e.kind === "stage" ? "Stage" : e.kind === "value" ? "Amount" : "Proposal"}
+                    {when(e.at)} · {name(e)}
                   </span>
-                  <span className="whitespace-pre-line">{e.body}</span>
+                  {e.what === "answer" ? (
+                    <Link href={`${at}/replies?letter=${e.sendId}`} className="line-clamp-4 whitespace-pre-line break-words rounded-lg border-l-2 border-emerald-300 pl-2.5 hover:text-brand-700">
+                      {e.body}
+                    </Link>
+                  ) : (
+                    <span className="whitespace-pre-line break-words">{e.body}</span>
+                  )}
                 </li>
               ))}
             </ol>

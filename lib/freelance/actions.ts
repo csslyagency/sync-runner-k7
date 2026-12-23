@@ -8,6 +8,9 @@ import { approveReady, saveAutomation, stopWork, workOn } from "./automation";
 import { archiveProposal, getProposal, holdProposal, markProposalSent, ProposalError, saveProposal, writeProposal } from "./proposals";
 import { saveIdentity, setMailboxChoice, type MailboxKind } from "./mailbox";
 import { approve, lookInSent, sendNow, settleByHand, takeBack } from "./outbox";
+import { addReply, assignReply, dropReply, endReading, forgetPreviews, markAllSeen, markSeen, readReplies, setDone, setKind } from "./replies";
+import { allowReading, replyConsents, setKeepDays } from "./reply-settings";
+import { touchWork } from "./work-next";
 import { liveSend } from "./sends";
 import { FILE_MAX_MB } from "./file-limit";
 import { copyResume, FILE_MAX, removeWorkFile, saveWorkFile } from "./work-file";
@@ -16,6 +19,7 @@ import { httpUrl, plainText } from "./fetch";
 import { getWorkSearch, saveWorkSearch, searchFromForm } from "./search";
 import { JSearchError, jsearchUsage, readJSearch, saveJSearchSettings } from "./jsearch";
 import { getSecret, setSecret } from "../secrets";
+import { saveSettings } from "../settings";
 import { currentTenant } from "../tenant";
 import { baseOf, isWork, MODES } from "../workspace-types";
 import { offerEverythingAgain } from "../workspaces";
@@ -171,6 +175,7 @@ export async function saveProposalAction(proposalId: number, _prev: string | nul
 export async function markProposalSentAction(proposalId: number, confirmed = false): Promise<string | null> {
   try {
     markProposalSent(id(proposalId), { confirmed: confirmed === true });
+    touchWork(); // its answers are looked for from now on, where that's allowed
   } catch (e) {
     return explain(e) ?? "Couldn't mark it. Try again.";
   }
@@ -388,6 +393,121 @@ export async function copyResumeAction(): Promise<string> {
 export async function removeWorkFileAction(): Promise<void> {
   removeWorkFile();
   refresh();
+}
+
+// ---------------------------------------------------------------- answers
+
+const count = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
+
+/** "Check now": looks for answers in the mailboxes this workspace may read. */
+export async function checkAnswersAction(): Promise<string> {
+  if (!replyConsents().length) return "No mailbox may be read yet: allow one first.";
+  try {
+    const r = await readReplies();
+    touchWork();
+    refresh();
+    if (!r) return "It's being looked at right now. Give it a minute.";
+    const found = [
+      r.answers && count(r.answers, "new answer", "new answers"),
+      r.automatic && count(r.automatic, "automatic one", "automatic ones"),
+      r.unsure && `${r.unsure} to sort`,
+      r.bounced && `${r.bounced} came back`,
+      r.limited && `${r.limited} not sent: Gmail's own limit`,
+    ].filter(Boolean);
+    return [found.length ? `Found: ${found.join(", ")}.` : r.read ? "Nothing new." : "", ...r.problems].filter(Boolean).join(" ");
+  } catch (e) {
+    return explain(e) ?? "Gmail couldn't be read just now. Try again in a minute.";
+  }
+}
+
+export async function markAnswerSeenAction(answerId: number, seen: boolean): Promise<void> {
+  markSeen(id(answerId), seen === true);
+  refresh();
+}
+
+export async function markAnswersSeenAction(): Promise<void> {
+  markAllSeen();
+  refresh();
+}
+
+export async function answerDoneAction(answerId: number, done: boolean): Promise<void> {
+  setDone(id(answerId), done === true);
+  refresh();
+}
+
+/** You say what kind of answer it is. */
+export async function setAnswerKindAction(answerId: number, kind: string): Promise<void> {
+  setKind(id(answerId), String(kind));
+  refresh();
+}
+
+/** You say which one it answers. */
+export async function assignAnswerAction(answerId: number, sendId: number): Promise<string | null> {
+  try {
+    await assignReply(id(answerId), id(sendId));
+  } catch (e) {
+    return explain(e) ?? "Couldn't save that. Try again.";
+  }
+  refresh();
+  return null;
+}
+
+/** It isn't an answer: it's removed here, and never taken in again. The email itself stays in your mailbox. */
+export async function dropAnswerAction(answerId: number): Promise<void> {
+  dropReply(id(answerId));
+  refresh();
+}
+
+/** An answer that came some other way, written down by you. */
+export async function addAnswerAction(_prev: string | null, form: FormData): Promise<string> {
+  const text = (k: string, max: number) => String(form.get(k) ?? "").slice(0, max);
+  try {
+    addReply({ sendId: id(form.get("letter")), kind: text("kind", 20), day: text("day", 10), from: text("from", 200), text: text("text", 6000) });
+  } catch (e) {
+    return explain(e) ?? "Couldn't add it. Try again.";
+  }
+  touchWork();
+  refresh();
+  return "Added.";
+}
+
+/** Lets this workspace look for answers in your Gmail or in the business mailbox. */
+export async function allowReadingAction(kind: string): Promise<string | null> {
+  try {
+    allowReading(kind === "business" ? "business" : "personal");
+  } catch (e) {
+    return explain(e) ?? "Couldn't switch it on. Try again.";
+  }
+  touchWork(Date.now(), { soon: true });
+  refresh();
+  return null;
+}
+
+/** Stops looking in a mailbox; `forget`: and deletes what was found there. */
+export async function stopReadingAction(address: string, forget: boolean): Promise<void> {
+  endReading(String(address).slice(0, 320), forget === true);
+  touchWork();
+  refresh();
+}
+
+/** How long previews are kept, and whether the AI may sort what the rules can't. */
+export async function saveAnswerSettingsAction(_prev: string | null, form: FormData): Promise<string> {
+  try {
+    setKeepDays(Number(form.get("keep")));
+  } catch (e) {
+    return explain(e) ?? "Couldn't save it. Try again.";
+  }
+  saveSettings({ ai_classify_replies: form.get("ai") === "on" });
+  touchWork();
+  refresh();
+  return "Saved.";
+}
+
+export async function forgetPreviewsAction(): Promise<string> {
+  const n = forgetPreviews();
+  touchWork();
+  refresh();
+  return n ? `Deleted: ${count(n, "preview", "previews")}. Who answered, and what kind of answer it was, is still here.` : "There were none.";
 }
 
 // ---------------------------------------------------------------- Google for Jobs (JSearch), with this workspace's own key

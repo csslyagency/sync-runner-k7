@@ -570,3 +570,51 @@ export async function searchJSearchNowAction(page: number) {
 export async function removeJSearchKeyAction(page: number) {
   return onPage(page, () => freelance.removeJSearchKeyAction());
 }
+
+export async function checkAnswersAction(page: number) {
+  return onPage(page, () => freelance.checkAnswersAction());
+}
+
+export async function markAnswerSeenAction(page: number, ...args: Parameters<typeof freelance.markAnswerSeenAction>) {
+  return onPage(page, () => freelance.markAnswerSeenAction(...args));
+}
+
+export async function markAnswersSeenAction(page: number) {
+  return onPage(page, () => freelance.markAnswersSeenAction());
+}
+
+export async function answerDoneAction(page: number, ...args: Parameters<typeof freelance.answerDoneAction>) {
+  return onPage(page, () => freelance.answerDoneAction(...args));
+}
+
+export async function setAnswerKindAction(page: number, ...args: Parameters<typeof freelance.setAnswerKindAction>) {
+  return onPage(page, () => freelance.setAnswerKindAction(...args));
+}
+
+export async function assignAnswerAction(page: number, ...args: Parameters<typeof freelance.assignAnswerAction>) {
+  return onPage(page, () => freelance.assignAnswerAction(...args));
+}
+
+export async function dropAnswerAction(page: number, ...args: Parameters<typeof freelance.dropAnswerAction>) {
+  return onPage(page, () => freelance.dropAnswerAction(...args));
+}
+
+export async function addAnswerAction(page: number, ...args: Parameters<typeof freelance.addAnswerAction>) {
+  return onPage(page, () => freelance.addAnswerAction(...args));
+}
+
+export async function allowReadingAction(page: number, ...args: Parameters<typeof freelance.allowReadingAction>) {
+  return onPage(page, () => freelance.allowReadingAction(...args));
+}
+
+export async function stopReadingAction(page: number, ...args: Parameters<typeof freelance.stopReadingAction>) {
+  return onPage(page, () => freelance.stopReadingAction(...args));
+}
+
+export async function saveAnswerSettingsAction(page: number, ...args: Parameters<typeof freelance.saveAnswerSettingsAction>) {
+  return onPage(page, () => freelance.saveAnswerSettingsAction(...args));
+}
+
+export async function forgetPreviewsAction(page: number) {
+  return onPage(page, () => freelance.forgetPreviewsAction());
+}

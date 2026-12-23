@@ -20,7 +20,7 @@ export function IdentityForm({ name, replyTo, from }: { name: string; replyTo: s
         <Field label="Name they see" hint="Empty: the one in your profile.">
           <input name="name" defaultValue={name} maxLength={80} className="input" autoComplete="off" />
         </Field>
-        <Field label="Answers go to" hint={from ? `Empty: ${from}, where ColdDoor can see them.` : "Empty: the address it's sent from."}>
+        <Field label="Answers go to" hint={from ? `Empty: ${from}. ColdDoor finds them there once you allow it, under Looking for answers.` : "Empty: the address it's sent from."}>
           <input name="replyTo" type="email" defaultValue={replyTo} maxLength={254} className="input" autoComplete="off" />
         </Field>
       </div>

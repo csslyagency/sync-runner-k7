@@ -4,9 +4,12 @@ import { JSearchForm } from "@/components/JSearchForm";
 import { LocalWhen } from "@/components/LocalWhen";
 import { JSEARCH_COUNTRIES, jsearchSettings, jsearchUsage } from "@/lib/freelance/jsearch";
 import { UseMailbox } from "@/components/MailboxChoice";
+import { AnswerSettings, ReadingWords, ReadMailbox } from "@/components/ReadingForms";
 import { IdentityForm, WorkFileForm } from "@/components/SenderForms";
 import { getAutomation } from "@/lib/freelance/work-settings";
 import { identity, mailboxes, type Mailbox } from "@/lib/freelance/mailbox";
+import { hasPreviews } from "@/lib/freelance/replies";
+import { KEEP_CHOICES, readingView } from "@/lib/freelance/reply-settings";
 import { hasResume, workFile } from "@/lib/freelance/work-file";
 import { collectedKinds } from "@/lib/freelance/store";
 import Link from "@/components/Link";
@@ -17,6 +20,7 @@ import { FILE_MAX_MB } from "@/lib/freelance/file-limit";
 import { GMAIL_MAX } from "@/lib/mailer";
 import { secretHint, secretSource } from "@/lib/secrets";
 import { requireFreelance } from "@/lib/session";
+import { getSettings } from "@/lib/settings";
 import { WorkspaceSwitch } from "@/components/WorkspaceSwitch";
 import { baseOf, MODES } from "@/lib/workspace-types";
 import { openableWorkspace } from "@/lib/workspaces";
@@ -48,6 +52,7 @@ export default async function WorkspaceSettingsPage({ searchParams }: { searchPa
   const auto = getAutomation();
   const byItself = auto.mode === "auto" && !auto.stoppedAt;
   const from = box.chosen && !box.someoneElses ? (box[box.chosen]?.address ?? null) : null;
+  const reading = readingView();
   const js = { on: Boolean(secretSource("jsearch_api_key")), hint: secretHint("jsearch_api_key"), usage: jsearchUsage(), search: jsearchSettings() };
   return (
     <WorkspacePage w={w} title="Settings" subtitle="Everything here belongs to this workspace only: its keys and limits are never used by your other workspaces, and theirs are never used here.">
@@ -204,6 +209,33 @@ export default async function WorkspaceSettingsPage({ searchParams }: { searchPa
             </p>
           </div>
           <WorkFileForm file={file && { name: file.name, kb: Math.max(1, Math.round(file.size / 1024)) }} hasResume={hasResume()} />
+        </div>
+      </section>
+
+      <section id="answers" className="card scroll-mt-24 space-y-4 p-5 sm:p-6">
+        <div>
+          <h2 className="font-semibold">Looking for answers</h2>
+          <p className="mt-1 text-sm text-muted">
+            ColdDoor can look for answers to what you send from here and show them under{" "}
+            <Link href={`${baseOf(w.mode)}/replies`} className="underline underline-offset-4">
+              Replies
+            </Link>
+            . It&apos;s off until you allow it, one mailbox at a time.
+          </p>
+        </div>
+        <ReadingWords keep={reading.keep} />
+        {reading.boxes.length ? (
+          <div className="grid gap-3 lg:grid-cols-2">
+            {reading.boxes.map((b) => (
+              <ReadMailbox key={b.address} box={b} />
+            ))}
+          </div>
+        ) : (
+          <p className="text-sm text-muted">Connect a mailbox above first.</p>
+        )}
+        <p className="text-xs text-muted">Only Gmail and Google Workspace mailboxes can be read. Answers that arrive anywhere else can be added by hand under Replies.</p>
+        <div className="border-t border-line pt-4">
+          <AnswerSettings keep={reading.keep} choices={KEEP_CHOICES} ai={getSettings().ai_classify_replies} previews={hasPreviews()} />
         </div>
       </section>
 

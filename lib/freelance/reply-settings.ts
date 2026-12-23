@@ -144,6 +144,34 @@ export function nextRead(at = Date.now()): number | null {
   );
 }
 
+// ---------------------------------------------------------------- for the pages
+
+export interface ReadBox {
+  kind: MailboxKind;
+  address: string;
+  on: boolean;
+  /** another member's own Gmail, which they allowed */
+  theirs: boolean;
+  okAt: string | null;
+  error: string | null;
+}
+
+/** The mailboxes this workspace looks in, and the ones you could allow; and whose answers aren't looked for anywhere. */
+export function readingView(): { boxes: ReadBox[]; missing: { from: string; letters: number }[]; keep: number } {
+  const me = currentTenant()?.userId ?? 0;
+  const allowed = replyConsents();
+  const boxes = allowed.map((c): ReadBox => {
+    const b = readableBox(c);
+    const s = readState(c.address);
+    return { kind: c.kind, address: c.address, on: true, theirs: c.kind === "personal" && c.user !== me, okAt: s.okAt, error: typeof b === "string" ? b : s.error };
+  });
+  for (const kind of ["personal", "business"] as const) {
+    const b = boxOf(kind, me);
+    if (b?.password && !isWorkAddress(b.address) && !boxes.some((x) => mailboxKey(x.address) === mailboxKey(b.address))) boxes.push({ kind, address: b.address, on: false, theirs: false, okAt: null, error: null });
+  }
+  return { boxes, missing: notCovered(), keep: keepDays() };
+}
+
 // ---------------------------------------------------------------- how long the words are kept
 
 export const KEEP_CHOICES = [30, 90, 180, 365] as const;

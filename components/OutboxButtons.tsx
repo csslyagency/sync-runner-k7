@@ -1,7 +1,7 @@
 "use client";
 
 import { useState, useTransition } from "react";
-import { approveReadyAction, lookInSentAction } from "@/app/actions";
+import { approveReadyAction, checkAnswersAction, lookInSentAction } from "@/app/actions";
 import { Icon, Spinner } from "./ui";
 import { useHere } from "./workspace-here";
 
@@ -36,6 +36,12 @@ function Press({ label, icon, primary = false, confirm, task }: { label: string;
 export function ApproveReady({ count }: { count: number }) {
   const here = useHere();
   return <Press label={count === 1 ? "Approve it" : `Approve all ${count}`} icon="check" primary confirm={`Approve ${count === 1 ? "it" : `these ${count}`}? Each is sent at a good time, from your chosen address.`} task={() => approveReadyAction(here.id)} />;
+}
+
+/** Looks for answers in the mailboxes this workspace may read. */
+export function CheckAnswers() {
+  const here = useHere();
+  return <Press label="Check now" icon="search" task={() => checkAnswersAction(here.id)} />;
 }
 
 /** Asks the mailbox's Sent mail what became of the ones that aren't sure or confirmed. */

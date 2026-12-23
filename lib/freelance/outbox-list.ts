@@ -10,6 +10,7 @@ export const OUTBOX_VIEWS = {
   unsure: { label: "Not sure", states: ["unknown"] },
   sent: { label: "Sent", states: ["accepted", "confirmed"] },
   yours: { label: "Sent by you", states: ["manual", "submitted"] },
+  answered: { label: "Answered", states: null },
   failed: { label: "Didn't go out", states: ["failed", "bounced", "cancelled"] },
   trial: { label: "Trial runs", states: ["dryrun"] },
 } as const satisfies Record<string, { label: string; states: readonly SendState[] | null }>;
@@ -41,7 +42,7 @@ function where(f: Omit<OutboxFilter, "page">, withView: boolean): { sql: string;
   const states = withView ? OUTBOX_VIEWS[f.view].states : null;
   if (states) (parts.push(`s.state IN (${marks(states)})`), args.push(...states));
   // a trial run isn't an email: it's only under its own tab
-  else if (withView) parts.push("s.state <> 'dryrun'");
+  else if (withView) parts.push(f.view === "answered" ? "s.replied_at IS NOT NULL" : "s.state <> 'dryrun'");
   const q = f.q.trim().toLowerCase().slice(0, 100);
   if (q) {
     const like = `%${q.replace(/[\\%_]/g, (c) => `\\${c}`)}%`;
@@ -58,10 +59,12 @@ export function listOutbox(f: OutboxFilter): { rows: OutboxLine[]; total: number
   const db = freelanceDb();
   const w = where(f, true);
   const any = where(f, false);
-  const byState = new Map((db.prepare(`SELECT s.state, COUNT(*) AS n ${FROM} ${any.sql} GROUP BY s.state`).all(...any.args) as { state: SendState; n: number }[]).map((r) => [r.state, Number(r.n)]));
+  const groups = db.prepare(`SELECT s.state, COUNT(*) AS n, SUM(s.replied_at IS NOT NULL) AS answered ${FROM} ${any.sql} GROUP BY s.state`).all(...any.args) as { state: SendState; n: number; answered: number }[];
+  const byState = new Map(groups.map((r) => [r.state, Number(r.n)]));
   const counts = Object.fromEntries(
     Object.entries(OUTBOX_VIEWS).map(([k, v]) => [k, [...byState].reduce((n, [state, c]) => n + ((v.states as readonly SendState[] | null)?.includes(state) ?? state !== "dryrun" ? c : 0), 0)]),
   ) as Record<OutboxView, number>;
+  counts.answered = groups.reduce((n, r) => n + Number(r.answered), 0);
   // what's next comes first among the planned; otherwise the newest
   const order = f.view === "planned" ? "s.due_at, s.id" : "COALESCE(s.sent_at, s.due_at, s.created_at) DESC, s.id DESC";
   const rows = db

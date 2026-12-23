@@ -67,6 +67,7 @@ interface Row {
   at: string;
   seen_at: string | null;
   answered_at: string | null;
+  done_at: string | null;
   moved_from: string | null;
   trimmed_at: string | null;
   dropped_at: string | null;
@@ -151,7 +152,7 @@ async function readAll(log: RunLogger): Promise<ReadReport> {
     const tried = now();
     const fail = (why: string) => {
       noteRead(c.address, { ...was, triedAt: tried, error: why.slice(0, 300) });
-      r.problems.push(why);
+      r.problems.push(why.includes(c.address) ? why : `${c.address} couldn't be read: ${why}`);
       list.forEach((l) => missed.add(l.id));
       log("Answers: a mailbox couldn't be read");
     };
@@ -286,6 +287,12 @@ export function markSeen(id: number, seen: boolean): void {
 }
 export const markAllSeen = (): number => freelanceDb().prepare("UPDATE work_replies SET seen_at = ?, updated_at = ? WHERE seen_at IS NULL AND dropped_at IS NULL").run(now(), now()).changes;
 
+/** "Nothing to answer": it leaves the list of those that wait for you. */
+export function setDone(id: number, done: boolean): void {
+  const t = now();
+  freelanceDb().prepare("UPDATE work_replies SET done_at = ?, seen_at = COALESCE(seen_at, ?), updated_at = ? WHERE id = ? AND dropped_at IS NULL").run(done ? t : null, t, t, id);
+}
+
 /** You say what kind of answer it is. Between a person's and a machine's, what it moved follows. */
 export function setKind(id: number, kind: string): void {
   const was = rowOf(id);
@@ -370,6 +377,8 @@ export function tidyReplies(at = Date.now()): number {
   return n + old.length;
 }
 
+export const hasPreviews = (): boolean => Boolean(freelanceDb().prepare("SELECT 1 AS ok FROM work_replies WHERE snippet IS NOT NULL LIMIT 1").get());
+
 /** Every preview, now. */
 export const forgetPreviews = (): number => freelanceDb().prepare("UPDATE work_replies SET snippet = NULL, trimmed_at = ?, updated_at = ? WHERE snippet IS NOT NULL").run(now(), now()).changes;
 
@@ -389,10 +398,13 @@ export function endReading(address: string, forget: boolean): number {
 const WENT: SendState[] = ["accepted", "confirmed", "manual", "submitted", "unknown"];
 const WENT_SQL = "('accepted', 'confirmed', 'manual', 'submitted')";
 
+/** The last thing a person wrote about that letter. */
+const NEWEST = `r.id = (SELECT x.id FROM work_replies x WHERE x.send_id = r.send_id AND x.dropped_at IS NULL AND x.${HUMAN} ORDER BY x.at DESC, x.id DESC LIMIT 1)`;
+
 export const REPLY_VIEWS = {
   all: { label: "All", sql: "1 = 1" },
   unread: { label: "Unread", sql: "r.seen_at IS NULL" },
-  answer: { label: "To answer", sql: `r.send_id IS NOT NULL AND r.answered_at IS NULL AND r.kind NOT IN ('auto', 'ooo', 'declined') AND r.id = (SELECT x.id FROM work_replies x WHERE x.send_id = r.send_id AND x.dropped_at IS NULL AND x.${HUMAN} ORDER BY x.at DESC, x.id DESC LIMIT 1)` },
+  answer: { label: "To answer", sql: `r.send_id IS NOT NULL AND r.answered_at IS NULL AND r.done_at IS NULL AND r.kind NOT IN ('auto', 'ooo', 'declined') AND ${NEWEST}` },
   sort: { label: "To sort", sql: "r.send_id IS NULL" },
   auto: { label: "Automatic", sql: "r.kind IN ('auto', 'ooo')" },
 } as const;
@@ -407,6 +419,8 @@ export interface ReplyFilter {
   kind: WorkReplyKind | "";
   days: number;
   page: number;
+  /** only the answers to this one */
+  letter?: number;
 }
 
 export interface LetterLine {
@@ -437,6 +451,10 @@ export interface WorkReply {
   seen: boolean;
   /** when you answered in that conversation */
   answeredAt: string | null;
+  /** you said there's nothing to answer */
+  done: boolean;
+  /** nothing came from a person in that conversation after it */
+  newest: boolean;
   foundIn: string | null;
   messageId: string | null;
   letter: (LetterLine & { body: string }) | null;
@@ -470,6 +488,7 @@ function where(f: Omit<ReplyFilter, "page" | "view">): { sql: string; args: (str
     parts.push(`(${inside.map((x) => `lower(COALESCE(${x}, '')) LIKE ? ESCAPE '\\'`).join(" OR ")})`);
     args.push(...inside.map(() => like));
   }
+  if (f.letter) (parts.push("r.send_id = ?"), args.push(f.letter));
   if (f.source) (parts.push("o.source = ?"), args.push(f.source));
   if (f.kind) (parts.push("r.kind = ?"), args.push(f.kind));
   if (f.days > 0) (parts.push("r.at >= ?"), args.push(new Date(Date.now() - f.days * DAY).toISOString()));
@@ -483,15 +502,15 @@ export function listReplies(f: ReplyFilter): { rows: WorkReply[]; total: number;
   const n = db.prepare(`SELECT ${views.map(([k, v]) => `COALESCE(SUM(${v.sql}), 0) AS n_${k}`).join(", ")} ${FROM} WHERE ${w.sql}`).get(...w.args) as Record<string, number>;
   const counts = Object.fromEntries(views.map(([k]) => [k, Number(n[`n_${k}`])])) as Record<ReplyView, number>;
   const rows = db
-    .prepare(`SELECT r.*, s.body AS s_body, ${LETTER} ${FROM} WHERE ${w.sql} AND ${REPLY_VIEWS[f.view].sql} ORDER BY r.at DESC, r.id DESC LIMIT ? OFFSET ?`)
-    .all(...w.args, REPLY_PAGE, (Math.max(1, f.page) - 1) * REPLY_PAGE) as (Row & LetterCols & { s_body: string })[];
+    .prepare(`SELECT r.*, (r.send_id IS NOT NULL AND ${NEWEST}) AS is_newest, s.body AS s_body, ${LETTER} ${FROM} WHERE ${w.sql} AND ${REPLY_VIEWS[f.view].sql} ORDER BY r.at DESC, r.id DESC LIMIT ? OFFSET ?`)
+    .all(...w.args, REPLY_PAGE, (Math.max(1, f.page) - 1) * REPLY_PAGE) as (Row & LetterCols & { s_body: string; is_newest: number })[];
   const ids = [...new Set(rows.flatMap((r) => parseJson<number[]>(r.maybe, [])))];
   const maybe = new Map(ids.length ? lettersBy(`s.id IN (SELECT value FROM json_each(?)) AND s.state IN ('unknown', ${WENT_SQL.slice(1)}`, JSON.stringify(ids)).map((l) => [l.id, l]) : []);
   const sources = (db.prepare("SELECT DISTINCT o.source AS source FROM work_replies r JOIN proposal_sends s ON s.id = r.send_id JOIN opportunities o ON o.id = s.opportunity_id WHERE r.dropped_at IS NULL ORDER BY o.source LIMIT 60").all() as { source: string }[]).map((x) => x.source);
   return {
     rows: rows.map((r) => ({
       id: r.id, at: r.at, from: r.from_email, fromName: r.from_name, subject: r.subject, snippet: r.snippet, trimmed: Boolean(r.trimmed_at), kind: r.kind, kindBy: r.kind_by, by: r.matched_by,
-      seen: Boolean(r.seen_at), answeredAt: r.answered_at, foundIn: r.found_in, messageId: r.message_id,
+      seen: Boolean(r.seen_at), answeredAt: r.answered_at, done: Boolean(r.done_at), newest: Boolean(r.is_newest), foundIn: r.found_in, messageId: r.message_id,
       letter: r.s_id ? { ...letterOf(r), body: r.s_body } : null,
       maybe: parseJson<number[]>(r.maybe, []).map((id) => maybe.get(id)).filter((l): l is LetterLine => Boolean(l)),
     })),

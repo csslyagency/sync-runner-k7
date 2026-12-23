@@ -8,6 +8,8 @@ import { getAutomation } from "@/lib/freelance/work-settings";
 import { pipelineSummary, stageLabel, type Stage } from "@/lib/freelance/crm";
 import { activeMailbox } from "@/lib/freelance/mailbox";
 import { getBusinessProfile, profileGaps } from "@/lib/freelance/profile";
+import { replyBadge } from "@/lib/freelance/replies";
+import { replyConsents } from "@/lib/freelance/reply-settings";
 import { integratedSources } from "@/lib/freelance/sources";
 import { opportunityCounts } from "@/lib/freelance/store";
 import { secretSource } from "@/lib/secrets";
@@ -52,6 +54,8 @@ export default async function WorkspaceOverview({ searchParams }: { searchParams
   const crm = pipelineSummary();
   const waits = waitingCounts();
   const auto = getAutomation();
+  const answers = replyBadge();
+  const readIn = replyConsents().map((c) => c.address);
   const sums = (m: Record<string, number>) =>
     Object.entries(m)
       .map(([cur, n]) => `${cur} ${n.toLocaleString("en", { maximumFractionDigits: 0 })}`)
@@ -118,6 +122,19 @@ export default async function WorkspaceOverview({ searchParams }: { searchParams
           </Link>
         </section>
       )}
+      {answers.unread + answers.answer + answers.sort > 0 && (
+        <section className="card flex flex-wrap items-center gap-x-4 gap-y-3 p-5">
+          <div className="min-w-0 flex-1 basis-72">
+            <h2 className="font-semibold">Answers</h2>
+            <p className="mt-1 text-sm text-muted">
+              {[answers.unread && `${answers.unread} to read`, answers.answer && `${answers.answer} waiting for your answer`, answers.sort && `${answers.sort} to sort`].filter(Boolean).join(" · ")}
+            </p>
+          </div>
+          <Link href={`${at}/replies${answers.unread ? "" : answers.answer ? "?view=answer" : "?view=sort"}`} className="btn btn-sm btn-primary">
+            Read them
+          </Link>
+        </section>
+      )}
       {crm.total > 0 && (
         <section className="card p-5 sm:p-6">
           <div className="flex flex-wrap items-baseline justify-between gap-2">
@@ -170,6 +187,13 @@ export default async function WorkspaceOverview({ searchParams }: { searchParams
             body={box?.ready ? `${words.Pieces} you send go from ${box.address}${box.kind === "personal" ? " (your personal Gmail)" : ""}.` : `Your personal Gmail or another address. Until one is chosen, you copy ${words.pieces} into your own email.`}
             href={`${at}/settings#mailbox`}
             action={box?.ready ? "Change" : "Choose"}
+          />
+          <Step
+            done={readIn.length > 0}
+            title="Answers"
+            body={readIn.length ? `Looked for in ${readIn.join(" and ")}, without changing anything there.` : "Let ColdDoor look for answers in the mailbox they arrive in, so they show up here by themselves. Off until you allow it."}
+            href={readIn.length ? `${at}/settings#answers` : `${at}/replies`}
+            action={readIn.length ? "Change" : "Look at it"}
           />
           <Step
             done={found}

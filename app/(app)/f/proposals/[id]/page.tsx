@@ -1,5 +1,6 @@
 import { notFound } from "next/navigation";
 import Link from "@/components/Link";
+import { LocalWhen } from "@/components/LocalWhen";
 import { ProposalEditor } from "@/components/ProposalEditor";
 import { WorkspacePage } from "@/components/WorkspacePage";
 import { chosenBox, fullNote, pausedNote } from "@/lib/freelance/mailbox";
@@ -45,6 +46,14 @@ export default async function ProposalPage({ params }: { params: Promise<{ id: s
         </>
       }
     >
+      {live?.repliedAt && (
+        <p className="rounded-2xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm text-emerald-800">
+          They answered <LocalWhen iso={live.repliedAt} />.{" "}
+          <Link href={`${baseOf(w.mode)}/replies?letter=${live.id}`} className="font-medium underline underline-offset-4">
+            Read it
+          </Link>
+        </p>
+      )}
       <ProposalEditor
         key={`${p.id}:${live?.id ?? 0}`}
         p={p}

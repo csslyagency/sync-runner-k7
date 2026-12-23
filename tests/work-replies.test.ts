@@ -43,6 +43,10 @@ const m = {} as {
   rules: typeof import("../lib/freelance/reply-rules");
   perm: typeof import("../lib/freelance/reply-settings");
   replies: typeof import("../lib/freelance/replies");
+  outboxList: typeof import("../lib/freelance/outbox-list");
+  timeline: typeof import("../lib/freelance/timeline");
+  actions: typeof import("../lib/freelance/actions");
+  jobReplies: typeof import("../lib/replies");
   auto: typeof import("../lib/freelance/automation");
   work: typeof import("../lib/freelance/work-settings");
   next: typeof import("../lib/freelance/work-next");
@@ -73,6 +77,10 @@ before(async () => {
   m.rules = await import("../lib/freelance/reply-rules");
   m.perm = await import("../lib/freelance/reply-settings");
   m.replies = await import("../lib/freelance/replies");
+  m.outboxList = await import("../lib/freelance/outbox-list");
+  m.timeline = await import("../lib/freelance/timeline");
+  m.actions = await import("../lib/freelance/actions");
+  m.jobReplies = await import("../lib/replies");
   m.auto = await import("../lib/freelance/automation");
   m.work = await import("../lib/freelance/work-settings");
   m.next = await import("../lib/freelance/work-next");
@@ -705,6 +713,128 @@ test("finding one again: by client, project, sender, words, source, kind and tim
     assert.equal(m.replies.answersOf(a.client)[0].kind, "pricing");
   }));
 
+test("what waits for you: gone once you answered or said there's nothing to answer, and back with their next message", () =>
+  at(con, async () => {
+    use("personal");
+    const s = await sent();
+    m.perm.allowReading("personal");
+    mail.add({ from: s.to, to: MINE, subject: `Re: ${s.title}`, inReplyTo: s.messageId, text: "Great, I'll pass it on to my colleague.", at: iso(Date.now() - HOUR) });
+    await m.replies.readReplies();
+    const [r] = list().rows;
+    assert.deepEqual([list({ view: "answer" }).total, r.done, r.seen], [1, false, false]);
+    m.replies.setDone(r.id, true);
+    assert.deepEqual([list({ view: "answer" }).total, list().rows[0].done, list().rows[0].seen], [0, true, true], "saying so is reading it");
+    assert.deepEqual(m.replies.replyBadge(), { unread: 0, answer: 0, sort: 0 });
+    m.replies.setDone(r.id, false);
+    assert.equal(list({ view: "answer" }).total, 1);
+    m.replies.setDone(r.id, true);
+    mail.add({ from: s.to, to: MINE, subject: `Re: ${s.title}`, inReplyTo: s.messageId, text: "What's your rate?" });
+    await m.replies.readReplies();
+    assert.deepEqual(list({ view: "answer" }).rows.map((x) => x.kind), ["pricing"], "a new message waits again");
+    assert.deepEqual(list().rows.map((x) => x.newest), [true, false], "only the last of a conversation asks for an answer");
+  }));
+
+test("the Outbox and the client's page show what came back, in the order it happened", () =>
+  at(con, async () => {
+    use("personal");
+    const [a, b] = [await sent(), await sent()];
+    m.perm.allowReading("personal");
+    const box = (view: "all" | "answered") => m.outboxList.listOutbox({ view, q: "", source: "", days: 0, page: 1 });
+    assert.equal(box("answered").total, 0);
+    mail.add({ from: `Ana <${a.to}>`, to: MINE, subject: `Re: ${a.title}`, inReplyTo: a.messageId, text: "What's your rate?", at: iso(Date.now() - 50 * 60_000) });
+    mail.add({ from: b.to, to: MINE, subject: "Out of office", inReplyTo: b.messageId, headers: { "Auto-Submitted": "auto-replied" }, text: "Back on 5 January." });
+    await m.replies.readReplies();
+    assert.deepEqual([box("answered").rows.map((x) => x.id), box("answered").counts.answered, box("all").total], [[a.send], 1, 2], "a machine's answer isn't one");
+    assert.ok(box("answered").rows[0].repliedAt);
+    assert.deepEqual(list({ letter: a.send }).rows.map((x) => x.letter!.id), [a.send]);
+    assert.equal(list({ letter: 999 }).total, 0);
+
+    m.crm.addNote(a.client, "They pay in euros.");
+    const mine = `<mine-${++n}@example.test>`;
+    mail.add({ from: MINE, to: a.to, subject: `Re: ${a.title}`, inReplyTo: a.messageId, messageId: mine, sent: true, text: "60 euros an hour.", at: iso(Date.now() - 20 * 60_000) });
+    await m.replies.readReplies();
+    const lines = m.timeline.clientTimeline(a.client);
+    const seen = lines.filter((x) => x.what === "answer" || x.what === "you" || x.body === "They pay in euros.").map((x) => x.what);
+    assert.deepEqual(seen, ["note", "you", "answer"], JSON.stringify(lines.map((x) => [x.what, x.at, x.body])));
+    assert.match(lines.find((x) => x.what === "answer")!.body, /^Ana: What's your rate\?$/);
+    assert.equal(lines.find((x) => x.what === "answer")!.sendId, a.send);
+    assert.deepEqual([...lines].sort((x, y) => y.at.localeCompare(x.at)).map((x) => x.key), lines.map((x) => x.key), "newest first");
+    assert.equal(m.timeline.clientTimeline(b.client).filter((x) => x.what === "answer").length, 1, "the machine's is there too, as what it is");
+  }));
+
+test("what the settings show: each mailbox, whether it's read, and what's wrong with it", () =>
+  at(con, async () => {
+    assert.deepEqual(m.perm.readingView(), { boxes: [{ kind: "personal", address: MINE, on: false, theirs: false, okAt: null, error: null }], missing: [], keep: 180 });
+    use("business");
+    await sent();
+    assert.deepEqual(m.perm.readingView().boxes.map((b) => [b.address, b.on]), [[MINE, false], [STUDIO, false]]);
+    assert.deepEqual(m.perm.readingView().missing, [{ from: STUDIO, letters: 1 }]);
+    m.perm.allowReading("business");
+    assert.deepEqual(m.perm.readingView().missing, []);
+    mail.refuseLogin = true;
+    await m.replies.readReplies();
+    const [studio] = m.perm.readingView().boxes.filter((b) => b.on);
+    assert.deepEqual([studio.address, studio.okAt], [STUDIO, null]);
+    assert.ok(studio.error, "why it can't be read is on the page");
+    // another address connected later isn't covered by that permission, and isn't read in its place
+    m.schema.putWorkSetting("gmail_address", "new@studio.example");
+    const now = m.perm.readingView().boxes;
+    assert.deepEqual(now.map((b) => [b.address, b.on]), [[STUDIO, true], [MINE, false], ["new@studio.example", false]]);
+    assert.match(now[0].error!, /new@studio\.example is connected now/);
+    // another member sees whose Gmail is read, not a switch for it
+    m.perm.allowReading("personal");
+    const stranger = { ...m.accounts.tenantOf(other), dbUrl: con.dbUrl, secretMaterial: con.secretMaterial, localPath: con.localPath, workspace: con.workspace };
+    assert.deepEqual(at(stranger, () => m.perm.readingView()).boxes.filter((b) => b.kind === "personal").map((b) => [b.address, b.on, b.theirs]), [[MINE, true, true]]);
+  }));
+
+test("the page's buttons say what happened", () =>
+  at(con, async () => {
+    const form = (o: Record<string, string>) => Object.entries(o).reduce((f, [k, v]) => (f.set(k, v), f), new FormData());
+    assert.match(await m.actions.checkAnswersAction(), /No mailbox may be read yet/);
+    assert.match((await m.actions.allowReadingAction("business"))!, /Connect the address first/);
+    use("personal");
+    const s = await sent();
+    assert.equal(await m.actions.allowReadingAction("personal"), null);
+    assert.ok(m.next.nextWork()! <= Date.now() + 1000, "the next run looks");
+    mail.add({ from: s.to, to: MINE, subject: `Re: ${s.title}`, inReplyTo: s.messageId, text: "Are you free for a call?" });
+    mail.add({ from: s.to, to: MINE, subject: "Another matter", inReplyTo: "<z@z.example>", text: "?" });
+    assert.equal(await m.actions.checkAnswersAction(), "Found: 1 new answer, 1 to sort.");
+    assert.equal(await m.actions.checkAnswersAction(), "Nothing new.");
+    const sort = list({ view: "sort" }).rows[0];
+    assert.match((await m.actions.assignAnswerAction(sort.id, 9999))!, /isn't here any more/);
+    assert.equal(await m.actions.assignAnswerAction(sort.id, s.send), null);
+    assert.equal(list({ view: "sort" }).total, 0);
+    assert.match(await m.actions.addAnswerAction(null, form({ letter: String(s.send), kind: "pricing", day: "2030-01-01" })), /still to come/);
+    assert.equal(await m.actions.addAnswerAction(null, form({ letter: String(s.send), kind: "pricing", day: iso(Date.now()).slice(0, 10), from: "Ana", text: "By phone" })), "Added.");
+    assert.match(await m.actions.saveAnswerSettingsAction(null, form({ keep: "7" })), /how long/);
+    assert.equal(m.settings.getSettings().ai_classify_replies, false, "nothing is saved with it");
+    assert.equal(await m.actions.saveAnswerSettingsAction(null, form({ keep: "90", ai: "on" })), "Saved.");
+    assert.deepEqual([m.perm.keepDays(), m.settings.getSettings().ai_classify_replies], [90, true]);
+    await m.actions.saveAnswerSettingsAction(null, form({ keep: "90" }));
+    assert.equal(m.settings.getSettings().ai_classify_replies, false);
+    assert.equal(m.replies.hasPreviews(), true);
+    assert.match(await m.actions.forgetPreviewsAction(), /^Deleted: 3 previews\./);
+    assert.equal(await m.actions.forgetPreviewsAction(), "There were none.");
+    mail.refuseLogin = true;
+    assert.match(await m.actions.checkAnswersAction(), /me\.sender@example\.test/, "why it couldn't look");
+    mail.refuseLogin = false;
+    await m.actions.stopReadingAction(MINE, true);
+    assert.deepEqual(list().rows.map((x) => x.by), ["you"], "what you wrote down yourself stays");
+    assert.equal(m.perm.replyConsents().length, 0);
+  }));
+
+test("a database that had the table before the newest column gets it", () =>
+  at(free, () => {
+    const c = m.schema.freelanceDb();
+    c.exec("DROP TABLE work_replies; CREATE TABLE work_replies (id INTEGER PRIMARY KEY AUTOINCREMENT, message_key TEXT NOT NULL UNIQUE, message_id TEXT, send_id INTEGER, found_in TEXT, matched_by TEXT NOT NULL, maybe TEXT NOT NULL DEFAULT '[]', from_email TEXT NOT NULL DEFAULT '', from_name TEXT NOT NULL DEFAULT '', subject TEXT NOT NULL DEFAULT '', snippet TEXT, kind TEXT NOT NULL, kind_by TEXT NOT NULL DEFAULT 'rules', at TEXT NOT NULL, seen_at TEXT, answered_at TEXT, moved_from TEXT, trimmed_at TEXT, dropped_at TEXT, created_at TEXT NOT NULL, updated_at TEXT NOT NULL)");
+    c.exec("INSERT INTO work_replies (message_key, matched_by, kind, at, created_at, updated_at) VALUES ('kept', 'unsure', 'other', '2026-12-23', '2026-12-23', '2026-12-23')");
+    m.schema.putWorkSetting("freelance_schema", "6");
+    Object.assign(m.tenant.tenantBag(), { __flFreelanceReady: false });
+    assert.equal(list().total, 1, "what was there is still there");
+    m.replies.setDone(list().rows[0].id, true);
+    assert.equal(list().rows[0].done, true);
+  }));
+
 test("the background looks when it's time, also while everything else here is stopped", async () => {
   const s = await at(con, async () => {
     use("personal");
@@ -790,4 +920,25 @@ test("the job search: a delay isn't a bounce, and an automatic no ends the threa
     assert.equal(m.delivery.bouncedAddress("jobs@first.example"), null);
     assert.deepEqual(r.replies.map((x) => x.from), ["jobs@second.example"]);
     assert.equal((c.prepare("SELECT reply_kind AS k FROM drafts WHERE company_id = 2").get() as { k: string }).k, "rejection");
+  }));
+
+test("the job search: finding a reply by where the job was listed, and by when it came", () =>
+  at(jobs, () => {
+    const c = m.db.db();
+    const t = iso(Date.now() - 100 * DAY);
+    c.exec("DELETE FROM jobs");
+    [["One", "yc", 2], ["Two", "hn", 40], ["Three", null, 3]].forEach(([name, source, days], i) => {
+      const id = i + 1;
+      const came = iso(Date.now() - Number(days) * DAY);
+      c.prepare("INSERT INTO companies (id, name, created_at, updated_at, key) VALUES (?, ?, ?, ?, ?)").run(id, name, t, t, `${name}.example`.toLowerCase());
+      if (source) c.prepare("INSERT INTO jobs (id, company_id, source, source_id, title, created_at) VALUES (?, ?, ?, ?, 'Backend role', ?)").run(id, id, source, `x${id}`, t);
+      c.prepare("INSERT INTO drafts (company_id, job_id, kind, subject, body, status, to_email, sent_at, reply_at, reply_kind, provider, created_at, updated_at) VALUES (?, ?, 'first', 'Backend role', 'Hi', 'sent', ?, ?, ?, 'positive', 'gmail', ?, ?)").run(id, source ? id : null, `jobs@${id}.example`, t, came, t, t);
+    });
+    const names = (o: Parameters<typeof m.jobReplies.listReplies>[0]) => m.jobReplies.listReplies(o).map((r) => r.company);
+    assert.deepEqual(names({}), ["One", "Three", "Two"]);
+    assert.deepEqual(names({ source: "hn" }), ["Two"]);
+    assert.deepEqual(names({ days: 30 }), ["One", "Three"]);
+    assert.deepEqual(names({ days: 30, source: "yc", filter: "positive" }), ["One"]);
+    assert.deepEqual(m.jobReplies.replySources(), ["hn", "yc"]);
+    assert.deepEqual([m.jobReplies.replyCounts().all, m.jobReplies.replyCounts({ days: 30 }).unread, m.jobReplies.replyCounts({ q: "two" }).positive], [3, 2, 1], "the tabs count what the search found");
   }));

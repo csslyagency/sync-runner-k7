@@ -53,8 +53,9 @@ function workMenu(mode: WorkspaceMode): Menu {
     nav: [
       { href: at, label: "Overview", short: "Overview", icon: "chart" },
       { href: `${at}/opportunities`, label: "Opportunities", short: "Work", icon: "briefcase" },
-      { href: `${at}/proposals`, label: w.Pieces, short: w.Pieces, icon: "send" },
-      { href: `${at}/outbox`, label: "Outbox", short: "Outbox", icon: "mail" },
+      { href: `${at}/proposals`, label: w.Pieces, short: w.Pieces, icon: "file" },
+      { href: `${at}/outbox`, label: "Outbox", short: "Outbox", icon: "send" },
+      { href: `${at}/replies`, label: "Replies", short: "Replies", icon: "mail" },
       { href: `${at}/clients`, label: "Clients", short: "Clients", icon: "list" },
       { href: `${at}/automation`, label: "Automation", short: "Automation", icon: "bolt" },
       { href: `${at}/searches`, label: "What you look for", short: "Searches", icon: "search" },
@@ -292,7 +293,7 @@ export function AppChrome({
                     {toReview}
                   </span>
                 )}
-                {n.href === "/replies" && unreadReplies > 0 && (
+                {n.href.endsWith("/replies") && unreadReplies > 0 && (
                   <span className="rounded-full bg-gradient-to-r from-emerald-500 to-teal-500 px-2 py-0.5 text-[12px] font-semibold leading-4 text-white shadow-[0_0_14px_rgba(16,185,129,0.5)]">
                     {unreadReplies}
                   </span>
