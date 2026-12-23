@@ -274,21 +274,25 @@ export function workMode(j: Pick<JobRow, "remote" | "location" | "title">): "Rem
 
 // ---------------------------------------------------------------- Gemini write-ups, cached per job
 
-export function cachedAi(jobId: number, kind: string): { content: string; model: string | null; created_at: string } | null {
-  return (
-    (db().prepare("SELECT content, model, created_at FROM job_ai WHERE job_id = ? AND kind = ?").get(jobId, kind) as
-      | { content: string; model: string | null; created_at: string }
-      | undefined) ?? null
-  );
+export interface CachedAi {
+  content: string;
+  model: string | null;
+  created_at: string;
+  /** what your profile said when it was written (lib/skill-facts.ts profileVersion); null from before that was noted */
+  version: string | null;
 }
 
-export function saveAi(jobId: number, kind: string, content: string, model: string | null) {
+export function cachedAi(jobId: number, kind: string): CachedAi | null {
+  return (db().prepare("SELECT content, model, created_at, version FROM job_ai WHERE job_id = ? AND kind = ?").get(jobId, kind) as CachedAi | undefined) ?? null;
+}
+
+export function saveAi(jobId: number, kind: string, content: string, model: string | null, version: string | null = null) {
   db()
     .prepare(
-      `INSERT INTO job_ai (job_id, kind, content, model, created_at) VALUES (?, ?, ?, ?, ?)
-       ON CONFLICT(job_id, kind) DO UPDATE SET content = excluded.content, model = excluded.model, created_at = excluded.created_at`,
+      `INSERT INTO job_ai (job_id, kind, content, model, created_at, version) VALUES (?, ?, ?, ?, ?, ?)
+       ON CONFLICT(job_id, kind) DO UPDATE SET content = excluded.content, model = excluded.model, created_at = excluded.created_at, version = excluded.version`,
     )
-    .run(jobId, kind, content, model, now());
+    .run(jobId, kind, content, model, now(), version);
 }
 
 // ---------------------------------------------------------------- answers for application forms

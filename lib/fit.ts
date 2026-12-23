@@ -2,15 +2,12 @@ import { db } from "./db";
 import { getProfile } from "./profile";
 import { loadResume, type Resume } from "./resume";
 import { getSettings } from "./settings";
+import { GO } from "./skills";
 
 /**
  * "Best fit" report: what your best-matching live openings ask for, what your resume and
  * LinkedIn already show, and ready-to-paste LinkedIn text built only from facts you have.
  */
-
-/** Go the language, not the verb: "Golang", among other technologies, before "developer" or "services", or "in Go". */
-const GO =
-  /\b[Gg]olang\b|(?<![\w-])[Gg]o(?= (?:developer|engineer|services|microservices|backend)\b)|(?<![\w-])G[oO](?=\s?[,/)&+]|\s(?:and|or)\s[A-Z]|\s(?:programmer|code|codebase|APIs?|modules?)\b)|(?<=\b(?:in|with|using|use|uses|used|know|knows|write|writes|wrote|written|some|and|or)\s)Go\b(?!\s(?:to|ahead|back|live|on|over|through|out|up|deep|from|beyond|big|fast|further|see|get|and (?:see|get|find))\b)/;
 
 const KEYWORDS: [string, RegExp][] = [
   ["TypeScript", /\btypescript\b|\bts\b(?=[\s,/])/i],

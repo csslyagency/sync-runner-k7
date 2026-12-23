@@ -122,7 +122,7 @@ CREATE INDEX IF NOT EXISTS idx_drafts_status ON drafts(status);
 type Conn = InstanceType<typeof Database>;
 
 // Bump when migrate() gains a step: hosted databases run it once, then skip the checks.
-const SCHEMA_VERSION = "18";
+const SCHEMA_VERSION = "19";
 type GlobalWithDb = typeof globalThis & {
   __founderlineDb?: Conn;
   __founderlineSyncedAt?: number;
@@ -274,6 +274,48 @@ function migrate(conn: Conn) {
     paused INTEGER NOT NULL DEFAULT 0,
     for_you INTEGER NOT NULL DEFAULT 0
   )`);
+  // where a saved answer may be used again (a company's own questions only there), when you last confirmed it and
+  // what your profile said then (lib/saved-answers.ts)
+  addColumns(conn, "saved_answers", { company: "TEXT", field_type: "TEXT", confirmed_at: "TEXT", profile_version: "TEXT" }, cols("saved_answers"));
+  // how long you've used a skill, in your own words (lib/skill-facts.ts); a form that asked about one nobody has said is kept too
+  conn.exec(`CREATE TABLE IF NOT EXISTS skill_facts (
+    skill TEXT PRIMARY KEY COLLATE NOCASE,
+    state TEXT NOT NULL,
+    months INTEGER,
+    basis TEXT,
+    source TEXT NOT NULL,
+    question TEXT,
+    confirmed_at TEXT,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+  )`);
+  // what your profile said when the AI wrote something, so an answer from an older profile isn't used as if it were new
+  addColumns(conn, "job_ai", { version: "TEXT" }, cols("job_ai"));
+  // every time Submit was pressed, and what became of it: kept apart from "applied" (lib/apply-attempts.ts)
+  conn.exec(`CREATE TABLE IF NOT EXISTS apply_attempts (
+    id INTEGER PRIMARY KEY,
+    job_id INTEGER NOT NULL,
+    state TEXT NOT NULL,
+    auto INTEGER NOT NULL DEFAULT 0,
+    written_by TEXT,
+    host TEXT,
+    resume TEXT,
+    answers TEXT NOT NULL DEFAULT '[]',
+    proof TEXT,
+    evidence TEXT,
+    started_at TEXT NOT NULL,
+    settled_at TEXT,
+    settled_by TEXT
+  )`);
+  conn.exec("CREATE INDEX IF NOT EXISTS idx_apply_attempts_job ON apply_attempts(job_id, id)");
+  conn.exec("CREATE INDEX IF NOT EXISTS idx_apply_attempts_state ON apply_attempts(state)");
+  // the ones from before the table: confirmed by the site, or pressed and never heard of again
+  conn.exec(`INSERT INTO apply_attempts (job_id, state, auto, written_by, answers, proof, started_at, settled_at, settled_by)
+    SELECT a.job_id, CASE json_extract(a.content, '$.state') WHEN 'submitted' THEN 'confirmed' ELSE 'unknown' END,
+           CASE WHEN json_extract(a.content, '$.auto') THEN 1 ELSE 0 END, json_extract(a.content, '$.by'),
+           COALESCE(json_extract(a.content, '$.answers'), '[]'), json_extract(a.content, '$.proof'),
+           COALESCE(json_extract(a.content, '$.at'), a.created_at), a.created_at, CASE json_extract(a.content, '$.state') WHEN 'submitted' THEN 'site' END
+    FROM job_ai a WHERE a.kind = 'sent' AND json_valid(a.content) AND NOT EXISTS (SELECT 1 FROM apply_attempts t WHERE t.job_id = a.job_id)`);
   // a running job stamps this every minute, so one whose server died is noticed in minutes (lib/runner.ts)
   if (!cols("runs").has("beat_at")) conn.exec("ALTER TABLE runs ADD COLUMN beat_at TEXT");
   conn.exec(`INSERT INTO settings ("key", value) VALUES ('schema_version', '${SCHEMA_VERSION}') ON CONFLICT("key") DO UPDATE SET value = excluded.value`);
