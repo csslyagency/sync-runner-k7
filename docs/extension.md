@@ -187,7 +187,7 @@ Wrong in 1.3.0, and put right:
 - `tests/extension-api.test.ts`: the API with made-up accounts and a stand-in for the AI.
 - `tests/extension-worker.test.ts`: the real worker against the real API, in a stand-in browser. It's
   stopped halfway, cut off, pressed twice and restarted there.
-- Outside this repository, because they need an installed Chrome: the form reader on made-up career
+- Outside this repository, because they need an installed Chrome or Brave: the form reader on made-up career
   pages, and the whole extension with the whole app. The pages are built to look like the usual
   hosting services and live on this computer only.
 

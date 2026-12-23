@@ -58,23 +58,25 @@ Everything the Health page shows comes from `source_health`, `workspace_feeds` a
 Five workspaces, made-up listings in the numbers of the 22 December run, databases behind a
 stand-in for Turso's HTTP API that waits 250 ms per request. The old version's times are its
 request count × 0.25 s; that gives 33.1 and 15.1 minutes where production took 31.9 and 15.8. The
-new version's times were measured with the delay in place.
+new version's times were measured with the delay in place, on its final code (23 December).
 
 | Run | Requests before | Time before | Requests now | Time now |
 |---|---|---|---|---|
-| 507 new listings each | 7,936 | 33.1 min | 172 | 46 s |
-| All ten sources, 691 new each | 10,701 | 44.6 min | 185 | 49 s |
-| All sources again, nothing new | 3,618 | 15.1 min | 68 | 19 s |
-| Nothing due (the usual 20-minute run) | – | – | 24 | 7 s |
+| 507 new listings each | 7,936 | 33.1 min | 206 | 56 s |
+| All ten sources, 691 new each | 10,701 | 44.6 min | 214 | 58 s |
+| All sources again, nothing new | 3,618 | 15.1 min | 72 | 20 s |
+| Nothing due (the usual 20-minute run) | – | – | 28 | 8 s |
 
 - Rows written when nothing is new: 1,767 before, 29 now. The free plan allows 10 million a month;
   hourly runs of the old version were heading for about 1.3 million.
-- Three times the workspaces (15) takes 475 requests to fill and 138 when nothing is new, about
-  28 and 6 per workspace, so time grows in a straight line. Workspaces are done one after another
+- Three times the workspaces (15) takes 554 requests to fill and 142 when nothing is new, about
+  33 and 6 per workspace, so time grows in a straight line. Workspaces are done one after another
   because the database driver blocks while it waits; at today's most (ten seats, three workspaces
-  each) filling all of them would take about four minutes, once.
-- The first run after the upgrade writes every open listing once more (it notes what each said, to
-  compare with later): 175 requests, still under a minute.
+  each) filling all of them would take about five minutes, once.
+- The first run after the upgrade takes longer, once: each workspace's database gets its new tables and
+  columns, and every open listing is written once more (it notes what each said, to compare with
+  later). For five workspaces 529 requests, about two and a half minutes. Were the ten minutes to run
+  out, the ones left over go first in the next run.
 
 ## Going back
 

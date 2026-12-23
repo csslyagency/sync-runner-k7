@@ -133,40 +133,50 @@ comparing the two versions with each other; not a promise about anybody's phone 
 
 | Page | Before | Now | Questions to the database | Size, KB |
 |---|---|---|---|---|
-| Matches | 76 / 79 | 63 / 69 | 7 → 5 | 450 → 462 |
-| Dashboard | 186 / 197 | 160 / 164 | 20 → 17 | 180 → 136 |
-| Jobs | 53 / 55 | 53 / 55 | 4 → 4 | 277 → 289 |
-| One job | 80 / 83 | 73 / 75 | 9 → 8 | 63 → 74 |
-| Outbox | 156 / 159 | 95 / 98 | 8 → 7 | 2,219 → 359 |
-| Replies | 72 / 76 | 79 / 86 | 7 → 8 | 50 → 62 |
-| Settings | 85 / 90 | 78 / 83 | 9 → 8 | 145 → 178 |
-| Client work: overview | 79 / 88 | 57 / 62 | 8 → 5 | 49 → 59 |
-| Client work: opportunities | 76 / 80 | 59 / 63 | 7 → 4 | 222 → 219 |
-| Client work: proposals | 34 / 37 | 27 / 28 | 3 → 2 | 44 → 49 |
-| Client work: settings | 43 / 47 | 83 / 85 | 4 → 9 | 66 → 106 |
+| Matches | 77 / 81 | 63 / 83 | 7 → 5 | 450 → 456 |
+| Dashboard | 182 / 196 | 161 / 177 | 20 → 17 | 180 → 130 |
+| Jobs | 53 / 54 | 56 / 58 | 4 → 4 | 277 → 283 |
+| One job | 82 / 87 | 73 / 78 | 9 → 8 | 63 → 65 |
+| All startups | 49 / 53 | 42 / 49 | 4 → 3 | 231 → 236 |
+| One startup | 60 / 63 | 49 / 55 | 6 → 5 | 80 → 85 |
+| Outbox | 164 / 177 | 99 / 109 | 8 → 7 | 2,219 → 353 |
+| Replies | 69 / 74 | 82 / 89 | 7 → 8 | 50 → 56 |
+| Profile | 43 / 44 | 42 / 44 | 4 → 4 | 54 → 75 |
+| Settings | 87 / 95 | 73 / 82 | 9 → 8 | 145 → 168 |
+| Client work: overview | 83 / 89 | 56 / 58 | 8 → 5 | 49 → 54 |
+| Client work: opportunities | 81 / 119 | 62 / 68 | 7 → 4 | 222 → 214 |
+| Client work: proposals | 33 / 35 | 27 / 30 | 3 → 2 | 44 → 43 |
+| Client work: outbox | – | 42 / 45 | 4 | 46 |
+| Client work: clients | 33 / 35 | 28 / 33 | 4 → 2 | 46 → 43 |
+| Client work: numbers | – | 64 / 70 | 6 | 71 |
+| Client work: profile | 26 / 27 | 42 / 45 | 2 → 4 | 50 → 53 |
+| Client work: settings | 44 / 51 | 84 / 93 | 4 → 9 | 66 → 97 |
 
-Two pages got slower because they do more: client-work Settings (mailboxes, AI plan, costs, the
-extension) and Profile (26 → 42 ms). The database questions are the cost; that's why the menu, the
-day's limit and what AI cost were each put into one.
+Three pages got slower because they do more: client-work Settings (mailboxes, AI plan, costs, the
+extension), the client-work profile (skills with their years, answers saved from forms) and Replies.
+The database questions are the cost; that's why the menu, the day's limit and what AI cost were each
+put into one.
 
-**Several people at once** (16 pages in turn, no pause): 10 people got 16.7 pages a second before and
-19.3 now, the middle page in 552 ms instead of 606; nothing failed. The server used up to 283 MB
-instead of 244.
+**Several people at once** (16 pages in turn, no pause): 10 people got 16.4 pages a second before and
+19.6 now, the middle page in 562 ms instead of 622; nothing failed. The server used up to 222 MB,
+as before (225).
 
-**A phone** (390 pixels wide, processor slowed 4 times, a 9 Mbit/s line; 3 cold loads: the middle
-one for the text, the slowest for the press):
+**A phone** (390 pixels wide, processor slowed 4 times, a 9 Mbit/s line; 5 loads, each in a browser
+process of its own: the middle one for the text, the slowest for the press):
 
 | Page | Main text there: before | Now | A press answers: before | Now |
 |---|---|---|---|---|
-| Matches | 0.46 s | 0.59 s | 48 ms | 72 ms |
-| Dashboard | 0.45 s | 0.58 s | 32 ms | 32 ms |
-| Jobs | 0.45 s | 0.58 s | 16 ms | 16 ms |
-| Outbox | 1.20 s | 0.64 s | 200 ms | 24 ms |
-| Settings | 0.48 s | 0.64 s | 24 ms | 24 ms |
-| Client work: opportunities | 0.48 s | 0.63 s | under 16 ms | 40 ms |
+| Matches | 0.57 s | 0.58 s | 56 ms | 32 ms |
+| Dashboard | 0.58 s | 0.56 s | 32 ms | 32 ms |
+| Jobs | 0.57 s | 0.58 s | 16 ms | 24 ms |
+| One job | 0.53 s | 0.52 s | under 16 ms | under 16 ms |
+| Outbox | 1.34 s | 0.72 s | 200 ms | 80 ms |
+| Settings | 0.60 s | 0.66 s | 24 ms | 24 ms |
+| Client work: overview | 0.50 s | 0.51 s | 16 ms | under 16 ms |
+| Client work: opportunities | 0.54 s | 0.62 s | under 16 ms | 32 ms |
 
 Nothing moves while a page loads (layout shift 0 everywhere). All of it is well inside the usual
-limits (2.5 s, 200 ms, 0.1). Every page brings about 18 to 25 KB more script than before: the
+limits (2.5 s, 200 ms, 0.1). Every page brings about 19 to 32 KB more script than before: the
 workspace switcher, the shortcuts, and the settings that came with them.
 
 What keeps it so:
