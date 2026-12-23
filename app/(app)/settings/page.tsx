@@ -40,6 +40,7 @@ import { hourlyStatus, scheduleStatus } from "@/lib/schedule";
 import { replyStatus } from "@/lib/gmail";
 import { secretHint, secretSource } from "@/lib/secrets";
 import { multiUser } from "@/lib/tenant";
+import { ycPagesAllowed } from "@/lib/ingest/names";
 import { getSettings, isWorkAddress, setting, smtpConfig } from "@/lib/settings";
 import { requireUser } from "@/lib/session";
 import { WorkspaceSwitch } from "@/components/WorkspaceSwitch";
@@ -66,6 +67,7 @@ export default async function SettingsPage() {
   const me = await requireUser(); // this person's own data only
   const s = getSettings();
   const accounts = multiUser(); // several people, each with their own data; no Mac in the loop
+  const yc = ycPagesAllowed(); // without YC's permission its pages aren't read, so there is nothing to set
   const owner = !accounts || me?.role === "admin";
   const hosted = isHosted() || accounts;
   const runs = latestRuns(10);
@@ -698,7 +700,7 @@ export default async function SettingsPage() {
       <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
         {/* Matching and sources */}
         <SaveForm action={saveSettingsAction} className="card space-y-4 p-5 sm:p-6">
-          {accounts ? fields("min_score") : fields("min_score", "hn_threads", "yc_max_age_days", "yc_max_companies", "board_max_age_days")}
+          {accounts ? fields("min_score") : fields("min_score", "hn_threads", ...(yc ? ["yc_max_age_days", "yc_max_companies"] : []), "board_max_age_days")}
           <div>
             <h2 className="font-semibold">{accounts ? "Matching" : "Matching and sources"}</h2>
             <p className="mt-1 text-xs leading-relaxed text-muted">
@@ -728,6 +730,7 @@ export default async function SettingsPage() {
               <span className="label">HN threads to read (months)</span>
               <input type="number" name="hn_threads" min={1} max={4} defaultValue={s.hn_threads} className="input" />
             </label>
+            {yc && (<>
             <label>
               <span className="label">Ignore YC posts older than (days)</span>
               <input type="number" name="yc_max_age_days" min={7} max={180} defaultValue={s.yc_max_age_days} className="input" />
@@ -736,6 +739,7 @@ export default async function SettingsPage() {
               <span className="label">YC companies to read</span>
               <input type="number" name="yc_max_companies" min={50} max={3000} defaultValue={s.yc_max_companies} className="input" />
             </label>
+            </>)}
             <label className="sm:col-span-2">
               <span className="label">Ignore remote-board posts older than (days)</span>
               <input type="number" name="board_max_age_days" min={3} max={90} defaultValue={s.board_max_age_days} className="input" />
