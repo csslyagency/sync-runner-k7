@@ -274,7 +274,14 @@ async function workingNomads(look: Look): Promise<void> {
 
 // ---------------------------------------------------------------- all boards
 
-/** Workable's public job search: software roles in India and remote, two pages a query (in no date order). */
+/**
+ * Half of Workable's searches, in turn. It answers GitHub's machines about ten times and refuses the
+ * rest, however slowly they ask (four runs on 23 Dec 2026), so a look asks nine times at most.
+ */
+const WORKABLE = ["software engineer", "full stack developer", "frontend developer", "backend developer", "react developer", "node.js developer"];
+export const workableTurn = (at = Date.now()): string[] => WORKABLE.filter((_, i) => i % 2 === Math.floor(at / (BOARDS.workablejobs.everyMinutes * 60_000)) % 2);
+
+/** Workable's public job search: software roles in India (two pages a query, in no date order) and remote (a handful). */
 async function workableJobs(look: Look): Promise<void> {
   type W = {
     nextPageToken?: string;
@@ -292,10 +299,10 @@ async function workableJobs(look: Look): Promise<void> {
     }[];
   };
   const seen = new Set<string>();
-  for (const query of ["software engineer", "full stack developer", "frontend developer", "backend developer", "react developer", "node.js developer"]) {
-    for (const location of ["India", "Remote"]) {
+  for (const query of workableTurn()) {
+    for (const [location, pages] of [["India", 2], ["Remote", 1]] as const) {
       let token: string | undefined;
-      for (let page = 0; page < 2; page++) {
+      for (let page = 0; page < pages; page++) {
         const url = `https://jobs.workable.com/api/v1/jobs?query=${encodeURIComponent(query)}&location=${encodeURIComponent(location)}${token ? `&pageToken=${encodeURIComponent(token)}` : ""}`;
         const d = await json<W>(url);
         for (const j of d.jobs ?? []) {
@@ -316,7 +323,7 @@ async function workableJobs(look: Look): Promise<void> {
             website: j.company?.website ?? null,
           });
         }
-        await pause(1100); // about ten quick requests and it refuses (seen from GitHub, 23 Dec 2026); at one a second it didn't
+        await pause(1100);
         token = d.nextPageToken;
         if (!token) break;
       }
@@ -438,7 +445,7 @@ export async function collectBoards(log: RunLogger, { maxAgeDays = 30, only = BO
     }
     jobs += kept.length;
     const gone = closeGone(s, started);
-    log(s.outcome.count === null ? `${BOARDS[s.id].name}: failed (${s.outcome.error})` : `${BOARDS[s.id].name}: ${s.found.length} remote roles read, ${kept.length} for developers${gone ? `, ${gone} closed` : ""}`);
+    log(s.outcome.count === null ? `${BOARDS[s.id].name}: failed (${s.outcome.error})${s.found.length ? ` after ${s.found.length} roles, ${kept.length} for developers` : ""}` : `${BOARDS[s.id].name}: ${s.found.length} remote roles read, ${kept.length} for developers${gone ? `, ${gone} closed` : ""}`);
   }
   for (const s of seen) onRead?.(s.outcome); // now that they're kept
   return { jobs, companies: companies.size, withSite, read: seen.filter((s) => s.outcome.count !== null).length };
