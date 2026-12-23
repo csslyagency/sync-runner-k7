@@ -55,3 +55,11 @@ test("reads are noted: failures count up and rest, one good read clears them and
   h = sourceHealth("t").get("s")!;
   assert.deepEqual([h.failures, h.last_error, h.last_count, h.next_due_at], [0, null, 12, iso(DAY + 4 * HOUR)]);
 });
+
+test("a source that says \"too many requests\" isn't asked again sooner than when it answers; its own word counts first", async () => {
+  const { recordReads, sourceHealth } = await S;
+  const failed = (error: string, retryAfterMs: number | null = null) => recordReads("t", [{ source: error, everyMinutes: 120, startedAt: DAY, ms: 5, count: null, error, retryAfterMs }], sourceHealth("t"), DAY).get(error)! - DAY;
+  assert.equal(failed("rate_limited"), 2 * HOUR);
+  assert.ok(failed("http_500") < 20 * MIN, "one that's broken is tried soon");
+  assert.ok(failed("rate_limited", MIN) < HOUR, "it said when to come back");
+});

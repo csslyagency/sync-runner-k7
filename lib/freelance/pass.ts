@@ -18,7 +18,8 @@ import { takePrepared, type Taken } from "./store";
  * 1. **Sources → pool.** Each shared source that's due is read once for everybody, a few at a time,
  *    and compared with the shared pool (lib/freelance/pool.ts). A source that fails rests a while.
  * 2. **Pool → workspaces.** Each workspace is given what changed since its own checkpoint. One whose
- *    database doesn't answer keeps its checkpoint and catches up later; the others go on.
+ *    database doesn't answer gets another try after the others. If that fails too, it keeps its
+ *    checkpoint and catches up later.
  *
  * The log is public (GitHub): counts, times and short codes only.
  */
@@ -29,6 +30,8 @@ export interface PassOptions {
   budgetMs?: number;
   /** what started it, for the Health page ("visit", "web_cron"); on GitHub it knows by itself */
   trigger?: string;
+  /** how long to wait before the second try at a database that didn't answer */
+  patienceMs?: number;
   now?: () => number;
 }
 export interface PassResult {
@@ -152,7 +155,7 @@ function openPool(): { conn: PoolConn; again: () => void } {
   };
 }
 
-export async function freelancePass({ log = () => {}, budgetMs = 10 * 60_000, trigger, now = Date.now }: PassOptions = {}): Promise<PassResult> {
+export async function freelancePass({ log = () => {}, budgetMs = 10 * 60_000, trigger, patienceMs = 5_000, now = Date.now }: PassOptions = {}): Promise<PassResult> {
   const started = now();
   const r: PassResult = {
     status: "done",
@@ -242,10 +245,11 @@ export async function freelancePass({ log = () => {}, budgetMs = 10 * 60_000, tr
     // whoever has waited longest goes first; one that keeps failing goes last
     const turn = list.filter((x) => x.needs).sort((a, b) => (a.f?.failures ?? 0) - (b.f?.failures ?? 0) || (a.f?.checked_at ?? "").localeCompare(b.f?.checked_at ?? ""));
     const drawn = new Map<number, Delivery>();
-    for (const x of turn) {
+    const away: typeof turn = [];
+    const serve = async (x: (typeof turn)[number], second: boolean): Promise<void> => {
       if (now() - started > budgetMs) {
         r.workspaces.left++;
-        continue;
+        return;
       }
       lease.check();
       const from = x.full ? 0 : (x.f?.cursor ?? 0);
@@ -261,12 +265,21 @@ export async function freelancePass({ log = () => {}, budgetMs = 10 * 60_000, tr
         log(`${line}: ${taken.added} new, ${taken.updated} changed, ${taken.unchanged} already here, ${taken.repeats} repeats, ${taken.skipped} not its kind of work or too old${taken.closed ? `, ${taken.closed} taken down` : ""}${note}`);
       } catch (err) {
         if (err instanceof LeaseLost) throw err;
-        r.workspaces.failed++;
         const code = faultCode(err);
+        if (code === "connection" && !second) {
+          away.push(x);
+          log(`${line}: no connection; once more after the others`);
+          return;
+        }
+        r.workspaces.failed++;
         log(`${line}: failed (${code}); it catches up next time`);
         noteFailure(x.w.id, code, x.f?.failures ?? 0, now());
       }
-    }
+    };
+    for (const x of turn) await serve(x, false);
+    // a database that was away for some seconds is mostly back by now
+    if (away.length) await sleep(patienceMs);
+    for (const x of away) await serve(x, true);
     if (r.workspaces.upToDate) log(`Freelance: ${r.workspaces.upToDate} of ${spaces.length} workspaces already up to date`);
     if (r.workspaces.left) log(`Freelance: out of time; ${r.workspaces.left} workspaces go first next run`);
     if (new Date(now()).getUTCHours() === 3) tidyPool(shared.conn, now());

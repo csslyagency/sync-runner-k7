@@ -43,9 +43,9 @@ What stays true:
 
 | What | What happens |
 |---|---|
-| A source fails | One more try after a second or two; then it rests 15 minutes, doubling up to 6 hours. `Retry-After` is respected. The others go on. |
+| A source fails | One more try after a second or two; then it rests 15 minutes, doubling up to 6 hours. `Retry-After` is respected; without one, a source that refuses rests at least its usual interval. The others go on. |
 | A database connection drops | Reads are asked once more on a new connection; a delivery, which is safe to repeat, up to three times. |
-| A workspace can't be reached | It keeps its checkpoint, rests 10 minutes or more, and catches up later. The others go on. |
+| A workspace can't be reached | It's asked once more after the others. Then it keeps its checkpoint, rests 10 minutes or more, and catches up later. |
 | Two runs at once | The second leaves: `leases` allows one at a time. A killed run's lease runs out after five minutes. |
 | Out of time (10 minutes) | No new workspace is started; those left go first next time. |
 | Something was missed anyway | Once a day each workspace is offered everything that's open. |

@@ -163,7 +163,9 @@ export function recordReads(prefix: string, results: ReadResult[], had: Map<stri
   const rows = results.map((r) => {
     const ok = r.count !== null;
     const failures = ok ? 0 : (had.get(r.source)?.failures ?? 0) + 1;
-    const next = nextDue(r.everyMinutes, failures, r.retryAfterMs ?? null, ok ? r.startedAt : at);
+    // one that says "too many requests" isn't asked sooner than when it answers
+    const pause = r.retryAfterMs ?? (r.error === "rate_limited" ? r.everyMinutes * 60_000 : null);
+    const next = nextDue(r.everyMinutes, failures, pause, ok ? r.startedAt : at);
     due.set(r.source, next);
     return {
       source: `${prefix}:${r.source}`,

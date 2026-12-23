@@ -10,7 +10,8 @@ On this page: [in short](#in-short) · [how it's built](#how-its-built) ·
 [about 50 emails a day](#why-about-50-emails-a-day) · [sources and costs](#sources-costs-and-commercial-use) ·
 [extension](#the-browser-extension) · [security](#security) · [tests](#tests) ·
 [what only the owner can do](#what-only-the-owner-can-do) · [what people will notice](#what-people-will-notice) ·
-[release and way back](#release-and-the-way-back) · [settings and commits](#setting-names-and-commits)
+[release and way back](#release-and-the-way-back) · [the first evening](#the-first-evening) ·
+[settings and commits](#setting-names-and-commits)
 
 ## In short
 
@@ -112,7 +113,7 @@ run took 31.9:
 | Rows written when nothing is new | 1,767 | 29 |
 
 Fifteen workspaces take 554 questions to fill: time grows in a straight line. The very first run after the
-upgrade takes longer, once ([what it took](#the-first-run)). An outage of the database, a source or the AI, and a run
+upgrade takes longer, once ([what it took](#the-first-evening)). An outage of the database, a source or the AI, and a run
 stopped half-way, were played through: nothing was lost, nothing sent twice.
 [freelance-pipeline.md](freelance-pipeline.md)
 
@@ -247,7 +248,8 @@ repository. Chrome was version 159. In Brave (1.99, engine 157) everything about
 
 **Not tried in reality**, and to be watched after a release: the runs on GitHub, the second starter on
 Vercel, a real Gmail being read, Google's script version 2, paid Gemini, Claude 5.6, a real
-Google sign-in, PDFs on Vercel, real career sites, Telegram's daily notice.
+Google sign-in, PDFs on Vercel, real career sites, Telegram's daily notice. (The runs and the Google sign-in
+have been seen working [since](#the-first-evening).)
 
 ## What only the owner can do
 
@@ -343,20 +345,6 @@ databases at the same time.
 The first run brings each client-work database up to date and writes every open listing once more: about
 three minutes for five workspaces, once.
 
-### The first run
-
-On GitHub, 23 December 2026, 18:35 India time. "Before" is the old version's last three runs that day:
-
-| | Before | First run |
-|---|---|---|
-| The whole run | 20 to 29 min | 8 min |
-| Client work, five workspaces | 14 to 23 min; in the last run two of the five failed on a dropped connection | 3 min 11 s with the upgrade in it; all five done |
-| Accounts brought up to date | 3 of 3; in the last run 2 of 3 | 3 of 3 |
-| In the public log | counts and account numbers | the same |
-
-Workable's job search refused after about ten quick requests. It had done so before, unnoticed; what it gave
-first is kept, and Health says "asked us to come back later". Asked once a second, it answers all.
-
 **5. The way back.**
 
 1. Vercel: *Deployments* → the one from before → *Promote to Production*.
@@ -368,6 +356,28 @@ first is kept, and Health says "asked us to come back later". Asked once a secon
 
 One thing the old version can't read: keys saved after `COLDDOOR_KEY_SECRET` was set. They'd have to be
 connected again, so set it only once the release has settled.
+
+## The first evening
+
+On GitHub, 23 December 2026, from 18:35 India time. "Before" is the old version's last three runs that day:
+
+| | Before | First run | The next two hourly ones |
+|---|---|---|---|
+| The whole run | 20 to 29 min | 8 min | 7 and 8 min |
+| Client work, five workspaces | 14 to 23 min; in the last run two of the five failed on a dropped connection | 3 min 11 s, with the upgrade in it | 44 and 47 s |
+| Accounts brought up to date | 3 of 3; in the last run 2 of 3 | 3 of 3 | 3 of 3 |
+
+One that GitHub's own clock started in between found nothing due and was over after 84 seconds, 8 of them for
+client work. The public log had counts and account numbers only. Signing in with Google worked on the live site.
+
+What the runs showed, and what was changed for it afterwards:
+
+- **A database that didn't answer for some seconds** left one workspace to the next run. It's asked once more
+  after the others now, in the same run, and so is a person's own database.
+- **Workable's job search** refused after about ten quick requests. It had done so before, unnoticed. Asked
+  once a second it answers all of them; and a source that refuses now rests at least as long as when it works.
+- **Himalayas:** a short look kept only what was posted since the last one. A role that turns up in its search
+  later than its date would have waited for the full read in the morning. All of a page that was read is kept now.
 
 ## Setting names and commits
 
