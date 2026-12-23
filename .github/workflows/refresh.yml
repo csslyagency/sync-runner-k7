@@ -64,6 +64,7 @@ jobs:
           FOUNDERLINE_HOME_DB_URL: ${{ secrets.FOUNDERLINE_HOME_DB_URL }}
           FOUNDERLINE_CATALOG_DB_URL: ${{ secrets.FOUNDERLINE_CATALOG_DB_URL }}
           FOUNDERLINE_GROUP_TOKEN: ${{ secrets.FOUNDERLINE_GROUP_TOKEN }}
+          COLDDOOR_KEY_SECRET: ${{ secrets.COLDDOOR_KEY_SECRET }} # optional, see lib/secrets.ts
           COLDDOOR_YC_PERMISSION: ${{ vars.COLDDOOR_YC_PERMISSION }} # 1 only with YC's written permission to read its pages (docs/sources.md)
           FOUNDERLINE_DIRECTORY_BOARDS: "1500" # ~4,500 boards a day: the 56,000-board first pass in about 12 days
           MODE: ${{ github.event_name == 'workflow_dispatch' && inputs.mode || (github.event.schedule == '37 0 * * *' && 'full' || 'quick') }}
@@ -94,6 +95,7 @@ jobs:
           FOUNDERLINE_HOME_DB_URL: ${{ secrets.FOUNDERLINE_HOME_DB_URL }}
           FOUNDERLINE_CATALOG_DB_URL: ${{ secrets.FOUNDERLINE_CATALOG_DB_URL }} # the shared pool of freelance listings
           FOUNDERLINE_GROUP_TOKEN: ${{ secrets.FOUNDERLINE_GROUP_TOKEN }}
+          COLDDOOR_KEY_SECRET: ${{ secrets.COLDDOOR_KEY_SECRET }} # optional, see lib/secrets.ts
         run: npx tsx scripts/freelance-pass.ts
       - uses: actions/cache/save@v4
         if: always() && hashFiles('data/directory.db') != ''
@@ -124,6 +126,7 @@ jobs:
           FOUNDERLINE_HOME_DB_URL: ${{ secrets.FOUNDERLINE_HOME_DB_URL }}
           FOUNDERLINE_CATALOG_DB_URL: ${{ secrets.FOUNDERLINE_CATALOG_DB_URL }}
           FOUNDERLINE_GROUP_TOKEN: ${{ secrets.FOUNDERLINE_GROUP_TOKEN }}
+          COLDDOOR_KEY_SECRET: ${{ secrets.COLDDOOR_KEY_SECRET }} # optional, see lib/secrets.ts
         run: npx tsx scripts/autopilot-all.ts --minutes=25
 
   keepalive:

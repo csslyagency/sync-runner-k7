@@ -14,7 +14,7 @@ import type { Variant } from "@/lib/resume";
 import { testAdzuna, testJooble } from "@/lib/ingest/apis";
 import { putFile } from "@/lib/files";
 import { keywordDemand } from "@/lib/fit";
-import { pdfText } from "@/lib/pdftext";
+import { PDF_PAGES, pdfText } from "@/lib/pdftext";
 import { buildTailoredPdf, loadResume, saveResume } from "@/lib/resume";
 import { enrichCompanies } from "@/lib/contacts";
 import { spawn } from "node:child_process";
@@ -40,7 +40,7 @@ import { isHosted } from "@/lib/hosted";
 import { DEFAULT_SETTINGS, deleteSetting, getSettings, isWorkAddress, putSetting, saveSettings } from "@/lib/settings";
 import type { DraftStatus, EmailStatus, Preferences, Settings } from "@/lib/types";
 import { cookies } from "next/headers";
-import { AccountError, changePassword, deleteAccount, getUser, hasPassword, resetPassword, setAppSetting, setUserRole, setUserStatus, unlinkGoogle, listUsers, tenantOf } from "@/lib/accounts";
+import { AccountError, changePassword, deleteAccount, endSessions, getUser, hasPassword, resetPassword, setAppSetting, setUserRole, setUserStatus, unlinkGoogle, listUsers, tenantOf } from "@/lib/accounts";
 import { googleClient, removeGoogleClient, saveGoogleClient } from "@/lib/google-auth";
 import {
   addWatched,
@@ -649,6 +649,7 @@ export async function uploadPdfAction(_prev: string | null, form: FormData): Pro
     const bytes = new Uint8Array(await file.arrayBuffer());
     if (String.fromCharCode(...bytes.slice(0, 4)) !== "%PDF") return "That file isn't a PDF.";
     const { text, pages } = await pdfText(bytes);
+    if (pages > PDF_PAGES) return `That PDF has ${pages} pages. Choose your own one (up to ${PDF_PAGES}).`;
     if (text.length < 200) return "Couldn't read text from that PDF (is it a scanned image?).";
     saveResumeVersion(version, bytes, (file.name || `${version}.pdf`).replace(/[^A-Za-z0-9._-]+/g, "_"), pages);
     refreshAll();
@@ -661,6 +662,7 @@ export async function uploadPdfAction(_prev: string | null, form: FormData): Pro
   const bytes = new Uint8Array(await file.arrayBuffer());
   if (String.fromCharCode(...bytes.slice(0, 4)) !== "%PDF") return "That file isn't a PDF.";
   const { text, pages } = await pdfText(bytes);
+  if (pages > PDF_PAGES) return `That PDF has ${pages} pages. Choose your own one (up to ${PDF_PAGES}).`;
   if (text.length < 200) return "Couldn't read text from that PDF (is it a scanned image?).";
   // Keep the original filename: it's what a founder sees on the attachment.
   const original = (file.name || `${kind}.pdf`).replace(/[^A-Za-z0-9._-]+/g, "_").replace(/(\.pdf)?$/i, ".pdf");
@@ -985,18 +987,30 @@ export async function changeMyPasswordAction(_prev: string | null, form: FormDat
   } catch (err) {
     return err instanceof AccountError ? err.message : String(err);
   }
-  // every other session ended with the change; this browser gets a fresh one
-  const u = getUser(me.userId);
-  if (u) {
-    (await cookies()).set(AUTH_COOKIE, await signSession(u.id, u.session_version), {
-      httpOnly: true,
-      secure: Boolean(process.env.VERCEL),
-      sameSite: "lax",
-      path: "/",
-      maxAge: 60 * 60 * 24 * SESSION_DAYS,
-    });
-  }
+  await stayIn(me.userId);
   return "Password changed. Your other devices are signed out.";
+}
+
+/** Every other sign-in has just ended: this browser gets a fresh one. */
+async function stayIn(userId: number): Promise<void> {
+  const u = getUser(userId);
+  if (!u) return;
+  (await cookies()).set(AUTH_COOKIE, await signSession(u.id, u.session_version), {
+    httpOnly: true,
+    secure: Boolean(process.env.VERCEL),
+    sameSite: "lax",
+    path: "/",
+    maxAge: 60 * 60 * 24 * SESSION_DAYS,
+  });
+}
+
+/** "Sign out everywhere else": a lost phone, a shared computer. The password and the browser extension stay as they are. */
+export async function signOutOthersAction(): Promise<string> {
+  const me = currentTenant();
+  if (!me) return "Sign in first.";
+  endSessions(me.userId);
+  await stayIn(me.userId);
+  return "Signed out everywhere except here.";
 }
 
 // ---------------------------------------------------------------- Sign in with Google

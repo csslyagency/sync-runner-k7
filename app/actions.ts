@@ -345,6 +345,10 @@ export async function deleteUserAction(...args: Parameters<typeof impl.deleteUse
   return withUser(() => impl.deleteUserAction(...args), { workspace: "any" }); // the account, not a workspace
 }
 
+export async function signOutOthersAction() {
+  return withUser(() => impl.signOutOthersAction(), { workspace: "any" }); // the account, not a workspace
+}
+
 export async function changeMyPasswordAction(...args: Parameters<typeof impl.changeMyPasswordAction>) {
   return withUser(() => impl.changeMyPasswordAction(...args), { workspace: "any" }); // the account, not a workspace
 }

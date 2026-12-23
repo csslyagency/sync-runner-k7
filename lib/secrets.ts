@@ -15,6 +15,12 @@ import { currentTenant, multiUser, NoTenantError } from "./tenant";
  * how the address is written (Vercel's integration and a pasted .env.local can differ in
  * scheme, region part, slash or capitals). Without a shared database: APP_PASSWORD, else a
  * local constant. An environment variable with the same name always wins (GEMINI_API_KEY…).
+ *
+ * With accounts, the names of the databases are in the accounts database. So that copies of both don't
+ * open anyone's keys either, a second secret that is in no database can be asked for as well:
+ * COLDDOOR_KEY_SECRET (32 characters or more). It's off until it is set, and has to be the same wherever
+ * ColdDoor runs (Vercel and the GitHub runs), or the other side can't read keys saved after that. Keys
+ * saved before keep opening as they did; saving one again locks it with both.
  */
 
 export type SecretName =
@@ -76,19 +82,30 @@ function materials(): string[] {
 
 const keyFor = (material: string) => Buffer.from(crypto.hkdfSync("sha256", material, "founderline", "secrets-v1", 32));
 
+/** The second secret, or empty when it isn't in use (one that's too short counts as a mistake, not as none). */
+function second(): string {
+  const s = process.env.COLDDOOR_KEY_SECRET?.trim() ?? "";
+  if (s && s.length < 32) throw new Error("COLDDOOR_KEY_SECRET is too short: use 32 characters or more, the same everywhere ColdDoor runs.");
+  return s;
+}
+const keyWith = (secret: string, material: string) => Buffer.from(crypto.hkdfSync("sha256", secret, material, "secrets-v2", 32));
+
 function encrypt(plain: string): string {
   const iv = crypto.randomBytes(12);
-  const c = crypto.createCipheriv("aes-256-gcm", keyFor(materials()[0]), iv);
+  const both = second();
+  const c = crypto.createCipheriv("aes-256-gcm", both ? keyWith(both, materials()[0]) : keyFor(materials()[0]), iv);
   const body = Buffer.concat([c.update(plain, "utf8"), c.final()]);
-  return `v1:${iv.toString("base64")}:${c.getAuthTag().toString("base64")}:${body.toString("base64")}`;
+  return `${both ? "v2" : "v1"}:${iv.toString("base64")}:${c.getAuthTag().toString("base64")}:${body.toString("base64")}`;
 }
 
 function decrypt(stored: string): string | null {
   const [v, iv, tag, body] = stored.split(":");
-  if (v !== "v1" || !iv || !tag || !body) return null;
+  if ((v !== "v1" && v !== "v2") || !iv || !tag || !body) return null;
+  const both = v === "v2" ? process.env.COLDDOOR_KEY_SECRET?.trim() : "";
+  if (v === "v2" && !both) return null; // locked with a second secret this server doesn't have
   for (const material of materials()) {
     try {
-      const d = crypto.createDecipheriv("aes-256-gcm", keyFor(material), Buffer.from(iv, "base64"));
+      const d = crypto.createDecipheriv("aes-256-gcm", both ? keyWith(both, material) : keyFor(material), Buffer.from(iv, "base64"));
       d.setAuthTag(Buffer.from(tag, "base64"));
       return Buffer.concat([d.update(Buffer.from(body, "base64")), d.final()]).toString("utf8");
     } catch {
