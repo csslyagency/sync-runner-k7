@@ -348,8 +348,8 @@ three minutes for five workspaces, once.
 **5. The way back.**
 
 1. Vercel: *Deployments* → the one from before → *Promote to Production*.
-2. On `main`: `git revert -m 1 3a72bb1` (the small follow-up of the same evening), then
-   `git revert -m 1 d5d65f5`, and push, so that GitHub's runs go back too.
+2. On `main`: `git log --merges --oneline b25062a..main` lists this release (`d5d65f5`) and what followed
+   it. `git revert -m 1 <merge>` for each, the newest first, then push, so that GitHub's runs go back too.
 3. The databases stay as they are. The old version ignores what it doesn't know: a Contractor
    workspace shows as Freelance & Contractor again, letters planned in client work stay and aren't
    sent, and emails whose outcome isn't known aren't sent again.
