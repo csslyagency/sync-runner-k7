@@ -130,23 +130,30 @@ const escapeHtml = (s: string) => s.replace(/[&<>"']/g, (c) => `&#${c.charCodeAt
 export async function requestReset(email: string): Promise<"sent" | "wait"> {
   const user = findUserByEmail(email);
   if (!user || user.status !== "active") return "sent";
-  const row = rowOf(user.id);
-  const nowMs = Date.now();
-  if (row?.sent_at && nowMs - Date.parse(row.sent_at) < RESEND_SECONDS * 1000) return "wait";
-  const inWindow = row?.window_start && nowMs - Date.parse(row.window_start) < 3_600_000;
-  const sends = inWindow ? (row?.sends ?? 0) : 0;
-  if (sends >= SENDS_PER_HOUR) return "wait";
+  const at = (ms: number) => new Date(Date.now() + ms).toISOString();
+  const now = at(0);
+  const hourAgo = at(-3_600_000);
+  // The turn is taken before the email goes, in one step: asked for ten times in the same moment, one goes.
+  const turn = homeDb()
+    .prepare(
+      `INSERT INTO password_resets (user_id, attempts, sent_at, sends, window_start) VALUES (?, 0, ?, 1, ?)
+       ON CONFLICT(user_id) DO UPDATE SET sent_at = excluded.sent_at,
+         sends = CASE WHEN window_start > ? THEN sends + 1 ELSE 1 END,
+         window_start = CASE WHEN window_start > ? THEN window_start ELSE excluded.window_start END
+       WHERE (sent_at IS NULL OR sent_at <= ?) AND (window_start IS NULL OR window_start <= ? OR sends < ?)`,
+    )
+    .run(user.id, now, now, hourAgo, hourAgo, at(-RESEND_SECONDS * 1000), hourAgo, SENDS_PER_HOUR);
+  if (!turn.changes) return "wait";
 
   const code = String(crypto.randomInt(0, 1_000_000)).padStart(6, "0");
-  await sendCode(user, code);
-  const now = new Date(nowMs).toISOString();
-  homeDb()
-    .prepare(
-      `INSERT INTO password_resets (user_id, code_hash, expires_at, attempts, sent_at, sends, window_start) VALUES (?, ?, ?, 0, ?, ?, ?)
-       ON CONFLICT(user_id) DO UPDATE SET code_hash = excluded.code_hash, expires_at = excluded.expires_at, attempts = 0,
-         sent_at = excluded.sent_at, sends = excluded.sends, window_start = excluded.window_start`,
-    )
-    .run(user.id, codeHash(user.id, code), new Date(nowMs + CODE_MINUTES * 60_000).toISOString(), now, sends + 1, inWindow ? row!.window_start : now);
+  try {
+    await sendCode(user, code);
+  } catch (e) {
+    // it didn't go: the turn is given back, so they can ask again at once (a code from before stays good)
+    homeDb().prepare("UPDATE password_resets SET sent_at = NULL, sends = MAX(sends - 1, 0) WHERE user_id = ? AND sent_at = ?").run(user.id, now);
+    throw e;
+  }
+  homeDb().prepare("UPDATE password_resets SET code_hash = ?, expires_at = ?, attempts = 0 WHERE user_id = ?").run(codeHash(user.id, code), at(CODE_MINUTES * 60_000), user.id);
   return "sent";
 }
 
@@ -183,12 +190,11 @@ export function completeReset(email: string, code: string, password: string): { 
   const weak = passwordProblem(password);
   if (weak) return { error: "weak", detail: weak };
 
+  // the try is counted before the code is looked at: many sent in the same moment share the same five
+  const mine = homeDb().prepare("UPDATE password_resets SET attempts = attempts + 1 WHERE user_id = ? AND code_hash = ? AND attempts < ?").run(user.id, row.code_hash, MAX_TRIES);
+  if (!mine.changes) return { error: "expired" };
   const typed = code.replace(/\D/g, "");
-  if (typed.length !== 6 || !sameHash(codeHash(user.id, typed), row.code_hash)) {
-    // count the try (only while tries are left, so two at once can't both slip past the limit)
-    const r = homeDb().prepare("UPDATE password_resets SET attempts = attempts + 1 WHERE user_id = ? AND attempts < ?").run(user.id, MAX_TRIES);
-    return { error: r.changes ? "code" : "expired" };
-  }
+  if (typed.length !== 6 || !sameHash(codeHash(user.id, typed), row.code_hash)) return { error: "code" };
   // one use: take the code away before changing anything
   const used = homeDb().prepare("UPDATE password_resets SET code_hash = NULL, expires_at = NULL WHERE user_id = ? AND code_hash = ?").run(user.id, row.code_hash);
   if (!used.changes) return { error: "expired" };

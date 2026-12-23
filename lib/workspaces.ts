@@ -150,19 +150,26 @@ export async function createFreelanceWorkspace(userId: number, input: { name: st
   if (kind !== null && !isProfileType(kind)) throw new AccountError("Pick what kind of business this is.");
   const mode = modeColumn(input.mode);
   const owned = (homeDb().prepare("SELECT COUNT(*) AS n FROM workspaces WHERE owner_user_id = ? AND archived_at IS NULL").get(userId) as { n: number }).n;
-  if (owned >= MAX_FREELANCE_WORKSPACES) throw new AccountError(`You have ${owned} workspaces besides Regular Jobs already, the most one account can have.`);
+  const enough = `You have ${MAX_FREELANCE_WORKSPACES} workspaces besides Regular Jobs already, the most one account can have.`;
+  if (owned >= MAX_FREELANCE_WORKSPACES) throw new AccountError(enough);
   const db = await createPersonalDatabase({ workspace: true });
   const at = new Date().toISOString();
   let id: number;
   try {
-    id = (
-      homeDb()
-        .prepare("INSERT INTO workspaces (kind, mode, name, profile_type, owner_user_id, db_name, db_url, secret_material, created_at) VALUES ('freelance', ?, ?, ?, ?, ?, ?, NULL, ?) RETURNING id")
-        .get(mode, name, kind, userId, db.name, db.url, at) as { id: number }
-    ).id;
+    // counted again in the same step: a database takes seconds to make, and a button can be pressed twice
+    const made = homeDb()
+      .prepare(
+        `INSERT INTO workspaces (kind, mode, name, profile_type, owner_user_id, db_name, db_url, secret_material, created_at)
+         SELECT 'freelance', ?, ?, ?, ?, ?, ?, NULL, ? WHERE (SELECT COUNT(*) FROM workspaces WHERE owner_user_id = ? AND archived_at IS NULL) < ? RETURNING id`,
+      )
+      .get(mode, name, kind, userId, db.name, db.url, at, userId, MAX_FREELANCE_WORKSPACES) as { id: number } | undefined;
+    if (!made) throw new AccountError(enough);
+    id = made.id;
     homeDb().prepare("INSERT INTO workspace_members (workspace_id, user_id, role, created_at) VALUES (?, ?, 'owner', ?)").run(id, userId, at);
   } catch (e) {
-    await dropPersonalDatabase(db.name).catch(() => undefined); // nothing half-made is left behind
+    // nothing half-made is left behind: first the line that points at the new database, then the database
+    homeDb().prepare("DELETE FROM workspaces WHERE db_name = ? AND owner_user_id = ?").run(db.name, userId);
+    await dropPersonalDatabase(db.name).catch(() => undefined);
     throw e;
   }
   forgetWorkspaces(userId);

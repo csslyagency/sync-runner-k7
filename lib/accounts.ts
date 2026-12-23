@@ -403,16 +403,18 @@ export function checkLogin(email: string, password: string): { user: UserRow } |
     verifyPassword(password, DUMMY_HASH);
     return { error: "invalid" };
   }
-  if (user.locked_until && Date.parse(user.locked_until) > Date.now()) return { error: "locked" };
-  if (!verifyPassword(password, user.password_hash)) {
-    const fails = (user.failed_logins ?? 0) + 1;
-    const lock = fails >= LOCK_AFTER;
-    homeDb()
-      .prepare("UPDATE users SET failed_logins = ?, locked_until = ? WHERE id = ?")
-      .run(lock ? 0 : fails, lock ? new Date(Date.now() + LOCK_MINUTES * 60_000).toISOString() : null, user.id);
-    forgetUser(user.id);
-    return { error: lock ? "locked" : "invalid" };
-  }
+  // The try is counted before the password is looked at, and the eighth closes the account in the same
+  // step (the right password opens it again): many sent in the same moment share the same eight.
+  const mine = homeDb()
+    .prepare(
+      `UPDATE users SET locked_until = CASE WHEN failed_logins + 1 >= ? THEN ? END, failed_logins = CASE WHEN failed_logins + 1 >= ? THEN 0 ELSE failed_logins + 1 END
+       WHERE id = ? AND (locked_until IS NULL OR locked_until <= ?) RETURNING locked_until AS until`,
+    )
+    .get(LOCK_AFTER, new Date(Date.now() + LOCK_MINUTES * 60_000).toISOString(), LOCK_AFTER, user.id, now()) as { until: string | null } | undefined;
+  forgetUser(user.id);
+  if (!mine) return { error: "locked" };
+  if (!verifyPassword(password, user.password_hash)) return { error: mine.until ? "locked" : "invalid" };
+  homeDb().prepare("UPDATE users SET failed_logins = 0, locked_until = NULL WHERE id = ?").run(user.id);
   if (user.status !== "active") return { error: "disabled" };
   return { user };
 }
@@ -587,26 +589,40 @@ export async function createAccount(input: {
   const claimed = ownerUrl ? Boolean(homeDb().prepare("SELECT 1 FROM users WHERE db_url = ?").get(ownerUrl)) : true;
   const useOwnerDb = Boolean(ownerUrl) && !claimed;
   const db = useOwnerDb ? { name: dbNameFromUrl(ownerUrl!), url: ownerUrl! } : await createPersonalDatabase();
-  const r = homeDb()
-    .prepare(
-      `INSERT INTO users (email, name, password_hash, role, db_name, db_url, secret_material, created_at, last_login_at, google_sub, google_email, email_proved_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING *`,
-    )
-    .get(
-      email,
-      name,
-      passwordHash,
-      isOwner ? "admin" : "member",
-      db.name,
-      db.url,
-      useOwnerDb ? process.env.FOUNDERLINE_OWNER_SECRET_MATERIAL?.trim() || null : null,
-      now(),
-      now(),
-      input.google?.sub ?? null,
-      input.google?.email ?? null,
-      input.google?.email.trim().toLowerCase() === email ? now() : null, // Google checked it; a password proves nothing
-    ) as UserRow;
-  return r;
+  try {
+    // Making a database takes seconds, in which others can sign up too: whether there's a seat left
+    // (and still no owner) is looked at again in the same step that adds the person.
+    const r = homeDb()
+      .prepare(
+        `INSERT INTO users (email, name, password_hash, role, db_name, db_url, secret_material, created_at, last_login_at, google_sub, google_email, email_proved_at)
+         SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
+         WHERE (SELECT COUNT(*) FROM users) < ?${isOwner ? " AND NOT EXISTS (SELECT 1 FROM users WHERE role = 'admin')" : ""} RETURNING *`,
+      )
+      .get(
+        email,
+        name,
+        passwordHash,
+        isOwner ? "admin" : "member",
+        db.name,
+        db.url,
+        useOwnerDb ? process.env.FOUNDERLINE_OWNER_SECRET_MATERIAL?.trim() || null : null,
+        now(),
+        now(),
+        input.google?.sub ?? null,
+        input.google?.email ?? null,
+        input.google?.email.trim().toLowerCase() === email ? now() : null, // Google checked it; a password proves nothing
+        seatLimit(),
+      ) as UserRow | undefined;
+    if (r) return r;
+    throw userCount() >= seatLimit() ? signupError("full") : new AccountError("Somebody else became the owner in the same moment.");
+  } catch (e) {
+    // the answer can get lost on its way back although the account was made; otherwise nothing half-made stays
+    const made = homeDb().prepare("SELECT * FROM users WHERE db_name = ?").get(db.name) as UserRow | undefined;
+    if (made && !useOwnerDb) return made;
+    if (!useOwnerDb) await dropPersonalDatabase(db.name).catch(() => undefined);
+    if (!(e instanceof AccountError) && findUserByEmail(email)) throw signupError("taken"); // the same address twice in the same moment
+    throw e;
+  }
 }
 
 // ---------------------------------------------------------------- Google sign-in links
