@@ -157,11 +157,11 @@ export const FACTS = {
     method: "Its public job search. Its terms don't mention programs; robots.txt allows the address read.",
     auth: "None",
     cost: "Free",
-    quota: "None stated",
+    quota: "None stated. It refuses after about ten quick requests, so ColdDoor asks once a second",
     keep: "Its terms allow use for finding and applying to jobs",
     credit: "Workable is named and the job page linked",
     applying: FORM,
-    tested: "Live run of 22 Dec 2026: 101 roles from 24 searches. A plain request was answered on 23 Dec.",
+    tested: "All its searches on 23 Dec 2026, one request a second: 119 roles, none refused.",
   },
   arbeitnow: {
     docs: ["https://www.arbeitnow.com/blog/job-board-api", "https://www.arbeitnow.com/terms"],

@@ -112,7 +112,7 @@ run took 31.9:
 | Rows written when nothing is new | 1,767 | 29 |
 
 Fifteen workspaces take 554 questions to fill: time grows in a straight line. The very first run after the
-upgrade takes about two and a half minutes, once. An outage of the database, a source or the AI, and a run
+upgrade takes longer, once ([what it took](#the-first-run)). An outage of the database, a source or the AI, and a run
 stopped half-way, were played through: nothing was lost, nothing sent twice.
 [freelance-pipeline.md](freelance-pipeline.md)
 
@@ -341,7 +341,21 @@ databases at the same time.
 | The first email that goes out | once in Gmail's *Sent*, and *Sent* in the Outbox |
 
 The first run brings each client-work database up to date and writes every open listing once more: about
-two and a half minutes for five workspaces, once.
+three minutes for five workspaces, once.
+
+### The first run
+
+On GitHub, 23 December 2026, 18:35 India time. "Before" is the old version's last three runs that day:
+
+| | Before | First run |
+|---|---|---|
+| The whole run | 20 to 29 min | 8 min |
+| Client work, five workspaces | 14 to 23 min; in the last run two of the five failed on a dropped connection | 3 min 11 s with the upgrade in it; all five done |
+| Accounts brought up to date | 3 of 3; in the last run 2 of 3 | 3 of 3 |
+| In the public log | counts and account numbers | the same |
+
+Workable's job search refused after about ten quick requests. It had done so before, unnoticed; what it gave
+first is kept, and Health says "asked us to come back later". Asked once a second, it answers all.
 
 **5. The way back.**
 

@@ -75,8 +75,8 @@ new version's times were measured with the delay in place, on its final code (23
   each) filling all of them would take about five minutes, once.
 - The first run after the upgrade takes longer, once: each workspace's database gets its new tables and
   columns, and every open listing is written once more (it notes what each said, to compare with
-  later). For five workspaces 529 requests, about two and a half minutes. Were the ten minutes to run
-  out, the ones left over go first in the next run.
+  later). For five workspaces 529 requests, about two and a half minutes here; 3 min 11 s for the real
+  ones on 23 December 2026. Were the ten minutes to run out, the ones left over go first in the next run.
 
 ## Going back
 

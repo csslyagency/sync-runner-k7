@@ -318,7 +318,7 @@ async function workableJobs(look: Look): Promise<void> {
             website: j.company?.website ?? null,
           });
         }
-        await pause(400);
+        await pause(1100); // about ten quick requests and it refuses (seen from GitHub, 23 Dec 2026); at one a second it didn't
         token = d.nextPageToken;
         if (!token) break;
       }
