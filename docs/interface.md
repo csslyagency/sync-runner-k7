@@ -2,7 +2,9 @@
 
 Code: `components/AppChrome.tsx` (menu), `app/(app)/f/numbers/page.tsx` and `lib/freelance/numbers.ts`
 (Numbers), `components/Columns.tsx` and `components/Funnel.tsx` (charts), `components/Shortcuts.tsx`,
-`components/PageError.tsx` and `components/PageMissing.tsx`.
+`components/PageError.tsx` and `components/PageMissing.tsx`, `components/press.tsx`,
+`components/SaveForm.tsx` and `components/Problem.tsx` (what a button says when it didn't work),
+`lib/draft-sql.ts` (what counts as sent, answered, an interview).
 
 ## The Numbers page (contractor and freelance workspaces)
 
@@ -33,6 +35,19 @@ read with the arrow keys and has the same numbers as a table under it.
 The funnel counts startups, not emails. "Written to" stands apart from the steps around it: a startup
 can be written to without being scored. **Sources** adds two columns for the last 30 days: how many
 companies were written to because of a job from that source, and how many of those replied.
+
+## One meaning for each number
+
+*To review*, *approved*, *planned*, *sent*, *answered* and *interview* are written down once, in
+`lib/draft-sql.ts`. Matches, the Dashboard and its sending panel, the menu, the Outbox's tabs, Replies
+and Health all count with it, so they can't disagree (`tests/sending.test.ts` compares them).
+
+- **To review** also holds emails that came back and emails that may or may not have gone out.
+- **Answered** is a person's answer, found in the mailbox or marked by hand. Automatic replies,
+  out-of-office notes and bounces don't count.
+- **Interviews** counts companies: through an email, or marked on one of their jobs.
+
+Times and dates are in the time zone of whoever is looking, not the server's (`tests/clocks.test.ts`).
 
 ## The Outbox
 
@@ -70,6 +85,25 @@ error in the server's log. It never shows the error itself. If you had just pres
 you to look whether that was done before you press it again. An address that isn't there, or belongs to
 another workspace or account, gets one and the same answer: it doesn't tell which of the two it is.
 
+## When a button or a form gets no answer
+
+The line drops, or ColdDoor is updated while a page is open. The page stays as it is, what was typed
+stays, a card or tick that had moved ahead goes back to what's true, and one sentence says why:
+
+| What happened | What it says |
+|---|---|
+| ColdDoor turned it down | its own sentence, such as "Connect Gemini in Settings first" |
+| no connection | ColdDoor couldn't be reached. Look whether you're online, then try again. |
+| an update came in between | ColdDoor was updated after this page was opened. Reload the page, then try again. |
+| anything else | That didn't work. Look whether it was done before you try again. |
+
+Pressing Send twice is safe either way: an email that went out is never sent again, and one whose
+answer got lost waits in To review instead of being tried again.
+
+The rule for new code: a form uses `SaveForm` or `useAnswer`, a button uses `usePress`
+(`tests/forms.test.ts` finds the ones that don't). A server function that wants the person to read its
+sentence throws `Told` (`lib/told.ts`): in the finished app Next hides the text of every other error.
+
 ## Readable for everyone
 
 Checked on every page (57, before and after signing in, all three workspaces), in light and dark, on a
@@ -81,8 +115,8 @@ desktop, a tablet and a phone, in a real browser:
 - headings follow each other, with one main heading per page;
 - what you press is at least 24 × 24 pixels, or has that much room around it;
 - the keyboard reaches everything, and you can see where it is; a chart takes one stop, then arrows;
-- no cut words, nothing wider than the screen (tables scroll in their own box), no error in the
-  browser's console.
+- no cut words, no words on top of other words or running out of their own box, nothing wider than the
+  screen (tables scroll in their own box), no error in the browser's console.
 
 The rules that keep it so: small grey text uses `text-muted` or `text-faint`, on dark surfaces
 `text-white/65` or stronger; a colour's dark twin goes into `app/theme-dark.css`

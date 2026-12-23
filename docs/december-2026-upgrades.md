@@ -1,5 +1,7 @@
 # December 2026 upgrades
 
+*Kept as history: all of this was merged and is live. What came after it is in the other files here.*
+
 Branch `feat/claude-backup-apply-answers`, seven commits on top of the live version (main `0c27cf8`).
 Nothing here is live until it's merged, pushed and deployed (see *Release* below).
 

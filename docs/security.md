@@ -6,8 +6,9 @@ Code: `lib/auth.ts` (cookies, safe addresses, form origin), `proxy.ts` (the gate
 (who's asking, in which workspace), `lib/accounts.ts` (passwords, lockout, sessions, deletion),
 `lib/google-auth.ts`, `lib/password-reset.ts`, `lib/secrets.ts` (keys), `lib/extension-keys.ts`,
 `lib/cron-key.ts`, `lib/http.ts` (reading other people's pages), `lib/my-data.ts` (a copy of your
-data), `next.config.ts` (headers). Tests: `tests/sign-in.test.ts`, `tests/workspaces.test.ts`,
-`tests/session.test.ts`, `tests/http.test.ts`, `tests/extension-api.test.ts`.
+data), `next.config.ts` (headers). Tests: `tests/doors.test.ts` (every button and every address),
+`tests/at-once.test.ts` (the same thing asked for twice in one moment), `tests/sign-in.test.ts`,
+`tests/workspaces.test.ts`, `tests/session.test.ts`, `tests/http.test.ts`, `tests/extension-api.test.ts`.
 
 ## Signing in
 
@@ -48,6 +49,18 @@ disconnects a Google account with a different address.
 - The schedulers' routes want a secret, compared in constant time, and the run itself takes a lease, so
   calling one twice doesn't do the work twice.
 - Admin sees names, addresses and sign-in dates. Password hashes never leave the server.
+- What only the owner may do is refused on the server, whoever sends it. The buttons for this Mac's own
+  schedule work only in a copy without accounts.
+- **Every door is tried** (`tests/doors.test.ts`): each page, address and button without signing in;
+  each button pressed by an ordinary member, on every kind of page and with the owner's numbers in it.
+  Nothing of anybody else's may change or show. A new button is in the test by itself.
+- An error's own text never reaches the browser, only sentences written for the person (`lib/told.ts`).
+
+### Limits hold when everything arrives at once
+
+The last free seat, three workspaces per person, 8 wrong passwords, 5 tries at a code, one code a
+minute, what the AI may cost: each is counted and decided in one step in the database, not read first
+and counted afterwards. Twenty wrong passwords in the same moment lock the account like eight in a row.
 
 ## Keys you connect
 
@@ -76,7 +89,9 @@ Job posts, company sites, alert emails and search results are written by strange
 - Text is shown as text. HTML is reduced to plain text first, links must be http(s), and nothing in a
   post or an email is followed as an instruction: the AI gets it marked as somebody else's text, and
   what comes back is checked against your profile (docs/ai.md).
-- Uploaded PDFs: 10 MB at most, must start like a PDF, and are read up to 40 pages.
+- Uploaded PDFs: 4 MB at most on the live site (Vercel refuses larger requests; 10 MB elsewhere), must
+  start like a PDF, and are read up to 40 pages. One that's damaged, locked with a password or only
+  pictures is refused with a sentence that says so, and the resume from before stays.
 - In a CSV, a cell that starts like a formula gets an apostrophe, so a spreadsheet shows it as text.
 
 **What's left:** the address check and the request ask for the address separately. A name server that

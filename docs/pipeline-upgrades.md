@@ -1,5 +1,7 @@
 # Pipeline upgrades (branch `feat/pipeline-upgrades`, 17 Dec 2026)
 
+*Kept as history: all of this was merged and is live. What came after it is in the other files here.*
+
 Additive changes to ColdDoor's job pipeline: latest jobs first, address checks before sending,
 two more sending modes, configurable LinkedIn searches and a pipeline view on the Dashboard.
 Nothing existing was removed; no database schema changed.
