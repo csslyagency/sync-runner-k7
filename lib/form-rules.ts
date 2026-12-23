@@ -169,7 +169,7 @@ export function judged(q: FormQuestion, r: FormReply, traps: Traps, k: FormBacki
   if (topic === "start" && !k.start.trim()) return ask("You haven't said when you can start. Check it, and it's kept.", "low");
   if (q.type === "long" || q.type === "short" || q.type === "combo") {
     const figures = topic === "pay" ? [] : unbackedFigures(words, `${k.backing.profile}\n${k.backing.post}\n${q.label}`);
-    const doubts = [...(figures.length ? [`${figures.map((f) => `“${f}”`).join(", ")} isn't on your profile or in the post.`] : []), ...textChecks({ subject: "", body: words }, k.backing)];
+    const doubts = [...(figures.length ? [`${figures.map((f) => `“${f}”`).join(", ")} isn't on your profile or in the post.`] : []), ...textChecks({ subject: "", body: words }, { ...k.backing, question: q.label })];
     if (doubts.length) return ask(`Check this first: ${doubts.join(" ")}`.slice(0, 500));
   }
   if (r.basis === "unsure") return ask(why || "Nothing on your profile settles this one.", r.confidence ?? "low");

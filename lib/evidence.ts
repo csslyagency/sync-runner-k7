@@ -2,7 +2,8 @@ import { skillsAsked } from "./fit";
 import { getAnswers } from "./jobs";
 import { profileBrief } from "./profile";
 import { loadResume } from "./resume";
-import { aboutFigures, textChecks, unbackedFigures, type Backing } from "./text-checks";
+import { yearsInAll } from "./skill-facts";
+import { aboutFigures, textChecks, unbackedFigures, yearsUpTo, type Backing } from "./text-checks";
 import type { CompanyRow, JobRow, PersonRow, Profile, Settings } from "./types";
 
 /**
@@ -11,6 +12,20 @@ import type { CompanyRow, JobRow, PersonRow, Profile, Settings } from "./types";
  * What isn't backed up is written again once without it, and if it's still there the email waits for
  * you (To review) and never goes by itself.
  */
+
+/**
+ * Who you are, as everything that writes in your name is told, and as it's checked by afterwards. Your
+ * read-out is an AI's reading of your resume: it doesn't give you more years than your own answer on
+ * the Profile page, or the dates of your roles, do.
+ */
+export function aboutMe(p: Profile): string {
+  const years = yearsInAll();
+  if (years === null) return profileBrief(p);
+  const a = p.analysis;
+  const brief = profileBrief({ ...p, analysis: a && { ...a, summary: yearsUpTo(a.summary ?? "", years), strengths: (a.strengths ?? []).map((s) => yearsUpTo(s, years)) } });
+  const full = Math.floor(years);
+  return `${brief}\nExperience in all: ${years < 1 ? "less than a year" : `${years} ${years === 1 ? "year" : "years"}${full < years ? `, or ${full} full ${full === 1 ? "year" : "years"}` : ""}`}`;
+}
 
 /** Everything that's true about you, in one text. Read once for a run, not once an email. */
 export interface MyFacts {
@@ -21,11 +36,12 @@ export interface MyFacts {
 export function myFacts(p: Profile, s: Pick<Settings, "signature">): MyFacts {
   const answers = getAnswers();
   const r = loadResume();
-  const years = p.analysis?.years_experience;
+  const said = answers.years_experience.trim(); // in your words, so "3+" counts too
+  const read = !said && yearsInAll() === null && p.analysis?.years_experience;
   return {
     text: [
-      profileBrief(p),
-      years ? `${years} years of experience` : "",
+      aboutMe(p),
+      said || read ? `${said || read} years of experience` : "",
       p.raw_text,
       p.resume_text,
       p.linkedin_text,

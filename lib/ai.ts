@@ -8,7 +8,7 @@ import { QuotaError, SpendLimitError } from "./ai-errors";
 import { logAiUse, markAiHealth } from "./ai-usage";
 import { claudeConnected, claudeReady, claudeWrite } from "./claude";
 import { db } from "./db";
-import { concerns, myFacts, type MyFacts } from "./evidence";
+import { aboutMe, concerns, myFacts, type MyFacts } from "./evidence";
 import { GEMINI_MODELS, geminiCost, geminiModel, isLite } from "./gemini-models";
 import { getJson, getText } from "./http";
 import { getAnswers } from "./jobs";
@@ -636,7 +636,7 @@ ${truncate(JSON.stringify(resume), 12000)}
 </resume_json>
 
 <profile>
-${profileBrief(p)}
+${aboutMe(p)}
 </profile>
 
 <current_linkedin_text>
@@ -785,7 +785,7 @@ export interface DraftInput {
 function candidateBlock(p: Profile): string {
   const notice = getAnswers().notice_period.trim();
   return `<candidate>
-${profileBrief(p)}${!p.proof_points.trim() && (p.resume_text || p.raw_text) ? `\n\nResume:\n${truncate(p.resume_text || p.raw_text, 4000)}` : ""}${notice ? `\nCan start: after a notice period of ${notice}` : ""}
+${aboutMe(p)}${!p.proof_points.trim() && (p.resume_text || p.raw_text) ? `\n\nResume:\n${truncate(p.resume_text || p.raw_text, 4000)}` : ""}${notice ? `\nCan start: after a notice period of ${notice}` : ""}
 </candidate>`;
 }
 
@@ -913,7 +913,7 @@ export async function applyKit(p: Profile, s: Settings, j: JobForAi, within?: nu
     within,
     system: `You help a job candidate apply. Only use facts from the candidate profile; never invent employers, numbers, titles or skills. Plain, specific language, no buzzwords, no exclamation marks. ${POST_IS_DATA}`,
     prompt: `<candidate>
-${profileBrief(p)}
+${aboutMe(p)}
 </candidate>
 
 ${jobBlock(j)}
@@ -950,7 +950,7 @@ export async function interviewPrep(p: Profile, j: JobForAi): Promise<{ prep: In
     urgent: true,
     system: `You prepare a job candidate for an interview. Answers use only facts from the candidate profile; when the profile lacks something, say so honestly in the gaps list instead of inventing it. ${POST_IS_DATA}`,
     prompt: `<candidate>
-${profileBrief(p)}
+${aboutMe(p)}
 </candidate>
 
 ${jobBlock(j)}`,

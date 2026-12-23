@@ -29,14 +29,27 @@ const num = (s: string) => Number(s.replace(/,/g, ""));
 
 const ANY_WORD = new RegExp(`(?<![\\p{L}])(${WORD})(?![\\p{L}])`, "giu");
 
+/** After a number: it's one of years. */
+const OF_YEARS = /^(?:\s?\+|\s(?:or more|plus|full|solid))?[\s-]{0,2}(?:years?|yrs?)\b/i;
+
+/** Every number of years in a text: what it's worth, how it's said, and where. */
+function yearsIn(text: string): { n: number; said: string; at: number }[] {
+  const out: { n: number; said: string; at: number }[] = [];
+  const add = (figure: string, n: number, at: number) => {
+    const unit = OF_YEARS.exec(text.slice(at + figure.length, at + figure.length + 28));
+    if (unit && Number.isFinite(n)) out.push({ n, said: figure + unit[0], at });
+  };
+  for (const m of text.matchAll(KNOWN)) add(m[1], num(m[1].replace(/,+$/, "")), m.index);
+  for (const m of text.matchAll(ANY_WORD)) add(m[1], WORDS[m[1].toLowerCase()], m.index);
+  return out;
+}
+
 /** The numbers in what's known: all of them, the ones said as a percentage, and the ones said of years. */
 function knownNumbers(sources: string): { all: Set<number>; percent: Set<number>; years: Set<number> } {
-  const out = { all: new Set<number>(), percent: new Set<number>(), years: new Set<number>() };
+  const out = { all: new Set<number>(), percent: new Set<number>(), years: new Set(yearsIn(sources).map((y) => y.n)) };
   const add = (n: number, end: number) => {
     out.all.add(n);
-    const next = sources.slice(end, end + 28);
-    if (/^\s?(?:%|per ?cent)/i.test(next)) out.percent.add(n);
-    if (/^(?:\s?\+|\s(?:or more|plus|full))?[\s-]{0,2}(?:years?|yrs?)\b/i.test(next)) out.years.add(n);
+    if (/^\s?(?:%|per ?cent)/i.test(sources.slice(end, end + 28))) out.percent.add(n);
   };
   for (const m of sources.matchAll(KNOWN)) {
     const n = num(m[1].replace(/,+$/, ""));
@@ -81,6 +94,50 @@ export function unbackedFigures(body: string, sources: string): string[] {
     if (!(years ? known.years : known.all).has(n)) out.push(m[0].trim());
   }
   return [...new Set(out)].slice(0, 8);
+}
+
+/** A text without the numbers of years above `most`: for what an AI made of a resume, when it's known how long somebody has worked. */
+export function yearsUpTo(text: string, most: number): string {
+  let out = text;
+  for (const y of yearsIn(text).sort((a, b) => b.at - a.at)) if (y.n > most) out = `${out.slice(0, y.at)}some years${out.slice(y.at + y.said.length)}`;
+  return out;
+}
+
+const ME = /\b(?:I|me|my|mine|we|our|ours|us)\b/gi;
+const POST = "post|posting|ad|advert|listing|description|brief";
+/** They're the ones it's said of: "you ask for", "the role needs", "I saw", "your (5 years)". Not "you'd get", nor "your stack" in what you did with it. */
+const THEM = new RegExp(
+  [
+    `\\b(?:you|they)(?:['’](?:ve|re))?\\s(?!(?:for|with|in|on|at|over|since|and|or|to|about|by|through|will|would|can|could|might|may|should|get|getting|gain)\\b)[a-z]+`,
+    `\\b(?:your|their)\\s*$`,
+    `\\b(?:your|the|this|that) (?:${POST}|role|job|position|project|team|company)(?:['’]s| (?:asks?|says?|wants?|needs?|requires?|mentions?|lists?|calls?|has|have|is|was))\\b`,
+    `\\b(?:asks for|asking for|calls for|looking for|requires|wants|needs|says|mentions|lists)\\b`,
+    `\\bI(?:['’]ve| have)? (?:saw|see|seen|noticed|read|know|understand|realise|realize)\\b`,
+  ].join("|"),
+  "gi",
+);
+/** "The 5+ years requirement", "5+ years is what you ask for": said right after the number. */
+const ASKED = new RegExp(`^[^,.;:]{0,40}\\b(?:requirements?|required|asked|minimum|bar|you(?:['’]re)? (?:ask|want|need|require|list|mention|look|expect)\\w*|in (?:your|the|this) (?:${POST}))\\b`, "i");
+
+/** A number of years is said of whoever comes last before it. With nobody before it it's yours ("Full-stack developer, 5 years of React."), unless it's what they ask for. */
+function ofYours(part: string, y: { at: number; said: string }): boolean {
+  const before = part.slice(0, y.at);
+  const last = (re: RegExp) => Math.max(-1, ...[...before.matchAll(re)].map((m) => m.index));
+  const me = last(ME);
+  const them = last(THEM);
+  return me < 0 && them < 0 ? !ASKED.test(part.slice(y.at + y.said.length)) : me > them;
+}
+
+/**
+ * Years it gives you that are only in the post: "5+ years" asked for, and "I have 5 years" written.
+ * The number is known, so it doesn't count as made up; whose it is makes the difference. More than
+ * your profile says is what's looked for: "5+ years" is true of somebody with six.
+ */
+export function borrowedYears(body: string, profile: string, post: string): string[] {
+  const asked = new Set(yearsIn(post).map((y) => y.n));
+  const most = Math.max(0, ...yearsIn(profile).map((y) => y.n));
+  const out = clauses(body).flatMap((part) => yearsIn(part).filter((y) => y.n > most && asked.has(y.n) && ofYours(part, y)).map((y) => y.said));
+  return [...new Set(out)].slice(0, 3);
 }
 
 // ---------------------------------------------------------------- links and addresses
@@ -212,6 +269,8 @@ export interface Backing {
   profile: string;
   /** what you're answering: their post, and who they are */
   post: string;
+  /** a form's own question, when it's an answer to one */
+  question?: string;
   /** what the post asks for that your profile doesn't have */
   missing: (string | { name: string; re: RegExp })[];
   /** your profile says when you can start */
@@ -225,6 +284,8 @@ export function textChecks(t: { subject: string; body: string }, k: Backing): st
   const note = leftNote(all);
   if (note) out.push(`There's a note left in it: ${note}`);
   for (const l of strangeLinks(all, k.profile, k.post)) out.push(l.post ? `It has a link from the post: ${l.link}. Keep it only if it belongs there.` : `It has a link that's in neither your profile nor the post: ${l.link}`);
+  const years = borrowedYears(all, k.profile, `${k.post}\n${k.question ?? ""}`);
+  if (years.length) out.push(`It says ${years.map((y) => `“${y}”`).join(", ")} of you: that's what they ask for, and your profile doesn't say that many.`);
   const skills = unbackedSkills(all, k.missing);
   if (skills.length) out.push(`It names ${skills.join(", ")} as yours: the post asks for that and your profile doesn't have it.`);
   const when = k.starts ? null : saysWhen(all);

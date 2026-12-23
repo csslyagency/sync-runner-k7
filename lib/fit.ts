@@ -2,6 +2,7 @@ import { db } from "./db";
 import { getProfile } from "./profile";
 import { loadResume, type Resume } from "./resume";
 import { getSettings } from "./settings";
+import { yearsInAll } from "./skill-facts";
 import { GO } from "./skills";
 
 /**
@@ -165,7 +166,7 @@ export function linkedinKit(rows: KeywordRow[]): LinkedInKit {
   const rank = (line: string) =>
     demand.reduce((n, k) => n + (KEYWORDS.find(([kw]) => kw === k.keyword)?.[1].test(line) ? k.share : 0), 0) + (aiDemand >= 20 && /\bllms?\b|\bai\b|\bagents?\b/i.test(line) ? 60 : 0);
   const best = [...proofs].sort((a, b) => rank(b) - rank(a)).slice(0, 3);
-  const years = p.analysis?.years_experience ?? null;
+  const years = yearsInAll() ?? p.analysis?.years_experience ?? null;
   const stack = have.filter((k) => CORE_STACK.test(k) && !(k === "JavaScript" && have.includes("TypeScript"))).slice(0, 4);
   const stackText = stack.length > 1 ? `${stack.slice(0, -1).join(", ")} and ${stack[stack.length - 1]}` : stack[0];
   const wanted = (p.analysis?.target_roles ?? []).slice(0, 2).map((t) => t.trim()).filter(Boolean);

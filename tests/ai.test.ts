@@ -29,6 +29,8 @@ const m = {} as {
   actions: typeof import("../lib/actions-impl");
   prompts: typeof import("../lib/prompts");
   profile: typeof import("../lib/profile");
+  answers: typeof import("../lib/jobs");
+  fit: typeof import("../lib/fit");
 };
 
 before(async () => {
@@ -45,6 +47,8 @@ before(async () => {
   m.actions = await import("../lib/actions-impl");
   m.prompts = await import("../lib/prompts");
   m.profile = await import("../lib/profile");
+  m.answers = await import("../lib/jobs");
+  m.fit = await import("../lib/fit");
   const { tenantOf } = await import("../lib/accounts");
   const { createFreelanceWorkspace, tenantIn } = await import("../lib/workspaces");
   const me = await madeUpPerson("ai-settings@example.test");
@@ -367,6 +371,34 @@ describe("what's written is checked against what's known", () => {
       const e = await write();
       assert.equal(gemini.asked.length, 2, "once more, not for ever");
       assert.match(e.concerns.join(" "), /“9 years”/);
+    }));
+
+  test("your years are your own answer, or your roles' dates; the AI's reading of your resume can't add to them", () =>
+    at(jobs, async () => {
+      m.settings.saveSettings({ gemini_tier: "paid" });
+      const read = { strengths: ["Four years of backend work"], found_online: [], summary: "A backend developer with 4 years of experience.", skills: ["Node"], target_roles: [], years_experience: 4, seniority: "", sources: [] };
+      const p = me({ analysis: read });
+      const claims = () => ({ ...HONEST, body: HONEST.body.replace("I built", "With 4 years of experience, I built") });
+      const say = (years: string) => m.answers.saveAnswers({ ...m.answers.getAnswers(), years_experience: years });
+      // nobody says for certain: the read-out is what there is
+      gemini.answer = claims;
+      assert.deepEqual((await write({ p })).concerns, []);
+      say("2.5");
+      try {
+        const e = await write({ p });
+        assert.match(gemini.asked[1].text, /Experience in all: 2\.5 years, or 2 full years/);
+        assert.doesNotMatch(gemini.asked[1].text, /\b(?:4|four) years/i);
+        assert.match(e.concerns.join(" "), /“4 years”/);
+        assert.match(m.fit.linkedinKit([]).about, /with about 2\.5 years of experience so far/);
+        say("4+");
+        assert.deepEqual((await write({ p })).concerns, [], "your own word is enough");
+        say("0");
+        await write({ p });
+        assert.match(gemini.asked.at(-1)!.text, /Experience in all: less than a year/);
+        assert.doesNotMatch(m.fit.linkedinKit([]).about, /years of experience/);
+      } finally {
+        say("");
+      }
     }));
 
   test("no second version to be had: the first one, with what to check", async () => {

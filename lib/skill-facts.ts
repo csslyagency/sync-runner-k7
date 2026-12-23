@@ -68,6 +68,13 @@ export const forgetSkill = (skill: string): boolean => db().prepare("DELETE FROM
 
 const inClientWork = () => Boolean(currentTenant()?.workspace);
 
+/** The dated roles on your résumé, or in this workspace's own profile. */
+function myRoles(): Known["roles"] {
+  if (inClientWork()) return rolesInText(getBusinessProfile().experience).map((r, i) => ({ id: `R${i + 1}`, ...r }));
+  const p = getProfile();
+  return rolesOf(loadResume(), p.resume_text || p.raw_text || "");
+}
+
 /** Everything the calculator goes by: from your profile and résumé, or from this workspace's own profile. */
 export function known(): Known {
   const facts = listSkillFacts();
@@ -75,13 +82,13 @@ export function known(): Known {
   if (inClientWork()) {
     const b = getBusinessProfile();
     const work = [...b.portfolio, ...b.caseStudies].map((x) => `${x.title} ${x.summary}`);
-    return { roles: rolesInText(b.experience).map((r, i) => ({ id: `R${i + 1}`, ...r })), facts, total, text: [b.description, b.services.join(", "), b.skills.join(", "), b.experience, ...work].join("\n") };
+    return { roles: myRoles(), facts, total, text: [b.description, b.services.join(", "), b.skills.join(", "), b.experience, ...work].join("\n") };
   }
   const p = getProfile();
   const text = p.resume_text || p.raw_text || "";
   const resume = loadResume();
   return {
-    roles: rolesOf(resume, text),
+    roles: myRoles(),
     facts,
     total,
     text: [text, p.headline, p.proof_points, (p.analysis?.skills ?? []).join(", "), resume ? JSON.stringify([resume.skills, resume.projects, resume.summaries]) : ""].join("\n"),
@@ -97,10 +104,16 @@ export const aboutProfile = (s: string): string => s.replace(/\bon your résumé
 export function experienceInAll(): { years_experience: string; experience_total: string } {
   const said = getAnswers().years_experience.trim();
   if (said) return { years_experience: said, experience_total: String(monthsSaid(said, "years") ?? "") };
-  const t = timeInAll(known().roles);
+  const t = timeInAll(myRoles());
   return t.confidence === "high" ? { years_experience: inYears(t.months), experience_total: String(t.months) } : { years_experience: "", experience_total: "" };
 }
 const inYears = (months: number) => String(Math.floor((months / 12) * 10) / 10);
+
+/** The same as a number (2.5; 0: none yet), for what's written in your name. Null when nothing certain is known. */
+export function yearsInAll(): number | null {
+  const months = experienceInAll().experience_total;
+  return months === "" ? null : Number(inYears(Number(months)));
+}
 
 /** Your experience in all, in your own word; null: back to what the dates say. */
 export const sayTotal = (months: number | null) => saveAnswers({ ...getAnswers(), years_experience: months === null ? "" : inYears(months) });
