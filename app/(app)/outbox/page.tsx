@@ -10,6 +10,7 @@ import { chromeStatus } from "@/lib/secrets";
 import { deliveryDue, syncDeliveries } from "@/lib/delivery";
 import { OutboxList } from "@/components/OutboxList";
 import { RunButton } from "@/components/RunButton";
+import { SaveForm } from "@/components/SaveForm";
 import { EmptyState, Icon, PageHeader, Pills } from "@/components/ui";
 import { approvalSender, dailyAllowance, sendBlockers, sendingProvider, senderOptions } from "@/lib/mailer";
 import { dueFollowups, HISTORY_PAGE, outbox, outboxCounts, outboxIds, settleScheduled, type OutboxTab } from "@/lib/queries";
@@ -157,9 +158,9 @@ export default async function Outbox({ searchParams }: { searchParams: Promise<{
               }
             />
             {sending && provider === "smtp" && (
-              <form action={stopSendingAction}>
+              <SaveForm action={stopSendingAction} done="">
                 <PendingButton className="btn btn-danger w-full sm:w-auto" pendingText="Stopping…">Stop sending</PendingButton>
-              </form>
+              </SaveForm>
             )}
             {templates > 0 && (
               <RunButton

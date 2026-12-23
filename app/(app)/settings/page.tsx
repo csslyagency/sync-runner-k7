@@ -14,6 +14,7 @@ import {
 import { AiSettings } from "@/components/AiSettings";
 import { AddSenderForm, ConnectGmailForm, ConnectKeyForm, LocalTime, MakeDefaultButton, ServerButton, VerifySenderForm } from "@/components/Connections";
 import { LocalWhen } from "@/components/LocalWhen";
+import { SaveForm } from "@/components/SaveForm";
 import { Select } from "@/components/Select";
 import { SourceKeyForm } from "@/components/SourceKeys";
 import { GasSetup } from "@/components/GasSetup";
@@ -293,7 +294,7 @@ export default async function SettingsPage() {
                   />
                 </div>
               )}
-              <form action={saveSettingsAction} className="space-y-2">
+              <SaveForm action={saveSettingsAction} className="space-y-2">
                 {fields("ai_classify_replies", "linkedin_alert_emails")}
                 <Toggle
                   name="ai_classify_replies"
@@ -308,7 +309,7 @@ export default async function SettingsPage() {
                   hint="Reads only LinkedIn's alert emails, read-only, and lists their jobs on Daily searches. LinkedIn itself is never read."
                 />
                 <SubmitButton label="Save" />
-              </form>
+              </SaveForm>
               <div className="flex flex-wrap gap-2">
                 <ServerButton action={checkRepliesAction} label="Check replies now" busy="Reading Gmail…" className="btn btn-sm" />
                 <Link href="/replies" className="btn btn-sm btn-ghost">
@@ -389,7 +390,7 @@ export default async function SettingsPage() {
         <div className="mt-4 border-t border-line pt-4">
           <ExtensionSites />
         </div>
-        <form action={saveSettingsAction} className="mt-4 space-y-3 border-t border-line pt-4">
+        <SaveForm action={saveSettingsAction} className="mt-4 space-y-3 border-t border-line pt-4">
           {fields("ai_form_answers")}
           <Toggle
             name="ai_form_answers"
@@ -398,7 +399,7 @@ export default async function SettingsPage() {
             hint="Questions ColdDoor has no stored answer for (a project you're proud of, current company, yes/no skill questions). Gemini writes them, Claude if Gemini can't, only from your profile; each answer is saved per job, so filling again costs nothing. “How many years” is always counted from your dates, never by the AI."
           />
           <SubmitButton label="Save" />
-        </form>
+        </SaveForm>
       </Card>
 
       {/* More job sources: with accounts, the owner's keys read jobs for everyone's catalogue */}
@@ -450,7 +451,7 @@ export default async function SettingsPage() {
       )}
 
       {/* Sending */}
-      <form id="sending" action={saveSettingsAction} className="card scroll-mt-24 space-y-5 p-5 sm:p-6">
+      <SaveForm id="sending" action={saveSettingsAction} className="card scroll-mt-24 space-y-5 p-5 sm:p-6">
         {fields(
           "sender_email",
           "sender_name",
@@ -682,13 +683,13 @@ export default async function SettingsPage() {
           </span>
         </label>
         <SubmitButton label="Save sending settings" />
-      </form>
+      </SaveForm>
 
       <Card className="scroll-mt-24 p-5 sm:p-6" as="section">
         <h2 className="font-semibold" id="latest-first">
           Latest jobs first
         </h2>
-        <p className="mt-1 text-sm text-muted">The order new emails are written and sent in, how old a role may be, and the checks before an address is used.</p>
+        <p className="mt-1 text-sm text-muted">How the Jobs page opens, the order new emails are written and sent in, how old a role may be, and the checks before an address is used.</p>
         <div className="mt-4">
           <PipelineForm prefs={pipelinePrefs()} minScore={s.min_score} maxDays={s.job_max_age_days} />
         </div>
@@ -696,7 +697,7 @@ export default async function SettingsPage() {
 
       <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
         {/* Matching and sources */}
-        <form action={saveSettingsAction} className="card space-y-4 p-5 sm:p-6">
+        <SaveForm action={saveSettingsAction} className="card space-y-4 p-5 sm:p-6">
           {accounts ? fields("min_score") : fields("min_score", "hn_threads", "yc_max_age_days", "yc_max_companies", "board_max_age_days")}
           <div>
             <h2 className="font-semibold">{accounts ? "Matching" : "Matching and sources"}</h2>
@@ -742,7 +743,7 @@ export default async function SettingsPage() {
             </>)}
           </fieldset>
           <SubmitButton label="Save" />
-        </form>
+        </SaveForm>
 
         {/* Daily refresh */}
         <Card className="space-y-3 p-5 text-sm sm:p-6">
@@ -780,31 +781,31 @@ export default async function SettingsPage() {
                     }. If the Mac is asleep then, it runs when it wakes.`
                   : "Turn it on to pull the latest openings each morning, even when this app isn't open."}
               </p>
-              <form action={setScheduleAction} className="flex flex-wrap items-center gap-2">
+              <SaveForm action={setScheduleAction} done="" className="flex flex-wrap items-center gap-2">
                 <input type="hidden" name="on" value="1" />
                 <input type="time" name="time" defaultValue={sched.time ?? "07:30"} className="input w-36" />
                 <PendingButton className="btn btn-primary">{sched.on ? "Change time" : "Turn on"}</PendingButton>
-              </form>
+              </SaveForm>
               <div className="flex flex-wrap gap-2">
                 {sched.on && (
-                  <form action={setScheduleAction}>
+                  <SaveForm action={setScheduleAction} done="">
                     <input type="hidden" name="on" value="0" />
                     <PendingButton className="btn">Turn off</PendingButton>
-                  </form>
+                  </SaveForm>
                 )}
-                <form action={runScheduledNowAction}>
+                <SaveForm action={runScheduledNowAction} done="">
                   <PendingButton className="btn btn-ghost">Run it now</PendingButton>
-                </form>
+                </SaveForm>
               </div>
               <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-line bg-canvas/60 p-3">
                 <div className="min-w-0">
                   <p className="font-medium">Every hour: fresh jobs</p>
                   <p className="text-xs text-muted">Hacker News, remote boards, job APIs and funding news, then the autopilot. Log: data/logs/hourly-refresh.log</p>
                 </div>
-                <form action={setHourlyAction}>
+                <SaveForm action={setHourlyAction} done="">
                   <input type="hidden" name="on" value={hourly ? "0" : "1"} />
                   <PendingButton className={hourly ? "btn btn-sm" : "btn btn-sm btn-primary"}>{hourly ? "Turn off" : "Turn on"}</PendingButton>
-                </form>
+                </SaveForm>
               </div>
               <p className="text-xs text-faint">Log: data/logs/daily-refresh.log</p>
             </>
@@ -817,7 +818,7 @@ export default async function SettingsPage() {
             </p>
           )}
           {accounts && owner && (
-            <form action={saveSettingsAction} className="flex flex-wrap items-end gap-2">
+            <SaveForm action={saveSettingsAction} className="flex flex-wrap items-end gap-2">
               {fields("fetch_minutes")}
               <label>
                 <span className="label">Check for new jobs every</span>
@@ -833,7 +834,7 @@ export default async function SettingsPage() {
                 hourly (roughly 200 million a month for one account; Turso&apos;s free plan allows about 500 million and stops past it), so the refresh falls back to
                 hourly by itself when a month&apos;s reads head past 300 million.
               </p>
-            </form>
+            </SaveForm>
           )}
           <p className="text-xs text-muted">
             Your resume PDF and LinkedIn upload live on{" "}

@@ -1,12 +1,12 @@
 "use client";
 
-import { useActionState } from "react";
 import { saveWishesAction } from "@/app/actions";
 import type { JobWishes } from "@/lib/types";
 import { Field, PillChecks } from "./Field";
 import { KeepForm } from "./KeepForm";
 import { Select } from "./Select";
 import { Spinner } from "./ui";
+import { useAnswer } from "./press";
 
 export interface WishChoices {
   presets: { title: string; presets: { id: string; label: string }[] }[];
@@ -16,7 +16,7 @@ export interface WishChoices {
 
 /** What you look for in a permanent job. Every part is optional, and nothing here goes to a job site but the role names. */
 export function JobWishesForm({ w, choices, places, saved }: { w: JobWishes; choices: WishChoices; places: string; saved: boolean }) {
-  const [message, action, pending] = useActionState(saveWishesAction, null);
+  const [message, action, pending] = useAnswer(saveWishesAction);
   const good = Boolean(message?.startsWith("Saved"));
   return (
     <KeepForm action={action} saved={!pending && good} className="space-y-5">

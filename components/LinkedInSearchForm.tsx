@@ -1,14 +1,14 @@
 "use client";
 
-import { useActionState } from "react";
 import { saveLinkedInSearchesAction } from "@/app/actions";
 import type { LinkedInPrefs } from "@/lib/linkedin-searches";
 import { Select } from "./Select";
 import { Spinner } from "./ui";
+import { useAnswer } from "./press";
 
 /** Daily searches → your LinkedIn roles, hiring phrases and filters. */
 export function LinkedInSearchForm({ prefs, groupsText }: { prefs: LinkedInPrefs; groupsText: string }) {
-  const [message, action, pending] = useActionState(saveLinkedInSearchesAction, null);
+  const [message, action, pending] = useAnswer(saveLinkedInSearchesAction);
   const box = (name: string, value: string, label: string, checked: boolean) => (
     <label key={value} className="flex items-center gap-2 text-sm">
       <input type="checkbox" name={name} value={value} defaultChecked={checked} className="h-4 w-4 accent-[#5b42f3]" />

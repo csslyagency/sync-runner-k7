@@ -1,12 +1,12 @@
 "use client";
 
-import { useActionState } from "react";
 import { saveResumeJsonAction } from "@/app/actions";
 import { KeepForm } from "./KeepForm";
 import { Spinner } from "./ui";
+import { useAnswer } from "./press";
 
 export function ResumeEditor({ json }: { json: string }) {
-  const [message, action, pending] = useActionState(saveResumeJsonAction, null);
+  const [message, action, pending] = useAnswer(saveResumeJsonAction);
   return (
     <KeepForm action={action} saved={!pending && Boolean(message?.startsWith("Saved"))} className="space-y-2">
       <textarea name="json" aria-label="Resume data (JSON)" defaultValue={json} rows={18} spellCheck={false} className="input font-mono text-[12px] leading-snug" />

@@ -1,6 +1,6 @@
 "use client";
 
-import { useActionState, useRef } from "react";
+import { useRef } from "react";
 import { saveWorkSearchAction } from "@/app/actions";
 import type { WorkSearch } from "@/lib/freelance/search";
 import { Field, PillChecks } from "./Field";
@@ -9,6 +9,7 @@ import { Select } from "./Select";
 import { Spinner } from "./ui";
 import { useInBrowser } from "./useInBrowser";
 import { useHere } from "./workspace-here";
+import { useAnswer } from "./press";
 
 /** This browser's own time zone, one press away. */
 function MyZone({ field }: { field: React.RefObject<HTMLInputElement | null> }) {
@@ -35,7 +36,7 @@ function MyZone({ field }: { field: React.RefObject<HTMLInputElement | null> }) 
 export function WorkSearchForm({ s, groups, zones, currency, places }: { s: WorkSearch; groups: { title: string; presets: { id: string; label: string }[] }[]; zones: string[]; currency: string; places: { from: string; allowed: string } }) {
   const here = useHere();
   const one = here.mode === "contractor";
-  const [message, action, pending] = useActionState(saveWorkSearchAction.bind(null, here.id), null);
+  const [message, action, pending] = useAnswer(saveWorkSearchAction.bind(null, here.id));
   const zone = useRef<HTMLInputElement>(null);
   return (
     <KeepForm action={action} saved={!pending && Boolean(message?.startsWith("Saved"))} className="space-y-6">

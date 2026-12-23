@@ -1,12 +1,13 @@
 "use client";
 
-import { useActionState, useState, useTransition } from "react";
+import { useState } from "react";
 import { archiveWorkspaceAction, renameWorkspaceAction, saveKindsAction, setWorkspaceModeAction } from "@/app/actions";
 import { CLASS_LABEL, FREELANCE_CLASSES, type OpportunityClass } from "@/lib/freelance/classify";
 import { MODES, type WorkspaceMode } from "@/lib/workspace-types";
 import { KeepForm } from "./KeepForm";
 import { Spinner } from "./ui";
 import { useHere } from "./workspace-here";
+import { useAnswer, usePress } from "./press";
 
 const MODE_TEXT: Record<WorkspaceMode, { name: string; body: string }> = {
   contractor: { name: "Contractor", body: "Contracts, fixed-term, part-time, B2B, consulting and staff augmentation, applied for by one person from their own experience." },
@@ -16,7 +17,7 @@ const MODE_TEXT: Record<WorkspaceMode, { name: string; body: string }> = {
 
 /** What the workspace is for (its owner). Changing it moves nothing: only what's looked for from now on, and the address. */
 export function WorkspaceModeForm({ id, mode }: { id: number; mode: WorkspaceMode }) {
-  const [message, action, pending] = useActionState(setWorkspaceModeAction.bind(null, id), null);
+  const [message, action, pending] = useAnswer(setWorkspaceModeAction.bind(null, id));
   const [chosen, setChosen] = useState<WorkspaceMode | null>(null); // not saved yet
   const picked = chosen ?? mode;
   return (
@@ -53,7 +54,7 @@ export function WorkspaceModeForm({ id, mode }: { id: number; mode: WorkspaceMod
 /** The kinds of work it looks for: the usual ones of what it's for, or your own pick. */
 export function KindsForm({ kinds }: { kinds: OpportunityClass[] }) {
   const here = useHere();
-  const [message, action, pending] = useActionState(saveKindsAction.bind(null, here.id), null);
+  const [message, action, pending] = useAnswer(saveKindsAction.bind(null, here.id));
   return (
     <form action={action} className="space-y-3" key={kinds.join()}>
       <fieldset className="flex flex-wrap gap-2">
@@ -78,7 +79,7 @@ export function KindsForm({ kinds }: { kinds: OpportunityClass[] }) {
 
 /** The workspace's name (its owner). */
 export function WorkspaceNameForm({ id, name }: { id: number; name: string }) {
-  const [message, action, pending] = useActionState(renameWorkspaceAction.bind(null, id), null);
+  const [message, action, pending] = useAnswer(renameWorkspaceAction.bind(null, id));
   return (
     <KeepForm action={action} saved={!pending && Boolean(message?.startsWith("Saved"))} className="grid gap-4 sm:grid-cols-[1fr_auto] sm:items-end">
       <label className="block">
@@ -97,7 +98,7 @@ export function WorkspaceNameForm({ id, name }: { id: number; name: string }) {
 /** Archive: the workspace closes and its automation stops; its data is kept. */
 export function ArchiveWorkspace({ id, name }: { id: number; name: string }) {
   const [sure, setSure] = useState(false);
-  const [pending, start] = useTransition();
+  const [pending, press] = usePress();
   if (!sure)
     return (
       <button type="button" className="btn btn-sm" onClick={() => setSure(true)}>
@@ -111,7 +112,7 @@ export function ArchiveWorkspace({ id, name }: { id: number; name: string }) {
         isn&apos;t touched.
       </p>
       <div className="flex gap-2">
-        <button type="button" className="btn btn-sm" disabled={pending} onClick={() => start(() => archiveWorkspaceAction(id))}>
+        <button type="button" className="btn btn-sm" disabled={pending} onClick={() => press(() => archiveWorkspaceAction(id))}>
           {pending && <Spinner />}
           Yes, archive it
         </button>

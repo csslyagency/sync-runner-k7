@@ -1,7 +1,7 @@
 "use client";
 
 import { useRouter } from "next/navigation";
-import { useActionState, useState, useTransition } from "react";
+import { useState, useTransition } from "react";
 import { connectExtensionAction, disconnectBrowserAction, setApplyPerDayAction, setBrowserGrantAction } from "@/app/actions";
 import type { Browser, Grant } from "@/lib/extension-keys";
 import { PERMISSIONS, type Permission } from "@/lib/extension-permissions";
@@ -11,6 +11,7 @@ import { PendingButton } from "./PendingButton";
 import { Icon, Spinner } from "./ui";
 import { since, useExtension, type Extension } from "./useExtension";
 import { whyNot } from "./why-not";
+import { useAnswer, usePress } from "./press";
 
 type Room = { id: number; name: string };
 const ALL = Object.keys(PERMISSIONS) as Permission[];
@@ -70,14 +71,14 @@ function Step({ n, children }: { n: number; children: React.ReactNode }) {
 function BrowserRow({ b, workspaces, only }: { b: Browser; workspaces: Room[]; only: boolean }) {
   const [grant, setGrant] = useState<Grant>(b.grant);
   const [open, setOpen] = useState(false);
-  const [pending, start] = useTransition();
   const [doing, setDoing] = useState<"save" | "end" | null>(null);
   const [problem, setProblem] = useState<string | null>(null);
+  const [pending, press] = usePress(setProblem);
   const rooms = workspaces.filter((w) => b.grant.workspaces.includes(w.id)).map((w) => w.name);
   const may = ALL.filter((p) => b.grant.permissions.includes(p)).map((p) => PERMISSIONS[p].label.toLowerCase());
   const save = () => {
     setDoing("save");
-    start(async () => {
+    press(async () => {
       const wrong = await setBrowserGrantAction(b.id, grant);
       setProblem(wrong);
       if (!wrong) setOpen(false);
@@ -86,7 +87,7 @@ function BrowserRow({ b, workspaces, only }: { b: Browser; workspaces: Room[]; o
   const end = () => {
     if (!confirm(`Disconnect ${b.name}? The extension there stops working until you connect it again.`)) return;
     setDoing("end");
-    start(() => disconnectBrowserAction(b.id));
+    press(() => disconnectBrowserAction(b.id));
   };
   return (
     <li className="py-3.5">
@@ -176,7 +177,7 @@ export function ExtensionSetup({ browsers, workspaces, here = 0, latest, perDay 
   const [busy, setBusy] = useState<"connect" | "show" | null>(null);
   const [pending, start] = useTransition();
   const [copied, setCopied] = useState<string | null>(null);
-  const [perDayMsg, perDayAction] = useActionState(setApplyPerDayAction, null);
+  const [perDayMsg, perDayAction] = useAnswer(setApplyPerDayAction);
   const old = ext.installed && !since(ext.version, 4); // it knows keys, not codes: update it first
   const rooms = workspaces.length === 1 ? [workspaces[0].id] : grant.workspaces.filter((id) => workspaces.some((w) => w.id === id));
 

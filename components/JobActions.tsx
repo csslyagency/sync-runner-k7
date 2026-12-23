@@ -1,10 +1,11 @@
 "use client";
 
-import { useState, useTransition } from "react";
+import { useState } from "react";
 import { setJobMarkAction } from "@/app/actions";
 import type { JobMark } from "@/lib/jobs";
 import { useRefreshSoon } from "./refresh-soon";
 import { Icon, Spinner } from "./ui";
+import { usePress } from "./press";
 
 /** What was said about a job: shown at once, and set again when the server says something else (so "Outcome" appears once a job was marked applied, without a reload). */
 function useMark(mark: JobMark | null) {
@@ -20,7 +21,7 @@ function useMark(mark: JobMark | null) {
 /** Save / Applied / Hide for one job. Optimistic: the button flips at once, the server catches up. */
 export function JobActions({ jobId, mark, compact }: { jobId: number; mark: JobMark | null; compact?: boolean }) {
   const [state, setState] = useMark(mark);
-  const [pending, start] = useTransition();
+  const [pending, press] = usePress();
   const refreshSoon = useRefreshSoon();
   // the button that was pressed shows the wheel until the server has saved (the others stay disabled)
   const [busyKey, setBusyKey] = useState<"save" | "applied" | "hide" | null>(null);
@@ -30,14 +31,7 @@ export function JobActions({ jobId, mark, compact }: { jobId: number; mark: JobM
     const prev = state;
     setState(next);
     setBusyKey(key);
-    start(async () => {
-      try {
-        await setJobMarkAction(jobId, next);
-        refreshSoon();
-      } catch {
-        setState(prev);
-      }
-    });
+    press(() => setJobMarkAction(jobId, next).then(refreshSoon), () => setState(prev));
   };
   const applied = state === "applied" || state === "interview" || state === "offer" || state === "rejected";
   const sm = compact ? "btn-sm" : "";
@@ -69,7 +63,7 @@ export function JobActions({ jobId, mark, compact }: { jobId: number; mark: JobM
 /** Outcome after applying: interview, offer, rejected. Nothing is drawn before that. */
 export function OutcomeButtons({ jobId, mark }: { jobId: number; mark: JobMark | null }) {
   const [state, setState] = useMark(mark);
-  const [pending, start] = useTransition();
+  const [pending, press] = usePress();
   const refreshSoon = useRefreshSoon();
   const [busyKey, setBusyKey] = useState<string | null>(null); // the outcome that was pressed shows the wheel
   if (!pending && busyKey !== null) setBusyKey(null); // the transition has ended: forget it
@@ -88,7 +82,7 @@ export function OutcomeButtons({ jobId, mark }: { jobId: number; mark: JobMark |
             const next = state === o ? "applied" : o;
             setState(next);
             setBusyKey(o);
-            start(() => setJobMarkAction(jobId, next).then(refreshSoon));
+            press(() => setJobMarkAction(jobId, next).then(refreshSoon), () => setState(state));
           }}
         >
           {pending && busyKey === o && <Spinner />}

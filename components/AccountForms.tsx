@@ -1,12 +1,12 @@
 "use client";
 
-import { useActionState } from "react";
 import { changeMyPasswordAction, setSeatLimitAction } from "@/app/actions";
 import { PasswordInput } from "./PasswordInput";
 import { Spinner } from "./ui";
+import { useAnswer } from "./press";
 
 export function SeatLimitForm({ seats }: { seats: number }) {
-  const [message, action, pending] = useActionState(setSeatLimitAction, null);
+  const [message, action, pending] = useAnswer(setSeatLimitAction);
   return (
     <form action={action} className="flex flex-wrap items-end gap-2">
       <label>
@@ -24,7 +24,7 @@ export function SeatLimitForm({ seats }: { seats: number }) {
 
 /** Change the password; an account made with Google (no password yet) sets its first one. */
 export function ChangePasswordForm({ hasPassword = true }: { hasPassword?: boolean }) {
-  const [message, action, pending] = useActionState(changeMyPasswordAction, null);
+  const [message, action, pending] = useAnswer(changeMyPasswordAction);
   const ok = message?.startsWith("Password changed");
   return (
     <form action={action} className="grid max-w-md grid-cols-1 gap-3">

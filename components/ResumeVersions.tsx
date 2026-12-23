@@ -1,11 +1,11 @@
 "use client";
 
-import { useTransition } from "react";
 import { removeResumeVersionAction, uploadPdfAction } from "@/app/actions";
 import type { Variant } from "@/lib/resume";
 import { Icon, Spinner } from "./ui";
 import { useInBrowser } from "./useInBrowser";
 import { useUpload } from "./useUpload";
+import { usePress } from "./press";
 
 export interface VersionCard {
   variant: Variant;
@@ -19,7 +19,7 @@ export interface VersionCard {
 function Slot({ v, maxMb }: { v: VersionCard; maxMb: number }) {
   const { message, action, pending, onSubmit } = useUpload(uploadPdfAction, maxMb);
   const inBrowser = useInBrowser();
-  const [removing, start] = useTransition();
+  const [removing, press] = usePress();
   const has = Boolean(v.filename);
   return (
     <div className={`flex h-full flex-col rounded-2xl border p-4 ${has ? "border-line bg-white" : "border-dashed border-[#d9d5e8] bg-canvas/40"}`}>
@@ -73,7 +73,7 @@ function Slot({ v, maxMb }: { v: VersionCard; maxMb: number }) {
             disabled={removing}
             aria-busy={removing || undefined}
             onClick={() => {
-              if (window.confirm(`Remove the ${v.label} version? Those roles then get your full-stack version.`)) start(() => removeResumeVersionAction(v.variant));
+              if (window.confirm(`Remove the ${v.label} version? Those roles then get your full-stack version.`)) press(() => removeResumeVersionAction(v.variant));
             }}
           >
             {removing && <Spinner />}

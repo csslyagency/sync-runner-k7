@@ -1,12 +1,12 @@
 "use client";
 
-import { useActionState } from "react";
 import { connectJSearchAction, removeJSearchKeyAction, searchJSearchNowAction } from "@/app/actions";
 import { ServerButton } from "./Connections";
 import { PasswordInput } from "./PasswordInput";
 import { Select } from "./Select";
 import { Spinner } from "./ui";
 import { useHere } from "./workspace-here";
+import { useAnswer } from "./press";
 
 /** Google for Jobs (JSearch) in a workspace of client work: what to search for, and its own RapidAPI key. */
 export function JSearchForm({
@@ -25,7 +25,7 @@ export function JSearchForm({
   countries: [string, string][];
 }) {
   const here = useHere();
-  const [message, action, pending] = useActionState(connectJSearchAction.bind(null, here.id), null);
+  const [message, action, pending] = useAnswer(connectJSearchAction.bind(null, here.id));
   const ok = Boolean(message && /^(Connected|Saved|Key saved)/.test(message));
   return (
     <div className="space-y-3">

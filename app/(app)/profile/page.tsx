@@ -1,5 +1,6 @@
 import { analyzeProfileAction, saveProfileAction } from "@/app/actions";
 import { RunButton } from "@/components/RunButton";
+import { SaveForm } from "@/components/SaveForm";
 import { SubmitButton } from "@/components/SubmitButton";
 import { PageHeader } from "@/components/ui";
 import { AnswersForm } from "@/components/AnswersForm";
@@ -49,7 +50,7 @@ export default async function ProfilePage() {
       </section>
       <SkillsSection papers="résumé" />
     <div className="grid grid-cols-1 gap-6 lg:grid-cols-[minmax(0,1fr)_360px]">
-      <form action={saveProfileAction} className="card space-y-4 p-5 sm:p-6">
+      <SaveForm action={saveProfileAction} className="card space-y-4 p-5 sm:p-6">
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
           {(
             [
@@ -104,7 +105,7 @@ export default async function ProfilePage() {
           </div>
         </fieldset>
         <SubmitButton label="Save and re-score" />
-      </form>
+      </SaveForm>
 
       <aside className="space-y-4">
         <div className="card p-5 sm:p-6 lg:sticky lg:top-6">

@@ -10,6 +10,7 @@ import { LocalWhen } from "./LocalWhen";
 import { Logo } from "./Logo";
 import { PageLoading } from "./PageLoading";
 import { PendingButton } from "./PendingButton";
+import { Problem } from "./Problem";
 import { Shortcuts, ShortcutsButton } from "./Shortcuts";
 import { Avatar, Icon, Spinner, type IconName } from "./ui";
 import { WorkspaceList, WorkspaceMenu, type MenuWorkspace } from "./WorkspaceMenu";
@@ -450,6 +451,8 @@ export function AppChrome({
           </div>
         </main>
       </div>
+
+      <Problem />
 
       {/* phone tab bar: floating */}
       <nav className="fixed inset-x-3 bottom-[calc(env(safe-area-inset-bottom)+0.75rem)] z-40 lg:hidden" aria-label="Main">

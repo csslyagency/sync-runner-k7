@@ -1,12 +1,12 @@
 "use client";
 
-import { useActionState } from "react";
 import { addListingAction } from "@/app/actions";
 import { CLASS_LABEL, FREELANCE_CLASSES } from "@/lib/freelance/classify";
 import { KeepForm } from "./KeepForm";
 import { Select } from "./Select";
 import { Spinner } from "./ui";
 import { useHere } from "./workspace-here";
+import { useAnswer } from "./press";
 
 /**
  * A listing you found yourself (on LinkedIn, Upwork, in an email…), pasted in. ColdDoor doesn't open
@@ -14,7 +14,7 @@ import { useHere } from "./workspace-here";
  */
 export function AddListingForm() {
   const here = useHere();
-  const [message, action, pending] = useActionState(addListingAction.bind(null, here.id), null);
+  const [message, action, pending] = useAnswer(addListingAction.bind(null, here.id));
   return (
     <KeepForm action={action} className="grid gap-4 sm:grid-cols-2">
       <label className="block sm:col-span-2">

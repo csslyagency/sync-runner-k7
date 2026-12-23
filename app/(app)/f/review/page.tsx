@@ -1,6 +1,7 @@
 import { keepBothAction } from "@/app/actions";
 import Link from "@/components/Link";
 import { PendingButton } from "@/components/PendingButton";
+import { SaveForm } from "@/components/SaveForm";
 import { WorkPicker } from "@/components/WorkPicker";
 import { WorkspacePage } from "@/components/WorkspacePage";
 import { WorkspaceModeForm } from "@/components/WorkspaceSettings";
@@ -107,12 +108,12 @@ export default async function ReviewPage() {
             </p>
           </div>
           {w.mode === "combined" && (
-            <form action={keepBothAction.bind(null, w.id)}>
+            <SaveForm action={keepBothAction.bind(null, w.id)} done="">
               <PendingButton className="btn btn-primary" pendingText="Saving…">
                 Keep both together
               </PendingButton>
               <span className="ml-3 text-sm text-muted">Nothing changes, and this stops asking.</span>
-            </form>
+            </SaveForm>
           )}
           <WorkspaceModeForm key={w.mode} id={w.id} mode={w.mode} />
         </section>

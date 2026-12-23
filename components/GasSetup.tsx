@@ -1,9 +1,10 @@
 "use client";
 
-import { useActionState, useState, useTransition } from "react";
+import { useState } from "react";
 import { connectGasAction, gasScriptAction } from "@/app/actions";
 import { LocalTime } from "./Connections";
 import { Icon, Spinner } from "./ui";
+import { useAnswer, usePress } from "./press";
 
 /** Setting up (or checking) the Google-side sender: the script to paste, and its web app address. */
 export function GasSetup({
@@ -25,12 +26,12 @@ export function GasSetup({
 }) {
   const [script, setScript] = useState<string | null>(null);
   const [copied, setCopied] = useState(false);
-  const [loading, start] = useTransition();
-  const [message, action, pending] = useActionState(connectGasAction, null);
+  const [loading, press] = usePress();
+  const [message, action, pending] = useAnswer(connectGasAction);
   const ok = message?.startsWith("Connected");
 
   const show = () =>
-    start(async () => {
+    press(async () => {
       setScript(await gasScriptAction());
       setCopied(false);
     });

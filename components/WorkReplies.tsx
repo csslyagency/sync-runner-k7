@@ -1,6 +1,6 @@
 "use client";
 
-import { useActionState, useId, useOptimistic, useState, useTransition } from "react";
+import { useId, useOptimistic, useState } from "react";
 import { addAnswerAction, answerDoneAction, assignAnswerAction, dropAnswerAction, markAnswerSeenAction, setAnswerKindAction, setClientStageAction } from "@/app/actions";
 import { isMachine, MATCHED_BY, OFFERS, replyKindLabel, WORK_REPLY_KINDS, type WorkReplyKind } from "@/lib/freelance/reply-kinds";
 import type { WorkReply } from "@/lib/freelance/replies";
@@ -12,6 +12,7 @@ import { LocalWhen } from "./LocalWhen";
 import { Select } from "./Select";
 import { Icon, Spinner } from "./ui";
 import { useHere } from "./workspace-here";
+import { useAnswer, usePress } from "./press";
 
 /** One you sent, to pick from: "React dashboard · Acme · 20 Dec". */
 export interface LetterChoice {
@@ -32,7 +33,7 @@ const from = (r: WorkReply) => (r.fromName && r.from ? `${r.fromName} (${r.from}
 function Answer({ r, letters }: { r: WorkReply; letters: LetterChoice[] }) {
   const here = useHere();
   const s = r.letter!;
-  const [pending, start] = useTransition();
+  const [pending, press] = usePress();
   const [seen, setSeen] = useOptimistic(r.seen);
   const [kind, setKind] = useOptimistic<WorkReplyKind>(r.kind);
   const [open, setOpen] = useState(false);
@@ -40,7 +41,7 @@ function Answer({ r, letters }: { r: WorkReply; letters: LetterChoice[] }) {
   const id = useId();
   const look = WORK_REPLY_KINDS.find((k) => k.id === kind)!;
   const read = (value: boolean) =>
-    start(async () => {
+    press(async () => {
       setSeen(value);
       await markAnswerSeenAction(here.id, r.id, value);
     });
@@ -82,7 +83,7 @@ function Answer({ r, letters }: { r: WorkReply; letters: LetterChoice[] }) {
             aria-label="Kind of answer"
             onChange={(e) => {
               const next = e.target.value as WorkReplyKind;
-              start(async () => {
+              press(async () => {
                 setKind(next);
                 await setAnswerKindAction(here.id, r.id, next);
               });
@@ -126,12 +127,12 @@ function Answer({ r, letters }: { r: WorkReply; letters: LetterChoice[] }) {
           </a>
         )}
         {move && (
-          <button type="button" className="btn btn-sm" disabled={pending} onClick={() => start(() => setClientStageAction(here.id, s.clientId!, move))}>
+          <button type="button" className="btn btn-sm" disabled={pending} onClick={() => press(() => setClientStageAction(here.id, s.clientId!, move))}>
             Move the client to {stageLabel(move)}
           </button>
         )}
         {waits && (
-          <button type="button" className="btn btn-sm btn-ghost" disabled={pending} onClick={() => start(() => answerDoneAction(here.id, r.id, !r.done))}>
+          <button type="button" className="btn btn-sm btn-ghost" disabled={pending} onClick={() => press(() => answerDoneAction(here.id, r.id, !r.done))}>
             {r.done ? "It still needs an answer" : "Nothing to answer"}
           </button>
         )}
@@ -191,9 +192,9 @@ function ToSort({ r, letters }: { r: WorkReply; letters: LetterChoice[] }) {
 
 function Assign({ r, options, first, drop }: { r: WorkReply; options: LetterChoice[]; first?: number; drop: string }) {
   const here = useHere();
-  const [pending, start] = useTransition();
   const [pick, setPick] = useState(String(first ?? options[0]?.id ?? ""));
   const [problem, setProblem] = useState<string | null>(null);
+  const [pending, press] = usePress(setProblem);
   return (
     <span className="flex min-w-0 flex-1 basis-72 flex-wrap items-center gap-2">
       {options.length > 0 && (
@@ -205,7 +206,7 @@ function Assign({ r, options, first, drop }: { r: WorkReply; options: LetterChoi
               </option>
             ))}
           </select>
-          <button type="button" className="btn btn-sm" disabled={pending} aria-busy={pending || undefined} onClick={() => start(async () => setProblem(await assignAnswerAction(here.id, r.id, Number(pick))))}>
+          <button type="button" className="btn btn-sm" disabled={pending} aria-busy={pending || undefined} onClick={() => press(async () => setProblem(await assignAnswerAction(here.id, r.id, Number(pick))))}>
             {pending && <Spinner />}
             It answers this
           </button>
@@ -216,7 +217,7 @@ function Assign({ r, options, first, drop }: { r: WorkReply; options: LetterChoi
         className="btn btn-sm btn-ghost"
         disabled={pending}
         onClick={() => {
-          if (window.confirm(r.foundIn ? "Remove it here? It isn't taken in again. The email itself stays in your mailbox." : "Remove what you wrote down?")) start(() => dropAnswerAction(here.id, r.id));
+          if (window.confirm(r.foundIn ? "Remove it here? It isn't taken in again. The email itself stays in your mailbox." : "Remove what you wrote down?")) press(() => dropAnswerAction(here.id, r.id));
         }}
       >
         {drop}
@@ -233,7 +234,7 @@ function Assign({ r, options, first, drop }: { r: WorkReply; options: LetterChoi
 /** An answer that came some other way: in a mailbox that isn't read, on the project's page, on the phone. */
 export function AddAnswer({ letters, today }: { letters: LetterChoice[]; today: string }) {
   const here = useHere();
-  const [message, action, pending] = useActionState(addAnswerAction.bind(null, here.id), null);
+  const [message, action, pending] = useAnswer(addAnswerAction.bind(null, here.id));
   const ok = message === "Added.";
   return (
     <details className="card p-4 sm:p-5">

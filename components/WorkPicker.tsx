@@ -1,17 +1,17 @@
 "use client";
 
-import { useTransition } from "react";
 import { setClientWorkAction, setOpportunityKindAction } from "@/app/actions";
 import { WORK_CHIP, WORK_LABEL, type Belongs } from "@/lib/freelance/kinds";
 import { Spinner } from "./ui";
 import { useHere } from "./workspace-here";
+import { usePress } from "./press";
 
 /** Contractor or freelance work? You say; what the rules made of it stays beside it. */
 export function WorkPicker({ what, id, belongs }: { what: "client" | "opportunity"; id: number; belongs: Belongs }) {
   const here = useHere();
-  const [pending, start] = useTransition();
+  const [pending, press] = usePress();
   const say = (work: "contractor" | "freelance" | "") =>
-    start(() => (what === "client" ? setClientWorkAction(here.id, id, work) : setOpportunityKindAction(here.id, id, work === "contractor" ? "contract" : work)));
+    press(() => (what === "client" ? setClientWorkAction(here.id, id, work) : setOpportunityKindAction(here.id, id, work === "contractor" ? "contract" : work)));
   return (
     <span className="inline-flex flex-wrap items-center gap-1.5" role="group" aria-label="Which kind of work is this?">
       {(["contractor", "freelance"] as const).map((w) => (

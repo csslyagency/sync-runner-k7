@@ -1,19 +1,19 @@
 "use client";
 
-import { useActionState } from "react";
 import { addWatchAction, connectTelegramAction, disconnectTelegramAction, findTelegramChatAction, saveAlertPrefsAction, testTelegramAction } from "@/app/actions";
 import type { AlertPrefs } from "@/lib/alerts";
 import { ServerButton } from "./Connections";
 import { PasswordInput } from "./PasswordInput";
 import { KeepForm } from "./KeepForm";
 import { Spinner } from "./ui";
+import { useAnswer } from "./press";
 
 const note = (message: string | null, good: (m: string) => boolean) =>
   message && <p className={`text-sm ${good(message) ? "text-emerald-700" : "text-red-700"}`}>{message}</p>;
 
 /** Telegram: your own bot (from @BotFather), then the chat it should write to. */
 export function TelegramConnect({ connected, bot }: { connected: boolean; bot: string | null }) {
-  const [message, action, pending] = useActionState(connectTelegramAction, null);
+  const [message, action, pending] = useAnswer(connectTelegramAction);
   if (connected)
     return (
       <div className="space-y-3">
@@ -64,7 +64,7 @@ export function TelegramConnect({ connected, bot }: { connected: boolean; bot: s
 
 /** Add a company to watch: a careers-page or job-board link, or just its name. */
 export function WatchAdd() {
-  const [message, action, pending] = useActionState(addWatchAction, null);
+  const [message, action, pending] = useAnswer(addWatchAction);
   return (
     <form action={action} className="space-y-2">
       <div className="flex flex-col gap-2 sm:flex-row">
@@ -101,7 +101,7 @@ function Check({ name, label, hint, defaultChecked }: { name: string; label: str
 
 /** Which new roles become alerts. */
 export function AlertFilters({ prefs }: { prefs: AlertPrefs }) {
-  const [message, action, pending] = useActionState(saveAlertPrefsAction, null);
+  const [message, action, pending] = useAnswer(saveAlertPrefsAction);
   return (
     <KeepForm action={action} saved={!pending && Boolean(message?.startsWith("Saved"))} className="space-y-5">
       <div className="grid gap-3 sm:grid-cols-2">

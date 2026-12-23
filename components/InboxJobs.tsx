@@ -1,18 +1,19 @@
 "use client";
 
-import { useState, useTransition } from "react";
+import { useState } from "react";
 import { markInboxJobAction } from "@/app/actions";
 import type { InboxJob } from "@/lib/linkedin-alerts";
 import { LocalTime } from "./Connections";
 import { Icon } from "./ui";
+import { usePress } from "./press";
 
 function Row({ j }: { j: InboxJob }) {
   const [status, setStatus] = useState(j.status);
-  const [, start] = useTransition();
+  const [, press] = usePress();
   if (status === "hidden") return null;
   const set = (next: "applied" | "hidden" | null) => {
     setStatus(next);
-    start(() => markInboxJobAction(j.id, next));
+    press(() => markInboxJobAction(j.id, next), () => setStatus(status));
   };
   return (
     <li className="flex flex-col gap-2 py-3 sm:flex-row sm:items-center">

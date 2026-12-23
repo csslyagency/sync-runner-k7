@@ -1,15 +1,16 @@
 "use client";
 
-import { useState, useTransition } from "react";
+import { useState } from "react";
 import { setMailboxAction } from "@/app/actions";
 import { Spinner } from "./ui";
 import { useHere } from "./workspace-here";
+import { usePress } from "./press";
 
 /** "Send from this": picks the personal Gmail or the business address for what this workspace sends. */
 export function UseMailbox({ kind, chosen }: { kind: "personal" | "business"; chosen: boolean }) {
   const here = useHere();
-  const [pending, start] = useTransition();
   const [problem, setProblem] = useState<string | null>(null);
+  const [pending, press] = usePress(setProblem);
   if (chosen) return <span className="chip border-emerald-200 bg-emerald-50 text-emerald-700">{here.words.Pieces} are sent from here</span>;
   return (
     <span className="inline-flex flex-col gap-1">
@@ -19,7 +20,7 @@ export function UseMailbox({ kind, chosen }: { kind: "personal" | "business"; ch
         disabled={pending}
         aria-busy={pending || undefined}
         onClick={() =>
-          start(async () => {
+          press(async () => {
             setProblem(await setMailboxAction(here.id, kind));
           })
         }

@@ -1,7 +1,7 @@
 "use client";
 
 import { unstable_rethrow } from "next/navigation";
-import { useActionState, useState, useTransition } from "react";
+import { useState, useTransition } from "react";
 import { connectClaudeAction, disconnectAiAction, saveClaudeAction, saveGeminiAction, testAiAction } from "@/app/actions";
 import { ServerButton } from "./Connections";
 import { Field } from "./Field";
@@ -10,6 +10,7 @@ import { PasswordInput } from "./PasswordInput";
 import { Select } from "./Select";
 import { Icon, Spinner } from "./ui";
 import { useHere } from "./workspace-here";
+import { useAnswer } from "./press";
 
 /** The answer of a form: green when it was saved, red when it wasn't. */
 function Answer({ message, ok }: { message: string | null; ok: boolean }) {
@@ -89,7 +90,7 @@ export function GeminiPlanForm({
   models: ModelChoice[];
 }) {
   const here = useHere();
-  const [message, action, pending] = useActionState(saveGeminiAction.bind(null, here.id), null);
+  const [message, action, pending] = useAnswer(saveGeminiAction.bind(null, here.id));
   const [picked, setPicked] = useState<"free" | "paid" | null>(null); // not saved yet
   const now = picked ?? plan;
   const ok = Boolean(message?.startsWith("Saved"));
@@ -175,7 +176,7 @@ export function GeminiPlanForm({
 /** Whether Claude may step in, its model, and how much it may cost. */
 export function ClaudeForm({ backup, day, month, dayMax, monthMax, model, models }: { backup: boolean; day: number; month: number; dayMax: number; monthMax: number; model: string; models: { id: string; label: string }[] }) {
   const here = useHere();
-  const [message, action, pending] = useActionState(saveClaudeAction.bind(null, here.id), null);
+  const [message, action, pending] = useAnswer(saveClaudeAction.bind(null, here.id));
   const ok = Boolean(message?.startsWith("Saved"));
   return (
     <KeepForm action={action} saved={ok && !pending} className="space-y-4">
@@ -214,7 +215,7 @@ export function ClaudeForm({ backup, day, month, dayMax, monthMax, model, models
 /** A Claude key, and whether it may be used from now on. */
 export function ConnectClaudeForm({ first, day, month }: { /** no key is here yet: it's asked whether Claude may step in */ first: boolean; day: number; month: number }) {
   const here = useHere();
-  const [message, action, pending] = useActionState(connectClaudeAction.bind(null, here.id), null);
+  const [message, action, pending] = useAnswer(connectClaudeAction.bind(null, here.id));
   const ok = Boolean(message?.startsWith("Connected"));
   return (
     <KeepForm action={action} saved={ok && !pending} className="space-y-3">

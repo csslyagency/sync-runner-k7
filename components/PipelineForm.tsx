@@ -1,17 +1,17 @@
 "use client";
 
-import { useActionState } from "react";
 import { savePipelineAction } from "@/app/actions";
 import type { PipelinePrefs } from "@/lib/pipeline";
 import { KeepForm } from "./KeepForm";
 import { Select } from "./Select";
 import { Spinner } from "./ui";
+import { useAnswer } from "./press";
 
 const TIERS = ["Critical", "High", "Normal", "Low", "Optional"];
 
 /** Settings → Latest jobs first: freshness bands, an optional hour limit, and email checks. */
 export function PipelineForm({ prefs, minScore, maxDays }: { prefs: PipelinePrefs; minScore: number; maxDays: number }) {
-  const [message, action, pending] = useActionState(savePipelineAction, null);
+  const [message, action, pending] = useAnswer(savePipelineAction);
   return (
     <KeepForm action={action} saved={!pending && Boolean(message?.startsWith("Saved"))} className="space-y-5">
       <div>

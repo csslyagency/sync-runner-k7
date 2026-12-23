@@ -1,6 +1,6 @@
 "use client";
 
-import { useActionState, useEffect, useRef, useState, useTransition } from "react";
+import { useEffect, useRef, useState } from "react";
 import { createClientAction, setClientStageAction } from "@/app/actions";
 import { WORK_CHIP, WORK_LABEL } from "@/lib/freelance/kinds";
 import { STAGES, type Client, type Stage } from "@/lib/freelance/stages";
@@ -9,6 +9,7 @@ import { KeepForm } from "./KeepForm";
 import { Select } from "./Select";
 import { Icon, Spinner } from "./ui";
 import { useHere } from "./workspace-here";
+import { useAnswer, usePress } from "./press";
 
 const BOARD: Stage[] = STAGES.map((s) => s.id).filter((s) => s !== "archived");
 const label = (s: Stage) => STAGES.find((x) => x.id === s)?.label ?? s;
@@ -58,7 +59,7 @@ export function ClientBoard({ clients, view }: { clients: Client[]; view: "board
   const here = useHere();
   const [rows, setRows] = useState(clients);
   const [over, setOver] = useState<Stage | null>(null);
-  const [, start] = useTransition();
+  const [, press] = usePress();
   const strip = useRef<HTMLDivElement>(null);
   // the board opens at the first stage with cards (the early ones are often empty)
   useEffect(() => {
@@ -68,7 +69,9 @@ export function ClientBoard({ clients, view }: { clients: Client[]; view: "board
   }, [view]);
   const move = (id: number, stage: Stage) => {
     setRows((rs) => rs.map((r) => (r.id === id ? { ...r, stage } : r)).filter((r) => r.stage !== "archived"));
-    start(() => setClientStageAction(here.id, id, stage));
+    const was = rows.find((r) => r.id === id);
+    const back = () => was && setRows((now) => (now.some((r) => r.id === id) ? now.map((r) => (r.id === id ? was : r)) : [...now, was]));
+    press(() => setClientStageAction(here.id, id, stage), back);
   };
   if (view === "table")
     return (
@@ -150,7 +153,7 @@ export function ClientBoard({ clients, view }: { clients: Client[]; view: "board
 export function AddClient() {
   const [open, setOpen] = useState(false);
   const here = useHere();
-  const [message, action, pending] = useActionState(createClientAction.bind(null, here.id), null);
+  const [message, action, pending] = useAnswer(createClientAction.bind(null, here.id));
   if (!open)
     return (
       <button type="button" className="btn btn-sm" onClick={() => setOpen(true)}>

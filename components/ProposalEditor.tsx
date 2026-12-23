@@ -1,6 +1,6 @@
 "use client";
 
-import { useActionState, useRef, useState, useTransition } from "react";
+import { useRef, useState } from "react";
 import { archiveProposalAction, lookInSentAction, markProposalSentAction, rewriteProposalAction, saveProposalAction, sendProposalAction, settleProposalAction, takeBackProposalAction } from "@/app/actions";
 import type { Proposal } from "@/lib/freelance/proposals";
 import { SEND_STATE, TONE, type SendState } from "@/lib/freelance/send-states";
@@ -10,6 +10,8 @@ import Link from "./Link";
 import { LocalWhen } from "./LocalWhen";
 import { Icon, Spinner } from "./ui";
 import { useHere } from "./workspace-here";
+import { useAnswer, usePress } from "./press";
+import { whyNot } from "./why-not";
 
 /** What became of an approved one, as much of it as the page shows. */
 export interface SendShown {
@@ -48,14 +50,14 @@ interface Props {
 /** A proposal (or a contractor's application): read it, change it, send it, and see what became of it. */
 export function ProposalEditor({ p, live, applyUrl, how, byEmail, clientId, mailbox, file, plan }: Props) {
   const here = useHere();
-  const [message, save, saving] = useActionState(saveProposalAction.bind(null, here.id, p.id), null);
+  const [message, save, saving] = useAnswer(saveProposalAction.bind(null, here.id, p.id));
   const [subject, setSubject] = useState(p.subject);
   const [body, setBody] = useState(p.body);
   const [to, setTo] = useState(p.toEmail ?? "");
   const [copied, setCopied] = useState(false);
-  const [busy, start] = useTransition();
   const [doing, setDoing] = useState("");
   const [answer, setAnswer] = useState<{ ok: boolean; line: string } | null>(null);
+  const [busy, press] = usePress((line) => setAnswer(line ? { ok: false, line } : null));
   const form = useRef<HTMLFormElement>(null);
   const locked = live !== null || p.status === "sent";
   const email = byEmail && to.trim() !== "";
@@ -63,8 +65,7 @@ export function ProposalEditor({ p, live, applyUrl, how, byEmail, clientId, mail
   /** Runs one of the buttons; what it answers is shown beside them. */
   const run = (name: string, task: () => Promise<string | null | void>) => {
     setDoing(name);
-    setAnswer(null);
-    start(async () => {
+    press(async () => {
       const problem = await task();
       if (problem) setAnswer({ ok: false, line: problem });
     });
@@ -73,10 +74,14 @@ export function ProposalEditor({ p, live, applyUrl, how, byEmail, clientId, mail
     const fields = new FormData(form.current ?? undefined);
     if (when === "now" && !window.confirm(`Send it to ${live?.to ?? to.trim()} from ${live?.from ?? mailbox?.address} now?`)) return;
     setDoing(when);
-    setAnswer(null);
-    start(async () => {
-      const r = await sendProposalAction(here.id, p.id, when, fields);
-      setAnswer({ ok: r.did !== "back", line: r.line });
+    press(async () => {
+      try {
+        const r = await sendProposalAction(here.id, p.id, when, fields);
+        setAnswer({ ok: r.did !== "back", line: r.line });
+      } catch (e) {
+        // the letter may be on its way all the same; the server doesn't let it go a second time
+        setAnswer({ ok: false, line: `${whyNot(e)} If it did go out, you're told so: it's never sent twice.` });
+      }
     });
   };
   const copy = async () => {

@@ -1,6 +1,6 @@
 "use client";
 
-import { useActionState, useState } from "react";
+import { useState } from "react";
 import { copyResumeAction, removeWorkFileAction, saveIdentityAction, saveWorkFileAction } from "@/app/actions";
 import { FILE_MAX_MB } from "@/lib/freelance/file-limit";
 import { ServerButton } from "./Connections";
@@ -8,11 +8,12 @@ import { Field } from "./Field";
 import { KeepForm } from "./KeepForm";
 import { Icon, Spinner } from "./ui";
 import { useHere } from "./workspace-here";
+import { useAnswer } from "./press";
 
 /** The name emails come from, and where answers go when that isn't the sending address. */
 export function IdentityForm({ name, replyTo, from }: { name: string; replyTo: string; from: string | null }) {
   const here = useHere();
-  const [message, action, pending] = useActionState(saveIdentityAction.bind(null, here.id), null);
+  const [message, action, pending] = useAnswer(saveIdentityAction.bind(null, here.id));
   const ok = Boolean(message?.startsWith("Saved."));
   return (
     <KeepForm action={action} saved={ok && !pending} className="space-y-3">
@@ -42,7 +43,7 @@ export function IdentityForm({ name, replyTo, from }: { name: string; replyTo: s
 /** The PDF that goes along with this workspace's emails. */
 export function WorkFileForm({ file, hasResume }: { file: { name: string; kb: number } | null; hasResume: boolean }) {
   const here = useHere();
-  const [message, action, pending] = useActionState(saveWorkFileAction.bind(null, here.id), null);
+  const [message, action, pending] = useAnswer(saveWorkFileAction.bind(null, here.id));
   const [problem, setProblem] = useState<string | null>(null);
   const said = problem ?? message;
   return (

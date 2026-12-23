@@ -1,12 +1,12 @@
 "use client";
 
-import { useActionState } from "react";
 import { addClientNoteAction, updateClientAction } from "@/app/actions";
 import { STAGES, type Client } from "@/lib/freelance/stages";
 import { KeepForm } from "./KeepForm";
 import { Select } from "./Select";
 import { Spinner } from "./ui";
 import { useHere } from "./workspace-here";
+import { useAnswer } from "./press";
 
 function Field({ label, hint, children, wide }: { label: string; hint?: string; children: React.ReactNode; wide?: boolean }) {
   return (
@@ -21,7 +21,7 @@ function Field({ label, hint, children, wide }: { label: string; hint?: string; 
 /** A client card's details: who, what, the stage, what was quoted and what was confirmed. */
 export function ClientForm({ c }: { c: Client }) {
   const here = useHere();
-  const [message, action, pending] = useActionState(updateClientAction.bind(null, here.id, c.id), null);
+  const [message, action, pending] = useAnswer(updateClientAction.bind(null, here.id, c.id));
   return (
     <KeepForm action={action} saved={!pending && Boolean(message?.startsWith("Saved"))} className="card space-y-4 p-5 sm:p-6">
       <div className="grid gap-4 sm:grid-cols-2">
@@ -85,7 +85,7 @@ export function ClientForm({ c }: { c: Client }) {
 /** A note on the client's timeline (a call, what they said, what you agreed). */
 export function NoteForm({ id }: { id: number }) {
   const here = useHere();
-  const [message, action, pending] = useActionState(addClientNoteAction.bind(null, here.id, id), null);
+  const [message, action, pending] = useAnswer(addClientNoteAction.bind(null, here.id, id));
   return (
     <form action={action} className="space-y-2" key={message === "Added." ? Date.now() : "note"}>
       <textarea name="note" aria-label="Note" rows={3} maxLength={4000} className="input" placeholder="What happened: a call, what they asked, what you agreed…" />

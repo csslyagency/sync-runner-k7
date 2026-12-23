@@ -1,14 +1,15 @@
 "use client";
 
-import { useState, useTransition } from "react";
+import { useState } from "react";
 import { approveReadyAction, checkAnswersAction, lookInSentAction } from "@/app/actions";
 import { Icon, Spinner } from "./ui";
 import { useHere } from "./workspace-here";
+import { usePress } from "./press";
 
 /** One press, and what came of it beside the button. */
 function Press({ label, icon, primary = false, confirm, task }: { label: string; icon: "search" | "check"; primary?: boolean; confirm?: string; task: () => Promise<string> }) {
-  const [pending, start] = useTransition();
   const [note, setNote] = useState<string | null>(null);
+  const [pending, press] = usePress(setNote);
   return (
     <span className="inline-flex max-w-sm flex-col items-start gap-1">
       <button
@@ -18,7 +19,7 @@ function Press({ label, icon, primary = false, confirm, task }: { label: string;
         aria-busy={pending || undefined}
         onClick={() => {
           if (confirm && !window.confirm(confirm)) return;
-          start(async () => setNote(await task()));
+          press(async () => setNote(await task()));
         }}
       >
         {pending ? <Spinner /> : <Icon name={icon} className="h-4 w-4" />} {label}

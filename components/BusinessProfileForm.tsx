@@ -1,12 +1,13 @@
 "use client";
 
-import { useActionState, useRef, useState, useTransition } from "react";
+import { useRef, useState } from "react";
 import { fillProfileFromResumeAction, saveBusinessProfileAction } from "@/app/actions";
 import type { BusinessProfile, PortfolioItem } from "@/lib/freelance/profile";
 import { KeepForm } from "./KeepForm";
 import { Select } from "./Select";
 import { Icon, Spinner } from "./ui";
 import { useHere } from "./workspace-here";
+import { useAnswer, usePress } from "./press";
 
 const asLines = (xs: string[]) => xs.join("\n");
 const asItems = (xs: PortfolioItem[]) => xs.map((x) => [x.title, x.url, x.summary].filter((v, i) => v || i === 0).join(" | ")).join("\n");
@@ -60,13 +61,13 @@ export function BusinessProfileForm({ p }: { p: BusinessProfile }) {
   const here = useHere();
   const one = here.mode === "contractor";
   const w = WORDS[one ? "contractor" : "freelance"];
-  const [message, action, pending] = useActionState(saveBusinessProfileAction.bind(null, here.id), null);
+  const [message, action, pending] = useAnswer(saveBusinessProfileAction.bind(null, here.id));
   const form = useRef<HTMLFormElement>(null);
-  const [filling, startFilling] = useTransition();
   const [filled, setFilled] = useState<{ ok: boolean; text: string } | null>(null);
+  const [filling, press] = usePress((text) => setFilled(text ? { ok: false, text } : null));
   /** Copies your résumé into the empty fields, for you to check. Nothing is saved until you press Save. */
   const fill = () =>
-    startFilling(async () => {
+    press(async () => {
       const r = await fillProfileFromResumeAction(here.id);
       if ("problem" in r) return setFilled({ ok: false, text: r.problem });
       let n = 0;

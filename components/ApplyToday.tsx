@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "@/components/Link";
-import { useCallback, useEffect, useRef, useState, useTransition } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { addToApplyTodayAction, setAutoApplyAction, setJobMarkAction } from "@/app/actions";
 import type { ApplyItem } from "@/lib/apply-list";
 import type { JobMark } from "@/lib/jobs";
@@ -12,6 +12,7 @@ import { useRefreshSoon } from "./refresh-soon";
 import { Avatar, Icon, Spinner } from "./ui";
 import { since, useExtension } from "./useExtension";
 import { useWho } from "./workspace-here";
+import { usePress } from "./press";
 
 const done = (m: JobMark | null) => m === "applied" || m === "interview" || m === "offer" || m === "rejected";
 
@@ -35,7 +36,7 @@ function Row({ item, onApplied, extReady, filled, send }: { item: ApplyItem; onA
   useEffect(() => {
     if (submitted) markSubmitted();
   }, [submitted, markSubmitted]);
-  const [pending, start] = useTransition();
+  const [pending, press] = usePress();
   const [busyKey, setBusyKey] = useState<"applied" | "skip" | null>(null);
   if (!pending && busyKey !== null) setBusyKey(null);
   const set = (key: "applied" | "skip", next: JobMark | null) => {
@@ -43,15 +44,13 @@ function Row({ item, onApplied, extReady, filled, send }: { item: ApplyItem; onA
     setMark(next);
     setBusyKey(key);
     if (done(next) !== done(prev)) onApplied(done(next) ? 1 : -1);
-    start(async () => {
-      try {
-        await setJobMarkAction(item.id, next);
-        refreshSoon();
-      } catch {
+    press(
+      () => setJobMarkAction(item.id, next).then(refreshSoon),
+      () => {
         setMark(prev);
         if (done(next) !== done(prev)) onApplied(done(next) ? -1 : 1);
-      }
-    });
+      },
+    );
   };
   if (mark === "hidden") return null;
   const applied = done(mark);
@@ -216,8 +215,8 @@ export function ApplyToday({
     });
   };
   const [today, setToday] = useState(appliedToday);
-  const [pending, start] = useTransition();
   const [note, setNote] = useState<string | null>(null);
+  const [pending, press] = usePress(setNote);
   const ext = useExtension();
   const extReady = extension && ext.ready; // it's in this browser, and connected to this account
   const batchOk = extReady && since(ext.version, 4); // an older one can't be told what became of a press
@@ -239,7 +238,7 @@ export function ApplyToday({
   const ready = Object.values(batch.items).filter((i) => i.status === "ready").length;
   const needs = Object.values(batch.items).filter((i) => i.status === "needs" || i.status === "page" || i.status === "unsure").length;
   const more = () =>
-    start(async () => {
+    press(async () => {
       const n = await addToApplyTodayAction(5);
       setNote(n ? null : "No more fresh roles to add right now. New ones arrive through the day.");
     });

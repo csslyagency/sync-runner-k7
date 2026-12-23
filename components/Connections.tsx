@@ -1,18 +1,19 @@
 "use client";
 
 import { unstable_rethrow } from "next/navigation";
-import { useActionState, useState, useTransition } from "react";
+import { useState, useTransition } from "react";
 import { addSenderAction, connectBrevoAction, connectGeminiAction, connectGmailAction, setDefaultSenderAction, verifySenderAction } from "@/app/actions";
 import { PasswordInput } from "./PasswordInput";
 import { Icon, Spinner } from "./ui";
 import { useInBrowser } from "./useInBrowser";
 import { useHere } from "./workspace-here";
 import { whyNot } from "./why-not";
+import { useAnswer, usePress } from "./press";
 
 /** Gmail address + app password; checked by signing in once before anything is saved. */
 export function ConnectGmailForm({ defaultAddress, stacked = false }: { defaultAddress: string; /** one field under the other, for a narrow column */ stacked?: boolean }) {
   const here = useHere();
-  const [message, action, pending] = useActionState(connectGmailAction.bind(null, here.id), null);
+  const [message, action, pending] = useAnswer(connectGmailAction.bind(null, here.id));
   const ok = message?.startsWith("Connected");
   return (
     <form action={action} className="space-y-2">
@@ -48,7 +49,7 @@ export function LocalTime({ iso, empty = "not yet" }: { iso: string | null; empt
 export function ConnectKeyForm({ service, placeholder }: { service: "gemini" | "brevo"; placeholder: string }) {
   const here = useHere();
   const connect = service === "gemini" ? connectGeminiAction.bind(null, here.id) : connectBrevoAction;
-  const [message, action, pending] = useActionState(connect, null);
+  const [message, action, pending] = useAnswer(connect);
   const ok = message?.startsWith("Connected");
   return (
     <form action={action} className="space-y-2">
@@ -108,7 +109,7 @@ export function ServerButton({
 }
 
 export function AddSenderForm({ defaultName }: { defaultName: string }) {
-  const [message, action, pending] = useActionState(addSenderAction, null);
+  const [message, action, pending] = useAnswer(addSenderAction);
   return (
     <form action={action} className="space-y-2">
       <div className="grid grid-cols-1 gap-2 sm:grid-cols-[1fr_1.4fr_auto]">
@@ -125,7 +126,7 @@ export function AddSenderForm({ defaultName }: { defaultName: string }) {
 }
 
 export function VerifySenderForm({ id }: { id: number }) {
-  const [message, action, pending] = useActionState(verifySenderAction, null);
+  const [message, action, pending] = useAnswer(verifySenderAction);
   return (
     <form action={action} className="flex flex-wrap items-center gap-2">
       <input type="hidden" name="id" value={id} />
@@ -140,14 +141,14 @@ export function VerifySenderForm({ id }: { id: number }) {
 }
 
 export function MakeDefaultButton({ email }: { email: string }) {
-  const [pending, start] = useTransition();
+  const [pending, press] = usePress();
   return (
     <button
       type="button"
       className="btn btn-sm btn-ghost"
       disabled={pending}
       aria-busy={pending || undefined}
-      onClick={() => start(() => setDefaultSenderAction(email))}
+      onClick={() => press(() => setDefaultSenderAction(email))}
     >
       {pending && <Spinner />}
       {pending ? "Saving…" : "Make default"}

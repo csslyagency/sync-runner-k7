@@ -1,6 +1,6 @@
 "use client";
 
-import { useActionState, useState } from "react";
+import { useState } from "react";
 import { saveAutomationAction, stopWorkAction, workNowAction } from "@/app/actions";
 import { AUTO_MODES, MOST_DRAFTS, MOST_SENDS, type AutoMode } from "@/lib/freelance/auto-modes";
 import { ServerButton } from "./Connections";
@@ -9,6 +9,7 @@ import { KeepForm } from "./KeepForm";
 import { Select } from "./Select";
 import { Spinner } from "./ui";
 import { useHere } from "./workspace-here";
+import { useAnswer } from "./press";
 
 export interface AutomationShown {
   mode: AutoMode;
@@ -34,7 +35,7 @@ const hour = (h: number) => `${String(h).padStart(2, "0")}:00`;
 /** How far this workspace may go by itself, and within which limits. */
 export function AutomationForm({ a, box }: { a: AutomationShown; box: { address: string; mine: boolean } | null }) {
   const here = useHere();
-  const [message, action, pending] = useActionState(saveAutomationAction.bind(null, here.id), null);
+  const [message, action, pending] = useAnswer(saveAutomationAction.bind(null, here.id));
   const [picked, setPicked] = useState<AutoMode | null>(null); // not saved yet
   const mode = picked ?? a.mode;
   const ok = Boolean(message && /: saved\./.test(message));

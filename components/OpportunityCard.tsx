@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useTransition } from "react";
+import { useState } from "react";
 import { setOpportunityKindAction, setOpportunityStatusAction, writeProposalAction } from "@/app/actions";
 import { CLASS_LABEL, FREELANCE_CLASSES, FRESHNESS_LABEL } from "@/lib/freelance/classify";
 import { WORK_CHIP, WORK_LABEL } from "@/lib/freelance/kinds";
@@ -10,6 +10,7 @@ import type { Opportunity } from "@/lib/freelance/store";
 import { FillWithColdDoor } from "./FillWithColdDoor";
 import { Icon, Spinner } from "./ui";
 import { useHere } from "./workspace-here";
+import { usePress } from "./press";
 
 /** Said once by the server and kept: a minute later the browser would say something else (suppressHydrationWarning where it's shown). */
 function age(iso: string | null): string {
@@ -56,14 +57,14 @@ const TONE: Record<string, string> = {
 /** What kind of work it is, as a chip you can change when the rules got it wrong. */
 function KindChip({ o }: { o: Opportunity }) {
   const here = useHere();
-  const [pending, start] = useTransition();
+  const [pending, press] = usePress();
   return (
     <span className={`chip relative border-brand-100 bg-brand-50 pr-5 text-brand-700 ${pending ? "opacity-60" : ""}`} title={o.kindSet ? "You said what kind this is" : "Not right? Pick the kind yourself"}>
       <select
         aria-label={`Kind of work: ${o.title}`}
         value={o.kindSet ?? o.cls}
         disabled={pending}
-        onChange={(e) => start(() => setOpportunityKindAction(here.id, o.id, e.target.value))}
+        onChange={(e) => press(() => setOpportunityKindAction(here.id, o.id, e.target.value))}
         className="-my-1 cursor-pointer appearance-none bg-transparent py-1 text-inherit outline-none [field-sizing:content] focus-visible:underline"
       >
         {FREELANCE_CLASSES.map((c) => (
@@ -81,13 +82,12 @@ function KindChip({ o }: { o: Opportunity }) {
 /** One listing: the source's own link (each source asks for it), what kind of work, why it fits. `description` is only its beginning (lib/freelance/say.ts, opening). */
 export function OpportunityCard({ o }: { o: Opportunity }) {
   const here = useHere();
-  const [pending, start] = useTransition();
-  const [writing, startWriting] = useTransition();
   const [problem, setProblem] = useState<string | null>(null);
-  const set = (status: string) => start(() => setOpportunityStatusAction(here.id, o.id, status));
+  const [pending, press] = usePress(setProblem);
+  const [writing, pressWrite] = usePress(setProblem);
+  const set = (status: string) => press(() => setOpportunityStatusAction(here.id, o.id, status));
   const write = () =>
-    startWriting(async () => {
-      setProblem(null);
+    pressWrite(async () => {
       const why = await writeProposalAction(here.id, o.id); // opens the editor when it's written
       if (why) setProblem(why);
     });

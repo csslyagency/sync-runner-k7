@@ -1,9 +1,10 @@
 "use client";
 
-import { useActionState, useState, useTransition } from "react";
+import { useState } from "react";
 import { createWorkspaceAction, setWorkspaceAutoOpenAction } from "@/app/actions";
 import { KeepForm } from "./KeepForm";
 import { Icon, Spinner } from "./ui";
+import { useAnswer, usePress } from "./press";
 
 const WORDS = {
   contractor: { set: "Set up Contractor", another: "Add another workspace", label: "Name (usually yours)", placeholder: "e.g. Your name" },
@@ -13,7 +14,7 @@ const WORDS = {
 /** The chooser's "Set up Contractor" and "Set up Freelance": a name, then its own workspace. */
 export function NewWorkspace({ mode, first, open: startOpen, defaultName }: { mode: "contractor" | "freelance"; first: boolean; open: boolean; defaultName: string }) {
   const [open, setOpen] = useState(startOpen);
-  const [message, action, pending] = useActionState(createWorkspaceAction.bind(null, mode), null);
+  const [message, action, pending] = useAnswer(createWorkspaceAction.bind(null, mode));
   const w = WORDS[mode];
   if (!open)
     return (
@@ -44,9 +45,10 @@ export function NewWorkspace({ mode, first, open: startOpen, defaultName }: { mo
 /** "Open my last workspace straight away" (this browser only). */
 export function AutoOpenSwitch({ on, light = false }: { on: boolean; light?: boolean }) {
   const [value, setValue] = useState(on);
-  const [pending, start] = useTransition();
+  const [problem, setProblem] = useState<string | null>(null);
+  const [pending, press] = usePress(setProblem);
   return (
-    <label className={light ? "flex cursor-pointer items-start gap-2 text-sm text-muted" : "inline-flex cursor-pointer items-center gap-2 text-[13px] text-white/60"}>
+    <label className={light ? "flex cursor-pointer flex-wrap items-start gap-2 text-sm text-muted" : "inline-flex cursor-pointer flex-wrap items-center gap-2 text-[13px] text-white/60"}>
       <input
         type="checkbox"
         className={light ? "mt-0.5 accent-brand-600" : "accent-[#a594ff]"}
@@ -55,10 +57,15 @@ export function AutoOpenSwitch({ on, light = false }: { on: boolean; light?: boo
         onChange={(e) => {
           const next = e.target.checked;
           setValue(next);
-          start(() => setWorkspaceAutoOpenAction(next).catch(() => setValue(!next)));
+          press(() => setWorkspaceAutoOpenAction(next), () => setValue(!next));
         }}
       />
-      {light ? "After signing in, open the workspace I was in straight away (instead of asking)" : "Next time, open the workspace I was in straight away (you can always switch from the menu)"}
+      <span className="flex-1">{light ? "After signing in, open the workspace I was in straight away (instead of asking)" : "Next time, open the workspace I was in straight away (you can always switch from the menu)"}</span>
+      {problem && (
+        <span role="alert" className={`w-full ${light ? "text-red-700" : "text-rose-300"}`}>
+          {problem}
+        </span>
+      )}
     </label>
   );
 }

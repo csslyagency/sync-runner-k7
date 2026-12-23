@@ -1,6 +1,6 @@
 "use client";
 
-import { useActionState, useState, useTransition } from "react";
+import { useState } from "react";
 import { allowReadingAction, forgetPreviewsAction, saveAnswerSettingsAction, stopReadingAction } from "@/app/actions";
 import type { ReadBox } from "@/lib/freelance/reply-settings";
 import { ServerButton } from "./Connections";
@@ -9,18 +9,16 @@ import { LocalWhen } from "./LocalWhen";
 import { Select } from "./Select";
 import { Dot, Spinner } from "./ui";
 import { useHere } from "./workspace-here";
+import { useAnswer, usePress } from "./press";
 
 /** One mailbox answers can arrive in: may this workspace look there? Off until you say so. */
 export function ReadMailbox({ box }: { box: ReadBox }) {
   const here = useHere();
-  const [pending, start] = useTransition();
   const [problem, setProblem] = useState<string | null>(null);
+  const [pending, press] = usePress(setProblem);
   const stop = (forget: boolean) => {
     if (forget && !window.confirm(`Stop looking in ${box.address}, and delete every answer found there from this workspace? The emails themselves stay in your mailbox, and your clients' cards stay as they are.`)) return;
-    start(async () => {
-      setProblem(null);
-      await stopReadingAction(here.id, box.address, forget);
-    });
+    press(() => stopReadingAction(here.id, box.address, forget));
   };
   return (
     <div className="space-y-2 rounded-xl border border-line bg-white p-4" data-mailbox={box.address}>
@@ -49,7 +47,7 @@ export function ReadMailbox({ box }: { box: ReadBox }) {
           </div>
         </>
       ) : (
-        <button type="button" className="btn btn-sm" disabled={pending} aria-busy={pending || undefined} onClick={() => start(async () => setProblem(await allowReadingAction(here.id, box.kind)))}>
+        <button type="button" className="btn btn-sm" disabled={pending} aria-busy={pending || undefined} onClick={() => press(async () => setProblem(await allowReadingAction(here.id, box.kind)))}>
           {pending && <Spinner />}
           Look for answers here
         </button>
@@ -78,7 +76,7 @@ export function ReadingWords({ keep }: { keep: number }) {
 /** How long previews are kept, and who sorts what the rules can't. */
 export function AnswerSettings({ keep, choices, ai, previews }: { keep: number; choices: readonly number[]; ai: boolean; previews: boolean }) {
   const here = useHere();
-  const [message, action, pending] = useActionState(saveAnswerSettingsAction.bind(null, here.id), null);
+  const [message, action, pending] = useAnswer(saveAnswerSettingsAction.bind(null, here.id));
   const [deleted, setDeleted] = useState<string | null>(null); // said here: the button goes with the last preview
   const ok = message === "Saved.";
   return (

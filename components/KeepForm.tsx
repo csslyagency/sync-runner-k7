@@ -11,7 +11,7 @@ type Props = Omit<ComponentProps<"form">, "action" | "onSubmit"> & {
 /**
  * A form that keeps what you typed when the answer is "that doesn't look right". React empties a
  * form as soon as its action has ended, whatever it answered, so a mistyped email in a long profile
- * would take everything else typed with it. Without JavaScript it's sent as any other form.
+ * would take everything else typed with it.
  *
  * Its tick boxes and radio buttons use defaultChecked, never checked, and its lists are
  * components/Select: a reset puts the others back to what they were when the page opened while React
