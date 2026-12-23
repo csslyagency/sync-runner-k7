@@ -100,7 +100,7 @@ export default async function DashboardPage() {
               { label: "Applied today", value: apply.counts.today.toLocaleString(), hint: `${apply.counts.total} application${apply.counts.total === 1 ? "" : "s"} in all`, href: "/jobs?tab=applied" },
               { label: "Replies", value: t.replied.toLocaleString(), hint: `${pct(t.replied, t.contacted)} of ${t.contacted} companies`, href: "/outbox?tab=sent" },
               { label: "Planned to send", value: t.scheduled.toLocaleString(), hint: gas.connected ? `${t.atGoogle} waiting at Google` : `${t.approved} approved`, href: "/outbox?tab=scheduled" },
-              { label: "To review", value: t.toReview.toLocaleString(), hint: t.toReview ? "drafts waiting for you" : "nothing waiting", href: "/outbox" },
+              { label: "To review", value: t.toReview.toLocaleString(), hint: t.toReview ? "waiting for you" : "nothing waiting", href: "/outbox" },
             ].map((k, i, all) => (
               <Link
                 key={k.label}

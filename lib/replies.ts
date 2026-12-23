@@ -1,4 +1,5 @@
 import { db, now } from "./db";
+import { draftSql, INTERVIEWS } from "./draft-sql";
 import { Told } from "./told";
 
 /**
@@ -202,9 +203,6 @@ export function setReplyKind(draftId: number, kind: ReplyKind): void {
 
 // ---------------------------------------------------------------- outcome numbers
 
-// gone out (a scheduled email isn't sent until Google or Brevo sends it)
-const SENT_DONE = "('sent','replied','interview','closed')";
-
 export interface Outcomes {
   sentToday: number;
   sentWeek: number;
@@ -224,19 +222,19 @@ export interface Outcomes {
 
 /** What went out and what came back. "Sent" means Gmail or Brevo took the email, not that it reached the inbox. */
 export function outcomes(): Outcomes {
-  const sent = `status IN ${SENT_DONE} AND sent_at IS NOT NULL`;
+  const is = draftSql();
+  const sent = `${is.went} AND sent_at IS NOT NULL`; // a scheduled email isn't sent until Google or Brevo sends it
   const since = (modifier: string) => `COALESCE(SUM(${sent} AND julianday(sent_at) >= julianday('now', '${modifier}') AND julianday(sent_at) <= julianday('now')), 0)`;
   const companies = (cond: string) => `COUNT(DISTINCT CASE WHEN ${cond} THEN company_id END)`;
   // one question for all of them: each number used to be its own trip to the database
   const r = db()
     .prepare(
       `SELECT ${since("start of day")} AS day, ${since("-7 days")} AS week, ${since("-30 days")} AS month, COALESCE(SUM(${sent}), 0) AS sentAll,
-         ${companies(sent)} AS companies, ${companies("reply_at IS NOT NULL AND COALESCE(reply_kind, 'other') NOT IN ('auto', 'ooo')")} AS replied,
-         ${companies("reply_kind = 'interview'")} AS interview, ${companies("reply_kind = 'rejection'")} AS rejection,
+         ${companies(sent)} AS companies, ${companies(is.answered)} AS replied,
+         ${INTERVIEWS} AS interviews, ${companies("reply_kind = 'rejection'")} AS rejection,
          ${companies("reply_kind = 'positive'")} AS positive, ${companies("reply_kind = 'info'")} AS info,
-         COALESCE(SUM(delivery = 'bounced'), 0) AS bounced, COALESCE(SUM(status = 'failed'), 0) AS failed,
-         COALESCE(SUM(status IN ('approved', 'scheduled')), 0) AS pending, COALESCE(SUM(reply_at IS NOT NULL AND reply_seen_at IS NULL), 0) AS unread,
-         (SELECT COUNT(*) FROM job_marks WHERE status = 'interview') AS marked
+         COALESCE(SUM(delivery = 'bounced'), 0) AS bounced, COALESCE(SUM(status = 'failed' AND COALESCE(delivery, '') != 'bounced'), 0) AS failed,
+         COALESCE(SUM(${is.approved} OR ${is.planned}), 0) AS pending, COALESCE(SUM(reply_at IS NOT NULL AND reply_seen_at IS NULL), 0) AS unread
        FROM drafts`,
     )
     .get() as Record<string, number>;
@@ -249,7 +247,7 @@ export function outcomes(): Outcomes {
     companies: n("companies"),
     replied: n("replied"),
     replyRate: n("companies") ? n("replied") / n("companies") : 0,
-    interviews: Math.max(n("interview"), n("marked")),
+    interviews: n("interviews"),
     rejections: n("rejection"),
     positive: n("positive") + n("info"),
     bounced: n("bounced"),

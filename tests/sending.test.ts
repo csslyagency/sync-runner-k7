@@ -61,7 +61,7 @@ beforeEach(async () => {
   for (const t of ["mailbox_sends", "mailbox_pauses"]) homeDb().exec(`DELETE FROM ${t}`);
   (globalThis as { __flMailPause?: Map<string, unknown> }).__flMailPause?.clear();
   runAs(me, () => {
-    for (const t of ["drafts", "people", "jobs", "companies", "runs", "sending_days"]) db().exec(`DELETE FROM ${t}`);
+    for (const t of ["drafts", "people", "job_marks", "jobs", "companies", "runs", "sending_days"]) db().exec(`DELETE FROM ${t}`);
     for (const k of ["bounced_emails", "automation_resumed_at", "gas_url", "gas_synced_at", "gas_ack", "gas_cancel", "gmail_limit_until", "mx_cache"]) settings.deleteSetting(k);
     settings.putSetting("pipeline", JSON.stringify({ verifyEmails: false }));
     settings.putSetting("gmail_address", ME);
@@ -542,4 +542,59 @@ test("a week the AI refused, a weekend and a pause are told apart", () =>
     assert.equal(c.days[1].held, "Automation was paused");
     assert.equal(c.days[0].aiRefused, 80);
     assert.match(c.advice.join(" "), /neither changes how many may be sent/);
+  }));
+
+test("Matches, the Dashboard, the menu, the Outbox, Replies and the Health page count the same emails", () =>
+  runAs(me, async () => {
+    const past = iso(Date.now() - HOUR);
+    const soon = iso(Date.now() + HOUR);
+    const twice = company();
+    const made: Partial<DraftRow>[] = [
+      // four wait for the person: one that came back is among them, since its address can be corrected
+      { status: "draft", sent_at: null },
+      { status: "failed" },
+      { status: "failed", delivery: "bounced", sent_at: past },
+      { status: "sending", outcome: "unknown" },
+      // two are approved: one of them is being handed over right now
+      { status: "approved", sent_at: null },
+      { status: "sending" },
+      // two are planned: one of them is past its time, and nobody has said it went out
+      { status: "scheduled", sent_at: soon },
+      { status: "scheduled", sent_at: past, provider_ref: "gas" },
+      // ten went out; five companies answered (one of them twice, one by a word from the person here), machines answered for two
+      { status: "sent", sent_at: past },
+      { status: "closed", sent_at: past },
+      { status: "replied", sent_at: past, reply_at: past, company_id: twice.id, person_id: twice.person, to_email: twice.email },
+      { status: "replied", sent_at: past, reply_at: past, company_id: twice.id, person_id: twice.person, to_email: twice.email, kind: "followup" },
+      { status: "interview", sent_at: past, reply_at: past },
+      { status: "replied", sent_at: past },
+      { status: "sent", sent_at: past, reply_at: past, reply_kind: "interview" },
+      { status: "sent", sent_at: past, reply_at: past, reply_kind: "rejection" },
+      { status: "sent", sent_at: past, reply_at: past, reply_note: "Out of office" },
+      { status: "sent", sent_at: past, reply_at: past, reply_kind: "ooo" },
+      { status: "sent", sent_at: past },
+      { status: "skipped", sent_at: null },
+    ];
+    for (const o of made) draft(o);
+    // three interviews in all: two through an email, one through a job applied to (and marking a job at a company that's counted already adds nothing)
+    const mark = (at: number, status: string) => db().prepare("INSERT INTO job_marks (job_id, status, updated_at) SELECT id, ?, ? FROM jobs WHERE company_id = ? LIMIT 1").run(status, past, at);
+    mark(company().id, "offer");
+    mark(company().id, "applied");
+    mark((db().prepare("SELECT company_id AS id FROM drafts WHERE status = 'interview'").get() as { id: number }).id, "interview");
+    const { dashboardData } = await import("../lib/dashboard");
+    const { healthReport } = await import("../lib/health");
+    const matches = queries.stats().emails;
+    assert.deepEqual(matches, { sent: 11, replied: 5, interviews: 3, toReview: 4, approved: 2, scheduled: 2 });
+    const t = dashboardData().totals;
+    assert.deepEqual({ sent: t.sent, replied: t.replied, interviews: t.interviews, toReview: t.toReview, approved: t.approved, scheduled: t.scheduled }, matches);
+    const { outcomes } = await import("../lib/replies");
+    const back = outcomes();
+    assert.deepEqual([back.sentAll, back.replied, back.interviews, back.pending, back.bounced, back.failed], [11, 5, 3, 4, 1, 1]);
+    const tabs = queries.outboxCounts(0);
+    assert.deepEqual([tabs.sent, tabs.drafts, tabs.approved, tabs.scheduled], [11, 4, 2, 2]);
+    const menu = secrets.chromeStatus();
+    assert.deepEqual([menu.toReview, menu.autopilot.scheduled], [4, 2]);
+    const line = Object.fromEntries((await healthReport(me)).queues.map((q) => [q.label, q.count]));
+    assert.equal(line["Emails to review"] + line["Failed, to look at again"] + line["Not sure they went out"], 4);
+    assert.deepEqual([line["Approved, waiting for a time"], line.Planned], [2, 2]);
   }));

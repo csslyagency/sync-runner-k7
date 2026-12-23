@@ -46,8 +46,6 @@ export default async function Home({ searchParams }: { searchParams: Promise<{ f
   const list = matches(filter, 40, sp.q ?? "");
   const a = profile.analysis;
   const allowance = dailyAllowance();
-  const toReview = (st.drafts.draft ?? 0) + (st.drafts.failed ?? 0);
-  const sentTotal = (st.drafts.sent ?? 0) + (st.drafts.scheduled ?? 0) + (st.drafts.replied ?? 0) + (st.drafts.interview ?? 0) + (st.drafts.closed ?? 0);
   const q = sp.q ? `&q=${encodeURIComponent(sp.q)}` : "";
 
   return (
@@ -57,7 +55,7 @@ export default async function Home({ searchParams }: { searchParams: Promise<{ f
           <div className="flex flex-wrap items-center gap-2 text-xs font-medium text-white/60">
             <span className="inline-flex items-center gap-1.5 rounded-full border border-white/15 bg-white/[0.06] px-2.5 py-1">
               <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-emerald-400" />
-              Refreshed {timeAgo(st.lastRefresh)}
+              {st.lastRefresh ? `Refreshed ${timeAgo(st.lastRefresh)}` : "Not refreshed yet"}
             </span>
             <span>{st.companies.toLocaleString()} hiring startups · {st.jobs.toLocaleString()} live roles</span>
           </div>
@@ -75,7 +73,7 @@ export default async function Home({ searchParams }: { searchParams: Promise<{ f
               { label: "Live roles", value: st.jobs.toLocaleString(), hint: "Browse every role", href: "/jobs" },
               { label: "New today", value: st.newToday.toLocaleString(), hint: "Fresh openings", href: "/?f=new" },
               { label: "Founder emails", value: st.reachable.toLocaleString(), hint: st.guessed ? `+${st.guessed} guessed` : "Known addresses", href: "/?f=email" },
-              { label: "To review", value: toReview.toLocaleString(), hint: `${allowance.left} of ${allowance.cap} sends left today`, href: "/outbox" },
+              { label: "To review", value: st.emails.toReview.toLocaleString(), hint: `${allowance.left} of ${allowance.cap} sends left today`, href: "/outbox" },
             ].map((t) => (
               <Link
                 key={t.label}
@@ -118,7 +116,7 @@ export default async function Home({ searchParams }: { searchParams: Promise<{ f
                 variant="glass"
                 stretch
                 icon={<Icon name="refresh" />}
-                title="Hacker News, YC, careers pages, remote boards and job APIs, then an email search. Runs by itself every morning."
+                title="Hacker News, careers pages, remote boards and job APIs, then an email search. It also runs by itself."
               />
             )}
           </div>
@@ -143,7 +141,7 @@ export default async function Home({ searchParams }: { searchParams: Promise<{ f
 
           {list.length === 0 ? (
             <EmptyState icon="search" title="Nothing here yet">
-              Try another filter, or wait for the morning refresh to bring in new posts.
+              Try another filter, or wait for the next update to bring in new posts.
             </EmptyState>
           ) : (
             <div className="grid grid-cols-1 gap-3">
@@ -169,16 +167,16 @@ export default async function Home({ searchParams }: { searchParams: Promise<{ f
                 <p className="text-xs font-medium uppercase tracking-wider text-white/85">Your outreach</p>
                 <Icon name="send" className="h-4 w-4 text-white/70" />
               </div>
-              <p className="mt-2 text-3xl font-semibold tabular-nums">{sentTotal}</p>
+              <p className="mt-2 text-3xl font-semibold tabular-nums">{st.emails.sent.toLocaleString()}</p>
               <p className="text-sm text-white/85">
-                emails sent · {(st.drafts.replied ?? 0) + (st.drafts.interview ?? 0)} replies · {st.drafts.interview ?? 0} interviews
+                emails sent · {st.emails.replied} {st.emails.replied === 1 ? "company" : "companies"} replied · {st.emails.interviews} {st.emails.interviews === 1 ? "interview" : "interviews"}
               </p>
             </div>
             <div className="grid grid-cols-3 divide-x divide-line border-b border-line text-center">
               {[
-                ["To review", toReview],
-                ["Approved", st.drafts.approved ?? 0],
-                ["Scheduled", st.drafts.scheduled ?? 0],
+                ["To review", st.emails.toReview],
+                ["Approved", st.emails.approved],
+                ["Scheduled", st.emails.scheduled],
               ].map(([k, v]) => (
                 <div key={String(k)} className="p-3">
                   <p className="text-lg font-semibold tabular-nums">{v}</p>

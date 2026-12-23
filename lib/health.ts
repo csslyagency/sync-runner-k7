@@ -259,8 +259,8 @@ function jobQueues(): QueueLine[] {
   const r = db()
     .prepare(
       `SELECT COALESCE(SUM(status = 'draft'), 0) AS review, MIN(CASE WHEN status = 'draft' THEN created_at END) AS reviewAt,
-         COALESCE(SUM(status = 'approved'), 0) AS approved, MIN(CASE WHEN status = 'approved' THEN updated_at END) AS approvedAt,
-         COALESCE(SUM(status = 'scheduled'), 0) AS planned, MIN(CASE WHEN status = 'scheduled' THEN sent_at END) AS plannedAt,
+         COALESCE(SUM(${draftSql().approved}), 0) AS approved, MIN(CASE WHEN ${draftSql().approved} THEN updated_at END) AS approvedAt,
+         COALESCE(SUM(${draftSql().planned}), 0) AS planned, MIN(CASE WHEN status = 'scheduled' THEN sent_at END) AS plannedAt,
          COALESCE(SUM(status = 'failed'), 0) AS failed, MIN(CASE WHEN status = 'failed' THEN updated_at END) AS failedAt,
          COALESCE(SUM(${draftSql().unsure}), 0) AS unsure, MIN(CASE WHEN ${draftSql().unsure} THEN claimed_at END) AS unsureAt
        FROM drafts WHERE status IN ('draft', 'approved', 'scheduled', 'failed', 'sending')`,

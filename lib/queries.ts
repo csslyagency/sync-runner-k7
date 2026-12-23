@@ -1,8 +1,7 @@
 import { db, now, parseJson } from "./db";
-import { draftSql } from "./draft-sql";
+import { draftSql, INTERVIEWS } from "./draft-sql";
 import { dueFollowups, pickRecipient } from "./drafts";
 import { wantedSql } from "./freshness";
-import { dayBounds } from "./mailer";
 import { attachmentPlan } from "./resume-versions";
 import { ATS_SOURCE_LIST, BOARD_SOURCES } from "./sources";
 import { deleteSetting, getSettings, putSetting, setting } from "./settings";
@@ -245,16 +244,21 @@ export function clearStatsCache() {
   }
 }
 
-/** Every number the Matches page shows: cached totals plus live email counts (two small queries). */
+/** Every number the Matches page shows: cached totals, and the emails counted as the Dashboard and the Outbox count them. */
 export function stats() {
-  const { start, end } = dayBounds();
   const r = heavyStats();
+  const is = draftSql();
   const live = db()
     .prepare(
-      `SELECT (SELECT json_group_object(status, n) FROM (SELECT status, COUNT(*) AS n FROM drafts GROUP BY status)) AS drafts_json,
-              (SELECT COUNT(*) FROM drafts WHERE status IN ('scheduled','sent','replied','interview','closed') AND sent_at >= ? AND sent_at < ?) AS sentToday`,
+      `SELECT COALESCE(SUM(${is.went} AND sent_at <= ?), 0) AS sent,
+              COUNT(DISTINCT CASE WHEN ${is.answered} THEN company_id END) AS replied,
+              ${INTERVIEWS} AS interviews,
+              COALESCE(SUM(${is.toReview}), 0) AS review,
+              COALESCE(SUM(${is.approved}), 0) AS approved,
+              COALESCE(SUM(${is.planned}), 0) AS planned
+       FROM drafts`,
     )
-    .get(start, end) as { drafts_json: string | null; sentToday: number };
+    .get(now()) as Record<"sent" | "replied" | "interviews" | "review" | "approved" | "planned", number>;
   const num = (k: string) => Number(r[k] ?? 0);
   return {
     companies: num("companies"),
@@ -270,8 +274,15 @@ export function stats() {
     reachable: num("reachable"),
     guessed: num("guessed"),
     aiScored: num("aiScored"),
-    drafts: parseJson<Record<string, number>>(live.drafts_json, {}),
-    sentToday: Number(live.sentToday ?? 0),
+    emails: {
+      sent: Number(live.sent),
+      /** companies a person answered from */
+      replied: Number(live.replied),
+      interviews: Number(live.interviews),
+      toReview: Number(live.review),
+      approved: Number(live.approved),
+      scheduled: Number(live.planned),
+    },
     lastRefresh: (r.lastRefresh as string | null) ?? null,
   };
 }
@@ -311,8 +322,8 @@ const outboxCond = (tab: OutboxTab, due: Set<number>): string => {
   const cond: Record<OutboxTab, string> = {
     drafts: draftSql("d").toReview,
     approved: draftSql("d").approved,
-    scheduled: "d.status = 'scheduled'",
-    sent: "d.status IN ('sent','replied','interview','closed')",
+    scheduled: draftSql("d").planned,
+    sent: draftSql("d").went,
     followups: due.size ? `d.id IN (${[...due].map(Number).join(",")})` : "0",
     skipped: "d.status = 'skipped'",
   };
@@ -366,8 +377,8 @@ export function outboxCounts(dueCount: number): Record<OutboxTab, number> & { ov
       `SELECT
         COALESCE(SUM(${draftSql().toReview}), 0) AS drafts,
         COALESCE(SUM(${draftSql().approved}), 0) AS approved,
-        COALESCE(SUM(status = 'scheduled'), 0) AS scheduled,
-        COALESCE(SUM(status IN ('sent','replied','interview','closed')), 0) AS sent,
+        COALESCE(SUM(${draftSql().planned}), 0) AS scheduled,
+        COALESCE(SUM(${draftSql().went}), 0) AS sent,
         COALESCE(SUM(status = 'skipped'), 0) AS skipped,
         COALESCE(SUM(status = 'scheduled' AND sent_at <= ? AND NOT (${OWN_MAIL})), 0) AS overdueScheduled,
         COALESCE(SUM(status = 'scheduled' AND sent_at <= ? AND ${OWN_MAIL}), 0) AS late,

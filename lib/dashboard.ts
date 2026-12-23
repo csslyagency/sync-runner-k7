@@ -1,5 +1,5 @@
 import { db } from "./db";
-import { draftSql } from "./draft-sql";
+import { draftSql, INTERVIEWS } from "./draft-sql";
 import { getSettings } from "./settings";
 
 /**
@@ -7,8 +7,7 @@ import { getSettings } from "./settings";
  * what came back, what's planned, and how the automation is doing. A handful of small queries.
  */
 
-const SENT = "status IN ('sent','replied','interview','closed')";
-const REAL_REPLY = "reply_at IS NOT NULL AND COALESCE(reply_note, '') = ''";
+const { went: SENT, answered: REAL_REPLY } = draftSql();
 
 export interface DashboardData {
   /** every email that went out in the last 60 days (the chart buckets them by the viewer's own day) */
@@ -21,7 +20,6 @@ export interface DashboardData {
     followupsSent: number;
     contacted: number; // companies written to
     replied: number; // companies that answered (not counting automatic answers)
-    autoReplies: number;
     interviews: number;
     bounced: number;
     toReview: number;
@@ -32,7 +30,7 @@ export interface DashboardData {
   upcoming: { id: number; company: string; kind: string; at: string; toName: string | null }[];
   recentReplies: { id: number; company: string; at: string; auto: boolean; subject: string | null }[];
   followups: { overdue: number; next: { company: string; due: string }[] };
-  funnel: { label: string; value: number; hint?: string; apart?: boolean }[];
+  funnel: { label: string; value: number; hint?: string; apart?: boolean; mixed?: boolean }[];
   lastAutopilot: { status: string; message: string | null; at: string } | null;
   lastRefresh: { status: string; message: string | null; at: string } | null;
   followupDays: number;
@@ -61,14 +59,13 @@ export function dashboardData(): DashboardData {
          COALESCE(SUM(${SENT} AND sent_at <= @now), 0) AS sent,
          COALESCE(SUM(${SENT} AND sent_at <= @now AND kind = 'first'), 0) AS firstSent,
          COALESCE(SUM(${SENT} AND sent_at <= @now AND kind != 'first'), 0) AS followupsSent,
-         (SELECT COUNT(DISTINCT company_id) FROM drafts WHERE ${SENT} AND sent_at <= @now AND kind = 'first') AS contacted,
-         (SELECT COUNT(DISTINCT company_id) FROM drafts WHERE ${REAL_REPLY}) AS replied,
-         (SELECT COUNT(*) FROM drafts WHERE reply_at IS NOT NULL AND COALESCE(reply_note, '') != '') AS autoReplies,
-         (SELECT COUNT(DISTINCT company_id) FROM drafts WHERE status = 'interview') AS interviews,
+         COUNT(DISTINCT CASE WHEN ${SENT} AND sent_at <= @now AND kind = 'first' THEN company_id END) AS contacted,
+         COUNT(DISTINCT CASE WHEN ${REAL_REPLY} THEN company_id END) AS replied,
+         ${INTERVIEWS} AS interviews,
          COALESCE(SUM(delivery IN ('bounced','blocked','spam')), 0) AS bounced,
-         COALESCE(SUM(${draftSql().toReview} AND COALESCE(delivery, '') NOT IN ('bounced','blocked','spam')), 0) AS toReview,
+         COALESCE(SUM(${draftSql().toReview}), 0) AS toReview,
          COALESCE(SUM(${draftSql().approved}), 0) AS approved,
-         COALESCE(SUM(status = 'scheduled' AND sent_at > @now), 0) AS scheduled,
+         COALESCE(SUM(${draftSql().planned}), 0) AS scheduled,
          COALESCE(SUM(status = 'scheduled' AND provider_ref = 'gas'), 0) AS atGoogle
        FROM drafts`,
     )
@@ -129,7 +126,7 @@ export function dashboardData(): DashboardData {
     { label: "With a founder's email", value: matchCounts.reachable },
     { label: "Written to", value: n("contacted"), hint: "every company you've emailed, also ones no longer hiring", apart: true },
     { label: "Replied", value: n("replied") },
-    { label: "Interviews", value: n("interviews") },
+    { label: "Interviews", value: n("interviews"), hint: "from emails and from jobs you applied to", mixed: true },
   ];
 
   const runs = conn
@@ -152,7 +149,6 @@ export function dashboardData(): DashboardData {
       followupsSent: n("followupsSent"),
       contacted: n("contacted"),
       replied: n("replied"),
-      autoReplies: n("autoReplies"),
       interviews: n("interviews"),
       bounced: n("bounced"),
       toReview: n("toReview"),

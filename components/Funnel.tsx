@@ -6,6 +6,8 @@ export interface Step {
   hint?: string;
   /** counted on its own, not out of the step before: no share, and a full bar again */
   apart?: boolean;
+  /** some of them didn't come through the step before: the bar compares the two, no share is claimed */
+  mixed?: boolean;
 }
 
 export function Funnel({ steps }: { steps: Step[] }) {
@@ -14,7 +16,7 @@ export function Funnel({ steps }: { steps: Step[] }) {
       {steps.map((s, i) => {
         const before = i && !s.apart ? steps[i - 1].value : 0;
         const share = i === 0 || s.apart ? (s.value ? 1 : 0) : before > 0 ? Math.min(1, s.value / before) : 0;
-        const note = [before > 0 && `${Math.round((s.value / before) * 100)}% of the step before`, s.hint].filter(Boolean).join(" · ");
+        const note = [before > 0 && !s.mixed && `${Math.round((s.value / before) * 100)}% of the step before`, s.hint].filter(Boolean).join(" · ");
         return (
           <li key={s.label}>
             <div className="flex items-baseline justify-between gap-3 text-sm">
