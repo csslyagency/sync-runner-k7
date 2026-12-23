@@ -23,7 +23,7 @@ const crc32 = (buf) => {
 function files(dir, base = "") {
   return fs
     .readdirSync(dir, { withFileTypes: true })
-    .filter((e) => !e.name.startsWith("."))
+    .filter((e) => !e.name.startsWith(".") && !e.name.endsWith(".d.ts")) // the types are for the app, not for the browser
     .sort((a, b) => a.name.localeCompare(b.name))
     .flatMap((e) => (e.isDirectory() ? files(path.join(dir, e.name), `${base}${e.name}/`) : [`${base}${e.name}`]));
 }

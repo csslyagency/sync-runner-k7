@@ -9,14 +9,19 @@
 //                                    questions you answered before) and marks it purple; reads the
 //                                    choices of every list; with payload.ask it lists everything else
 //                                    for the AI (report.questions), else for you (report.missing)
-// colddoorPage("answer", payload) → puts the AI's answers in: text, lists, choices, tick boxes, skills (blue)
-// colddoorPage("set", payload)    → puts what you typed for the missing ones into the form
+// colddoorPage("answer", payload) → puts the AI's answers in: text, lists, choices, tick boxes, skills (blue);
+//                                    one nobody is sure of goes in amber and stays a guess until you say yes,
+//                                    and what only you can say (the right to work, the law) isn't put in at all
+// colddoorPage("set", payload)    → puts what you typed or picked into the form; "" empties a field
 // colddoorPage("tick", payload)   → ticks the consent boxes you ticked in ColdDoor for this application
-// colddoorPage("next")            → goes to the form's next step when nothing required is empty
+// colddoorPage("next")            → goes to the form's next step when nothing required is empty (you pressed
+//                                    Next step, or switched that on for your list)
+// colddoorPage("show", payload)   → scrolls to one field and puts the cursor in it
 // colddoorPage("submit")          → presses the form's Submit once: when you pressed Submit in ColdDoor for
 //                                    this application, or by itself if you switched that on; only when
 //                                    nothing required is empty and no CAPTCHA waits
-// colddoorPage("check")           → after submitting: did the site confirm it, or ask for something?
+// colddoorPage("check", payload)  → after submitting: does the site say it arrived, in its own words
+//                                    (payload.words, from received.js), or does it ask for something?
 //
 // It never touches CAPTCHAs or passwords, never overwrites something you typed, and leaves hidden fields
 // (often bot traps) alone. Questions about gender, ethnicity, disability, veteran status, age or the like
@@ -270,14 +275,15 @@ export function colddoorPage(mode, payload) {
   const COMPLAINT = /\b(cannot|can't|can not|must not|should not) be (empty|blank)\b|^(this |the )?(field )?(is )?(required|mandatory|invalid)[.!]?$|\bis (required|mandatory|invalid)[.!]?$|^please (enter|select|fill|provide|choose|specify)\b|^svgs? not supported/i;
 
   /** What a drawn list shows as chosen, "" when nothing is. */
-  function chosen(f) {
+  const chosen = (f) => picks(f).join(", ");
+  function picks(f) {
     const picked = [...f.box.querySelectorAll("[class*='singleValue' i], [class*='single-value' i], [class*='multiValue' i] [class*='label' i], [class*='multi-value__label' i], .ant-select-selection-item, .ng-value-label, .mat-select-value-text, .mat-mdc-select-value-text, .p-dropdown-label, .vs__selected, .multiselect__single, .multiselect__tag")].filter(seen).map((e) => norm(e.innerText)).filter(Boolean);
-    if (picked.length) return picked.join(", ");
-    if (f.input && norm(f.input.value)) return norm(f.input.value);
-    if (f.input && f.input === f.press) return "";
-    if (/select__control/i.test(String(f.box.className))) return "";
+    if (picked.length) return picked;
+    if (f.input && norm(f.input.value)) return [norm(f.input.value)];
+    if (f.input && f.input === f.press) return [];
+    if (/select__control/i.test(String(f.box.className))) return [];
     const t = norm(f.press.innerText);
-    return !t || CHOOSE.test(t) || low(t) === low(f.press.getAttribute("aria-placeholder")) ? "" : t;
+    return !t || CHOOSE.test(t) || low(t) === low(f.press.getAttribute("aria-placeholder")) ? [] : [t];
   }
   const on = (e) => (e.tagName === "INPUT" ? e.checked : e.getAttribute("aria-checked") === "true" || e.getAttribute("aria-pressed") === "true" || e.getAttribute("data-state") === "checked" || /(^|[\s_-])(active|selected|checked)([\s_-]|$)/i.test(String(e.className)));
   const empty = (f) => {
@@ -291,6 +297,14 @@ export function colddoorPage(mode, payload) {
     if (f.type === "rich") return !norm(f.el.innerText);
     return !norm(f.el.value) || (f.type === "tel" && /^\+?\d{0,3}$/.test(norm(f.el.value)));
   };
+  /** What stands in a field now, in the words of its choices ("Docker; Terraform"). */
+  function standing(f) {
+    if (["radio", "buttons", "checks"].includes(f.type)) return (f.options ?? []).filter((o) => o.el && on(o.el)).map((o) => o.text).join("; ");
+    if (f.type === "tick") return on(f.el) ? "yes" : "";
+    if (f.type === "select" || f.type === "many") return empty(f) ? "" : [...f.el.selectedOptions].map((o) => norm(o.text)).join("; ");
+    if (f.type === "combo") return f.multi ? picks(f).join("; ") : chosen(f);
+    return norm(f.type === "rich" ? f.el.innerText : f.el.value);
+  }
 
   const splitCamel = (t) => String(t ?? "").replace(/([a-z0-9])([A-Z])/g, "$1 $2");
   const starless = (t) => norm(norm(t).replace(/[*✱]+/g, " ").replace(/\((required|optional|mandatory)\)/gi, " ").replace(/\s+([?.:,])/g, "$1"));
@@ -356,13 +370,14 @@ export function colddoorPage(mode, payload) {
     else if (!explicit) add(extra.slice(0, 3).join("\n"));
     const holder = norm(f.el.getAttribute("placeholder") ?? "");
     if (!lines.length && holder && !/^(type|enter|start|search|e\.?g\.?|dd|mm|yyyy)\b/i.test(holder)) add(holder);
+    let above = null;
     const before = () => {
       // the nearest words in front of it that no other field owns ("Mobile" above a code and a number)
       for (let x = box, i = 0; x && i < 5 && x.tagName !== "FORM" && x !== document.body; x = up(x), i++)
         for (let p = x.previousElementSibling, n = 0; p && n < 3; p = p.previousElementSibling, n++) {
           if (!seen(p) || fields.some((g) => holds(p, g.el))) continue;
           const t = norm(bare(p.innerText));
-          if (t && t.length < 160 && /\p{L}{2}/u.test(t)) return t;
+          if (t && t.length < 160 && /\p{L}{2}/u.test(t)) return (above = p), t;
         }
       return "";
     };
@@ -389,6 +404,14 @@ export function colddoorPage(mode, payload) {
     f.attrs = attrs;
     f.plain = low(f.question).replace(/^[\s\d.):-]+(?=[a-z])/, "").replace(/[?:.]+\s*$/, "").trim();
     f.required = starred || f.el.required || f.el.getAttribute("aria-required") === "true" || Boolean(f.els?.some((e) => e.required || e.getAttribute("aria-required") === "true")) || near(f.el, "[role='radiogroup'], fieldset")?.getAttribute("aria-required") === "true" || lines.slice(0, 2).some((p) => /[*✱]\s*$|^[*✱]|[*✱]\s*(\(|\?|:)|\((required|mandatory)\)/i.test(p)) || [...(f.el.labels ?? [])].some((l) => star(l) || star(l.lastElementChild) || /\b(required|mandatory)\b/i.test(String(l.className)));
+    if (!f.required && f.question) {
+      // choices drawn as buttons have no label of their own: the star is on the question's title, and often only the site's styles put it there
+      const says = (e) => star(e) || star(e.lastElementChild) || (/(^|[^a-z])(required|mandatory)([^a-z]|$)/i.test(String(e.className)) && !/(^|[^a-z])(not?|non|un|is-not)[-_ ]?(required|mandatory)/i.test(String(e.className)));
+      const want = low(f.question);
+      const mine = f.els ?? [f.el];
+      const titles = [...(above ? [above, ...above.querySelectorAll("*")] : []), ...box.querySelectorAll("label, legend, h1, h2, h3, h4, h5, h6, p, span, div, strong, b")].slice(0, 80);
+      f.required = titles.some((e) => (e.textContent ?? "").length < 600 && low(starless(e.textContent)) === want && !mine.some((x) => holds(e, x)) && says(e));
+    }
     if (/\(optional\)|\boptional\b\s*$/i.test(lines[0] ?? "")) f.required = false;
     f.trap = /leave (this |it )?(field )?(blank|empty)|do not fill|if you are (a )?human/i.test(low(lines.join(" ")));
     return f;
@@ -514,15 +537,19 @@ export function colddoorPage(mode, payload) {
     const n = /^\s*(\d+)\s*$/.exec(t);
     return n ? Number(n[1]) : null;
   };
-  /** The choice whose range holds a number: "0-5yrs", "2yrs+", "less than 1", "15 Days - 30 days". */
-  function inRange(options, n) {
+  /**
+   * The choice whose range holds a number: "0-5yrs", "2yrs+", "less than 1", "15 Days - 30 days". When none
+   * holds a part of a year (2.5, with "1-2" and "3-5"), the whole years count: never more than you have.
+   */
+  const inRange = (options, n) => rangeWith(options, n) ?? (Number.isInteger(n) ? null : rangeWith(options, Math.floor(n)));
+  function rangeWith(options, n) {
     let hit = null;
     for (const o of options) {
       const t = low(o.text).replace(/,/g, "");
       const range = /(\d+(?:\.\d+)?)\s*(?:[a-z.]*\s*)?(?:-|–|—|to)\s*(\d+(?:\.\d+)?)/.exec(t);
       const plus = /(\d+(?:\.\d+)?)\s*(?:years?|yrs?|days?)?\s*(?:\+|and above|or more|and more)|(?:more than|over|above|>)\s*=?\s*(\d+(?:\.\d+)?)/.exec(t);
       const under = /(?:less than|under|below|up ?to|<)\s*=?\s*(\d+(?:\.\d+)?)/.exec(t);
-      if (range ? n >= Number(range[1]) && n <= Number(range[2]) : plus ? n >= Number(plus[1] ?? plus[2]) : under ? n < Number(under[1]) || (/up ?to/.test(t) && n <= Number(under[1])) : /^\D*\d+(\.\d+)?\D*$/.test(t) && Number(/\d+(\.\d+)?/.exec(t)[0]) === Math.round(n)) hit ??= o;
+      if (range ? n >= Number(range[1]) && n <= Number(range[2]) : plus ? n >= Number(plus[1] ?? plus[2]) : under ? n < Number(under[1]) || (/up ?to/.test(t) && n <= Number(under[1])) : /^\D*\d+(\.\d+)?\D*$/.test(t) && Number(/\d+(\.\d+)?/.exec(t)[0]) === n) hit ??= o;
     }
     return hit;
   }
@@ -546,7 +573,8 @@ export function colddoorPage(mode, payload) {
       const names = cityNames(w);
       const rest = `${w}, ${low(P.values?.location)}, ${low(P.values?.country)}`.split(",").map((x) => x.trim()).filter((x) => x && !names.includes(x));
       const hits = opts.filter((o) => names.some((n) => n.length > 2 && word(o.text, n)));
-      const first = (o) => Number(names.some((n) => t(o).startsWith(n))); // the city itself before a suburb of it
+      // the city itself, before a part of it or a place that only starts like it ("Pune, India", not "Pune Station")
+      const first = (o) => (names.includes(t(o).split(/\s*[,(]/)[0].trim()) ? 2 : Number(names.some((n) => t(o).startsWith(n))));
       return hits.sort((a, b) => first(b) - first(a) || rest.filter((r) => word(b.text, r)).length - rest.filter((r) => word(a.text, r)).length || a.text.length - b.text.length)[0] ?? null;
     }
     if (kind === "notice_period") {
@@ -644,8 +672,9 @@ export function colddoorPage(mode, payload) {
       const n = /-?\d[\d,]*(\.\d+)?/.exec(v);
       if (!n) return null;
       v = n[0].replace(/,/g, "");
-      if (f.type === "number" && f.el.max && Number(v) > Number(f.el.max)) return null;
-      if (f.type === "number" && /^(1|)$/.test(f.el.step || "") && /\./.test(v)) v = String(Math.round(Number(v)));
+      // a box for whole numbers: 2.5 years are 2 completed ones, never 3
+      if (f.type === "number" && /^(1|)$/.test(f.el.step || "") && /\./.test(v)) v = String(Math.floor(Number(v)));
+      if (f.type === "number" && ((f.el.max !== "" && Number(v) > Number(f.el.max)) || (f.el.min !== "" && Number(v) < Number(f.el.min)))) return null;
     }
     if (f.type === "date" || f.type === "month" || /\b(dd|mm)[/.-](mm|dd|yyyy)/i.test(f.holder)) {
       const d = /^\d{4}-\d{2}-\d{2}/.test(v) ? new Date(`${v.slice(0, 10)}T12:00:00`) : new Date(v);
@@ -946,9 +975,16 @@ export function colddoorPage(mode, payload) {
     return kept() || norm(f.el.value) ? norm(f.el.value) || null : null;
   }
 
+  /** A colour around a field; none takes it off again. */
   function mark(f, color) {
     const target = f.type === "file" ? (near(f.el, "label, [class*='upload' i], [class*='drop' i], [class*='attach' i]") ?? f.box) : f.type === "tick" ? f.box : (f.box ?? f.el);
     if (!target?.style) return;
+    if (!color) {
+      target.style.removeProperty("outline");
+      target.style.removeProperty("outline-offset");
+      delete target.dataset.colddoor;
+      return;
+    }
     target.style.setProperty("outline", `2px solid ${color}`, "important");
     target.style.setProperty("outline-offset", "2px", "important");
     target.dataset.colddoor = color === PURPLE ? "filled" : color === BLUE ? "ai" : "check";
@@ -975,6 +1011,17 @@ export function colddoorPage(mode, payload) {
     const bin = atob(resume.base64);
     const bytes = new Uint8Array(bin.length);
     for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+    const takes = low(f.el.accept);
+    if (takes && !/pdf|\*\/\*|application\/\*/.test(takes)) {
+      report.resumeWhy = `This box takes ${takes.slice(0, 60)}, and ${resume.filename} is a PDF`;
+      return "failed";
+    }
+    const about = norm(`${f.box?.innerText ?? ""} ${up(f.box)?.innerText ?? ""} ${f.help ?? ""}`);
+    const limit = /\b(?:max(?:imum\b|\b\.?)|up to\b|under\b|less than\b|limit\b)[^.\n]{0,30}?(\d+(?:\.\d+)?)\s*(kb|mb)\b/i.exec(about) ?? /\b(\d+(?:\.\d+)?)\s*(kb|mb)\s*(?:max|limit|or less)/i.exec(about);
+    if (limit && bytes.length > Number(limit[1]) * (/kb/i.test(limit[2]) ? 1024 : 1024 * 1024)) {
+      report.resumeWhy = `${resume.filename} is bigger than the ${limit[1]} ${limit[2].toUpperCase()} this site takes`;
+      return "failed";
+    }
     const stem = low(resume.filename).replace(/\.[a-z]+$/, "").slice(0, 18);
     let frame = f.box;
     for (let i = 0; i < 4; i++) {
@@ -1035,28 +1082,43 @@ export function colddoorPage(mode, payload) {
     resumeInputs: 0,
     filled: [], // {kind, label, value}
     check: [], // {label, why}: left for you on the page
+    list: [], // {id, label, value, from, sure, why}: every field, and where what's in it comes from
     resume: "none",
+    resumeWhy: null, // why the résumé didn't go in
     kept: 0,
     missing: [], // for you to answer: here, in the box on the page, or in ColdDoor
     ticked: [], // consent boxes ticked or lists acknowledged because you allowed it
     idNumber: false, // it filled an ID or bank number you saved
     done: [], // answers put in (set)
+    into: {}, // the field each of those went into, as it's called in the list (set)
     failed: [], // answers that didn't fit their field (set)
     autofillBox: false, // the only résumé box is one that fills the form from the file
     answered: 0, // fields that already have something in them (scan)
     askable: 0, // questions the AI could answer (scan)
     questions: [], // for the AI (fill with payload.ask)
-    ai: [], // {label, answer, basis}: answered by the AI (answer)
+    ai: [], // {id, label, answer, basis, from, why, type, options}: answered by the AI, or worked out from your dates (answer)
     combos: 0,
   };
 
   const listed = (f) => (f.type === "select" || f.type === "many" ? [...f.el.options].map((o) => norm(o.text)).filter((t) => t && !CHOOSE.test(t)) : (f.options ?? []).map((o) => o.text));
   const MID = `cdm${Math.random().toString(36).slice(2, 8)}`;
   const QID = `cdq${Math.random().toString(36).slice(2, 8)}`;
+  const FID = `cdf${Math.random().toString(36).slice(2, 8)}`;
+  let named = 0;
+  /** A name for a field, so it can be shown or changed later. */
+  const nameOf = (f) => (f.el.dataset.colddoorF ||= `${FID}-${named++}`);
+  /** One line in the list of fields: what's in it, and where that comes from. */
+  const note = (f, value, from, { sure = true, why = null } = {}) => {
+    const id = nameOf(f);
+    const line = { id, label: f.label, value: value === null ? null : cut(norm(value), 140), from, sure, why };
+    const at = report.list.findIndex((x) => x.id === id);
+    if (at >= 0) report.list[at] = line;
+    else if (report.list.length < 120) report.list.push(line);
+  };
   const uiType = { radio: "radio", buttons: "radio", checks: "multi", many: "multi", tick: "checkbox", select: "select", combo: "combo", long: "long", rich: "long", number: "number", date: "date" };
 
   /** Lists a field you need to answer (in the box on the page, or in ColdDoor). */
-  function addMissing(f, why, { consent = false, forced = null, suggested = null } = {}) {
+  function addMissing(f, why, { consent = false, forced = null, suggested = null, yours = false } = {}) {
     const id = f.el.dataset.colddoorM || `${MID}-${report.missing.length}`;
     if (report.missing.length >= 60 || report.missing.some((m) => m.id === id)) return;
     f.el.dataset.colddoorM = id;
@@ -1065,14 +1127,39 @@ export function colddoorPage(mode, payload) {
       id,
       label: f.label,
       question: norm(consent && f.help ? `${f.question} ${f.help}` : f.question).slice(0, consent ? 700 : 300) || f.label,
-      type: consent && f.type === "tick" ? "consent" : f.type === "combo" && options.length ? "select" : (uiType[f.type] ?? "text"),
+      type: consent && f.type === "tick" ? "consent" : f.type === "combo" && options.length ? (f.multi ? "multi" : "select") : (uiType[f.type] ?? "text"),
       options: options.length ? options : undefined,
       required: forced ?? f.required,
-      personal: f.kind === "sensitive",
+      personal: f.kind === "sensitive" || ID_NUMBER.test(f.plain),
       suggested: suggested ?? undefined,
+      yours: yours || undefined, // only you can say it, so it never goes out by itself without you, even if it may stay empty
       why,
     });
+    note(f, suggested ?? null, "missing", { sure: false, why });
   }
+
+  // Answers ColdDoor isn't sure of, by field. They stay that way however often the page is read again, until
+  // you say yes to them (here or in ColdDoor) or change them on the page yourself.
+  const guesses = (globalThis.colddoorGuesses ??= new WeakMap());
+  function guess(f, { value, why, options }) {
+    let g = guesses.get(f.el);
+    if (!g) {
+      const made = (g = {});
+      const byHand = (e) => void (e.isTrusted && (made.touched = true)); // a site changing its own fields isn't you
+      for (const what of ["input", "change", "pointerdown", "keydown"]) (f.box ?? f.el).addEventListener(what, byHand, true);
+      guesses.set(f.el, g);
+    }
+    Object.assign(g, { value, why, options, stands: standing(f), touched: false });
+    f.options ??= options;
+    mark(f, AMBER);
+    report.check.push({ label: f.label, why: `Is this right? ${cut(value, 60)}` });
+    addMissing(f, why, { forced: f.required, suggested: value });
+  }
+  const stillGuess = (f) => {
+    const g = guesses.get(f.el);
+    return g && (!g.touched || g.stands === standing(f)) ? g : null;
+  };
+
   const forYou = (f, why, more) => {
     if (more?.forced ?? f.required) {
       report.check.push({ label: f.label, why });
@@ -1119,7 +1206,11 @@ export function colddoorPage(mode, payload) {
     if (f.type === "tick") return { ...q, type: "tick" };
     if (f.type === "combo") return options.length ? { ...q, type: f.multi ? "multi" : "select", options: options.slice(0, 60) } : { ...q, type: "combo" };
     if (f.type === "long" || f.type === "rich") return { ...q, type: "long" };
-    if (["number", "date", "month"].includes(f.type)) return { ...q, type: f.type === "number" ? "number" : "date" };
+    if (f.type === "number") {
+      const n = (v) => (v === "" || v === null || !Number.isFinite(Number(v)) ? undefined : Number(v));
+      return { ...q, type: "number", min: n(f.el.min), most: n(f.el.max), step: low(f.el.step) === "any" ? null : (n(f.el.step) ?? 1) };
+    }
+    if (["date", "month"].includes(f.type)) return { ...q, type: "date" };
     if (/\b(dd|mm)[/.-](mm|dd|yy)/i.test(f.holder)) return { ...q, type: "date" };
     if (["time", "datetime-local"].includes(f.type)) return null;
     return { ...q, type: "short", help: norm(`${f.help} ${f.holder && !CHOOSE.test(f.holder) && !/^type here/i.test(f.holder) ? `(${f.holder})` : ""}`) || undefined };
@@ -1128,6 +1219,13 @@ export function colddoorPage(mode, payload) {
   const QUESTIONY = /\?|^(what|why|how|which|when|where|who|describe|tell|explain|share|give|list|please|briefly|do you|are you|have you|can you|would you|will you)\b/i;
   const worthAsking = (f) => f.required || f.kind === "skills" || ["select", "combo", "radio", "buttons", "checks"].includes(f.type) || QUESTIONY.test(f.question) || /\b(company|employer|title|designation|degree|qualification|education|university|college|language|state|experience)\b/i.test(f.question);
   const DECLINE = /\b(prefer not|don'?t (wish|want)|do not (wish|want)|not to (say|answer|disclose|share|specify|identify)|decline|rather not|not (specified|disclosed)|choose not)\b/i;
+
+  /** An answer of yours that may be out of date, or was for another company: offered with the reason, never filled in by itself. */
+  const offers = new Map((P.suggest ?? []).map((a) => [a.key, a]));
+  const saidBefore = (f) => {
+    for (const k of [questionKey(f.question), questionKey(f.label), questionKey(`${f.question} ${f.help}`)]) if (k && offers.has(k)) return offers.get(k);
+    return null;
+  };
 
   async function fill() {
     await ready();
@@ -1154,8 +1252,10 @@ export function colddoorPage(mode, payload) {
     }
     const years = /^\s*(\d+(?:\.\d+)?)/.exec(String(values.years_experience ?? ""))?.[1];
     if (has("experience_months") && years) {
-      values.years_experience = String(Math.floor(Number(years)));
-      values.experience_months = String(Math.min(11, Math.round((Number(years) % 1) * 12)));
+      // years and months in two lists: from the exact months when ColdDoor has them
+      const months = Number(values.experience_total) > 0 ? Number(values.experience_total) : Math.floor(Number(years) * 12 + 1e-6);
+      values.years_experience = String(Math.floor(months / 12));
+      values.experience_months = String(months % 12);
     }
     // next to a list of currencies, a salary is a plain amount: 800000, not "8 LPA"
     if (has("currency")) for (const f of fields) if (f.kind === "current_ctc" || f.kind === "expected_ctc") f.figure = true;
@@ -1168,7 +1268,14 @@ export function colddoorPage(mode, payload) {
     };
     const done = (f, value, color = PURPLE, kind = f.kind) => {
       report.filled.push({ kind, label: f.label, value: cut(norm(value), 140) });
+      note(f, value, kind === "saved" ? "saved" : "profile");
       mark(f, color);
+    };
+    const kept = (f) => {
+      report.kept++;
+      const g = stillGuess(f);
+      if (g) guess(f, g);
+      else if (!report.list.some((x) => x.id === f.el.dataset.colddoorF)) note(f, null, "kept");
     };
     /** The page's own preset ("US Dollar", 0 months, another country) isn't your answer. */
     const preset = (f) => {
@@ -1181,6 +1288,10 @@ export function colddoorPage(mode, payload) {
     };
 
     for (const f of fields) {
+      if (f.type === "file" && !only && f.required && !["resume", "resume_autofill"].includes(f.kind) && empty(f) && !HAS_FILE.test(norm(up(f.box)?.innerText))) {
+        forYou(f, f.kind === "cover_file" ? "They want the cover letter as a file: attach it yourself" : "Attach this file yourself");
+        continue;
+      }
       if (f.type === "file" || f.kind === "captcha") continue;
       if (only && !only.has(f.kind)) continue;
       trail(`${f.type} ${f.kind} ${f.label}`);
@@ -1197,7 +1308,7 @@ export function colddoorPage(mode, payload) {
         const consent = consentOf(f);
         if (consent) {
           if (!empty(f)) {
-            report.kept++;
+            kept(f);
             continue;
           }
           if (consent.marketing && !f.required) {
@@ -1208,6 +1319,7 @@ export function colddoorPage(mode, payload) {
             const did = await put(f, consent.say, "");
             if (did) {
               report.ticked.push(cut(norm(consent.text), 700));
+              note(f, "Ticked", "consent", { why: "You let ColdDoor tick these (Dashboard)" });
               mark(f, PURPLE);
               continue;
             }
@@ -1236,7 +1348,7 @@ export function colddoorPage(mode, payload) {
         }
         if (f.kind === "sensitive") {
           if (!empty(f)) {
-            report.kept++;
+            kept(f);
             continue;
           }
           const mine = /\b(gender|sex)\b/.test(`${f.plain} ${f.attrs}`) ? (saved.get("gender") ?? null) : /\bpronouns?\b/.test(f.plain) ? (saved.get("pronouns") ?? null) : null;
@@ -1250,7 +1362,7 @@ export function colddoorPage(mode, payload) {
       trail(`  ${f.kind} past the checks`);
       if (f.kind === "cover_letter" && P.kitLater && !only) continue; // the job's apply kit writes it next
       if (!empty(f) && !preset(f)) {
-        report.kept++;
+        kept(f);
         continue;
       }
       const value = f.kind === "skills" ? null : f.kind ? values[f.kind] : null;
@@ -1291,7 +1403,9 @@ export function colddoorPage(mode, payload) {
         report.questions.push({ id, ...q });
         continue;
       }
-      if (f.required) forYou(f, f.kind && !norm(value) ? "Not in your ColdDoor details yet" : f.type === "combo" || f.type === "select" ? "Pick from the list" : "Your answer");
+      const old = saidBefore(f);
+      if (old) forYou(f, old.why, { suggested: old.value });
+      else if (f.required) forYou(f, f.kind && !norm(value) ? "Not in your ColdDoor details yet" : f.type === "combo" || f.type === "select" ? "Pick from the list" : "Your answer");
       else if (f.kind && !norm(value) && !["skills", "website", "github"].includes(f.kind)) addMissing(f, "Not in your ColdDoor details yet", { forced: false });
     }
     if (P.resume && !only) await attachResume(fields);
@@ -1322,33 +1436,47 @@ export function colddoorPage(mode, payload) {
     if (!pool.length) return;
     const target = pool.sort((a, b) => Number(b.required) - Number(a.required)).find((f) => empty(f) && !HAS_FILE.test(norm(f.box?.innerText)));
     if (!target) return void (report.resume = "kept");
+    report.resumeRequired = target.required;
     try {
       report.resume = await attach(target, P.resume);
       mark(target, report.resume === "attached" ? PURPLE : AMBER);
     } catch {
       report.resume = "failed";
     }
+    if (report.resume === "attached") note(target, P.resume.filename, "file");
+    else note(target, null, "missing", { sure: false, why: report.resumeWhy ?? "It didn't go in: attach it yourself" });
   }
 
   /** Puts the AI's answers (payload.answers, by question id) into the questions the fill listed. */
   async function answer() {
     const answers = P.answers ?? {};
     const basis = P.basis ?? {};
+    const told = P.fields ?? {}; // where each answer is from and why, or why there's none
     for (const f of analyse()) {
       const id = f.el.dataset.colddoorQ;
       if (!id) continue;
       delete f.el.dataset.colddoorQ; // answered once per fill
       const raw = answers[id];
       const has = Array.isArray(raw) ? raw.some((x) => norm(x)) : Boolean(norm(raw));
+      const say = told[id] ?? {};
+      const old = saidBefore(f);
+      if (say.yours && empty(f)) {
+        // the right to work, the law, who referred you: nothing goes in before you've said it
+        if (f.type === "combo") f.options = await optionsOf(f);
+        forYou(f, old?.why ?? (say.why || "Only you can say this one"), { suggested: old?.value ?? (has ? norm(Array.isArray(raw) ? raw.join("; ") : raw) : null), yours: true });
+        continue;
+      }
       if (!has) {
-        if (f.required && empty(f)) {
+        if ((f.required || old) && empty(f)) {
           if (f.type === "combo") f.options = await optionsOf(f);
-          forYou(f, P.error ? `Your answer (the AI couldn't: ${P.error})` : "Your answer (your profile doesn't say)");
+          if (old) forYou(f, old.why, { suggested: old.value });
+          else forYou(f, P.error ? `Your answer (the AI couldn't: ${P.error})` : say.why || (P.off ? "Your answer" : "Your answer (your profile doesn't say)"));
         }
         continue;
       }
       if (!empty(f)) {
         report.kept++; // you answered it meanwhile
+        note(f, null, "kept");
         continue;
       }
       if (f.kind === "skills") f.tags = true;
@@ -1361,14 +1489,17 @@ export function colddoorPage(mode, payload) {
         }
         continue;
       }
-      report.ai.push({ label: f.label, answer: cut(did, 300), basis: basis[id] ?? "known" });
-      mark(f, basis[id] === "unsure" ? AMBER : BLUE);
+      const unsure = basis[id] === "unsure";
+      const from = say.from && say.from !== "none" ? say.from : "ai";
+      const options = listed(f).slice(0, 80);
+      report.ai.push({ id: nameOf(f), label: f.label, question: f.question.slice(0, 300), answer: cut(did, 600), basis: basis[id] ?? "known", from, why: say.why ?? null, type: f.type === "combo" && options.length ? (f.multi ? "multi" : "select") : (uiType[f.type] ?? "text"), options: options.length ? options : undefined });
+      note(f, did, from, { sure: !unsure, why: say.why ?? null });
       // a fact about you that no document of yours settles: filled as a suggestion, yours to confirm once
-      if (basis[id] === "unsure") {
+      if (unsure) {
         if (f.type === "combo") f.options = await optionsOf(f);
-        report.check.push({ label: f.label, why: `Is this right? ${cut(did, 60)}` });
-        addMissing(f, "ColdDoor guessed this one: confirm it once", { forced: f.required, suggested: did });
-      }
+        const why = [say.why || "ColdDoor guessed this one: confirm it once", old && low(old.value) !== low(did) ? `Before, you answered “${cut(old.value, 60)}”.` : ""].filter(Boolean).join(" ");
+        guess(f, { value: ["checks", "many", "combo", "radio", "buttons", "select"].includes(f.type) ? standing(f) || did : did, why, options: f.options });
+      } else mark(f, BLUE);
     }
     return report;
   }
@@ -1382,17 +1513,73 @@ export function colddoorPage(mode, payload) {
   async function set() {
     const answers = P.answers ?? {};
     for (const f of analyse()) {
-      const id = f.el.dataset.colddoorM;
-      if (!id || !(id in answers)) continue;
-      if (f.kind === "skills") f.tags = true;
-      const same = low(f.type === "combo" ? chosen(f) : f.el.value) === low(answers[id]); // a suggestion you confirmed
-      if (same || (await put(f, answers[id], f.kind === "skills" ? "skills" : ""))) {
-        report.done.push(id);
-        delete f.el.dataset.colddoorM;
-        mark(f, PURPLE);
-      } else report.failed.push(id);
+      const id = [f.el.dataset.colddoorM, f.el.dataset.colddoorF].find((x) => x && x in answers);
+      if (!id) continue;
+      const did = await change(f, String(answers[id] ?? "").trim());
+      if (did === null) {
+        report.failed.push(id);
+        continue;
+      }
+      report.done.push(id);
+      report.into[id] = nameOf(f);
+      delete f.el.dataset.colddoorM;
+      guesses.delete(f.el);
+      note(f, did || null, did ? "typed" : "left");
+      mark(f, did ? PURPLE : null);
     }
     return report;
+  }
+  /** Your answer over whatever stands there; "" empties the field. Null: the field didn't take it. */
+  async function change(f, v) {
+    if (f.kind === "skills" && v) return put({ ...f, tags: true }, v, "skills");
+    if (low(standing(f)) === low(norm(v))) return v; // a suggestion you said yes to, or empty already
+    const told = () => {
+      for (const what of ["input", "change"]) f.el.dispatchEvent(new Event(what, { bubbles: true, composed: true }));
+    };
+    if (f.type === "checks" || f.type === "many" || (f.type === "combo" && f.multi)) {
+      // several choices: the ones you left out go, the others come
+      const all = f.type === "checks" ? f.options : f.type === "many" ? [...f.el.options].map((o) => ({ el: o, text: norm(o.text), value: o.value })) : picks(f).map((text) => ({ text }));
+      const words = v.split(/\s*[;\n]\s*/).filter(Boolean);
+      const wanted = new Set(words.map((x) => low(f.type === "combo" ? x : (best(all, x, "")?.text ?? x))));
+      for (const o of all) {
+        if (wanted.has(low(o.text))) continue;
+        if (f.type === "many") o.el.selected = false;
+        else if (f.type === "checks") on(o.el) && press(o.el);
+        else {
+          const tag = [...f.box.querySelectorAll("[class*='multiValue' i], [class*='multi-value' i], [class*='tag' i], [class*='chip' i], .vs__selected")].filter((e) => seen(e) && low(e.innerText).includes(low(o.text)) && e.querySelector("button, svg, [role='button'], [class*='remove' i]")).pop();
+          const cross = tag?.querySelector("[class*='remove' i], [aria-label*='remove' i], button, [role='button'], svg");
+          if (cross) mouse(cross, ["pointerdown", "mousedown", "pointerup", "mouseup", "click"]);
+          if (!cross || !(await waitFor(() => !picks(f).some((x) => low(x) === low(o.text)), 400))) return null;
+        }
+      }
+      if (f.type === "many") told();
+      const has = new Set(standing(f).split("; ").map(low));
+      const more = words.filter((x) => !has.has(low(x)));
+      if (more.length && !(await put(f, more, ""))) return null;
+      return standing(f) || (v ? null : "");
+    }
+    if (v) return put(f, v, "");
+    if (f.type === "tick") return put(f, "no", "").then((did) => (did ? "" : null));
+    if (f.type === "rich") {
+      focusOn(f.el);
+      getSelection()?.selectAllChildren(f.el);
+      document.execCommand("delete");
+      leaveField(f.el);
+    } else if (f.type === "select") {
+      const none = [...f.el.options].find((o) => !norm(o.value) || CHOOSE.test(norm(o.text)));
+      if (!none) return null;
+      setNative(f.el, none.value);
+      told();
+    } else if (f.type === "combo") {
+      const cross = [...f.box.querySelectorAll("[class*='clearIndicator' i], [class*='clear-indicator' i], [aria-label*='clear' i], [title*='clear' i]")].find(seen);
+      if (cross) mouse(cross, ["pointerdown", "mousedown", "pointerup", "mouseup", "click"]);
+      else if (f.input && f.input === f.press) typeIn(f.input, "");
+    } else if (f.type === "buttons") press(f.options.find((o) => on(o.el)).el); // some let you take it back that way
+    else if (f.type !== "radio") {
+      typeIn(f.el, "");
+      leaveField(f.el);
+    }
+    return (await waitFor(() => empty(f), 400)) ? "" : null;
   }
   function tick() {
     const ids = new Set(P.ids ?? []);
@@ -1421,7 +1608,9 @@ export function colddoorPage(mode, payload) {
     for (const f of fields) {
       if (f.kind === "captcha" || !f.required || !empty(f)) continue;
       if (f.type === "file") {
-        if (["resume", "resume_autofill"].includes(f.kind) && !HAS_FILE.test(norm(up(f.box)?.innerText))) out.push(f.label);
+        if (HAS_FILE.test(norm(up(f.box)?.innerText))) continue;
+        if (!["resume", "resume_autofill"].includes(f.kind)) forYou(f, "Attach this file yourself", { forced: true });
+        out.push(f.label);
         continue;
       }
       const consent = consentOf(f);
@@ -1475,26 +1664,45 @@ export function colddoorPage(mode, payload) {
     return { ...report, state: "moved", button: norm(go.innerText || go.value) };
   }
 
-  const CONFIRMED =
-    /\b(thank you for (applying|your application|your interest|submitting)|thanks for (applying|your application|submitting)|application (has been |was |is )?(successfully )?(submitted|received|sent|complete)|(successfully|has been) (submitted|applied)|(we('| ha)ve|we) received your application|your application (is|has been|was) (in|received|submitted|sent)|you('| ha)ve (successfully |already )?applied)\b/i;
   const SIGN_IN = /\b(sign ?in|log ?in|create (an )?account|password)\b/i;
+  /** The site's own number for the application, when it gives one. */
+  const reference = (text) => {
+    const m = /\b(?:application|reference|confirmation|tracking|submission|candidate) ?(?:id|number|no\.?|code|reference|#)\s*(?:is|:|#)?\s*#?([A-Z0-9][A-Z0-9-]{3,30})\b/i.exec(text);
+    return m && /\d/.test(m[1]) ? m[1] : null;
+  };
 
-  /** After Submit: did the site confirm it, or does it want something? */
+  /**
+   * How the page looks now: what it says about an application having arrived, and what it asks for. Whether
+   * that means "submitted" is decided outside (states.js), against how the page looked before the press.
+   */
   function check() {
     roots = null;
-    const text = norm(document.body?.innerText).slice(0, 20_000);
+    const text = String(document.body?.innerText ?? "").slice(0, 20_000);
     const fields = analyse();
+    const words = P.words ? [new RegExp(P.words.received, "iu"), new RegExp(P.words.notYet, "i")] : null;
+    const said = !words
+      ? []
+      : text
+          .split(/(?<=[.!?])\s+|\n+/)
+          .map(norm)
+          .filter((s) => {
+            const m = words[0].exec(s);
+            return m && !words[1].test(s.slice(0, m.index));
+          })
+          .map((s) => cut(s, 200))
+          .slice(0, 5);
     const invalid = fields.filter((f) => [f.el, f.input, f.press].some((e) => e?.getAttribute?.("aria-invalid") === "true")).map((f) => f.label);
     const errors = all("[role='alert'], [class*='error' i], [class*='invalid' i]")
       .filter(seen)
       .map((e) => norm(e.innerText))
       .filter((t) => t && t.length < 160 && /\b(required|invalid|please|must|can't be (blank|empty)|cannot be|missing|too (long|short)|error|failed)\b/i.test(t));
-    const said = CONFIRMED.exec(text);
     return {
       ...report,
-      // the site's own sentence, for your record
-      proof: said ? norm(String(document.body?.innerText).split(/\n|(?<=[.!])\s/).find((l) => CONFIRMED.test(l)) ?? said[0]).slice(0, 200) : null,
-      confirmed: Boolean(said) || /\/(thanks|thank-you|thank_you|thankyou|confirmation|success|submitted|applied)(\/|\?|#|$)/i.test(location.pathname + location.search),
+      said, // the site's own sentences, for your record
+      reference: reference(text),
+      // only a sign: closed jobs and sign-up pages have such addresses too
+      thanks: /\/(thanks|thank-you|thank_you|thankyou|confirmation|success|submitted|applied)(\/|\?|#|$)/i.test(location.pathname + location.search),
+      empty: !fields.length,
       invalid: [...new Set(invalid)].slice(0, 8),
       errors: [...new Set(errors)].slice(0, 5),
       captcha: hasCaptcha(),
@@ -1521,8 +1729,22 @@ export function colddoorPage(mode, payload) {
     }
     const b = buttons(fields);
     report.steps = Boolean(!b.pick && b.next);
+    report.submit = Boolean(b.pick); // a last step may hold nothing but this
     // what stands on this step, to notice when a form moves on
     report.step = fields.map((f) => f.label).join("|").slice(0, 600);
+    const m = /\bstep\s*(\d{1,2})\s*(?:of|\/)\s*(\d{1,2})\b/i.exec(String(document.body?.innerText ?? "").slice(0, 20_000));
+    report.stepNow = m && Number(m[1]) <= Number(m[2]) ? Number(m[1]) : null;
+    report.stepsAll = report.stepNow ? Number(m[2]) : null;
+    return report;
+  }
+
+  /** Scrolls to one field of the list and puts the cursor in it. */
+  function showField() {
+    const f = analyse().find((x) => [x.el.dataset.colddoorF, x.el.dataset.colddoorM].includes(P.id));
+    if (!f) return report;
+    (f.box ?? f.el).scrollIntoView({ block: "center", behavior: "smooth" });
+    (f.input ?? f.el).focus?.({ preventScroll: true });
+    report.done.push(P.id);
     return report;
   }
 
@@ -1544,6 +1766,7 @@ export function colddoorPage(mode, payload) {
   if (mode === "tick") return tick();
   if (mode === "submit") return submit();
   if (mode === "next") return next();
+  if (mode === "show") return showField();
   if (mode === "check") return check();
   return report;
 }

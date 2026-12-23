@@ -11,34 +11,33 @@
       <span class="brand">ColdDoor</span>
       <span class="sub">Apply helper</span>
     </header>
-    <div class="wrap">
+    <main class="wrap">
       <section class="card">
         <h1>Connect to ColdDoor</h1>
         <p class="muted">
-          The extension fills job applications with your ColdDoor details and attaches the résumé that fits the role. You check the form and press Submit
-          yourself; it never submits anything.
+          The extension fills job applications with your ColdDoor details and attaches the résumé that fits. You check the form and press Submit. It only
+          presses Submit when you tell it to in ColdDoor, or for your list if you switched that on there.
         </p>
-        <p id="status" class="status"><span class="dot"></span><span>Not connected</span></p>
+        <p id="status" class="status" role="status"><span class="dot"></span><span>Not connected</span></p>
+        <p id="may" class="muted small"></p>
+        <div class="row"><button class="btn ghost" id="disconnect" type="button" hidden>Disconnect this browser</button></div>
       </section>
 
       <section class="card">
-        <h2>Easiest: one click from ColdDoor</h2>
+        <h2>Easiest: from ColdDoor</h2>
         <ol class="steps">
           <li>Open <a id="settingsLink" href="https://colddoor.vercel.app/settings#extension" target="_blank">ColdDoor → Settings → Browser extension</a>.</li>
-          <li>Click <strong>Connect the extension</strong>. This page shows Connected.</li>
+          <li>Choose the workspaces it may use and what it may do, then press <strong>Connect</strong>. This page shows Connected.</li>
         </ol>
       </section>
 
       <form id="form" class="card">
-        <h2>Or paste a key</h2>
-        <label for="key">Extension key (from ColdDoor → Settings → Browser extension → Show a key to paste)</label>
-        <input id="key" class="input" type="password" autocomplete="off" spellcheck="false" placeholder="cdx_…" />
+        <h2>Or paste a code</h2>
+        <label for="code">Code (from ColdDoor → Settings → Browser extension → Show a code to paste). It works once, for ten minutes.</label>
+        <input id="code" class="input" type="password" autocomplete="off" spellcheck="false" placeholder="cdc_…" />
         <label for="server">ColdDoor address</label>
         <input id="server" class="input" type="url" spellcheck="false" placeholder="https://colddoor.vercel.app" />
-        <div class="row">
-          <button class="btn primary" type="submit">Connect</button>
-          <button class="btn ghost" id="disconnect" type="button">Disconnect</button>
-        </div>
+        <div class="row"><button class="btn primary" type="submit">Connect</button></div>
         <p id="message" class="muted small" role="status"></p>
       </form>
 
@@ -47,6 +46,10 @@
         <label class="check">
           <input id="autoFill" type="checkbox" checked />
           <span>Fill the form as soon as it appears when I open a job from ColdDoor (Dashboard → Apply, or <strong>Next job</strong>).</span>
+        </label>
+        <label class="check">
+          <input id="autoNext" type="checkbox" />
+          <span>For my list: go on to a form's next step by itself when nothing on this one needs me. Off: I press <strong>Next step</strong>.</span>
         </label>
         <p class="muted small">
           Careers services (Greenhouse, Lever, Ashby, Keka, Workable and others) work right away. A company's own careers site needs your permission once, for
@@ -62,14 +65,44 @@
       <section class="card">
         <h2>How to use it</h2>
         <ol class="steps">
-          <li>On ColdDoor's Dashboard, press <strong>Fill these for me</strong>: every job on today's list opens in the background, filled and with your résumé. Check each one there and press <strong>Submit</strong>, or switch on <strong>Submit by itself</strong> there: complete forms without a CAPTCHA are then sent for you.</li>
-          <li>One job at a time works too: <strong>Apply</strong> on the Dashboard, or open any application page and click the ColdDoor icon (or press <strong>Alt+Shift+F</strong>).</li>
-          <li>Purple fields came from your profile. Blue answers were written by the AI (Gemini, or Claude when Gemini can't) from your profile and résumé: read each one.</li>
-          <li>What ColdDoor doesn't know shows in its box on the page (and on the Dashboard): type it once, and it's remembered for the next forms. Consent boxes are yours to tick each time, and a CAPTCHA is always yours.</li>
-          <li>On the page itself: press Submit yourself, click <strong>I submitted it</strong>, then <strong>Next job on your list</strong>.</li>
+          <li>On ColdDoor's Dashboard, press <strong>Fill these for me</strong>: today's list opens in the background, filled and with your résumé. Check each one there and press <strong>Submit</strong>.</li>
+          <li>One at a time works too: <strong>Apply</strong> on the Dashboard, or open any application page and click the ColdDoor icon (or press <strong>Alt+Shift+F</strong>).</li>
+          <li>Purple fields came from your profile. Blue answers were written for you, or worked out from the dates in your profile: read each one. Amber ones are yours to check.</li>
+          <li>What ColdDoor doesn't know shows in its box on the page (and on the Dashboard). Type it once and it's remembered. Agreements are yours to tick, and a CAPTCHA is always yours.</li>
+          <li>A job counts as applied when the site says so in its own words, or when you do. If Submit was pressed and nothing says so, ColdDoor asks you, and doesn't send it again.</li>
         </ol>
       </section>
-    </div>
+
+      <section class="card">
+        <h2>What it does where</h2>
+        <p class="muted small">From each site's own published terms, read in December 2026. When a site isn't listed, it fills and you press Submit.</p>
+        <dl class="sites small">
+          <dt>May submit by itself, if you switched that on</dt>
+          <dd id="sitesSubmit"></dd>
+          <dt>Fills; you press Submit</dt>
+          <dd id="sitesFill"></dd>
+          <dt>Fills only when you press Fill on the page</dt>
+          <dd id="sitesPress"></dd>
+          <dt>Fills nothing: you copy your details from the popup</dt>
+          <dd id="sitesHand"></dd>
+        </dl>
+      </section>
+
+      <section class="card">
+        <h2>Version <span id="version"></span></h2>
+        <ul class="bullets small">
+          <li><strong>1.4.0</strong> Connects with a code that works once, for the workspaces and actions you tick. Works for client work too.</li>
+          <li>Counts "how many years of…" from the dates in your profile, never rounded up, and says where each answer came from.</li>
+          <li>Leaves what only you can say (the right to work, legal questions) empty until you've answered it, shows every guess as a guess, and never submits one by itself.</li>
+          <li>Counts an application only when the site confirms it in words. Anything else is shown as not confirmed, and is never sent twice.</li>
+          <li>Goes through forms with steps, keeps your list when the browser restarts, and stays out of sites whose terms don't allow tools.</li>
+        </ul>
+        <p class="muted small">
+          To update: download the new version in ColdDoor → Settings → Browser extension, replace the folder you loaded, and press the round arrow on this
+          extension's card at <strong>chrome://extensions</strong> (in Brave, <strong>brave://extensions</strong>).
+        </p>
+      </section>
+    </main>
     <script type="module" src="options.js"></script>
   </body>
 </html>

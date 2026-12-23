@@ -1,26 +1,26 @@
-import { api, DEFAULT_SERVER, getConfig, setConfig } from "./shared.js";
+import { api, connect, DEFAULT_SERVER, forgetConnection, getConfig, setConfig } from "./shared.js";
+import { SITES } from "./sites.js";
 
 const $ = (id) => document.getElementById(id);
-const status = $("status");
 const message = $("message");
+const MAY = { fill: "fill forms", files: "attach your résumé", ai: "have answers written", submit: "press Submit when you say so", save: "remember answers and mark jobs applied" };
 
-function setStatus(on, text) {
-  status.replaceChildren();
-  const dot = document.createElement("span");
-  dot.className = `dot${on ? " on" : ""}`;
-  const t = document.createElement("span");
-  t.textContent = text;
-  status.append(dot, t);
+function setStatus(on, text, more = "") {
+  $("status").replaceChildren(Object.assign(document.createElement("span"), { className: `dot${on ? " on" : ""}` }), Object.assign(document.createElement("span"), { textContent: text }));
+  $("may").textContent = more;
 }
 
 async function refresh() {
   const c = await getConfig();
   $("server").value = c.server === DEFAULT_SERVER ? "" : c.server;
   $("settingsLink").href = `${c.server}/settings#extension`;
-  if (!c.key) return setStatus(false, "Not connected");
+  $("disconnect").hidden = !c.key;
+  if (!c.key) return setStatus(false, c.ended ?? "Not connected");
   try {
-    const me = await api("me", { config: c });
-    setStatus(true, `Connected as ${me.name || me.email || "you"}${me.resume ? "" : " · no résumé uploaded yet"}`);
+    const me = await api("me", { workspace: c.workspaces[0].id });
+    const may = (me.permissions ?? Object.keys(MAY)).map((p) => MAY[p]).filter(Boolean);
+    const rooms = (me.workspaces ?? c.workspaces).map((w) => w.name);
+    setStatus(true, `Connected as ${me.name || me.email || "you"}`, `In ${rooms.join(", ")}. It may ${may.join(", ")}.`);
   } catch (e) {
     setStatus(false, e.message);
   }
@@ -36,11 +36,11 @@ async function allowServer(server) {
 
 $("form").addEventListener("submit", async (e) => {
   e.preventDefault();
-  const key = $("key").value.trim();
+  const code = $("code").value.trim();
   let server = ($("server").value.trim() || DEFAULT_SERVER).replace(/\/+$/, "");
   message.textContent = "";
-  if (!/^cdx_[A-Za-z0-9_-]{20,100}$/.test(key)) {
-    message.textContent = "That doesn't look like a ColdDoor extension key (it starts with cdx_).";
+  if (!/^cd[cx]_[A-Za-z0-9_-]{20,100}$/.test(code)) {
+    message.textContent = "That doesn't look like a code from ColdDoor (it starts with cdc_).";
     return;
   }
   try {
@@ -54,10 +54,15 @@ $("form").addEventListener("submit", async (e) => {
     return;
   }
   try {
-    const me = await api("me", { config: { server, key } });
-    await setConfig({ server, key });
-    $("key").value = "";
-    message.textContent = `Connected as ${me.name || me.email}.`;
+    if (code.startsWith("cdc_")) await connect(server, code);
+    else {
+      // a key of a ColdDoor from before codes
+      await api("me", { config: { server, key: code } });
+      await forgetConnection();
+      await setConfig({ server, key: code });
+    }
+    $("code").value = "";
+    message.textContent = "Connected.";
   } catch (err) {
     message.textContent = err.message;
   }
@@ -65,8 +70,10 @@ $("form").addEventListener("submit", async (e) => {
 });
 
 $("disconnect").addEventListener("click", async () => {
-  await chrome.storage.local.remove(["key"]);
-  message.textContent = "Disconnected. The key still works until you turn it off in ColdDoor.";
+  const c = await getConfig();
+  const ended = await api("leave", { method: "POST", workspace: c.workspaces[0].id }).then(() => true, () => false);
+  await forgetConnection();
+  message.textContent = ended ? "Disconnected." : "Disconnected here. If this browser is still listed in ColdDoor → Settings → Browser extension, end it there too.";
   refresh();
 });
 
@@ -75,8 +82,9 @@ $("disconnect").addEventListener("click", async () => {
 const EVERY_SITE = { origins: ["https://*/*"] };
 
 async function refreshAuto() {
-  const { autoFill = true } = await chrome.storage.local.get("autoFill");
+  const { autoFill = true, autoNext = false } = await chrome.storage.local.get(["autoFill", "autoNext"]);
   $("autoFill").checked = autoFill;
+  $("autoNext").checked = autoNext;
   const all = await chrome.permissions.contains(EVERY_SITE);
   $("allowAll").hidden = all;
   $("revokeAll").hidden = !all;
@@ -85,9 +93,7 @@ async function refreshAuto() {
     : "Only on careers services for now. On other sites, click the ColdDoor icon (or Alt+Shift+F).";
 }
 
-$("autoFill").addEventListener("change", async (e) => {
-  await chrome.storage.local.set({ autoFill: e.target.checked });
-});
+for (const id of ["autoFill", "autoNext"]) $(id).addEventListener("change", (e) => chrome.storage.local.set({ [id]: e.target.checked }));
 
 $("allowAll").addEventListener("click", async () => {
   // asked from your click, as Chrome requires; the extension still only acts on tabs you opened from ColdDoor or clicked it on
@@ -100,6 +106,17 @@ $("revokeAll").addEventListener("click", async () => {
   refreshAuto();
 });
 
-chrome.storage.onChanged.addListener(refresh);
+// ---------------------------------------------------------------- what it does where
+
+const names = (...modes) => SITES.filter((s) => modes.includes(s.mode)).map((s) => s.name).join(", ");
+$("sitesSubmit").textContent = names("submit");
+$("sitesFill").textContent = names("fill");
+$("sitesPress").textContent = names("press");
+$("sitesHand").textContent = names("hand");
+$("version").textContent = chrome.runtime.getManifest().version;
+
+chrome.storage.onChanged.addListener((what) => {
+  if (["key", "ended", "permissions", "workspaces"].some((k) => k in what && JSON.stringify(what[k].oldValue) !== JSON.stringify(what[k].newValue))) refresh();
+});
 refresh();
 refreshAuto();
