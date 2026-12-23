@@ -2,7 +2,7 @@ import { db, now } from "./db";
 
 /**
  * Replies to your emails, for the Replies page: what kind each one is, a short preview, whether
- * you've read it, and the outcome numbers. Replies are found in your Gmail by the hourly run (lib/
+ * you've read it, and the outcome numbers. Replies are found in your Gmail by the scheduled run (lib/
  * gmail.ts, read-only, through the app password you connected for it: Google sign-in never gives
  * ColdDoor your mailbox). Only a short preview of each reply is kept, never the whole mailbox.
  */

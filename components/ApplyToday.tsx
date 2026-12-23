@@ -30,7 +30,8 @@ function Row({ item, onApplied, extReady, filled, send }: { item: ApplyItem; onA
     counted.current = true;
     setMark("applied");
     onApplied(1);
-  }, [onApplied]);
+    refreshSoon(); // the counts at the top of the page follow
+  }, [onApplied, refreshSoon]);
   useEffect(() => {
     if (submitted) markSubmitted();
   }, [submitted, markSubmitted]);

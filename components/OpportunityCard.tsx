@@ -11,6 +11,7 @@ import { FillWithColdDoor } from "./FillWithColdDoor";
 import { Icon, Spinner } from "./ui";
 import { useHere } from "./workspace-here";
 
+/** Said once by the server and kept: a minute later the browser would say something else (suppressHydrationWarning where it's shown). */
 function age(iso: string | null): string {
   const t = Date.parse(iso ?? "");
   if (!Number.isFinite(t)) return "posting time unknown";
@@ -63,7 +64,7 @@ function KindChip({ o }: { o: Opportunity }) {
         value={o.kindSet ?? o.cls}
         disabled={pending}
         onChange={(e) => start(() => setOpportunityKindAction(here.id, o.id, e.target.value))}
-        className="cursor-pointer appearance-none bg-transparent text-inherit outline-none focus-visible:underline"
+        className="-my-1 cursor-pointer appearance-none bg-transparent py-1 text-inherit outline-none focus-visible:underline"
       >
         {FREELANCE_CLASSES.map((c) => (
           <option key={c} value={c}>
@@ -105,7 +106,7 @@ export function OpportunityCard({ o }: { o: Opportunity }) {
                 {WORK_LABEL.unclear}: contractor or freelance?
               </span>
             )}
-            <span className={`chip ${TONE[o.freshness] ?? "border-line bg-stone-50 text-muted"}`} title={FRESHNESS_LABEL[o.freshness]}>
+            <span className={`chip ${TONE[o.freshness] ?? "border-line bg-stone-50 text-muted"}`} title={FRESHNESS_LABEL[o.freshness]} suppressHydrationWarning>
               {age(o.postedAt)}
             </span>
             {o.score !== null && (

@@ -416,7 +416,7 @@ export async function addWatched(input: string): Promise<string> {
       .prepare(`INSERT OR IGNORE INTO job_alerts (job_id, status, sent_at) SELECT id, 'baseline', ? FROM jobs WHERE board = ? AND closed_at IS NULL`)
       .run(now(), boardKey(row));
   const where = `${providerName(found.provider)} board`;
-  if (r?.status !== 200) return `Watching ${found.name} (${where}). It didn't answer just now; ColdDoor tries again every hour.`;
+  if (r?.status !== 200) return `Watching ${found.name} (${where}). It didn't answer just now; ColdDoor tries again with the next check.`;
   const old = found.relevant - r.kept;
   return `Watching ${found.name} (${where}): ${r.total} openings, ${r.kept} recent software role${r.kept === 1 ? "" : "s"} in India, remote or with visa help${
     old > 0 ? ` (${old} more are listed but were posted over 60 days ago, so they're left out)` : ""

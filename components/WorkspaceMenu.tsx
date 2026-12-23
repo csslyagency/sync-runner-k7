@@ -29,7 +29,7 @@ export function WorkspaceList({ here, all, light = false }: { here: number; all:
             <Icon name={WORKSPACE_ICON[areaOf(w)]} className={`h-4 w-4 shrink-0 ${light ? "text-muted" : TINT[areaOf(w)]}`} />
             <span className="min-w-0 flex-1 text-left">
               <span className="block truncate text-[13.5px] font-semibold">{w.name}</span>
-              {w.kind !== "jobs" && <span className={`block text-[11.5px] ${light ? "text-muted" : "text-white/45"}`}>{productOf(w)}</span>}
+              {w.kind !== "jobs" && <span className={`block text-[11.5px] ${light ? "text-muted" : "text-white/65"}`}>{productOf(w)}</span>}
             </span>
           </>
         );
@@ -85,16 +85,16 @@ export function WorkspaceMenu({ here, all }: { here: MenuWorkspace; all: MenuWor
         ref={button}
         type="button"
         aria-expanded={open}
-        aria-controls="workspaces"
+        aria-controls={open ? "workspaces" : undefined}
         onClick={() => setOpen((o) => !o)}
         className="flex w-full items-center gap-2.5 rounded-xl border border-white/10 bg-white/[0.05] px-3 py-2 text-left transition hover:border-white/20 hover:bg-white/[0.08]"
       >
         <Icon name={WORKSPACE_ICON[area]} className={`h-4 w-4 shrink-0 ${TINT[area]}`} />
         <span className="min-w-0 flex-1">
           <span className="block truncate text-[13.5px] font-semibold text-white/90">{here.name}</span>
-          <span className="block truncate text-[11.5px] text-white/45">{here.kind === "jobs" ? "Your job search" : productOf(here)}</span>
+          <span className="block truncate text-[11.5px] text-white/65">{here.kind === "jobs" ? "Your job search" : productOf(here)}</span>
         </span>
-        <span className="flex shrink-0 items-center gap-1 text-[11.5px] text-white/50">
+        <span className="flex shrink-0 items-center gap-1 text-[11.5px] text-white/65">
           Switch
           <Icon name="chevron" className={`h-3 w-3 transition ${open ? "-rotate-90" : "rotate-90"}`} />
         </span>

@@ -74,6 +74,7 @@ export function WatchAdd() {
           maxLength={300}
           autoComplete="off"
           className="input min-w-0 flex-1"
+          aria-label="Company to watch"
           placeholder="Careers page or job board link (jobs.lever.co/acme), or a company name"
         />
         <button className="btn btn-primary shrink-0" disabled={pending} aria-busy={pending || undefined}>

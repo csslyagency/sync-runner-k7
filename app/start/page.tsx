@@ -79,10 +79,10 @@ export default async function StartPage({ searchParams }: { searchParams: Promis
   const more = all.filter((w) => w.kind === "freelance" && w.role === "owner").length < MAX_FREELANCE_WORKSPACES;
   return (
     <div className="aurora-auth min-h-screen text-white">
-      <div className="relative mx-auto flex min-h-screen max-w-6xl flex-col px-4 py-8 sm:px-8 sm:py-12">
+      <main className="relative mx-auto flex min-h-screen max-w-6xl flex-col px-4 py-8 sm:px-8 sm:py-12">
         <Logo dark size={36} />
         <div className="rise mt-10 max-w-2xl sm:mt-14">
-          <p className="text-[13px] font-semibold uppercase tracking-[0.16em] text-white/50">Signed in as {me.name || me.email}</p>
+          <p className="text-[13px] font-semibold uppercase tracking-[0.16em] text-white/65">Signed in as {me.name || me.email}</p>
           <h1 className="mt-2 text-[32px] font-semibold leading-tight tracking-tight sm:text-[40px]">What are you working on?</h1>
           <p className="mt-2 text-[15.5px] leading-relaxed text-white/60">
             Three separate workspaces. Each has its own profile, email, AI keys, history and automation, and nothing passes between them.
@@ -97,7 +97,7 @@ export default async function StartPage({ searchParams }: { searchParams: Promis
             </span>
             <div className="min-w-0 flex-1">
               <h2 className="text-[19px] font-semibold tracking-tight">
-                {w.name} <span className="font-normal text-white/50">· {productOf(w)}</span>
+                {w.name} <span className="font-normal text-white/65">· {productOf(w)}</span>
               </h2>
               <p className="mt-1 text-[14.5px] leading-snug text-white/65">Holds both kinds of client work, as you set it up. It stays as it is until you say otherwise.</p>
             </div>
@@ -126,7 +126,7 @@ export default async function StartPage({ searchParams }: { searchParams: Promis
                 {more ? (
                   <NewWorkspace mode={mode} first={mine.length === 0} open={sp.new === mode} defaultName={mine.length ? "" : me.name} />
                 ) : (
-                  mine.length === 0 && <p className="text-[13px] text-white/50">You have {MAX_FREELANCE_WORKSPACES} workspaces besides Regular Jobs, the most one account can have. Archive one to make room.</p>
+                  mine.length === 0 && <p className="text-[13px] text-white/65">You have {MAX_FREELANCE_WORKSPACES} workspaces besides Regular Jobs, the most one account can have. Archive one to make room.</p>
                 )}
               </Card>
             );
@@ -135,7 +135,7 @@ export default async function StartPage({ searchParams }: { searchParams: Promis
         <div className="mt-8">
           <AutoOpenSwitch on={auto} />
         </div>
-      </div>
+      </main>
     </div>
   );
 }

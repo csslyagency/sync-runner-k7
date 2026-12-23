@@ -15,7 +15,7 @@ function PreviewCard() {
     <div className="float-slow relative w-[340px] rounded-2xl border border-white/10 bg-white/[0.06] p-4 shadow-[0_30px_80px_-30px_rgba(0,0,0,0.8)] backdrop-blur-xl">
       <div className="flex items-center justify-between">
         <p className="text-[13px] font-semibold text-white/80">This week</p>
-        <span className="rounded-full border border-white/15 px-2 py-0.5 text-[11px] font-medium text-white/50">Example</span>
+        <span className="rounded-full border border-white/15 px-2 py-0.5 text-[11px] font-medium text-white/65">Example</span>
       </div>
       <div className="mt-3 grid grid-cols-3 gap-2">
         {[
@@ -24,7 +24,7 @@ function PreviewCard() {
           ["Interviews", "3"],
         ].map(([k, v]) => (
           <div key={k} className="rounded-xl bg-white/[0.06] px-3 py-2">
-            <p className="text-[11px] text-white/50">{k}</p>
+            <p className="text-[11px] text-white/65">{k}</p>
             <p className="text-[19px] font-semibold tracking-tight">{v}</p>
           </div>
         ))}
@@ -62,7 +62,7 @@ export function AuthShell({ title, subtitle, children }: { title: string; subtit
                   </span>
                   <span>
                     <span className="block text-[15px] font-semibold">{p.title}</span>
-                    <span className="block text-[14px] leading-relaxed text-white/55">{p.body}</span>
+                    <span className="block text-[14px] leading-relaxed text-white/65">{p.body}</span>
                   </span>
                 </li>
               ))}
@@ -71,7 +71,7 @@ export function AuthShell({ title, subtitle, children }: { title: string; subtit
           <PreviewCard />
         </section>
 
-        <section className="flex items-center justify-center px-4 py-10 sm:px-8">
+        <main className="flex items-center justify-center px-4 py-10 sm:px-8">
           <div className="rise w-full max-w-sm">
             <div className="mb-8 flex flex-col items-center text-center lg:items-start lg:text-left">
               <span className="lg:hidden">
@@ -81,20 +81,20 @@ export function AuthShell({ title, subtitle, children }: { title: string; subtit
               <p className="mt-1.5 text-[15px] text-white/60">{subtitle}</p>
             </div>
             {children}
-            <p className="mt-6 flex items-center justify-center gap-1.5 text-[12px] text-white/40 lg:justify-start">
+            <p className="mt-6 flex items-center justify-center gap-1.5 text-[12px] text-white/65 lg:justify-start">
               <Icon name="shield" className="h-3.5 w-3.5" /> Your data lives in its own database. Keys are stored encrypted.
-              <Link href="/privacy" className="ml-1 font-medium text-white/55 underline decoration-white/20 underline-offset-4 hover:text-white">
+              <Link href="/privacy" className="ml-1 font-medium text-white/65 underline decoration-white/20 underline-offset-4 hover:text-white">
                 Privacy
               </Link>
             </p>
           </div>
-        </section>
+        </main>
       </div>
     </div>
   );
 }
 
 export const authInput =
-  "border-white/15 bg-white/[0.07] text-white placeholder:text-white/35 focus:border-[#a5f3fc] focus:shadow-[0_0_0_4px_rgba(103,232,249,0.18)]";
+  "border-white/15 bg-white/[0.07] text-white placeholder:text-white/60 focus:border-[#a5f3fc] focus:shadow-[0_0_0_4px_rgba(103,232,249,0.18)]";
 export const authCard =
   "space-y-4 rounded-3xl border border-white/10 bg-white/[0.06] p-6 shadow-[0_30px_80px_-30px_rgba(0,0,0,0.8)] backdrop-blur-xl";

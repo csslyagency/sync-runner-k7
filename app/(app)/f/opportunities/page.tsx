@@ -161,9 +161,9 @@ export default async function OpportunitiesPage({ searchParams }: { searchParams
       </div>
       <div className="flex flex-wrap items-start gap-3">
         <details className="card min-w-0 flex-1 basis-72 p-0 open:basis-full" open={filtered > 0 || undefined}>
-          <summary className="flex cursor-pointer flex-wrap items-center gap-2 px-4 py-3 text-sm font-medium sm:px-5">
+          <summary className="cursor-pointer px-4 py-3 text-sm font-medium sm:px-5">
             Search and filter
-            {filtered > 0 && <span className="chip border-brand-200 bg-brand-50 text-brand-700">{filtered} on</span>}
+            {filtered > 0 && <span className="chip ml-2 border-brand-200 bg-brand-50 text-brand-700">{filtered} on</span>}
           </summary>
           <FilterForm now={{ ...Object.fromEntries(PANEL.map((k) => [k, now[k] ?? ""])), per }} action={`${at}/opportunities`} className="grid gap-4 border-t border-line p-4 sm:grid-cols-2 sm:p-5 lg:grid-cols-4">
             {(["view", "cls", "source", "age", "work", "other", "sort", "can"] as const).filter((k) => now[k] && now[k] !== DEFAULTS[k]).map((k) => (

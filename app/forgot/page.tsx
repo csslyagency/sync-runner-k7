@@ -36,7 +36,7 @@ export default async function ForgotPage({ searchParams }: { searchParams: Promi
         <PendingButton className="btn btn-light w-full" pendingText="Sending the code…">
           Email me a code
         </PendingButton>
-        <p className="text-center text-sm text-white/55">
+        <p className="text-center text-sm text-white/65">
           Remembered it?{" "}
           <Link href="/login" className="font-semibold text-white underline decoration-white/30 underline-offset-4 hover:decoration-white">
             Sign in

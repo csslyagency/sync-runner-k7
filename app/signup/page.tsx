@@ -51,7 +51,7 @@ export default async function SignupPage({ searchParams }: { searchParams: Promi
           <label className="block">
             <span className="mb-1.5 block text-[14px] font-semibold text-white/70">Password</span>
             <PasswordInput name="password" required dark autoComplete="new-password" ariaLabel="Password (at least 10 characters)" className={authInput} />
-            <span className="mt-1.5 block text-xs text-white/45">At least 10 characters.</span>
+            <span className="mt-1.5 block text-xs text-white/65">At least 10 characters.</span>
           </label>
           {needCode && (
             <label className="block">
@@ -63,7 +63,7 @@ export default async function SignupPage({ searchParams }: { searchParams: Promi
           <PendingButton className="btn btn-light w-full" pendingText="Setting up your private database…">
             Create account
           </PendingButton>
-          <p className="text-center text-sm text-white/55">
+          <p className="text-center text-sm text-white/65">
             Already have one?{" "}
             <Link href="/login" className="font-semibold text-white underline decoration-white/30 underline-offset-4 hover:decoration-white">
               Sign in

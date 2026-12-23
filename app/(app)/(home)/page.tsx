@@ -63,7 +63,7 @@ export default async function Home({ searchParams }: { searchParams: Promise<{ f
           </div>
           <h1 className="mt-4 max-w-2xl text-[28px] font-semibold leading-[1.1] tracking-tight sm:text-[40px]">
             {(profile.name || me?.name) ? `Hi ${(profile.name || me?.name || "").trim().split(" ")[0]}, ` : ""}
-            <span className="bg-gradient-to-r from-white via-[#d9d2ff] to-[#a5f3fc] bg-clip-text text-transparent">here&apos;s who&apos;s hiring today</span>
+            <span className="bg-gradient-to-r from-[#fff] via-[#d9d2ff] to-[#a5f3fc] bg-clip-text text-transparent">here&apos;s who&apos;s hiring today</span>
           </h1>
           <p className="mt-3 max-w-xl text-[16px] leading-relaxed text-white/70">
             Startups and companies hiring now, ranked against your profile, with the founder to write to.{" "}
@@ -84,7 +84,7 @@ export default async function Home({ searchParams }: { searchParams: Promise<{ f
               >
                 <p className="text-xs font-medium text-white/60">{t.label}</p>
                 <p className="mt-1.5 text-2xl font-semibold leading-none tracking-tight tabular-nums sm:text-[28px]">{t.value}</p>
-                <p className="mt-1.5 truncate text-[12px] text-white/45 group-hover:text-white/70">{t.hint} →</p>
+                <p className="mt-1.5 text-pretty text-[12px] leading-snug text-white/65 group-hover:text-white/80">{t.hint}&nbsp;→</p>
               </Link>
             ))}
           </div>
@@ -136,7 +136,7 @@ export default async function Home({ searchParams }: { searchParams: Promise<{ f
             <FilterForm action="/" className="relative">
               <input type="hidden" name="f" value={filter} />
               <Icon name="search" className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-faint" />
-              <input name="q" defaultValue={sp.q ?? ""} placeholder="Search companies, roles, stack…" className="input pl-10" />
+              <input name="q" type="search" aria-label="Search companies, roles and stack" defaultValue={sp.q ?? ""} placeholder="Search companies, roles, stack…" className="input pl-10" />
             </FilterForm>
             <Pills items={FILTERS.map((f) => ({ key: f.key, label: f.label, href: `/?f=${f.key}${q}` }))} active={filter} />
           </div>
@@ -166,11 +166,11 @@ export default async function Home({ searchParams }: { searchParams: Promise<{ f
           <div className="card overflow-hidden">
             <div className="bg-gradient-to-br from-brand-600 to-brand-900 p-5 text-white">
               <div className="flex items-center justify-between">
-                <p className="text-xs font-medium uppercase tracking-wider text-white/70">Your outreach</p>
+                <p className="text-xs font-medium uppercase tracking-wider text-white/85">Your outreach</p>
                 <Icon name="send" className="h-4 w-4 text-white/70" />
               </div>
               <p className="mt-2 text-3xl font-semibold tabular-nums">{sentTotal}</p>
-              <p className="text-sm text-white/75">
+              <p className="text-sm text-white/85">
                 emails sent · {(st.drafts.replied ?? 0) + (st.drafts.interview ?? 0)} replies · {st.drafts.interview ?? 0} interviews
               </p>
             </div>

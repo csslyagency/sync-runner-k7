@@ -107,7 +107,7 @@ export function ClientBoard({ clients, view }: { clients: Client[]; view: "board
       </div>
     );
   return (
-    <div ref={strip} className="scroll-thin -mx-1 overflow-x-auto pb-3">
+    <div ref={strip} className="scroll-thin relative -mx-1 overflow-x-auto pb-3">
       <div className="flex min-w-max gap-3 px-1">
         {BOARD.map((s) => {
           const here = rows.filter((r) => r.stage === s);
@@ -129,10 +129,10 @@ export function ClientBoard({ clients, view }: { clients: Client[]; view: "board
               }}
               className={`flex shrink-0 flex-col rounded-2xl border p-2.5 transition ${here.length || over === s ? "w-60" : "w-36"} ${over === s ? "border-brand-300 bg-brand-50/70" : "border-line bg-canvas/70"}`}
             >
-              <h3 className="flex items-center justify-between px-1 pb-2 text-[13px] font-semibold">
+              <h2 className="flex items-center justify-between px-1 pb-2 text-[13px] font-semibold">
                 {label(s)}
                 <span className="rounded-full bg-white px-2 text-xs font-medium text-muted">{here.length}</span>
-              </h3>
+              </h2>
               <div className="flex min-h-[3rem] flex-col gap-2">
                 {here.map((c) => (
                   <Card key={c.id} c={c} move={move} />

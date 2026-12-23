@@ -41,7 +41,7 @@ export default async function LoginPage({ searchParams }: { searchParams: Promis
           <span className="mb-1.5 flex items-baseline justify-between gap-3">
             <span className="text-[14px] font-semibold text-white/70">Password</span>
             {accounts && (
-              <Link href="/forgot" className="text-[13px] font-medium text-white/55 underline decoration-white/20 underline-offset-4 hover:text-white hover:decoration-white">
+              <Link href="/forgot" className="text-[13px] font-medium text-white/65 underline decoration-white/20 underline-offset-4 hover:text-white hover:decoration-white">
                 Forgot password?
               </Link>
             )}
@@ -53,14 +53,14 @@ export default async function LoginPage({ searchParams }: { searchParams: Promis
           Sign in
         </PendingButton>
         {accounts ? (
-          <p className="text-center text-sm text-white/55">
+          <p className="text-center text-sm text-white/65">
             New here?{" "}
             <Link href="/signup" className="font-semibold text-white underline decoration-white/30 underline-offset-4 hover:decoration-white">
               Create an account
             </Link>
           </p>
         ) : (
-          <p className="text-center text-xs text-white/40">Private: it holds your profile, resume and drafts.</p>
+          <p className="text-center text-xs text-white/65">Private: it holds your profile, resume and drafts.</p>
         )}
       </form>
     </AuthShell>

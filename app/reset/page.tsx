@@ -52,13 +52,13 @@ export default async function ResetPage({ searchParams }: { searchParams: Promis
         <label className="block">
           <span className="mb-1.5 block text-[14px] font-semibold text-white/70">New password</span>
           <PasswordInput name="password" required dark autoComplete="new-password" ariaLabel="New password (at least 10 characters)" className={authInput} />
-          <span className="mt-1.5 block text-xs text-white/45">At least 10 characters. You&apos;ll be signed out everywhere else.</span>
+          <span className="mt-1.5 block text-xs text-white/65">At least 10 characters. You&apos;ll be signed out everywhere else.</span>
         </label>
         {error && <p className="text-sm text-rose-300">{error}</p>}
         <PendingButton className="btn btn-light w-full" pendingText="Saving your new password…">
           Set new password and sign in
         </PendingButton>
-        <p className="text-center text-sm text-white/55">
+        <p className="text-center text-sm text-white/65">
           No email?{" "}
           <Link href="/forgot" className="font-semibold text-white underline decoration-white/30 underline-offset-4 hover:decoration-white">
             Send a new code

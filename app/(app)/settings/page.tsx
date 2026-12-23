@@ -95,139 +95,139 @@ export default async function SettingsPage() {
       {me && <WorkspaceSwitch me={me} />}
 
       <div id="connections" className="grid scroll-mt-24 grid-cols-1 gap-4 lg:grid-cols-2">
-        <AiSettings does="Writes every email, ranks startups and reads your profile." />
-
-        {/* Brevo */}
-        <Card className="p-5 sm:p-6">
-          <div className="flex items-start gap-3">
-            <span className="grid h-11 w-11 shrink-0 place-items-center rounded-2xl bg-gradient-to-br from-emerald-500 to-teal-600 text-white shadow-lg shadow-emerald-500/20">
-              <Icon name="send" className="h-5 w-5" />
-            </span>
-            <div className="min-w-0 flex-1">
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <h2 className="font-semibold">Brevo</h2>
-                <Dot ok={brevo.source === "app" || brevo.source === "environment"} label={brevo.source === "app" || brevo.source === "environment" ? "Connected" : "Not connected"} />
-              </div>
-              <p className="mt-0.5 text-sm text-muted">
-                Sends your approved emails, scheduled into each founder&apos;s working hours. Free plan: 300 a day.{" "}
-                <Link className="font-medium text-brand-600 hover:underline" href="/guides#brevo">
-                  Guide
-                </Link>
-              </p>
-            </div>
-          </div>
-
-          {brevo.source === "unreadable" && (
-            <p className="mt-4 rounded-xl bg-amber-50 px-3 py-2 text-xs text-amber-900">A saved key can&apos;t be read here (it was saved for a different database). Paste it again.</p>
-          )}
-          {brevo.source && brevo.source !== "unreadable" ? (
-            <div className="mt-5 space-y-4">
-              <div className="grid grid-cols-2 gap-2 text-sm sm:grid-cols-3">
-                <div className="rounded-xl bg-canvas p-3">
-                  <p className="text-[12px] text-muted">Account</p>
-                  <p className="truncate font-medium">{account?.email ?? "—"}</p>
+        <AiSettings does="Writes every email, ranks startups and reads your profile.">
+          {/* Brevo */}
+          <Card className="p-5 sm:p-6">
+            <div className="flex items-start gap-3">
+              <span className="grid h-11 w-11 shrink-0 place-items-center rounded-2xl bg-gradient-to-br from-emerald-500 to-teal-600 text-white shadow-lg shadow-emerald-500/20">
+                <Icon name="send" className="h-5 w-5" />
+              </span>
+              <div className="min-w-0 flex-1">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <h2 className="font-semibold">Brevo</h2>
+                  <Dot ok={brevo.source === "app" || brevo.source === "environment"} label={brevo.source === "app" || brevo.source === "environment" ? "Connected" : "Not connected"} />
                 </div>
-                <div className="rounded-xl bg-canvas p-3">
-                  <p className="text-[12px] text-muted">Plan</p>
-                  <p className="font-medium capitalize">{account?.plan ?? "—"}</p>
-                </div>
-                <div className="col-span-2 rounded-xl bg-canvas p-3 sm:col-span-1">
-                  <p className="text-[12px] text-muted">Credits Brevo reports</p>
-                  <p className="font-medium tabular-nums">{account?.credits ?? "—"}</p>
-                </div>
-              </div>
-
-              <div>
-                <div className="flex items-center justify-between">
-                  <h3 className="text-sm font-semibold">Senders</h3>
-                  <ServerButton action={refreshBrevoAction} label="Refresh from Brevo" busy="Refreshing…" className="btn btn-sm btn-ghost" />
-                </div>
-                <ul className="mt-2 divide-y divide-line rounded-xl border border-line">
-                  {senders.length === 0 && <li className="p-3 text-sm text-muted">No senders yet. Add the address you want founders to see.</li>}
-                  {senders.map((x) => (
-                    <li key={x.id} className="flex flex-col gap-2 p-3 sm:flex-row sm:items-center">
-                      <div className="min-w-0 flex-1">
-                        <p className="truncate text-sm font-medium">
-                          {x.name} <span className="font-normal text-muted">&lt;{x.email}&gt;</span>
-                        </p>
-                        <p className="mt-0.5 flex flex-wrap gap-1.5">
-                          {x.active ? (
-                            <span className="chip border-emerald-200 bg-emerald-50 text-emerald-700">Verified</span>
-                          ) : (
-                            <span className="chip border-amber-200 bg-amber-50 text-amber-700">Waiting for code</span>
-                          )}
-                          {s.sender_email === x.email && <span className="chip border-brand-200 bg-brand-50 text-brand-700">Default</span>}
-                          {isWorkAddress(x.email) && <span className="chip border-red-200 bg-red-50 text-red-700">Blocked (work)</span>}
-                        </p>
-                      </div>
-                      {x.active ? s.sender_email !== x.email && !isWorkAddress(x.email) && <MakeDefaultButton email={x.email} /> : <VerifySenderForm id={x.id} />}
-                    </li>
-                  ))}
-                </ul>
-                <div className="mt-3">
-                  <AddSenderForm defaultName={s.sender_name} />
-                </div>
-              </div>
-
-              {gmailSender && (
-                <p className="rounded-xl bg-amber-50 px-3 py-2 text-xs leading-relaxed text-amber-900">
-                  <strong>Heads-up:</strong> Brevo can&apos;t send as a @{gmailSender[1]} address, so it swaps in its own address and keeps your name; replies still come to{" "}
-                  {s.sender_email}. A sender on your own domain (verified in Brevo with DKIM and DMARC) looks far more personal.
+                <p className="mt-0.5 text-sm text-muted">
+                  Sends your approved emails, scheduled into each founder&apos;s working hours. Free plan: 300 a day.{" "}
+                  <Link className="font-medium text-brand-600 hover:underline" href="/guides#brevo">
+                    Guide
+                  </Link>
                 </p>
-              )}
-              <p className="rounded-xl bg-canvas px-3 py-2 text-xs leading-relaxed text-muted">
-                Brevo&apos;s acceptable use policy lists bulk job applications to companies among the uses it refuses, and it can suspend accounts without notice. Keep
-                volume modest and write only to addresses founders published for applications.
-              </p>
-              {brevo.source === "app" && (
-                <ServerButton action={disconnectBrevoAction} label="Disconnect Brevo" className="btn btn-ghost btn-danger" confirmText="Remove the Brevo key? Scheduled emails stay scheduled in Brevo." />
-              )}
+              </div>
             </div>
-          ) : (
-            <div className="mt-5 space-y-4">
-              <ol className="space-y-2 text-sm">
-                <li className="flex gap-2">
-                  <span className="grid h-5 w-5 shrink-0 place-items-center rounded-full bg-emerald-50 text-[12px] font-bold text-emerald-700">1</span>
-                  <span>
-                    Sign in or create a free account at{" "}
-                    <a className="font-medium text-brand-600 hover:underline" href="https://app.brevo.com" target="_blank" rel="noreferrer">
-                      app.brevo.com
-                    </a>
-                    .
-                  </span>
-                </li>
-                <li className="flex gap-2">
-                  <span className="grid h-5 w-5 shrink-0 place-items-center rounded-full bg-emerald-50 text-[12px] font-bold text-emerald-700">2</span>
-                  <span>
-                    Open{" "}
-                    <a className="font-medium text-brand-600 hover:underline" href="https://app.brevo.com/settings/keys/api" target="_blank" rel="noreferrer">
-                      SMTP &amp; API → API keys
-                    </a>
-                    , press <em>Generate a new API key</em> and copy it (Brevo shows it once).
-                  </span>
-                </li>
-                <li className="flex gap-2">
-                  <span className="grid h-5 w-5 shrink-0 place-items-center rounded-full bg-emerald-50 text-[12px] font-bold text-emerald-700">3</span>
-                  <span>
-                    Open{" "}
-                    <a className="font-medium text-brand-600 hover:underline" href="https://app.brevo.com/security/authorised_ips" target="_blank" rel="noreferrer">
-                      Security → Authorized IPs
-                    </a>{" "}
-                    and turn off <em>Block unknown IP addresses</em>. New Brevo accounts have it on, and this website&apos;s servers change address all the time.
-                  </span>
-                </li>
-                <li className="flex gap-2">
-                  <span className="grid h-5 w-5 shrink-0 place-items-center rounded-full bg-emerald-50 text-[12px] font-bold text-emerald-700">4</span>
-                  <span>Paste the key here and press Connect. Your account and senders load straight away.</span>
-                </li>
-              </ol>
-              <ConnectKeyForm service="brevo" placeholder="xkeysib-…" />
-              <p className="text-xs text-muted">
-                Brevo approves new accounts before they can send, and its free plan may add a small Brevo footer.
-              </p>
-            </div>
-          )}
-        </Card>
+
+            {brevo.source === "unreadable" && (
+              <p className="mt-4 rounded-xl bg-amber-50 px-3 py-2 text-xs text-amber-900">A saved key can&apos;t be read here (it was saved for a different database). Paste it again.</p>
+            )}
+            {brevo.source && brevo.source !== "unreadable" ? (
+              <div className="mt-5 space-y-4">
+                <div className="grid grid-cols-2 gap-2 text-sm sm:grid-cols-3">
+                  <div className="rounded-xl bg-canvas p-3">
+                    <p className="text-[12px] text-muted">Account</p>
+                    <p className="truncate font-medium">{account?.email ?? "—"}</p>
+                  </div>
+                  <div className="rounded-xl bg-canvas p-3">
+                    <p className="text-[12px] text-muted">Plan</p>
+                    <p className="font-medium capitalize">{account?.plan ?? "—"}</p>
+                  </div>
+                  <div className="col-span-2 rounded-xl bg-canvas p-3 sm:col-span-1">
+                    <p className="text-[12px] text-muted">Credits Brevo reports</p>
+                    <p className="font-medium tabular-nums">{account?.credits ?? "—"}</p>
+                  </div>
+                </div>
+
+                <div>
+                  <div className="flex items-center justify-between">
+                    <h3 className="text-sm font-semibold">Senders</h3>
+                    <ServerButton action={refreshBrevoAction} label="Refresh from Brevo" busy="Refreshing…" className="btn btn-sm btn-ghost" />
+                  </div>
+                  <ul className="mt-2 divide-y divide-line rounded-xl border border-line">
+                    {senders.length === 0 && <li className="p-3 text-sm text-muted">No senders yet. Add the address you want founders to see.</li>}
+                    {senders.map((x) => (
+                      <li key={x.id} className="flex flex-col gap-2 p-3 sm:flex-row sm:items-center">
+                        <div className="min-w-0 flex-1">
+                          <p className="truncate text-sm font-medium">
+                            {x.name} <span className="font-normal text-muted">&lt;{x.email}&gt;</span>
+                          </p>
+                          <p className="mt-0.5 flex flex-wrap gap-1.5">
+                            {x.active ? (
+                              <span className="chip border-emerald-200 bg-emerald-50 text-emerald-700">Verified</span>
+                            ) : (
+                              <span className="chip border-amber-200 bg-amber-50 text-amber-700">Waiting for code</span>
+                            )}
+                            {s.sender_email === x.email && <span className="chip border-brand-200 bg-brand-50 text-brand-700">Default</span>}
+                            {isWorkAddress(x.email) && <span className="chip border-red-200 bg-red-50 text-red-700">Blocked (work)</span>}
+                          </p>
+                        </div>
+                        {x.active ? s.sender_email !== x.email && !isWorkAddress(x.email) && <MakeDefaultButton email={x.email} /> : <VerifySenderForm id={x.id} />}
+                      </li>
+                    ))}
+                  </ul>
+                  <div className="mt-3">
+                    <AddSenderForm defaultName={s.sender_name} />
+                  </div>
+                </div>
+
+                {gmailSender && (
+                  <p className="rounded-xl bg-amber-50 px-3 py-2 text-xs leading-relaxed text-amber-900">
+                    <strong>Heads-up:</strong> Brevo can&apos;t send as a @{gmailSender[1]} address, so it swaps in its own address and keeps your name; replies still come to{" "}
+                    {s.sender_email}. A sender on your own domain (verified in Brevo with DKIM and DMARC) looks far more personal.
+                  </p>
+                )}
+                <p className="rounded-xl bg-canvas px-3 py-2 text-xs leading-relaxed text-muted">
+                  Brevo&apos;s acceptable use policy lists bulk job applications to companies among the uses it refuses, and it can suspend accounts without notice. Keep
+                  volume modest and write only to addresses founders published for applications.
+                </p>
+                {brevo.source === "app" && (
+                  <ServerButton action={disconnectBrevoAction} label="Disconnect Brevo" className="btn btn-ghost btn-danger" confirmText="Remove the Brevo key? Scheduled emails stay scheduled in Brevo." />
+                )}
+              </div>
+            ) : (
+              <div className="mt-5 space-y-4">
+                <ol className="space-y-2 text-sm">
+                  <li className="flex gap-2">
+                    <span className="grid h-5 w-5 shrink-0 place-items-center rounded-full bg-emerald-50 text-[12px] font-bold text-emerald-700">1</span>
+                    <span>
+                      Sign in or create a free account at{" "}
+                      <a className="font-medium text-brand-600 hover:underline" href="https://app.brevo.com" target="_blank" rel="noreferrer">
+                        app.brevo.com
+                      </a>
+                      .
+                    </span>
+                  </li>
+                  <li className="flex gap-2">
+                    <span className="grid h-5 w-5 shrink-0 place-items-center rounded-full bg-emerald-50 text-[12px] font-bold text-emerald-700">2</span>
+                    <span>
+                      Open{" "}
+                      <a className="font-medium text-brand-600 hover:underline" href="https://app.brevo.com/settings/keys/api" target="_blank" rel="noreferrer">
+                        SMTP &amp; API → API keys
+                      </a>
+                      , press <em>Generate a new API key</em> and copy it (Brevo shows it once).
+                    </span>
+                  </li>
+                  <li className="flex gap-2">
+                    <span className="grid h-5 w-5 shrink-0 place-items-center rounded-full bg-emerald-50 text-[12px] font-bold text-emerald-700">3</span>
+                    <span>
+                      Open{" "}
+                      <a className="font-medium text-brand-600 hover:underline" href="https://app.brevo.com/security/authorised_ips" target="_blank" rel="noreferrer">
+                        Security → Authorized IPs
+                      </a>{" "}
+                      and turn off <em>Block unknown IP addresses</em>. New Brevo accounts have it on, and this website&apos;s servers change address all the time.
+                    </span>
+                  </li>
+                  <li className="flex gap-2">
+                    <span className="grid h-5 w-5 shrink-0 place-items-center rounded-full bg-emerald-50 text-[12px] font-bold text-emerald-700">4</span>
+                    <span>Paste the key here and press Connect. Your account and senders load straight away.</span>
+                  </li>
+                </ol>
+                <ConnectKeyForm service="brevo" placeholder="xkeysib-…" />
+                <p className="text-xs text-muted">
+                  Brevo approves new accounts before they can send, and its free plan may add a small Brevo footer.
+                </p>
+              </div>
+            )}
+          </Card>
+        </AiSettings>
         {/* Gmail replies */}
         <Card className="p-5 sm:p-6 lg:col-span-2">
           <div className="flex items-start gap-3">

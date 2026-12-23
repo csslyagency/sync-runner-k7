@@ -88,7 +88,7 @@ export function NoteForm({ id }: { id: number }) {
   const [message, action, pending] = useActionState(addClientNoteAction.bind(null, here.id, id), null);
   return (
     <form action={action} className="space-y-2" key={message === "Added." ? Date.now() : "note"}>
-      <textarea name="note" rows={3} maxLength={4000} className="input" placeholder="What happened: a call, what they asked, what you agreed…" />
+      <textarea name="note" aria-label="Note" rows={3} maxLength={4000} className="input" placeholder="What happened: a call, what they asked, what you agreed…" />
       <div className="flex items-center gap-3">
         <button className="btn btn-sm" disabled={pending} aria-busy={pending || undefined}>
           {pending && <Spinner />}

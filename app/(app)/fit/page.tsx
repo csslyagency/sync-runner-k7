@@ -19,7 +19,7 @@ import { requireUser } from "@/lib/session";
 export const metadata = { title: "Best fit" };
 
 function Mark({ v }: { v: boolean | null }) {
-  if (v === null) return <span className="text-stone-300">—</span>;
+  if (v === null) return <span className="text-faint">–</span>;
   return v ? <span className="text-emerald-600">✓</span> : <span className="text-faint">✗</span>;
 }
 

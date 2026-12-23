@@ -83,9 +83,12 @@ function parse(sp: SP, listBy: "new" | "match"): JobFilters {
   };
 }
 
+/** What each list is for, for who can't see its first option. */
+const CHOICE: Record<string, string> = { where: "Where", mode: "Remote, hybrid or office", exp: "Years of experience", days: "Posted within", added: "Found within", min: "Lowest match score", source: "Source", only: "Only those that", sort: "Order" };
+
 function Choice({ name, value, options }: { name: string; value: string; options: string[][] }) {
   return (
-    <Select name={name} defaultValue={value} className="input sm:text-sm" aria-label={name}>
+    <Select name={name} defaultValue={value} className="input sm:text-sm" aria-label={CHOICE[name] ?? name}>
       {options.map(([v, l]) => (
         <option key={v} value={v}>
           {l}
@@ -199,7 +202,7 @@ export default async function JobsPage({ searchParams }: { searchParams: Promise
         <input type="hidden" name="tab" value={f.tab} />
         <div className="relative">
           <Icon name="search" className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-faint" />
-          <input name="q" defaultValue={f.q} placeholder="Search job titles and companies…" className="input pl-10" />
+          <input name="q" type="search" aria-label="Search job titles and companies" defaultValue={f.q} placeholder="Search job titles and companies…" className="input pl-10" />
         </div>
         <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
           <Choice name="where" value={f.where} options={WHERE} />

@@ -237,7 +237,7 @@ export function ExtensionSetup({ browsers, workspaces, here = 0, latest, perDay 
             Open <strong>brave://extensions</strong> (or <strong>chrome://extensions</strong>) in a new tab, switch on <strong>Developer mode</strong> (top right), click <strong>Load unpacked</strong> and choose the <strong>colddoor-extension</strong> folder. Then pin it
             from the puzzle-piece menu.
           </p>
-          <button type="button" className="mt-2 text-xs font-medium text-brand-600 hover:underline" onClick={() => copy("brave://extensions")}>
+          <button type="button" className="mt-1 py-1 text-xs font-medium text-brand-600 hover:underline" onClick={() => copy("brave://extensions")}>
             {copied === "brave://extensions" ? "Copied" : "Copy brave://extensions"}
           </button>
         </Step>

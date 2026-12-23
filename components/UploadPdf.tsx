@@ -12,7 +12,7 @@ export function UploadPdf({ kind, label, hint }: { kind: string; label: string; 
       <div className="text-sm font-semibold">{label}</div>
       <p className="mt-0.5 text-xs text-stone-500">{hint}</p>
       <div className="mt-3 flex flex-wrap items-center gap-2">
-        <input type="file" name="file" accept="application/pdf" className="text-xs file:mr-2 file:rounded-lg file:border file:border-stone-300 file:bg-white file:px-3 file:py-1.5" required />
+        <input type="file" name="file" accept="application/pdf" aria-label={label} className="text-xs file:mr-2 file:rounded-lg file:border file:border-stone-300 file:bg-white file:px-3 file:py-1.5" required />
         <button className="btn btn-primary" disabled={pending} aria-busy={pending || undefined}>
           {pending && <Spinner />}
           {pending ? "Reading…" : "Upload"}

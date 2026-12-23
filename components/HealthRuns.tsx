@@ -88,6 +88,7 @@ export function GapsChart({ runs, everyMinutes }: { runs: RunLine[]; everyMinute
   const barW = Math.max(3, Math.min(14, (plotW / DAY) * Math.max(12, everyMinutes) - 2));
   const ticks = Array.from({ length: Math.round(max / step) + 1 }, (_, i) => i * step);
   const clock = (ago: number) => new Date((now ?? 0) - ago * 60_000).toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit" });
+  const inTime = [...columns].sort((a, b) => b.ago - a.ago); // oldest first, as they stand from left to right
   const tip = columns.find((c) => c.key === hover) ?? null;
   const at = tip ? x(tip.ago) : 0;
   const beside = at > width / 2 ? { right: width - at + 14 } : { left: at + 14 };
@@ -103,11 +104,27 @@ export function GapsChart({ runs, everyMinutes }: { runs: RunLine[]; everyMinute
           <Icon name="alert" className="h-3.5 w-3.5" /> Failed or cut off
         </span>
       </div>
-      <div ref={box} className="relative mt-2" onPointerLeave={() => setHover(null)}>
+      <div
+        ref={box}
+        className="relative mt-2 rounded-xl"
+        role="group"
+        tabIndex={now === null ? undefined : 0}
+        aria-label={`Minutes between checks over the last 24 hours, meant to be every ${everyMinutes} minutes. ${runs.length} checks. Use the arrow keys to go through them; the table below has every number.`}
+        onKeyDown={(e) => {
+          const i = inTime.findIndex((c) => c.key === hover);
+          const to = { ArrowRight: Math.min(inTime.length - 1, i + 1), ArrowLeft: i < 0 ? inTime.length - 1 : Math.max(0, i - 1), Home: 0, End: inTime.length - 1 }[e.key];
+          if (e.key === "Escape") setHover(null);
+          if (to === undefined || !inTime[to]) return;
+          e.preventDefault();
+          setHover(inTime[to].key);
+        }}
+        onBlur={() => setHover(null)}
+        onPointerLeave={() => setHover(null)}
+      >
         {now === null ? (
           <div style={{ height: H }} />
         ) : (
-          <svg width={width} height={H} className="max-w-full" role="img" aria-label={`Minutes between checks over the last 24 hours, meant to be every ${everyMinutes} minutes. ${runs.length} checks. The table below lists them.`}>
+          <svg width={width} height={H} className="max-w-full" aria-hidden>
             {ticks.map((v) => (
               <g key={v}>
                 <line x1={pad.left} x2={width - pad.right} y1={y(v)} y2={y(v)} stroke={v === 0 ? "var(--viz-axis)" : "var(--viz-grid)"} strokeWidth={1} shapeRendering="crispEdges" />
@@ -147,13 +164,8 @@ export function GapsChart({ runs, everyMinutes }: { runs: RunLine[]; everyMinute
                 width={Math.max(12, barW)}
                 height={plotH}
                 fill="transparent"
-                tabIndex={0}
-                role="button"
-                aria-label={c.run ? `${clock(c.ago)}: ${minutes(c.gap)} after the one before, ${RUN_WORDS[c.run.status]}` : `${minutes(c.gap)} since the last one began`}
                 onPointerEnter={() => setHover(c.key)}
-                onFocus={() => setHover(c.key)}
-                onBlur={() => setHover(null)}
-                style={{ outline: "none", cursor: "default" }}
+                onPointerDown={() => setHover(c.key)}
               />
             ))}
           </svg>
@@ -170,6 +182,9 @@ export function GapsChart({ runs, everyMinutes }: { runs: RunLine[]; everyMinute
             )}
           </div>
         )}
+        <p className="sr-only" aria-live="polite">
+          {tip && (tip.run ? `${clock(tip.ago)}: ${minutes(tip.gap)} after the one before, ${RUN_WORDS[tip.run.status]}` : `${minutes(tip.gap)} since the last one began`)}
+        </p>
       </div>
     </div>
   );

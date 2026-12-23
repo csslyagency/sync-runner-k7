@@ -115,7 +115,7 @@ function guides(accounts: boolean): Guide[] {
       title: "Google sender (sends at the planned time)",
       icon: "clock",
       what: accounts
-        ? "A small script in your own Google account sends each email at its planned hour, from Google's servers. Without it, emails go out only when the hourly refresh runs."
+        ? "A small script in your own Google account sends each email at its planned hour, from Google's servers. Without it, emails go out only when a scheduled run comes by."
         : "A small script in your own Google account sends each email at its planned hour, from Google's servers, even when your computer is off.",
       facts: ["Free", "5–10 minutes", "Settings → Gmail → Google sender"],
       steps: [

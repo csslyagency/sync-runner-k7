@@ -22,7 +22,7 @@ const List = ({ children }: { children: React.ReactNode }) => <ul className="lis
 export default function PrivacyPage() {
   return (
     <div className="min-h-screen bg-canvas">
-      <div className="mx-auto max-w-2xl px-5 py-10 sm:py-14">
+      <main className="mx-auto max-w-2xl px-5 py-10 sm:py-14">
         <div className="flex items-center justify-between gap-4">
           <Link href="/login" aria-label="ColdDoor sign-in">
             <Logo size={32} />
@@ -188,7 +188,7 @@ export default function PrivacyPage() {
             Back to ColdDoor
           </Link>
         </p>
-      </div>
+      </main>
     </div>
   );
 }

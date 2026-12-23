@@ -96,7 +96,7 @@ export async function refreshStartupsAction(sources: Source[] = ["hn", "yc", "bo
     if (multiUser())
       throw new Error("Jobs are refreshed for every account through the day, and new matches arrive on their own.");
     if (isHosted())
-      throw new Error("The full refresh takes about 20 minutes, longer than Vercel allows. It runs on GitHub every hour and fills this same database.");
+      throw new Error("The full refresh takes about 20 minutes, longer than Vercel allows. It runs on GitHub by itself and fills this same database.");
     if (usingTurso()) {
       // Shared database: run the batched refresh script in the background (same as the daily schedule).
       const conn = db();
@@ -1171,7 +1171,7 @@ export async function saveAlertPrefsAction(_prev: string | null, form: FormData)
   if (next.maxYears < next.minYears) return "The most years can't be lower than the fewest.";
   saveAlertPrefs(next);
   refreshAll();
-  return next.on ? "Saved. New matches are sent with the next check (every hour)." : "Saved. Alerts are paused.";
+  return next.on ? "Saved. New matches are sent with the next check." : "Saved. Alerts are paused.";
 }
 
 export async function addWatchAction(_prev: string | null, form: FormData): Promise<string> {
@@ -1190,7 +1190,7 @@ export async function removeWatchAction(id: number): Promise<string> {
   return "Removed.";
 }
 
-/** Reads the companies you watch now and sends what matches (the hourly run does the same). */
+/** Reads the companies you watch now and sends what matches (each scheduled run does the same). */
 export async function checkAlertsNowAction(): Promise<string> {
   try {
     const boards = listWatched();

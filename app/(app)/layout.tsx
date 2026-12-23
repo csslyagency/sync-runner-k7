@@ -20,6 +20,11 @@ export default async function AppLayout({ children }: { children: React.ReactNod
   const workspaces = me ? workspacesOf(me.userId).map(({ id, kind, mode, name }) => ({ id, kind, mode, name })) : [];
   frameReady(); // the page's own queries can start
   return (
+    <>
+    {/* A page's answer arrives in one go, and is painted once, finished. Without this a slow phone paints the outline first and
+        React then holds the page back for 0.3 s. It waits for a mark that never comes, so until the answer has been read; browsers
+        that don't know the hint ignore it. */}
+    <link rel="expect" href="#read-to-the-end" blocking="render" />
     <AppChrome
       ai={st.gemini}
       mail={mail}
@@ -37,5 +42,6 @@ export default async function AppLayout({ children }: { children: React.ReactNod
     >
       {children}
     </AppChrome>
+    </>
   );
 }

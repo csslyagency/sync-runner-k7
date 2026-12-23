@@ -46,7 +46,7 @@ export function PasswordInput({
         aria-pressed={shown}
         title={shown ? "Hide" : "Show"}
         className={`absolute inset-y-0 right-1 my-auto grid h-9 w-10 place-items-center rounded-[10px] transition ${
-          dark ? "text-white/55 hover:bg-white/10 hover:text-white" : "text-faint hover:bg-black/[0.04] hover:text-ink"
+          dark ? "text-white/65 hover:bg-white/10 hover:text-white" : "text-faint hover:bg-black/[0.04] hover:text-ink"
         }`}
       >
         <Icon name={shown ? "eyeOff" : "eye"} className="h-[18px] w-[18px]" />
