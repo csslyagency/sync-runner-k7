@@ -200,7 +200,7 @@ export function sendingCapacity({ fresh = false }: { fresh?: boolean } = {}): Ca
   const paused = gmail ? gmailLimitUntil() : null;
   const q = db()
     .prepare(
-      `SELECT COALESCE(SUM(status IN ('draft','failed')), 0) AS review, COALESCE(SUM(${draftSql().approved}), 0) AS approved,
+      `SELECT COALESCE(SUM(${draftSql().toReview}), 0) AS review, COALESCE(SUM(${draftSql().approved}), 0) AS approved,
               COALESCE(SUM(status = 'scheduled' AND sent_at > ? AND sent_at <= ?), 0) AS planned, COALESCE(SUM(${draftSql().unsure}), 0) AS unsure
          FROM drafts WHERE status IN ('draft','failed','approved','scheduled','sending')`,
     )

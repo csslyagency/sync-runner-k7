@@ -594,6 +594,8 @@ test("Matches, the Dashboard, the menu, the Outbox, Replies and the Health page 
     assert.deepEqual([tabs.sent, tabs.drafts, tabs.approved, tabs.scheduled], [11, 4, 2, 2]);
     const menu = secrets.chromeStatus();
     assert.deepEqual([menu.toReview, menu.autopilot.scheduled], [4, 2]);
+    const panel = capacity.sendingCapacity({ fresh: true });
+    assert.deepEqual([panel.toReview, panel.approved], [4, 2]);
     const line = Object.fromEntries((await healthReport(me)).queues.map((q) => [q.label, q.count]));
     assert.equal(line["Emails to review"] + line["Failed, to look at again"] + line["Not sure they went out"], 4);
     assert.deepEqual([line["Approved, waiting for a time"], line.Planned], [2, 2]);
