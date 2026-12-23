@@ -170,11 +170,11 @@ The rules it follows: official feeds and APIs only, no more often than each asks
 - **How:** Its public job search. Its terms don't mention programs; robots.txt allows the address read.
 - **Access:** None
 - **Cost:** Free
-- **Limit:** None stated. It refuses after about ten quick requests, so ColdDoor asks once a second
+- **Limit:** None stated. It answers about ten requests from a server and refuses the rest, so ColdDoor makes nine at most and takes its searches in turn
 - **Keeping and showing:** Its terms allow use for finding and applying to jobs
 - **Credit:** Workable is named and the job page linked
 - **Applying:** On the employer's own page. The extension can fill the form in; a CAPTCHA and the decision to send stay with you.
-- **Tested:** All its searches on 23 Dec 2026, one request a second: 119 roles, none refused.
+- **Tested:** Read by the scheduled runs of 23 Dec 2026: about 32 developer roles each time, then refused. All 18 requests from a home connection: 119 roles.
 - **Read on 23 December 2026:** <https://jobs.workable.com/terms>, <https://jobs.workable.com/robots.txt>
 
 ### Arbeitnow

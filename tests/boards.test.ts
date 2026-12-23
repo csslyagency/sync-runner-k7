@@ -138,6 +138,19 @@ test("Himalayas: a short look stops where the last one was and closes nothing; t
   assert.equal(apply.apply_url, `${id("h1")}/apply`, "Apply uses their own link");
 });
 
+test("Workable: nine requests a look at most, all its searches in two looks, and a refusal keeps what came first", async () => {
+  answers["jobs.workable.com/api/v1/jobs"] = { body: { nextPageToken: "more", jobs: [] } };
+  await read(["workablejobs"]);
+  assert.equal(calls.length, 9);
+  assert.equal(new Set([...boards.workableTurn(0), ...boards.workableTurn(2 * HOUR)]).size, 6);
+  let n = 0;
+  answers["jobs.workable.com/api/v1/jobs"] = () => (++n > 4 ? { status: 429, body: "slow down" } : { body: { jobs: [{ id: `w${n}`, title: `Backend engineer ${n}`, url: `https://jobs.example.test/w${n}`, created: ago(HOUR), workplace: "remote", location: { countryName: "India" }, company: { title: `W ${n}` }, description: "Build things" }] } });
+  const { lines, outcomes } = await read(["workablejobs"]);
+  assert.equal(outcomes.get("workablejobs")!.error, "rate_limited");
+  assert.ok(lines.includes("Workable job search: failed (rate_limited) after 4 roles, 4 for developers"), lines.join("\n"));
+  assert.deepEqual(jobs(), ["w1", "w2", "w3", "w4"]);
+});
+
 test("a fault half-way keeps what came before it, and closes nothing", async () => {
   answers["himalayas.app/jobs/api/search"] = himalayas([["k1", HOUR], ["k2", 2 * HOUR]]);
   await read(["himalayas"]);
