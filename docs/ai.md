@@ -92,12 +92,22 @@ angle brackets taken apart, so a post can't close the block and speak as the app
 Each email and proposal is compared with your profile, resume and answers, and with the post:
 
 - figures (years, amounts, percentages, counts) that neither has;
-- skills the post asks for and your profile doesn't have, claimed as yours;
+- years of experience only the post has: under "5+ years", "I have 5 years" is held when your profile
+  says 2.5 ("almost two years" for 1.8 is fine);
+- what it says about you that your profile doesn't: a degree or certificate, a language, where you live,
+  the right to work, somewhere you worked, people you led, a title, a prize;
+- skills claimed as yours that your profile doesn't have, whether the post asks for them or not;
 - when you could start, when your profile doesn't say;
 - being sent by someone, or having spoken before;
 - promises: free work, guarantees, being there day and night;
 - links that aren't yours, or that the post planted;
 - a passage of the post repeated word for word; a note left in.
+
+What's said of *them* isn't a claim ("you run on Go"), and neither is what you say you lack ("I haven't
+used Go") or would like ("I'd love to help with the move to Go").
+
+Your years are your own answer on the Profile page or, without one, what the dates of your roles add
+up to. The AI is told that number, and its own reading of your resume can't make it more.
 
 Anything found: it's written again once, with the reasons. If something is still there, the email says
 **Check this first**, waits in To review, and is never approved by itself. The same goes for a plain

@@ -49,6 +49,7 @@ export function myFacts(p: Profile, s: Pick<Settings, "signature">): MyFacts {
       s.signature,
       p.email,
       answers.notice_period && `Notice period: ${answers.notice_period}`,
+      answers.work_authorization && `Where I may work: ${answers.work_authorization}`,
     ]
       .filter(Boolean)
       .join("\n"),

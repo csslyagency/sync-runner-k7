@@ -229,5 +229,12 @@ export function includes(name: string): string[] {
 /** Skills that can't be used without this one: React → Next.js, React Native. */
 export const builtOn = (name: string): string[] => SKILLS.filter((s) => includes(s.name).includes(name)).map((s) => s.name);
 
+/** The skills of the list a text names, with the words it names them by, and where. */
+export const skillsSaid = (text: string): { name: string; said: string; at: number }[] =>
+  SKILLS.flatMap((s) => {
+    const m = s.find.map((re) => re.exec(text)).find(Boolean);
+    return m ? [{ name: s.name, said: m[0], at: m.index }] : [];
+  });
+
 /** Every skill of the list a text names. */
 export const skillsIn = (text: string): string[] => SKILLS.filter((s) => s.find.some((re) => re.test(text))).map((s) => s.name);
