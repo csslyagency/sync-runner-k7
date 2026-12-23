@@ -1,14 +1,14 @@
-import Database from "libsql";
+import type Database from "libsql";
 import fs from "node:fs";
 import path from "node:path";
-import { db, now } from "../db";
+import { db, now, openDatabase } from "../db";
 import { isHosted } from "../hosted";
 import { getText } from "../http";
 import { pool, sleep, type RunLogger } from "../runner";
 import { decodeEntities, stripTags, truncate } from "../text";
 import { boardsIn, NOT_ROLE, parseDate, place, readBoard, ROLE, type Provider } from "./ats";
 import { classifyVisa, experienceAsk } from "./hn";
-import { robotsAllows } from "./jsonld";
+import { robotsAllows } from "../robots";
 import { upsertCompany, upsertJob } from "./store";
 
 /**
@@ -36,7 +36,7 @@ let conn: Conn | null = null;
 function state(): Conn {
   if (conn) return conn;
   fs.mkdirSync(path.dirname(STATE_PATH), { recursive: true });
-  conn = new Database(STATE_PATH);
+  conn = openDatabase(STATE_PATH);
   conn.exec(`
     CREATE TABLE IF NOT EXISTS boards (
       key TEXT PRIMARY KEY,

@@ -1,0 +1,135 @@
+import assert from "node:assert/strict";
+import path from "node:path";
+import { before, test } from "node:test";
+import type { RefreshOptions } from "../lib/refresh";
+import { DAY, HOUR, iso, throwawayAccounts } from "./helpers";
+
+// The scheduled refresh over three made-up accounts, with made-up jobs instead of real sources.
+const dir = throwawayAccounts();
+process.env.FOUNDERLINE_CATALOG_WORK = path.join(dir, "work", "catalog-work.db");
+const accounts = import("../lib/accounts");
+const refresh = import("../lib/refresh");
+const store = import("../lib/ingest/store");
+const tenant = import("../lib/tenant");
+const dbm = import("../lib/db");
+
+const urls = ["a", "b", "c"].map((n) => `file:${dir}/${n}.db`);
+const lines: string[] = [];
+type Collect = NonNullable<RefreshOptions["collect"]>;
+
+/** A made-up source that finds these jobs. */
+const finds = (...ids: string[]): Collect => async (_log, sources, { onSource } = {}) => {
+  const { upsertCompany, upsertJob } = await store;
+  for (const id of ids) {
+    const company_id = upsertCompany({ name: `Company ${id}`, website: `https://${id}.example.test`, domain: `${id}.example.test` });
+    upsertJob({ source: "ashby", source_id: id, company_id, title: `Engineer ${id}`, location: "Remote", remote: "Remote", visa: null, salary: null, experience: null, url: `https://${id}.example.test/job`, apply_url: null, text: "Build things with TypeScript.", posted_at: iso(Date.now() - HOUR), contact_emails: [], poster: null, board: `ashby:${id}` } as never);
+  }
+  onSource?.({ source: sources![0], startedAt: Date.now(), ms: 1, count: ids.length });
+  return `Made-up: ${ids.length} jobs`;
+};
+const run = async (o: RefreshOptions) => {
+  lines.length = 0;
+  const { refreshAll } = await refresh;
+  return refreshAll({ log: (l) => void lines.push(l), lookUp: { sites: async () => [], emails: async () => 0 }, sources: ["boards"], ...o });
+};
+const jobsOf = async (i: number): Promise<string[]> => {
+  const { listUsers, tenantOf } = await accounts;
+  const { runAs } = await tenant;
+  const { db } = await dbm;
+  const u = { ...listUsers()[i], db_url: urls[i] };
+  return runAs(tenantOf(u), () => (db().prepare("SELECT source_id FROM jobs WHERE closed_at IS NULL ORDER BY source_id").all() as { source_id: string }[]).map((r) => r.source_id));
+};
+const home = async (sql: string, ...args: unknown[]) => (await accounts).homeDb().prepare(sql).run(...(args as never[]));
+
+before(async () => {
+  for (const [i, url] of urls.entries())
+    await home("INSERT INTO users (email, name, role, password_hash, db_name, db_url, created_at) VALUES (?, ?, ?, 'none$google', ?, ?, ?)", `p${i}@example.test`, `Person ${i}`, i ? "member" : "admin", `fl-u-test${i}`, url, iso(Date.now()));
+  // the databases exist already, as they do for real accounts
+  const { listUsers, tenantOf } = await accounts;
+  const { runAs } = await tenant;
+  const { db } = await dbm;
+  for (const u of listUsers()) runAs(tenantOf(u), () => db());
+  runAs({ userId: 0, email: "c", name: "c", role: "admin", dbUrl: process.env.FOUNDERLINE_CATALOG_DB_URL!, secretMaterial: "c" }, () => db());
+});
+
+test("every account gets what the run found", async () => {
+  const r = await run({ collect: finds("j1", "j2") });
+  assert.deepEqual([r.status, r.accounts, r.jobs], ["done", { total: 3, updated: 3, failed: 0 }, 2]);
+  for (const i of [0, 1, 2]) assert.deepEqual(await jobsOf(i), ["j1", "j2"]);
+});
+
+test("an account whose database is away misses nothing: it catches up from its checkpoint", async () => {
+  await home("UPDATE users SET db_url = 'http://127.0.0.1:9/gone' WHERE id = 2");
+  const r = await run({ collect: finds("j3") });
+  assert.deepEqual([r.status, r.accounts], ["partial", { total: 3, updated: 2, failed: 1 }]);
+  assert.deepEqual(await jobsOf(0), ["j1", "j2", "j3"]);
+  assert.deepEqual(await jobsOf(1), ["j1", "j2"]);
+  assert.ok(lines.some((l) => l === "Account #2: failed (connection); it catches up next time"), lines.join("\n"));
+  await home("UPDATE users SET db_url = ? WHERE id = 2", urls[1]);
+  await home("UPDATE account_feeds SET filled_at = ?", iso(Date.now())); // so it isn't the daily look that mends it
+  const next = await run({ collect: finds() });
+  assert.equal(next.accounts.updated, 3);
+  assert.deepEqual(await jobsOf(1), ["j1", "j2", "j3"]);
+  assert.ok(lines.some((l) => /Account #2: 1 job .*1 earlier run caught up/.test(l)), lines.join("\n"));
+});
+
+test("a quick run that leaves the accounts for later loses nothing either", async () => {
+  process.env.FOUNDERLINE_READ_BUDGET = "0"; // this month's reads are used up
+  process.env.FOUNDERLINE_SKIP_IF_RECENT_MIN = "0";
+  try {
+    const quick = await run({ fast: true, sources: [], collect: finds("j4") });
+    assert.equal(quick.accounts.updated, 0);
+    assert.match(quick.message, /accounts at the next hourly pass \(reads budget\)/);
+    assert.ok(!(await jobsOf(0)).includes("j4"));
+    await run({ collect: finds() });
+    for (const i of [0, 1, 2]) assert.ok((await jobsOf(i)).includes("j4"), `account ${i}`);
+  } finally {
+    delete process.env.FOUNDERLINE_READ_BUDGET;
+    delete process.env.FOUNDERLINE_SKIP_IF_RECENT_MIN;
+  }
+});
+
+test("a killed run doesn't block the next one, and two never overlap", async () => {
+  const { takeLease } = await import("../lib/scheduler");
+  const held = takeLease("jobs-refresh", HOUR)!;
+  assert.equal((await run({ collect: finds("never") })).status, "skipped");
+  await home("UPDATE leases SET expires_at = ? WHERE name = 'jobs-refresh'", iso(Date.now() - 1)); // its worker was killed
+  assert.equal((await run({ collect: finds("j5") })).status, "done");
+  assert.ok((await jobsOf(2)).includes("j5"));
+  held.release();
+});
+
+test("once a day an account gets the open jobs it hasn't got; the rest of it stays as it is", async () => {
+  const { runAs } = await tenant;
+  const { db } = await dbm;
+  const { listUsers, tenantOf } = await accounts;
+  const me = tenantOf(listUsers()[0]);
+  runAs(me, () => {
+    db().exec("DELETE FROM jobs WHERE source_id = 'j2'");
+    db().exec(`UPDATE companies SET status = 'shortlisted', website = 'https://mine.example.test' WHERE name = 'Company j1'`);
+  });
+  await home("UPDATE account_feeds SET filled_at = ?", iso(Date.now() - 2 * DAY));
+  await run({ collect: finds() });
+  assert.ok((await jobsOf(0)).includes("j2"));
+  assert.ok(lines.some((l) => /Account #1: .*1 missing jobs filled in/.test(l)), lines.join("\n"));
+  const mine = runAs(me, () => db().prepare("SELECT status, website FROM companies WHERE name = 'Company j1'").get()) as { status: string; website: string };
+  assert.deepEqual([mine.status, mine.website], ["shortlisted", "https://mine.example.test"]);
+});
+
+test("one source's trouble doesn't stop the others", async () => {
+  const { refreshStartups } = await import("../lib/ingest");
+  const { sourceHealth, recentRuns } = await import("../lib/scheduler");
+  // the guard blocks the real site, so Hacker News can't be read here; the job APIs have no keys and answer at once
+  const r = await run({ sources: ["funding", "apis"], collect: refreshStartups });
+  assert.equal(r.accounts.updated, 3);
+  assert.ok(sourceHealth("jobs").has("apis"));
+  const failing: Collect = async (log, sources, o) => refreshStartups(log, sources, o);
+  await assert.rejects(run({ sources: ["hn"], collect: failing }), /No source could be read/);
+  assert.equal(sourceHealth("jobs").get("hn")?.failures, 1, "noted, so the Health page shows it and it rests");
+  const last = recentRuns("jobs")[0];
+  assert.deepEqual([last.status, last.finished_at !== null], ["failed", true]);
+});
+
+test("the public log names no company and no address", () => {
+  assert.ok(!lines.some((l) => /Company j\d|example\.test|@/.test(l)), lines.join("\n"));
+});

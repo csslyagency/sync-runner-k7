@@ -3,6 +3,7 @@
 import { useRouter } from "next/navigation";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { Spinner } from "./ui";
+import { whyNot } from "./why-not";
 
 interface Run {
   id: number;
@@ -74,7 +75,7 @@ export function RunButton({
         }
       }, 1500);
     } catch (e) {
-      setError(e instanceof Error ? e.message : String(e));
+      setError(whyNot(e));
     } finally {
       setStarting(false);
     }
@@ -98,7 +99,7 @@ export function RunButton({
       </button>
       {(run || error) && (
         <div className={`max-w-md text-xs ${variant ? "text-white/70" : "text-muted"}`}>
-          {error && <span className="text-red-700">{error}</span>}
+          {error && <span role="alert" className="text-red-700">{error}</span>}
           {run?.status === "running" && lastLine && <span>{lastLine}</span>}
           {run && run.status !== "running" && (
             <span className={run.status === "failed" ? "text-red-700" : "text-emerald-700"}>

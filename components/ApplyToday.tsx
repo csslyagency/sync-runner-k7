@@ -1,21 +1,28 @@
 "use client";
 
 import Link from "@/components/Link";
-import { useCallback, useEffect, useRef, useState, useTransition } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { addToApplyTodayAction, setAutoApplyAction, setJobMarkAction } from "@/app/actions";
 import type { ApplyItem } from "@/lib/apply-list";
 import type { JobMark } from "@/lib/jobs";
-import { BatchPanel, canBatch, StatusChip, useBatch, type BatchItem } from "./ApplyBatch";
+import { BatchPanel, canRetry, StatusChip, useBatch, type BatchItem } from "./ApplyBatch";
+import { ArrivedButtons } from "./DidItArrive";
 import { askExtension } from "./extension-bridge";
 import { useRefreshSoon } from "./refresh-soon";
 import { Avatar, Icon, Spinner } from "./ui";
+import { since, useExtension } from "./useExtension";
+import { useWho } from "./workspace-here";
+import { usePress } from "./press";
 
 const done = (m: JobMark | null) => m === "applied" || m === "interview" || m === "offer" || m === "rejected";
 
 function Row({ item, onApplied, extReady, filled, send }: { item: ApplyItem; onApplied: (delta: number) => void; extReady: boolean; filled: BatchItem | null; send: ReturnType<typeof useBatch>["send"] }) {
   const [mark, setMark] = useState<JobMark | null>(item.mark);
+  const who = useWho();
   const refreshSoon = useRefreshSoon();
   const [open, setOpen] = useState(false);
+  // Submit was pressed for it before, and nobody knows whether it arrived
+  const [asked, setAsked] = useState(item.open);
   // submitted from here (or on its page): it counts as applied, once
   const submitted = filled?.status === "submitted";
   const counted = useRef(done(item.mark));
@@ -24,11 +31,12 @@ function Row({ item, onApplied, extReady, filled, send }: { item: ApplyItem; onA
     counted.current = true;
     setMark("applied");
     onApplied(1);
-  }, [onApplied]);
+    refreshSoon(); // the counts at the top of the page follow
+  }, [onApplied, refreshSoon]);
   useEffect(() => {
     if (submitted) markSubmitted();
   }, [submitted, markSubmitted]);
-  const [pending, start] = useTransition();
+  const [pending, press] = usePress();
   const [busyKey, setBusyKey] = useState<"applied" | "skip" | null>(null);
   if (!pending && busyKey !== null) setBusyKey(null);
   const set = (key: "applied" | "skip", next: JobMark | null) => {
@@ -36,22 +44,21 @@ function Row({ item, onApplied, extReady, filled, send }: { item: ApplyItem; onA
     setMark(next);
     setBusyKey(key);
     if (done(next) !== done(prev)) onApplied(done(next) ? 1 : -1);
-    start(async () => {
-      try {
-        await setJobMarkAction(item.id, next);
-        refreshSoon();
-      } catch {
+    press(
+      () => setJobMarkAction(item.id, next).then(refreshSoon),
+      () => {
         setMark(prev);
         if (done(next) !== done(prev)) onApplied(done(next) ? -1 : 1);
-      }
-    });
+      },
+    );
   };
   if (mark === "hidden") return null;
   const applied = done(mark);
   const score = Math.max(0, Math.min(100, item.score ?? 0));
   // "Fill these for me" filled it: what to do with it shows under the row (answers wanted: open at once)
   const panel = filled && !applied && filled.status !== "submitted" ? filled : null;
-  const showPanel = panel !== null && (open || panel.status === "needs");
+  const showPanel = panel !== null && (open || panel.status === "needs" || panel.status === "unsure");
+  const inTheAir = asked && !applied && !filled;
   return (
     <li>
     <div className={`-mx-2 flex flex-col gap-3 rounded-xl px-2 py-3 transition-colors hover:bg-canvas sm:flex-row sm:items-center ${applied ? "opacity-70" : ""}`}>
@@ -80,12 +87,12 @@ function Row({ item, onApplied, extReady, filled, send }: { item: ApplyItem; onA
           {score}%
         </span>
       </div>
-      <div className="grid shrink-0 grid-cols-3 gap-2 sm:flex sm:items-center">
+      <div className="grid shrink-0 grid-cols-[1fr_1fr_1fr] gap-2 sm:flex sm:items-center">
         {panel ? (
           <button type="button" className="btn btn-sm btn-primary px-2 sm:px-3" aria-expanded={showPanel} onClick={() => setOpen((o) => !o)}>
-            {panel.status === "ready" ? "Review & submit" : panel.status === "needs" ? (showPanel ? "Answers below" : "Answer") : "Details"}
+            {panel.status === "ready" ? (panel.steps ? "Review" : "Review & submit") : panel.status === "needs" ? "Answers below" : panel.status === "unsure" ? "Say so below" : "Details"}
           </button>
-        ) : item.apply ? (
+        ) : inTheAir ? null : item.apply ? (
           <a
             className="btn btn-sm btn-primary px-2 sm:px-3"
             href={item.apply}
@@ -97,7 +104,7 @@ function Row({ item, onApplied, extReady, filled, send }: { item: ApplyItem; onA
               e.preventDefault();
               const url = item.apply;
               // the extension opens it and fills the form when it appears; a plain tab if it doesn't answer
-              void askExtension<{ ok?: boolean }>({ type: "colddoor-open", job: item.id, url }, 3000).then((r) => {
+              void askExtension<{ ok?: boolean }>({ type: "colddoor-open", job: item.id, url, who }, 3000).then((r) => {
                 if (!r?.ok) window.open(url, "_blank", "noopener");
               });
             }}
@@ -148,6 +155,19 @@ function Row({ item, onApplied, extReady, filled, send }: { item: ApplyItem; onA
         <StatusChip item={filled} />
       </div>
     )}
+    {inTheAir && (
+      <div className="-mt-1 mb-3 space-y-2 pl-2 sm:pl-12">
+        <p className="text-xs text-amber-800">Submit was pressed, and the site never said it got it. Did it arrive?</p>
+        <ArrivedButtons
+          job={item.id}
+          url={item.apply && /^https?:/i.test(item.apply) ? item.apply : null}
+          onSaid={(arrived) => {
+            setAsked(false);
+            if (arrived) markSubmitted();
+          }}
+        />
+      </div>
+    )}
     {showPanel && panel && <BatchPanel item={panel} send={send} onSubmitted={markSubmitted} />}
     </li>
   );
@@ -195,30 +215,17 @@ export function ApplyToday({
     });
   };
   const [today, setToday] = useState(appliedToday);
-  const [pending, start] = useTransition();
   const [note, setNote] = useState<string | null>(null);
-  const [extReady, setExtReady] = useState(false); // the extension is in this browser and connected
-  const [version, setVersion] = useState<string | undefined>(undefined);
-  const batchOk = extReady && canBatch(version);
-  const dailyOk = extReady && canBatch(version, 3); // the extension starts by itself from 1.3
+  const [pending, press] = usePress(setNote);
+  const ext = useExtension();
+  const extReady = extension && ext.ready; // it's in this browser, and connected to this account
+  const batchOk = extReady && since(ext.version, 4); // an older one can't be told what became of a press
   const batch = useBatch(batchOk);
   const [starting, setStarting] = useState(false);
-  useEffect(() => {
-    if (!extension) return;
-    let live = true;
-    void askExtension<{ installed?: boolean; connected?: boolean; version?: string }>({ type: "colddoor-ping" }, 2500).then((p) => {
-      if (!live) return;
-      setVersion(p?.version);
-      setExtReady(Boolean(p?.installed && p.connected));
-    });
-    return () => {
-      live = false;
-    };
-  }, [extension]);
   const countApplied = useCallback((d: number) => setToday((t) => Math.max(0, t + d)), []);
   const share = target > 0 ? Math.min(1, today / target) : 0;
   // every role on the list that isn't applied to, not already filled, and on a page the extension can open
-  const toFill = items.filter((i) => i.apply && /^https?:/i.test(i.apply) && !done(i.mark) && i.mark !== "hidden" && !(batch.items[i.id] && !(["failed", "closed"].includes(batch.items[i.id].status) || (batch.items[i.id].status === "blocked" && batch.items[i.id].reason !== "terms"))));
+  const toFill = items.filter((i) => i.apply && /^https?:/i.test(i.apply) && !done(i.mark) && i.mark !== "hidden" && !i.open && (!batch.items[i.id] || canRetry(batch.items[i.id])));
   const fillAll = async () => {
     setStarting(true);
     try {
@@ -229,11 +236,11 @@ export function ApplyToday({
     }
   };
   const ready = Object.values(batch.items).filter((i) => i.status === "ready").length;
-  const needs = Object.values(batch.items).filter((i) => i.status === "needs" || i.status === "page").length;
+  const needs = Object.values(batch.items).filter((i) => i.status === "needs" || i.status === "page" || i.status === "unsure").length;
   const more = () =>
-    start(async () => {
+    press(async () => {
       const n = await addToApplyTodayAction(5);
-      setNote(n ? null : "No more fresh roles to add right now. New ones arrive with every hourly refresh.");
+      setNote(n ? null : "No more fresh roles to add right now. New ones arrive through the day.");
     });
   return (
     <section className="card p-5 sm:p-6">
@@ -274,17 +281,19 @@ export function ApplyToday({
               <p className="text-sm font-semibold">Apply without opening each page</p>
               <p className="mt-0.5 text-xs leading-relaxed text-muted">
                 {batch.busy
-                  ? `The extension is opening the pages in the background and filling them: details, résumé and answers.${auto ? " Complete ones without a CAPTCHA are submitted." : ""} You can keep working.`
+                  ? `The extension is opening the pages in the background and filling them: details, résumé and answers.${auto ? " Complete ones are submitted where the site leaves room for that." : ""} You can keep working.`
                   : ready || needs
-                    ? `${ready ? `${ready} filled and ready to check` : ""}${ready && needs ? ", " : ""}${needs ? `${needs} need${needs === 1 ? "s" : ""} something from you` : ""}. ${auto ? "These wait for you: a CAPTCHA, an answer only you know, or something to check." : "Read each one below, then submit it with one click."}`
+                    ? `${ready ? `${ready} filled and ready to check` : ""}${ready && needs ? ", " : ""}${needs ? `${needs} need${needs === 1 ? "s" : ""} something from you` : ""}. ${auto ? "These wait for you: a CAPTCHA, an answer only you know, something to check, or a site where pressing Submit is yours." : "Read each one below, then submit it with one click."}`
                     : auto
-                      ? "The extension opens each page in the background, fills your details, attaches your résumé, answers the questions and submits it. Ones with a CAPTCHA or a missing answer wait for you here."
+                      ? "The extension opens each page in the background, fills your details, attaches your résumé and answers the questions. It submits the complete ones where the site's terms leave room for it; the rest wait for you here."
                       : "The extension opens each page in the background, fills your details, attaches your résumé and answers the questions. You check each one here and submit it with one click."}
               </p>
             </div>
-            {!extReady ? (
+            {ext.checking ? (
+              <Spinner />
+            ) : !extReady ? (
               <Link href="/settings#extension" className="btn btn-sm">
-                Open this in the browser with the extension
+                {ext.other ? "It's connected to another account: connect it here" : ext.installed ? "Connect the extension" : "Open this in the browser with the extension"}
               </Link>
             ) : !batchOk ? (
               <Link href="/settings#extension" className="btn btn-sm">
@@ -308,15 +317,16 @@ export function ApplyToday({
                 <input type="checkbox" className="mt-0.5 accent-brand-600" checked={sw.choose} onChange={(e) => save({ choose: e.target.checked })} />
                 <span>
                   <strong>Choose everything for me.</strong> Lists, tick boxes and Yes/No questions are answered from your résumé and profile, privacy boxes for the
-                  application are ticked, and &ldquo;prefer not to say&rdquo; is picked for personal questions you haven&apos;t answered. Statements that give rights
-                  away always wait for you, and so does anything the AI isn&apos;t sure of (you confirm it once).
+                  application are ticked, and &ldquo;prefer not to say&rdquo; is picked for personal questions you haven&apos;t answered. Your right to work, visas,
+                  legal statements and anything nobody is sure of always wait for you (you say it once).
                 </span>
               </label>
               <label className="flex items-start gap-2">
                 <input type="checkbox" className="mt-0.5 accent-brand-600" checked={sw.submit} onChange={(e) => save({ submit: e.target.checked })} />
                 <span>
-                  <strong>Submit by itself</strong> when nothing is missing and there&apos;s no CAPTCHA. AI answers go out without you reading them first; each job keeps a
-                  copy of what was sent.
+                  <strong>Submit by itself</strong> when nothing is missing and there&apos;s no CAPTCHA, on sites whose terms leave room for it (Greenhouse, Lever,
+                  SmartRecruiters and others: <Link href="/settings#extension" className="font-medium text-brand-700 hover:underline">the list</Link>). Answers written by the AI then go out without you
+                  reading them first; each job keeps a copy of what was sent, and only counts as applied once the site says it got it.
                 </span>
               </label>
               {(claudeReady || sw.claude) && (
@@ -334,7 +344,6 @@ export function ApplyToday({
                   type="checkbox"
                   className="mt-0.5 accent-brand-600"
                   checked={sw.daily}
-                  disabled={!dailyOk && !sw.daily}
                   onChange={(e) => save({ daily: e.target.checked })}
                 />
                 <span>
@@ -355,7 +364,6 @@ export function ApplyToday({
                     ))}
                   </select>
                   : the extension starts today&apos;s list by itself while this browser is open, with the switches above. Only jobs posted in the last week are on it.
-                  {!dailyOk && " Needs extension 1.3 or later: update it in Settings."}
                 </span>
               </div>
             </div>
@@ -370,7 +378,7 @@ export function ApplyToday({
           ))}
         </ul>
       ) : (
-        <p className="mt-4 text-sm text-muted">No fresh roles to suggest right now. New ones arrive with every hourly refresh; the Jobs page has everything.</p>
+        <p className="mt-4 text-sm text-muted">No fresh roles to suggest right now. New ones arrive through the day; the Jobs page has everything.</p>
       )}
 
       <div className="mt-4 flex flex-wrap items-center gap-2">

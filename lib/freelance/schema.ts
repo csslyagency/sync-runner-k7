@@ -1,9 +1,64 @@
-import { db } from "../db";
-import { tenantBag } from "../tenant";
+import { addColumns, columnsNow, db } from "../db";
+import { mailboxKey } from "../mailbox-key";
+import { noteMailboxSend } from "../mailbox-ledger";
+import { putSetting, setting } from "../settings";
+import { currentTenant, tenantBag } from "../tenant";
+import { Told } from "../told";
 
 /**
- * The Freelance & Contractor tables, made in a freelance workspace's own database the first time
- * it needs them (so Regular Jobs databases never get them). All additive.
+ * Columns that came after a table was first made. A new workspace's tables get them at once (more(),
+ * in SCHEMA); an older one's are altered. Nothing is ever renamed or dropped. No name may be an SQL
+ * word: Turso hands such a column back in capitals (tests/sql-names.test.ts).
+ */
+const ADDED: Record<string, Record<string, string>> = {
+  proposals: {
+    // 22 Dec (the mailbox): which address a proposal went from, and its Message-ID
+    sent_via: "TEXT",
+    message_id: "TEXT",
+    // 23 Dec (automation): written by itself, and why it waits for you; who gave the address (the
+    // post, or you); what to look at before it goes; whether your file goes along
+    auto: "INTEGER",
+    held: "TEXT",
+    to_by: "TEXT",
+    checks: "TEXT",
+    with_file: "INTEGER",
+  },
+  opportunities: {
+    // the shared pool (lib/freelance/pool.ts): what the listing said when it was last written down, so
+    // only a listing that really changed is written again; its Apply page, to know one opening on two
+    // sources; and when its source took it down
+    content_hash: "TEXT",
+    link_key: "TEXT",
+    closed_at: "TEXT",
+    // contractor and freelance work told apart (lib/freelance/kinds.ts): what you said this is, and
+    // when. What the rules made of it stays beside it, untouched.
+    kind_set: "TEXT",
+    kind_set_at: "TEXT",
+    // 23 Dec (matching): what the post says about the deal (lib/freelance/facts.ts, as JSON), whether
+    // you may take it and why not, what it asks for that you haven't named, and how much there was to go on
+    facts: "TEXT",
+    can: "TEXT",
+    can_why: "TEXT",
+    missing: "TEXT",
+    sure: "TEXT",
+  },
+  clients: { work: "TEXT", work_at: "TEXT" },
+  // you said there's nothing to answer
+  work_replies: { done_at: "TEXT" },
+  proposal_sends: {
+    // 23 Dec (answers): Gmail's number for its conversation ('' once looked for in vain), and since
+    // when answers to it are looked for
+    thread_ref: "TEXT",
+    watched_at: "TEXT",
+  },
+};
+
+const more = (table: string) => Object.entries(ADDED[table]).map(([name, type]) => `${name} ${type},`).join(" ");
+
+/**
+ * The tables of client work, made in a contractor or freelance workspace's own database the first
+ * time it needs them. A Regular Jobs database never gets them: asked for one there, this refuses.
+ * All additive.
  */
 const SCHEMA = `
 CREATE TABLE IF NOT EXISTS opportunities (
@@ -32,6 +87,7 @@ CREATE TABLE IF NOT EXISTS opportunities (
   status TEXT NOT NULL DEFAULT 'new' CHECK (status IN ('new', 'saved', 'dismissed', 'applied')),
   first_seen_at TEXT NOT NULL,
   updated_at TEXT NOT NULL,
+  ${more("opportunities")}
   UNIQUE (source, external_id)
 );
 CREATE INDEX IF NOT EXISTS opportunities_list ON opportunities (status, posted_at);
@@ -57,6 +113,7 @@ CREATE TABLE IF NOT EXISTS clients (
   remind_on TEXT,
   created_at TEXT NOT NULL,
   updated_at TEXT NOT NULL,
+  ${more("clients")}
   stage_at TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS clients_stage ON clients (stage, updated_at);
@@ -85,24 +142,183 @@ CREATE TABLE IF NOT EXISTS proposals (
   model TEXT,
   created_at TEXT NOT NULL,
   updated_at TEXT NOT NULL,
+  ${more("proposals")}
   sent_at TEXT
 );
 CREATE INDEX IF NOT EXISTS proposals_status ON proposals (status, updated_at);
 CREATE INDEX IF NOT EXISTS proposals_client ON proposals (client_id);
+
+-- what was approved to go, exactly as it was approved, and what became of it (lib/freelance/outbox.ts).
+-- The address, sender, text and file never change afterwards; only the state and its times do.
+CREATE TABLE IF NOT EXISTS proposal_sends (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  proposal_id INTEGER NOT NULL,
+  opportunity_id INTEGER,
+  client_id INTEGER,
+  channel TEXT NOT NULL,
+  state TEXT NOT NULL,
+  auto INTEGER NOT NULL DEFAULT 0,
+  mailbox TEXT,
+  mailbox_user INTEGER,
+  from_email TEXT,
+  from_name TEXT,
+  reply_to TEXT,
+  to_email TEXT,
+  to_key TEXT,
+  subject TEXT NOT NULL,
+  body TEXT NOT NULL,
+  file_ref TEXT,
+  file_name TEXT,
+  file_hash TEXT,
+  due_at TEXT,
+  due_why TEXT,
+  claim TEXT,
+  claimed_at TEXT,
+  message_id TEXT,
+  said TEXT,
+  error TEXT,
+  approved_at TEXT,
+  sent_at TEXT,
+  confirmed_at TEXT,
+  looked_at TEXT,
+  replied_at TEXT,
+  created_at TEXT NOT NULL,
+  ${more("proposal_sends")}
+  updated_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS proposal_sends_queue ON proposal_sends (state, due_at);
+CREATE INDEX IF NOT EXISTS proposal_sends_proposal ON proposal_sends (proposal_id);
+-- a proposal is on its way once, and a person is written to once
+CREATE UNIQUE INDEX IF NOT EXISTS proposal_sends_live ON proposal_sends (proposal_id)
+  WHERE state IN ('scheduled', 'sending', 'unknown', 'accepted', 'confirmed', 'manual', 'submitted');
+CREATE UNIQUE INDEX IF NOT EXISTS proposal_sends_person ON proposal_sends (to_key)
+  WHERE to_key IS NOT NULL AND state IN ('scheduled', 'sending', 'unknown', 'accepted', 'confirmed', 'manual', 'submitted', 'bounced');
+
+-- answers to what was sent (lib/freelance/replies.ts): a short preview of each, never a mailbox. One that
+-- isn't an answer after all, or that you removed, keeps only its key, so it isn't taken in again.
+CREATE TABLE IF NOT EXISTS work_replies (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  message_key TEXT NOT NULL UNIQUE,
+  message_id TEXT,
+  send_id INTEGER,
+  found_in TEXT,
+  matched_by TEXT NOT NULL,
+  maybe TEXT NOT NULL DEFAULT '[]',
+  from_email TEXT NOT NULL DEFAULT '',
+  from_name TEXT NOT NULL DEFAULT '',
+  subject TEXT NOT NULL DEFAULT '',
+  snippet TEXT,
+  kind TEXT NOT NULL,
+  kind_by TEXT NOT NULL DEFAULT 'rules',
+  at TEXT NOT NULL,
+  seen_at TEXT,
+  answered_at TEXT,
+  ${more("work_replies")}
+  moved_from TEXT,
+  trimmed_at TEXT,
+  dropped_at TEXT,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS work_replies_at ON work_replies (at);
+CREATE INDEX IF NOT EXISTS work_replies_send ON work_replies (send_id);
+
+-- what the automation did each day (UTC), for its page
+CREATE TABLE IF NOT EXISTS work_days (
+  day TEXT PRIMARY KEY,
+  runs INTEGER NOT NULL DEFAULT 0,
+  fits INTEGER NOT NULL DEFAULT 0,
+  drafted INTEGER NOT NULL DEFAULT 0,
+  held INTEGER NOT NULL DEFAULT 0,
+  planned INTEGER NOT NULL DEFAULT 0,
+  sent INTEGER NOT NULL DEFAULT 0,
+  trial INTEGER NOT NULL DEFAULT 0,
+  failed INTEGER NOT NULL DEFAULT 0,
+  unsure INTEGER NOT NULL DEFAULT 0
+);
 `;
+
+/** After the columns exist. Chosen from the query plans of the pass (docs/freelance-pipeline.md). */
+/** What each source brought, day by day (UTC): counted as it arrives, because listings nobody used are deleted later. */
+const ARRIVALS = `CREATE TABLE IF NOT EXISTS arrivals (
+  day TEXT NOT NULL,
+  source TEXT NOT NULL,
+  n INTEGER NOT NULL,
+  PRIMARY KEY (day, source)
+)`;
+
+const INDEXES = `
+CREATE INDEX IF NOT EXISTS opportunities_link ON opportunities (link_key) WHERE link_key IS NOT NULL;
+CREATE INDEX IF NOT EXISTS opportunities_expires ON opportunities (expires_at) WHERE expires_at IS NOT NULL;
+`;
+
+/**
+ * What was sent before proposal_sends existed gets its row there. Adds only: one that has a row is
+ * left alone, so it can stop half-way and run again.
+ */
+function fillSends(c: ReturnType<typeof db>): void {
+  c.exec(`INSERT INTO proposal_sends (proposal_id, opportunity_id, client_id, channel, state, mailbox, from_email, to_email, subject, body, message_id, approved_at, sent_at, created_at, updated_at)
+    SELECT p.id, p.opportunity_id, p.client_id, p.channel, CASE WHEN p.sent_via IS NULL THEN 'manual' ELSE 'accepted' END,
+           CASE WHEN p.sent_via LIKE 'personal:%' THEN 'personal' WHEN p.sent_via LIKE 'business:%' THEN 'business' END,
+           CASE WHEN instr(p.sent_via, ':') > 0 THEN substr(p.sent_via, instr(p.sent_via, ':') + 1) END,
+           p.to_email, p.subject, p.body, p.message_id, p.sent_at, p.sent_at, COALESCE(p.sent_at, p.updated_at), p.updated_at
+      FROM proposals p WHERE p.status = 'sent' AND NOT EXISTS (SELECT 1 FROM proposal_sends s WHERE s.proposal_id = p.id)`);
+  const open = c.prepare("SELECT id, from_email, to_email, sent_at, message_id FROM proposal_sends WHERE to_key IS NULL AND to_email IS NOT NULL AND channel = 'email' AND state <> 'dryrun' ORDER BY id").all() as {
+    id: number;
+    from_email: string | null;
+    to_email: string;
+    sent_at: string | null;
+    message_id: string | null;
+  }[];
+  const space = currentTenant()?.workspace?.id ?? 0;
+  for (const r of open) {
+    // the first email to a person carries their key; a second one from before this rule keeps none
+    c.prepare("UPDATE OR IGNORE proposal_sends SET to_key = ? WHERE id = ?").run(mailboxKey(r.to_email), r.id);
+    if (r.from_email && r.sent_at) noteMailboxSend(`w${space}:${r.id}`, { from: r.from_email, to: r.to_email, at: r.sent_at, state: "sent", messageId: r.message_id });
+  }
+}
+
+/** Bump when SCHEMA, ADDED or INDEXES change: a workspace that has this version skips the checks. */
+const FREELANCE_SCHEMA_VERSION = "8";
 
 type Bag = { __flFreelanceReady?: boolean };
 
-/** This freelance workspace's database, with its tables. */
+/** Work for a contractor or freelance workspace was about to run on a job search's data. */
+export class NotClientWorkError extends Told {
+  constructor() {
+    super("That belongs to a contractor or freelance workspace, not to Regular Jobs.");
+  }
+}
+
+function clientWorkOnly(): void {
+  const t = currentTenant();
+  if (t && t.workspace?.kind !== "freelance") throw new NotClientWorkError();
+}
+
+/** Saves a setting of client work (its profile, mailbox, searches…): never among a job search's. */
+export function putWorkSetting(key: string, value: string): void {
+  clientWorkOnly();
+  putSetting(key, value);
+}
+
+/** This workspace's database, with its tables. */
 export function freelanceDb() {
+  clientWorkOnly();
   const c = db();
   const bag = tenantBag<Bag>();
   if (!bag.__flFreelanceReady) {
-    c.exec(SCHEMA);
-    // added 22 Dec (the mailbox): which address a proposal went from, and its Message-ID
-    const cols = new Set((c.prepare("PRAGMA table_info(proposals)").all() as { name: string }[]).map((x) => x.name));
-    if (!cols.has("sent_via")) c.exec("ALTER TABLE proposals ADD COLUMN sent_via TEXT");
-    if (!cols.has("message_id")) c.exec("ALTER TABLE proposals ADD COLUMN message_id TEXT");
+    if (setting("freelance_schema") !== FREELANCE_SCHEMA_VERSION) {
+      c.exec(SCHEMA);
+      const have = columnsNow(c);
+      for (const [table, columns] of Object.entries(ADDED)) addColumns(c, table, columns, have(table));
+      c.exec(INDEXES);
+      c.exec(ARRIVALS);
+      // from before anything was counted: the listings that are still here
+      c.exec("INSERT OR IGNORE INTO arrivals (day, source, n) SELECT substr(first_seen_at, 1, 10), source, COUNT(*) FROM opportunities GROUP BY 1, 2");
+      if (!setting("arrivals_since")) putSetting("arrivals_since", new Date().toISOString());
+      fillSends(c);
+      putSetting("freelance_schema", FREELANCE_SCHEMA_VERSION);
+    }
     bag.__flFreelanceReady = true;
   }
   return c;

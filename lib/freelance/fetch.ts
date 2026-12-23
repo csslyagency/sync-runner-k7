@@ -4,6 +4,8 @@
  * as plain text, shown as text, and never followed as an instruction.
  */
 
+import { readBody, UA } from "../http";
+
 export interface Budget {
   min: number | null;
   max: number | null;
@@ -34,8 +36,8 @@ export interface Found {
   budget: Budget | null;
 }
 
-export const UA = "ColdDoor/1.0 (job discovery; https://colddoor.vercel.app)";
 const TEXT_MAX = 4000;
+const MOST = 40_000_000; // bytes of one answer
 
 /** Tests point every source at a local stand-in: https://host/path → $BASE/host/path. */
 export function address(url: string): string {
@@ -45,10 +47,56 @@ export function address(url: string): string {
   return `${base}/${u.host}${u.pathname}${u.search}`;
 }
 
-export async function get(url: string, kind: "json" | "text"): Promise<unknown> {
-  const r = await fetch(address(url), { headers: { "User-Agent": UA, Accept: kind === "json" ? "application/json" : "application/rss+xml, text/xml" }, signal: AbortSignal.timeout(25_000) });
-  if (!r.ok) throw new Error(`${new URL(url).host} answered ${r.status}`);
-  return kind === "json" ? r.json() : r.text();
+/** What went wrong with a source, as a short code that's safe for the public run log. */
+export type SourceCode = `http_${number}` | "rate_limited" | "timeout" | "network" | "format" | "not_ready" | "other";
+
+export class SourceError extends Error {
+  constructor(
+    message: string,
+    readonly code: SourceCode,
+    /** how long the source asks to be left alone (its Retry-After) */
+    readonly retryAfterMs: number | null = null,
+  ) {
+    super(message);
+  }
+}
+
+export function sourceCode(err: unknown): SourceCode {
+  if (err instanceof SourceError) return err.code;
+  if (err instanceof SyntaxError) return "format";
+  const text = err instanceof Error ? `${err.name} ${err.message} ${(err.cause as Error | undefined)?.message ?? ""}` : "";
+  if (/TimeoutError|timed? ?out/i.test(text)) return "timeout";
+  if (/fetch failed|ECONN|ENOTFOUND|EAI_AGAIN|socket|network/i.test(text)) return "network";
+  return "other";
+}
+
+/** Retry-After in seconds or as a date; between a minute and a day. */
+export function retryAfter(value: string | null, at = Date.now()): number | null {
+  if (!value?.trim()) return null;
+  const ms = /^\d+$/.test(value.trim()) ? Number(value) * 1000 : Date.parse(value) - at;
+  return Number.isFinite(ms) ? Math.min(86_400_000, Math.max(60_000, ms)) : null;
+}
+
+/** `body`: posted as JSON. A long thread takes its time: `timeoutMs`. */
+export async function get(url: string, kind: "json" | "text", { body, timeoutMs = 25_000 }: { body?: object; timeoutMs?: number } = {}): Promise<unknown> {
+  const host = new URL(url).host; // all an error ever names: some addresses hold a key
+  const r = await fetch(address(url), {
+    headers: { "User-Agent": UA, Accept: kind === "json" ? "application/json" : "application/rss+xml, text/xml", ...(body && { "content-type": "application/json" }) },
+    ...(body && { method: "POST", body: JSON.stringify(body) }),
+    signal: AbortSignal.timeout(timeoutMs),
+  });
+  if (r.status === 429) throw new SourceError(`${host} asks to be read less often`, "rate_limited", retryAfter(r.headers.get("retry-after")));
+  if (!r.ok) throw new SourceError(`${host} answered ${r.status}`, `http_${r.status}`, r.status === 503 ? retryAfter(r.headers.get("retry-after")) : null);
+  const { text, whole } = await readBody(r, MOST);
+  if (!whole) throw new SourceError(`${host} sent more than ColdDoor reads`, "format");
+  return kind === "json" ? JSON.parse(text) : text;
+}
+
+/** Jobicy asks automated readers to keep off the start of the hour: waits until its first minute is over. */
+export async function offTheHour(at = new Date()): Promise<void> {
+  const s = at.getUTCMinutes() * 60 + at.getUTCSeconds();
+  const left = s < 75 ? 75 - s : s > 3585 ? 3675 - s : 0;
+  if (left && !process.env.COLDDOOR_FREELANCE_TEST_BASE) await new Promise((r) => setTimeout(r, left * 1000));
 }
 
 const ENTITIES: Record<string, string> = { amp: "&", lt: "<", gt: ">", quot: '"', apos: "'", nbsp: " ", "#39": "'", "#x27": "'", "#x2F": "/", "#47": "/" };
@@ -178,6 +226,7 @@ interface JobicyJob {
 }
 
 export async function fromJobicy(): Promise<Found[]> {
+  await offTheHour();
   const data = (await get("https://jobicy.com/api/jobs?count=100&type=contract", "json")) as { jobs?: JobicyJob[] };
   return (data.jobs ?? []).flatMap((j) => {
     const url = httpUrl(j.url);
@@ -368,15 +417,18 @@ export async function fromHackerNews(): Promise<Found[]> {
  * of the job catalogue, so it costs no database reads. A role counts when its board labels it
  * ("Employment type: Contract") or its title says so; everything else on a board is full-time.
  */
+const BOARD_DAYS = 14;
+// (turbopackIgnore: without it the build ships the whole project inside every page's function)
+const catalogueCopy = () => process.env.FOUNDERLINE_CATALOG_WORK?.trim() || `${/*turbopackIgnore: true*/ process.cwd()}/data/catalog-work.db`;
 export async function fromCompanyBoards(): Promise<Found[]> {
-  const file = process.env.FOUNDERLINE_CATALOG_WORK?.trim() || `${process.cwd()}/data/catalog-work.db`;
+  const file = catalogueCopy();
   const fs = await import("node:fs");
-  if (!fs.existsSync(file)) throw new Error("the job catalogue's copy isn't here this run (the refresh skipped)");
-  const { default: Database } = await import("libsql");
+  if (!fs.existsSync(/*turbopackIgnore: true*/ file)) throw new SourceError("the job catalogue's copy isn't here this run (the refresh skipped)", "not_ready");
+  const { openDatabase } = await import("../db");
   const { ATS_SOURCE_LIST } = await import("../sources");
-  const conn = new Database(file, { readonly: true } as never);
+  const conn = openDatabase(file, { readonly: true });
   try {
-    const since = new Date(Date.now() - 14 * 86_400_000).toISOString();
+    const since = new Date(Date.now() - BOARD_DAYS * 86_400_000).toISOString();
     const sources = ATS_SOURCE_LIST.map(() => "?").join(",");
     const rows = conn
       .prepare(
@@ -414,7 +466,7 @@ export async function fromCompanyBoards(): Promise<Found[]> {
           title: plainText(r.title, 200),
           client: plainText(r.company ?? "", 120),
           text: plainText(r.text.replace(/^Employment type: [^\n]+\n*/, "")),
-          postedAt: r.posted_at ?? r.created_at,
+          postedAt: r.posted_at, // never when ColdDoor found it: a board without dates stays "time unknown"
           expiresAt: null,
           employment: label,
           tags: [],
@@ -423,6 +475,21 @@ export async function fromCompanyBoards(): Promise<Found[]> {
         },
       ];
     });
+  } finally {
+    conn.close();
+  }
+}
+
+/** Board roles taken down in the last month, by the same ids: the catalogue notes when a role leaves its board. */
+export async function closedOnCompanyBoards(): Promise<string[]> {
+  const { openDatabase } = await import("../db");
+  const { ATS_SOURCE_LIST } = await import("../sources");
+  const conn = openDatabase(catalogueCopy(), { readonly: true });
+  try {
+    const rows = conn
+      .prepare(`SELECT source || ':' || source_id AS id FROM jobs WHERE closed_at > ? AND source IN (${ATS_SOURCE_LIST.map(() => "?").join(",")})`)
+      .all(new Date(Date.now() - 32 * 86_400_000).toISOString(), ...ATS_SOURCE_LIST) as { id: string }[];
+    return rows.map((r) => r.id);
   } finally {
     conn.close();
   }

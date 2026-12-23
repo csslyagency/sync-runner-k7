@@ -17,7 +17,7 @@
   /* neutrals, slightly cool */
   --color-ink: #12111a;
   --color-muted: #5d5a6e;
-  --color-faint: #9794a8;
+  --color-faint: #6e6b80; /* small print, still 4.5:1 on white and on the page */
   --color-line: #e9e7f1;
   --color-canvas: #f7f6fb;
   --color-night: #0c0b14;
@@ -39,6 +39,16 @@
 
 :root {
   color-scheme: light;
+  /* charts: one set for the whole app, checked for colour-blind readers on white and on the dark card (theme-dark.css) */
+  --viz-1: #257de0;
+  --viz-2: #f47230;
+  --viz-3: #00b894;
+  --viz-4: #f2a600;
+  --viz-critical: #dc3c3d;
+  --viz-ink: var(--color-ink);
+  --viz-ink-2: var(--color-muted);
+  --viz-grid: var(--color-line);
+  --viz-axis: #c2c0cc;
 }
 
 html {
@@ -253,14 +263,14 @@ h3 {
   .btn-primary {
     color: #fff;
     border-color: transparent;
-    background: linear-gradient(180deg, #7d66ff 0%, #5b42f3 100%);
+    background: linear-gradient(180deg, #7259ff 0%, #5b42f3 100%); /* white on it: 4.5:1 or more all the way */
     box-shadow:
       0 1px 0 rgba(255, 255, 255, 0.28) inset,
       0 0 0 1px rgba(74, 51, 212, 0.9),
       0 8px 20px -8px rgba(91, 66, 243, 0.65);
   }
   .btn-primary:hover {
-    background: linear-gradient(180deg, #7259ff 0%, #4a33d4 100%);
+    background: linear-gradient(180deg, #674dfa 0%, #4a33d4 100%);
     border-color: transparent;
     box-shadow:
       0 1px 0 rgba(255, 255, 255, 0.28) inset,
@@ -358,13 +368,26 @@ h3 {
   .input::placeholder {
     color: var(--color-faint);
   }
+  /* the button inside a file field */
+  ::file-selector-button {
+    height: 2rem;
+    margin-right: 0.75rem;
+    border: 1px solid var(--color-line);
+    border-radius: 0.5rem;
+    padding: 0 0.75rem;
+    background: #fff;
+    color: var(--color-ink);
+    font-size: 0.8125rem;
+    font-weight: 600;
+    cursor: pointer;
+  }
   .input:focus {
     outline: none;
     border-color: var(--color-brand-400);
     box-shadow: 0 0 0 4px var(--color-brand-100);
   }
   .input:disabled {
-    background: #faf9fd;
+    background-color: #faf9fd;
     color: var(--color-muted);
   }
   .label {

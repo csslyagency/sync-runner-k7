@@ -1,5 +1,7 @@
 # Pipeline upgrades (branch `feat/pipeline-upgrades`, 17 Dec 2026)
 
+*Kept as history: all of this was merged and is live. What came after it is in the other files here.*
+
 Additive changes to ColdDoor's job pipeline: latest jobs first, address checks before sending,
 two more sending modes, configurable LinkedIn searches and a pipeline view on the Dashboard.
 Nothing existing was removed; no database schema changed.
@@ -54,6 +56,10 @@ Changed: `lib/drafts.ts`, `lib/mailer.ts`, `lib/autopilot.ts`, `lib/gas.ts`, `li
   in Admin, or `GOOGLE_CLIENT_ID` / `GOOGLE_CLIENT_SECRET` if set.
 
 ## 5. Sources and integrations
+
+As of 17 December 2026. The list as it is now, with what each platform allows, is
+[sources.md](sources.md): since 22 December YC's pages, Remotive, Google News, Inc42 and Crunchbase
+News are no longer read.
 
 Supported (unchanged): Hacker News "Who is hiring?", YC, Himalayas, RemoteOK, Remotive, We Work
 Remotely, Jobicy, Working Nomads, Arbeitnow, 4 Day Week, Workable search, Adzuna/Jooble (with

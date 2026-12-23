@@ -1,6 +1,7 @@
 import { after } from "next/server";
 import { db, now } from "./db";
 import { currentTenant, runAs, tenantBag } from "./tenant";
+import { Told } from "./told";
 
 /**
  * Long jobs (pulling startups, scoring, drafting, sending) run inside the local
@@ -27,6 +28,12 @@ export function isRunning(kind: string): boolean {
   return active().has(kind);
 }
 
+/**
+ * Still at work: it stamped itself in the last five minutes. Rows without a stamp (made before
+ * stamps, or by the Mac's old scripts) count as running for three hours, as they always did.
+ */
+export const STILL_RUNNING = "status = 'running' AND (julianday(beat_at) > julianday('now', '-5 minutes') OR (beat_at IS NULL AND julianday(started_at) > julianday('now', '-3 hours')))";
+
 export function startRun(kind: string, task: (log: RunLogger) => Promise<string | void>): number {
   const conn = db();
   if (active().has(kind)) {
@@ -37,17 +44,18 @@ export function startRun(kind: string, task: (log: RunLogger) => Promise<string 
   }
   // Another process (the daily schedule, or the app) may be doing the same job right now.
   const elsewhere = conn
-    .prepare("SELECT id, started_at FROM runs WHERE kind = ? AND status = 'running' AND julianday(started_at) > julianday('now', '-3 hours') ORDER BY id DESC LIMIT 1")
+    .prepare(`SELECT id, started_at FROM runs WHERE kind = ? AND ${STILL_RUNNING} ORDER BY id DESC LIMIT 1`)
     .get(kind) as { id: number; started_at: string } | undefined;
   const label: Record<string, string> = { ingest: "refresh", send: "send", draft: "drafting run", score: "scoring run", enrich: "email search", analyze: "profile read-out", tailor: "resume tailoring", autopilot: "morning autopilot", rewrite: "Gemini rewrite" };
   if (elsewhere) {
     // minutes, not a clock time: the server's clock is UTC, not the reader's time zone
     const mins = Math.max(0, Math.round((Date.now() - Date.parse(elsewhere.started_at)) / 60_000));
-    throw new Error(`A ${label[kind] ?? kind} is already running (started ${mins < 1 ? "just now" : `${mins} min ago`}). Wait for it to finish.`);
+    throw new Told(`A ${label[kind] ?? kind} is already running (started ${mins < 1 ? "just now" : `${mins} min ago`}). Wait for it to finish.`);
   }
-  // Rows left "running" by a crash or restart more than 3 hours ago are closed.
+  // Rows left "running" by a crash or restart are closed.
   conn.prepare("UPDATE runs SET status = 'failed', message = 'Interrupted (server restarted)', finished_at = ? WHERE kind = ? AND status = 'running'").run(now(), kind);
-  const id = Number((conn.prepare("INSERT INTO runs (kind, started_at) VALUES (?, ?) RETURNING id").get(kind, now()) as { id: number }).id);
+  const at = now();
+  const id = Number((conn.prepare("INSERT INTO runs (kind, started_at, beat_at) VALUES (?, ?, ?) RETURNING id").get(kind, at, at) as { id: number }).id);
   // statements go through db() each time, so a dropped database session is replaced instead of failing the run
   const log: RunLogger = (line) => {
     const stamp = new Date().toISOString().slice(11, 19);
@@ -63,6 +71,18 @@ export function startRun(kind: string, task: (log: RunLogger) => Promise<string 
   const bound = <T>(fn: () => T): T => (owner ? runAs(owner, fn) : fn());
   const activeSet = active();
   const work = () => bound(async () => {
+    const beat = setInterval(
+      () =>
+        bound(() => {
+          try {
+            db().prepare("UPDATE runs SET beat_at = ? WHERE id = ?").run(now(), id);
+          } catch {
+            // the next one will do
+          }
+        }),
+      60_000,
+    );
+    beat.unref();
     try {
       const message = (await task(log)) || "Done";
       db().prepare("UPDATE runs SET status = 'done', message = ?, finished_at = ? WHERE id = ?").run(message, now(), id);
@@ -71,6 +91,7 @@ export function startRun(kind: string, task: (log: RunLogger) => Promise<string 
       log(`ERROR ${message}`);
       db().prepare("UPDATE runs SET status = 'failed', message = ?, finished_at = ? WHERE id = ?").run(message, now(), id);
     } finally {
+      clearInterval(beat);
       activeSet.delete(kind);
     }
   });

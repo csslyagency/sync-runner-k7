@@ -4,39 +4,44 @@
  */
 
 import { revalidatePath } from "next/cache";
-import { aiReady, analyzeProfile, applyKit, FREE_MODELS, interviewPrep, listModelsFor, rewriteLinkedIn, testClaude, testGemini, type ApplyKit, type InterviewPrep, type LinkedInRewrite, explainKeyError } from "@/lib/ai";
+import { aiReady, analyzeProfile, applyKit, type ApplyKit, inPlainWords, interviewPrep, type InterviewPrep, type LinkedInRewrite, rewriteLinkedIn } from "@/lib/ai";
+import { noteAiChange } from "@/lib/ai-usage";
 import { ANSWER_LABELS, cachedAi, jobDetail, saveAi, saveAnswers, setJobMark, type ApplyAnswers, type JobMark } from "@/lib/jobs";
 import { cachedSenders, checkKey, clearBrevoCache, createSender, refreshBrevo, validateSender } from "@/lib/brevo";
 import { getSecret, setSecret } from "@/lib/secrets";
-import { checkClaudeKey, CLAUDE_LIMIT_MAX, CLAUDE_MODELS, CLAUDE_MONTHLY_MAX, claudeKeyModels, DEFAULT_CLAUDE_MODEL } from "@/lib/claude";
 import { removeResumeVersion, saveResumeVersion, VERSION_LABELS, type ResumeChoice } from "@/lib/resume-versions";
 import type { Variant } from "@/lib/resume";
 import { testAdzuna, testJooble } from "@/lib/ingest/apis";
 import { putFile } from "@/lib/files";
 import { keywordDemand } from "@/lib/fit";
-import { pdfText } from "@/lib/pdftext";
+import { PDF_PAGES, pdfText } from "@/lib/pdftext";
+import { uploadMaxMb } from "@/lib/freelance/file-limit";
 import { buildTailoredPdf, loadResume, saveResume } from "@/lib/resume";
 import { enrichCompanies } from "@/lib/contacts";
 import { spawn } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import { db, now, syncNow, usingTurso } from "@/lib/db";
-import { syncDeliveries } from "@/lib/delivery";
+import { noteResumed, syncDeliveries } from "@/lib/delivery";
 import { checkGmail, syncReplies } from "@/lib/gmail";
 import { connectGas, disconnectGas, gasToken, syncGoogle } from "@/lib/gas";
 import { appsScriptSource } from "@/lib/gas-script";
-import { aiScoreTop, createDrafts, createFollowup, nextCompaniesToDraft, tailorDrafts, tailorResumeForDraft, rewriteDraft, rewriteTemplateDrafts } from "@/lib/drafts";
-import { refreshStartups, type Source } from "@/lib/ingest";
-import { cancelScheduled, startSendQueue, stopSending } from "@/lib/mailer";
+import { aiScoreTop, createDrafts, createFollowup, nextCompaniesToDraft, noteAfterEdit, tailorDrafts, tailorResumeForDraft, rewriteDraft, rewriteTemplateDrafts } from "@/lib/drafts";
+import { refreshStartups } from "@/lib/ingest";
+import type { Source } from "@/lib/ingest/names";
+import { approveDrafts, cancelScheduled, recallPlanned, startSendQueue, stopSending } from "@/lib/mailer";
+import { stopForAll } from "@/lib/stop";
+import { settleByHand, settleUnsure } from "@/lib/send-state";
 import { DEFAULT_PREFERENCES, getProfile, saveProfile } from "@/lib/profile";
-import { startRun } from "@/lib/runner";
+import { startRun, pool } from "@/lib/runner";
+import { wishesFromForm } from "@/lib/wishes";
 import { rescoreAll } from "@/lib/score";
 import { runScheduledNow, setHourly, setSchedule } from "@/lib/schedule";
 import { isHosted } from "@/lib/hosted";
 import { DEFAULT_SETTINGS, deleteSetting, getSettings, isWorkAddress, putSetting, saveSettings } from "@/lib/settings";
 import type { DraftStatus, EmailStatus, Preferences, Settings } from "@/lib/types";
 import { cookies } from "next/headers";
-import { AccountError, changePassword, deleteAccount, getUser, hasPassword, resetPassword, setAppSetting, setUserRole, setUserStatus, unlinkGoogle } from "@/lib/accounts";
+import { AccountError, changePassword, deleteAccount, endSessions, getUser, hasPassword, resetPassword, setAppSetting, setUserRole, setUserStatus, unlinkGoogle, listUsers, tenantOf } from "@/lib/accounts";
 import { googleClient, removeGoogleClient, saveGoogleClient } from "@/lib/google-auth";
 import {
   addWatched,
@@ -56,12 +61,16 @@ import {
 } from "@/lib/alerts";
 import { requestOrigin } from "@/lib/origin";
 import { pipelinePrefs, savePipelinePrefs, type PipelinePrefs } from "@/lib/pipeline";
-import { DEFAULT_LINKEDIN, saveLinkedInPrefs, textToGroups, type LinkedInPrefs } from "@/lib/linkedin-searches";
+import { resetLinkedInPrefs, saveLinkedInPrefs, textToGroups, type LinkedInPrefs } from "@/lib/linkedin-searches";
 import { AUTH_COOKIE, SESSION_DAYS, signSession } from "@/lib/auth";
-import { currentTenant, multiUser } from "@/lib/tenant";
-import { newExtensionKey, removeExtensionKey } from "@/lib/extension";
+import { currentTenant, multiUser, runAs } from "@/lib/tenant";
+import { saidApplied } from "@/lib/apply-attempts";
+import { desk } from "@/lib/extension-desk";
+import { disconnectBrowser, newConnectCode, setBrowserGrant, type Grant } from "@/lib/extension-keys";
 import { addToApplyToday, setApplyPerDay } from "@/lib/apply-list";
-import { deleteSavedAnswer, updateSavedAnswer } from "@/lib/saved-answers";
+import { confirmSavedAnswer, deleteSavedAnswer, updateSavedAnswer } from "@/lib/saved-answers";
+import { forgetSkill, profileVersion, saySkill, sayTotal } from "@/lib/skill-facts";
+import { sentenceOf, Told } from "./told";
 
 const refreshAll = () => {
   revalidatePath("/", "layout");
@@ -72,29 +81,28 @@ const refreshAll = () => {
 /** What a run button gets back: the run to watch, or why it couldn't start. */
 export type RunStart = number | { error: string };
 
-/**
- * In production Next.js hides a thrown error's message (the page only sees "Minified React error #441"),
- * so actions behind run buttons hand the reason back as data.
- */
+/** A run button watches its run, or shows why there is none. (Other buttons throw their sentence: lib/told.ts.) */
 async function asRun(start: () => number | Promise<number>): Promise<RunStart> {
   try {
     return await start();
   } catch (err) {
-    return { error: err instanceof Error ? err.message : String(err) };
+    const sentence = sentenceOf(err);
+    if (!sentence) console.error("A run couldn't be started:", err);
+    return { error: sentence ?? "It couldn't be started just now. Try again in a minute." };
   }
 }
 
 export async function refreshStartupsAction(sources: Source[] = ["hn", "yc", "boards", "ats", "apis"]): Promise<RunStart> {
   return asRun(async () => {
     if (multiUser())
-      throw new Error("Jobs are refreshed for every account every hour, and new matches arrive on their own.");
+      throw new Told("Jobs are refreshed for every account through the day, and new matches arrive on their own.");
     if (isHosted())
-      throw new Error("The full refresh takes about 20 minutes, longer than Vercel allows. It runs on GitHub every hour and fills this same database.");
+      throw new Told("The full refresh takes about 20 minutes, longer than Vercel allows. It runs on GitHub by itself and fills this same database.");
     if (usingTurso()) {
       // Shared database: run the batched refresh script in the background (same as the daily schedule).
       const conn = db();
       const busy = conn.prepare("SELECT id FROM runs WHERE kind = 'ingest' AND status = 'running' AND julianday(started_at) > julianday('now', '-3 hours')").get();
-      if (busy) throw new Error("A refresh is already running.");
+      if (busy) throw new Told("A refresh is already running.");
       const id = Number((conn.prepare("INSERT INTO runs (kind, status, message, started_at) VALUES ('ingest', 'running', 'Running on this Mac (about 20 min)', ?) RETURNING id").get(now()) as { id: number }).id);
       syncNow();
       const logDir = path.join(process.cwd(), "data", "logs");
@@ -130,7 +138,7 @@ export async function aiScoreAction(limit = 60): Promise<RunStart> {
 }
 
 function startDrafts(companyIds: number[], useAi = true): number {
-  if (!companyIds.length) throw new Error("Pick at least one company");
+  if (!companyIds.length) throw new Told("Pick at least one company");
   // On Vercel one run must finish within 5 minutes: about 12 emails with their resumes.
   const ids = isHosted() ? companyIds.slice(0, 12) : companyIds;
   return startRun("draft", async (log) => {
@@ -147,14 +155,14 @@ export async function draftTopAction(count = 20): Promise<RunStart> {
   return asRun(async () => {
     if (isHosted()) count = Math.min(count, 12);
     const ids = nextCompaniesToDraft(count);
-    if (!ids.length) throw new Error("Every startup with a known email already has a draft. New ones arrive with the morning refresh.");
+    if (!ids.length) throw new Told("Every startup with a known email already has a draft. New ones arrive with the next update.");
     return startDrafts(ids);
   });
 }
 
 export async function analyzeProfileAction(): Promise<RunStart> {
   return asRun(async () => {
-    if (!aiReady()) throw new Error("Connect Gemini in Settings first.");
+    if (!aiReady()) throw new Told("Connect Gemini in Settings first.");
     return startRun("analyze", async (log) => {
       const p = getProfile();
       log("Researching your public work…");
@@ -177,6 +185,7 @@ export async function startSendingAction(): Promise<RunStart> {
  */
 export async function setAutomationAction(paused: boolean, cancelQueued = false): Promise<string> {
   saveSettings({ automation_paused: paused, automation_note: paused ? "paused by you" : "" });
+  if (!paused) noteResumed(); // bounces you looked at don't pause it again
   let cancelled = 0;
   let failed = 0;
   if (paused && cancelQueued) {
@@ -198,6 +207,7 @@ export async function setAutomationAction(paused: boolean, cancelQueued = false)
 /** Automatic mode on, not paused: new matches are written, approved and scheduled without you. */
 export async function enableAutopilotAction(): Promise<string> {
   saveSettings({ send_mode: "auto", automation_paused: false, automation_note: "" });
+  noteResumed();
   refreshAll();
   return "Autopilot is on";
 }
@@ -252,7 +262,7 @@ export async function gasScriptAction(): Promise<string> {
 export async function connectGasAction(_prev: string | null, form: FormData): Promise<string> {
   try {
     const account = await connectGas(String(form.get("url") ?? ""));
-    const g = await syncGoogle();
+    const g = await syncGoogle(undefined, { wait: true });
     refreshAll();
     return `Connected: Google sends as ${account} at each email's planned time.${g.uploaded ? ` ${g.uploaded} planned email${g.uploaded === 1 ? "" : "s"} uploaded.` : ""}`;
   } catch (err) {
@@ -267,8 +277,9 @@ export async function disconnectGasAction(): Promise<void> {
 
 export async function syncGasAction(): Promise<string> {
   try {
-    const g = await syncGoogle();
+    const g = await syncGoogle(undefined, { wait: true });
     refreshAll();
+    if (g.busy) return "Another run is handing emails to Google right now. Try again in a minute.";
     return g.note ? `${g.note}. ${g.waiting} waiting at Google.` : `In step: ${g.waiting} waiting at Google.`;
   } catch (err) {
     return err instanceof Error ? err.message : String(err);
@@ -330,14 +341,18 @@ export async function updateDraftAction(
 ): Promise<void> {
   const conn = db();
   const cur = conn.prepare("SELECT status FROM drafts WHERE id = ?").get(id) as { status: DraftStatus } | undefined;
-  if (!cur) throw new Error("Draft not found");
-  if (!["draft", "approved", "failed", "skipped"].includes(cur.status)) throw new Error("Sent emails can't be edited");
-  conn
+  if (!cur) throw new Told("Draft not found");
+  if (!["draft", "approved", "failed", "skipped"].includes(cur.status)) throw new Told("Sent emails can't be edited");
+  const changed = conn
     .prepare(
       `UPDATE drafts SET subject = COALESCE(?, subject), body = COALESCE(?, body), to_email = COALESCE(?, to_email),
-       to_name = COALESCE(?, to_name), error = NULL, updated_at = ? WHERE id = ?`,
+       to_name = COALESCE(?, to_name), error = NULL, updated_at = ? WHERE id = ? AND status IN ('draft','approved','failed','skipped')`,
     )
-    .run(patch.subject ?? null, patch.body ?? null, patch.to_email?.trim().toLowerCase() ?? null, patch.to_name ?? null, now(), id);
+    .run(patch.subject ?? null, patch.body ?? null, patch.to_email?.trim().toLowerCase() ?? null, patch.to_name ?? null, now(), id).changes;
+  if (!changed) throw new Told("It's just being planned or sent, so it wasn't changed. Cancel it first to edit it.");
+  // checked again with your changes, so a waiting one still says what nothing backs up
+  const note = cur.status === "draft" ? noteAfterEdit(id) : null;
+  if (note) conn.prepare("UPDATE drafts SET error = ? WHERE id = ? AND status = 'draft'").run(note, id);
   refreshAll();
 }
 
@@ -353,10 +368,12 @@ export async function bulkDraftAction(ids: number[], action: "approve" | "unappr
   const conn = db();
   const marks = ids.map(() => "?").join(",");
   let changed = 0;
-  if (action === "delete") {
+  if (action === "approve") {
+    changed = approveDrafts(ids, TRANSITIONS.approve); // with the address each goes from (lib/mailer.ts)
+  } else if (action === "delete") {
     changed = conn.prepare(`DELETE FROM drafts WHERE id IN (${marks}) AND status IN ('draft','skipped','failed')`).run(...ids).changes;
   } else {
-    const to: DraftStatus = action === "approve" ? "approved" : action === "skip" ? "skipped" : "draft";
+    const to: DraftStatus = action === "skip" ? "skipped" : "draft";
     const from = TRANSITIONS[action];
     changed = conn
       .prepare(`UPDATE drafts SET status = ?, updated_at = ? WHERE id IN (${marks}) AND status IN (${from.map(() => "?").join(",")})`)
@@ -364,6 +381,22 @@ export async function bulkDraftAction(ids: number[], action: "approve" | "unappr
   }
   refreshAll();
   return changed;
+}
+
+/** An email whose hand-over got no answer: you looked, and it did or didn't go out. */
+export async function settleSendAction(id: number, went: boolean): Promise<void> {
+  settleByHand(id, went);
+  refreshAll();
+}
+
+/** Looks for emails without an answer in your Gmail's Sent mail, or at Brevo, now. */
+export async function lookForSentAction(): Promise<string> {
+  const lines: string[] = [];
+  const r = await settleUnsure((l) => lines.push(l));
+  refreshAll();
+  if (!r.went && !r.didnt && !r.unsure) return "Nothing left to look for.";
+  const parts = [r.went ? `${r.went} did go out` : "", r.didnt ? `${r.didnt} didn't go out (approve again to send)` : "", r.unsure ? `${r.unsure} still not sure: look in your Sent mail yourself` : ""];
+  return `${parts.filter(Boolean).join("; ")}.${lines.some((l) => /couldn't look/i.test(l)) ? ` ${lines.find((l) => /couldn't look/i.test(l))!.trim()}` : ""}`;
 }
 
 /** For emails you sent yourself from Gmail. */
@@ -387,7 +420,7 @@ export async function tailorDraftAction(draftId: number): Promise<string> {
 
 /** One waiting draft, written again with Gemini; returns the new text for the card. */
 export async function rewriteDraftAction(draftId: number): Promise<{ subject: string; body: string; generated_by: string }> {
-  const { subject, body, generated_by } = await rewriteDraft(draftId);
+  const { subject, body, generated_by } = await inPlainWords(rewriteDraft(draftId));
   refreshAll();
   return { subject, body, generated_by };
 }
@@ -422,9 +455,8 @@ function lines(v: FormDataEntryValue | null): string[] {
 export async function saveProfileAction(form: FormData): Promise<void> {
   const p = getProfile();
   const prefs: Preferences = {
-    roles: lines(form.get("roles")),
+    ...p.preferences, // what this form doesn't hold (role words, places, what you look for) stays as it is
     skills: lines(form.get("skills")),
-    locations: lines(form.get("locations")),
     remote_ok: form.get("remote_ok") === "on",
     relocate_ok: form.get("relocate_ok") === "on",
     avoid: lines(form.get("avoid")),
@@ -441,22 +473,32 @@ export async function saveProfileAction(form: FormData): Promise<void> {
     headline: String(form.get("headline") ?? "").trim(),
     raw_text: String(form.get("raw_text") ?? ""),
     proof_points: String(form.get("proof_points") ?? ""),
-    preferences: {
-      ...prefs,
-      roles: prefs.roles.length ? prefs.roles : DEFAULT_PREFERENCES.roles,
-      skills: prefs.skills.length ? prefs.skills : DEFAULT_PREFERENCES.skills,
-    },
+    preferences: { ...prefs, skills: prefs.skills.length ? prefs.skills : DEFAULT_PREFERENCES.skills },
   });
   rescoreAll();
   refreshAll();
 }
 
-/** Saves the settings a form lists in its hidden "_fields" input (unchecked checkboxes become false). */
+/** "What you look for" in Regular Jobs: saved apart from the rest of the profile, then every role is compared again. */
+export async function saveWishesAction(_prev: string | null, form: FormData): Promise<string> {
+  const r = wishesFromForm(form);
+  if ("error" in r) return r.error;
+  const p = getProfile();
+  saveProfile({ ...p, preferences: { ...p.preferences, wishes: r.wishes } });
+  rescoreAll();
+  refreshAll();
+  return ["Saved. Every role was compared again.", ...r.notes].join(" ");
+}
+
+/**
+ * Saves the settings a form lists in its hidden "_fields" input (unchecked checkboxes become false).
+ * What the AI may cost isn't among them: that has its own forms, which ask first (lib/ai-settings.ts).
+ */
 export async function saveSettingsAction(form: FormData): Promise<void> {
   const fields = String(form.get("_fields") ?? "")
     .split(",")
     .map((f) => f.trim())
-    .filter((f) => f in DEFAULT_SETTINGS) as (keyof Settings)[];
+    .filter((f) => f in DEFAULT_SETTINGS && !/^(gemini|claude)_|^forms_by_claude$/.test(f)) as (keyof Settings)[];
   const patch: Record<string, unknown> = {};
   for (const key of fields) {
     const def = DEFAULT_SETTINGS[key];
@@ -474,74 +516,14 @@ export async function saveSettingsAction(form: FormData): Promise<void> {
   if (patch.send_mode !== undefined && !["auto", "draft", "dryrun"].includes(String(patch.send_mode))) patch.send_mode = "review";
   if (patch.send_via !== undefined && patch.send_via !== "gmail") patch.send_via = "brevo";
   if (patch.resume_mode !== undefined && !["versions", "tailored", "default"].includes(String(patch.resume_mode))) patch.resume_mode = "versions";
-  if (patch.claude_model !== undefined && !CLAUDE_MODELS.some((m) => m.id === patch.claude_model) && !claudeKeyModels().includes(String(patch.claude_model))) patch.claude_model = DEFAULT_CLAUDE_MODEL;
-  if (patch.gemini_tier !== undefined && patch.gemini_tier !== "paid") patch.gemini_tier = "free";
   if (typeof patch.fetch_minutes === "number") patch.fetch_minutes = [20, 30, 60].includes(patch.fetch_minutes) ? patch.fetch_minutes : 20;
   if (patch.send_timing !== undefined && patch.send_timing !== "immediate") patch.send_timing = "smart";
-  if (typeof patch.gemini_monthly_usd === "number") patch.gemini_monthly_usd = Math.max(0, Math.min(500, Math.round(patch.gemini_monthly_usd * 100) / 100));
-  if (typeof patch.claude_monthly_usd === "number") patch.claude_monthly_usd = Math.max(0, Math.min(CLAUDE_MONTHLY_MAX, Math.round(patch.claude_monthly_usd * 100) / 100));
-  if (typeof patch.claude_daily_usd === "number") patch.claude_daily_usd = Math.max(0.05, Math.min(CLAUDE_LIMIT_MAX, Math.round(patch.claude_daily_usd * 100) / 100));
   if (typeof patch.sender_email === "string") {
     patch.sender_email = (patch.sender_email as string).toLowerCase();
-    if (patch.sender_email && isWorkAddress(patch.sender_email as string)) throw new Error("That's a blocked (work) address. Use a personal one.");
+    if (patch.sender_email && isWorkAddress(patch.sender_email as string)) throw new Told("That's a blocked (work) address. Use a personal one.");
   }
   saveSettings(patch as Partial<Settings>);
   refreshAll();
-}
-
-// ---------------------------------------------------------------- connections (Gemini, Brevo, senders)
-
-export async function connectGeminiAction(_prev: string | null, form: FormData): Promise<string> {
-  const key = String(form.get("key") ?? "").trim();
-  if (key.length < 20) return "Paste the whole key from Google AI Studio.";
-  let models: string[];
-  try {
-    models = await listModelsFor(key);
-  } catch (err) {
-    return explainKeyError(err);
-  }
-  setSecret("gemini_api_key", key);
-  putSetting("gemini_models", JSON.stringify(models));
-  // Use the best free models this key can see.
-  const s = getSettings();
-  const has = (m: string) => models.includes(m);
-  const patch: Partial<Settings> = {};
-  if (!has(s.gemini_model)) {
-    const best = FREE_MODELS.find((m) => !/lite/.test(m.id) && has(m.id)) ?? FREE_MODELS.find((m) => has(m.id));
-    if (best) patch.gemini_model = best.id;
-  }
-  if (!has(s.gemini_fallback_model)) {
-    const lite = FREE_MODELS.find((m) => /lite/.test(m.id) && has(m.id));
-    if (lite) patch.gemini_fallback_model = lite.id;
-  }
-  if (Object.keys(patch).length) saveSettings(patch);
-  refreshAll();
-  return `Connected. ${models.length} Gemini models available to this key.`;
-}
-
-export async function disconnectGeminiAction(): Promise<void> {
-  setSecret("gemini_api_key", null);
-  refreshAll();
-}
-
-/** Saves a Claude key after checking it with Anthropic (listing models costs nothing). */
-export async function connectClaudeAction(_prev: string | null, form: FormData): Promise<string> {
-  const key = String(form.get("key") ?? "").trim();
-  if (!/^sk-ant-/.test(key) || key.length < 40) return "Paste the whole API key from console.anthropic.com → API keys (it starts with sk-ant-).";
-  if (/^sk-ant-admin/.test(key)) return "That's an Admin key. Paste a normal API key instead (console.anthropic.com → API keys).";
-  let models: string[];
-  try {
-    models = await checkClaudeKey(key);
-  } catch (err) {
-    return err instanceof Error ? err.message : String(err);
-  }
-  setSecret("anthropic_api_key", key);
-  putSetting("claude_models", JSON.stringify(models.filter((m) => /^claude-/.test(m))));
-  const s = getSettings();
-  const usable = CLAUDE_MODELS.filter((m) => models.includes(m.id));
-  if (usable.length && !usable.some((m) => m.id === s.claude_model)) saveSettings({ claude_model: usable[0].id });
-  refreshAll();
-  return `Connected. Claude steps in when Gemini can't write, up to $${s.claude_daily_usd.toFixed(2)} in any 24 hours.${usable.length ? "" : " (This key didn't list the usual models: check its workspace in the Anthropic Console.)"}`;
 }
 
 // ---------------------------------------------------------------- replies
@@ -568,18 +550,6 @@ export async function setReplyKindAction(draftId: number, kind: string): Promise
 export async function markInboxJobAction(id: number, status: "applied" | "hidden" | null): Promise<void> {
   const { markInboxJob } = await import("@/lib/linkedin-alerts");
   markInboxJob(id, status === "applied" || status === "hidden" ? status : null);
-  refreshAll();
-}
-
-/** Settings → Test: one tiny call to the provider, and what came back. */
-export async function testAiAction(provider: "gemini" | "claude"): Promise<string> {
-  const r = provider === "claude" ? await testClaude() : await testGemini();
-  refreshAll();
-  return r.ok ? r.message : `Didn't work: ${r.message}`;
-}
-
-export async function disconnectClaudeAction(): Promise<void> {
-  setSecret("anthropic_api_key", null);
   refreshAll();
 }
 
@@ -652,14 +622,14 @@ export async function verifySenderAction(_prev: string | null, form: FormData): 
 }
 
 export async function setDefaultSenderAction(email: string): Promise<void> {
-  if (isWorkAddress(email)) throw new Error("That's a blocked (work) address.");
+  if (isWorkAddress(email)) throw new Told("That's a blocked (work) address.");
   const known = cachedSenders().find((x) => x.email === email.toLowerCase());
   saveSettings({ sender_email: email.toLowerCase(), ...(known?.name ? { sender_name: known.name } : {}) });
   refreshAll();
 }
 
 export async function setDraftSenderAction(draftId: number, email: string): Promise<void> {
-  if (email && isWorkAddress(email)) throw new Error("That's a blocked (work) address.");
+  if (email && isWorkAddress(email)) throw new Told("That's a blocked (work) address.");
   const known = cachedSenders().find((x) => x.email === email.toLowerCase());
   db()
     .prepare("UPDATE drafts SET sender_email = ?, sender_name = ?, updated_at = ? WHERE id = ? AND status IN ('draft','approved','failed','skipped')")
@@ -669,30 +639,39 @@ export async function setDraftSenderAction(draftId: number, email: string): Prom
 
 // ---------------------------------------------------------------- profile kit
 
+/** The PDF someone chose and the words in it, or why it can't be used. */
+async function chosenPdf(form: FormData): Promise<{ file: File; bytes: Uint8Array; text: string; pages: number } | string> {
+  const file = form.get("file");
+  if (!(file instanceof File) || file.size === 0) return "Choose a PDF first.";
+  if (file.size > uploadMaxMb() * 1024 * 1024) return `That PDF is over ${uploadMaxMb()} MB. Choose a smaller one.`;
+  const bytes = new Uint8Array(await file.arrayBuffer());
+  if (String.fromCharCode(...bytes.slice(0, 4)) !== "%PDF") return "That file isn't a PDF.";
+  let read: Awaited<ReturnType<typeof pdfText>>;
+  try {
+    read = await pdfText(bytes);
+  } catch (e) {
+    return /password/i.test(`${(e as Error)?.name} ${(e as Error)?.message}`)
+      ? "That PDF is protected by a password. Save a copy without one and choose that."
+      : "That PDF couldn't be read; it seems to be damaged. Save it as a PDF again and choose the new one.";
+  }
+  if (read.pages > PDF_PAGES) return `That PDF has ${read.pages} pages. Choose your own one (up to ${PDF_PAGES}).`;
+  if (read.text.length < 200) return "Couldn't read text from that PDF (is it a scanned image?).";
+  return { file, bytes, ...read };
+}
+
 export async function uploadPdfAction(_prev: string | null, form: FormData): Promise<string> {
   const rawKind = String(form.get("kind") ?? "");
   // A resume version: "version-fullstack", "version-frontend", "version-ai" or "version-backend"
   const version = /^version-(fullstack|frontend|ai|backend)$/.exec(rawKind)?.[1] as Variant | undefined;
+  const chosen = await chosenPdf(form);
+  if (typeof chosen === "string") return chosen;
+  const { file, bytes, text, pages } = chosen;
   if (version) {
-    const file = form.get("file");
-    if (!(file instanceof File) || file.size === 0) return "Choose a PDF first.";
-    if (file.size > 10 * 1024 * 1024) return "That PDF is over 10 MB.";
-    const bytes = new Uint8Array(await file.arrayBuffer());
-    if (String.fromCharCode(...bytes.slice(0, 4)) !== "%PDF") return "That file isn't a PDF.";
-    const { text, pages } = await pdfText(bytes);
-    if (text.length < 200) return "Couldn't read text from that PDF (is it a scanned image?).";
     saveResumeVersion(version, bytes, (file.name || `${version}.pdf`).replace(/[^A-Za-z0-9._-]+/g, "_"), pages);
     refreshAll();
     return `${VERSION_LABELS[version]} version saved (${pages} page${pages === 1 ? "" : "s"}). ${VERSION_LABELS[version]} roles now get this file.`;
   }
   const kind = rawKind === "linkedin" ? "linkedin" : "resume";
-  const file = form.get("file");
-  if (!(file instanceof File) || file.size === 0) return "Choose a PDF first.";
-  if (file.size > 10 * 1024 * 1024) return "That PDF is over 10 MB.";
-  const bytes = new Uint8Array(await file.arrayBuffer());
-  if (String.fromCharCode(...bytes.slice(0, 4)) !== "%PDF") return "That file isn't a PDF.";
-  const { text, pages } = await pdfText(bytes);
-  if (text.length < 200) return "Couldn't read text from that PDF (is it a scanned image?).";
   // Keep the original filename: it's what a founder sees on the attachment.
   const original = (file.name || `${kind}.pdf`).replace(/[^A-Za-z0-9._-]+/g, "_").replace(/(\.pdf)?$/i, ".pdf");
   const ref = putFile(`${kind}/${original}`, bytes);
@@ -727,37 +706,37 @@ export async function previewTailoredAction(jobId?: number): Promise<{ name: str
       ? conn.prepare("SELECT j.*, c.name AS company, c.one_liner FROM jobs j JOIN companies c ON c.id = j.company_id WHERE j.id = ?").get(jobId)
       : conn
           .prepare(
-            "SELECT j.*, c.name AS company, c.one_liner FROM jobs j JOIN companies c ON c.id = j.company_id WHERE j.closed_at IS NULL AND c.status != 'skipped' ORDER BY COALESCE(c.ai_score, c.best_score) DESC, j.rule_score DESC LIMIT 1",
+            "SELECT j.*, c.name AS company, c.one_liner FROM jobs j JOIN companies c ON c.id = j.company_id WHERE j.closed_at IS NULL AND COALESCE(j.rule_score, 0) >= 0 AND c.status != 'skipped' ORDER BY COALESCE(c.ai_score, c.best_score) DESC, j.rule_score DESC LIMIT 1",
           )
           .get()
   ) as { id: number; title: string; text: string; company: string; one_liner: string | null } | undefined;
-  if (!job) throw new Error("No live openings yet");
+  if (!job) throw new Told("No live openings yet");
   const name = `preview-job-${job.id}`;
   const out = await buildTailoredPdf({ title: job.title ?? "", text: job.text ?? "", about: job.one_liner ?? "" }, name);
   return { name, variant: out.variant, company: job.company, title: job.title ?? "" };
 }
 
 export async function rewriteLinkedInAction(): Promise<LinkedInRewrite> {
-  if (!aiReady()) throw new Error("Connect Gemini in Settings first.");
+  if (!aiReady()) throw new Told("Connect Gemini in Settings first.");
   const demand = keywordDemand().rows.filter((r) => r.onResume).slice(0, 15).map((r) => r.keyword);
-  return rewriteLinkedIn(getProfile(), loadResume(), demand);
+  return inPlainWords(rewriteLinkedIn(getProfile(), loadResume(), demand));
 }
 
 export async function setScheduleAction(form: FormData): Promise<void> {
-  if (isHosted()) throw new Error("The daily schedule lives on your Mac (Settings there).");
+  if (isHosted()) throw new Told("The daily schedule lives on your Mac (Settings there).");
   const on = form.get("on") === "1";
   await setSchedule(on, String(form.get("time") || "07:30"));
   refreshAll();
 }
 
 export async function setHourlyAction(form: FormData): Promise<void> {
-  if (isHosted()) throw new Error("The hourly refresh lives on your Mac (Settings there).");
+  if (isHosted()) throw new Told("The hourly refresh lives on your Mac (Settings there).");
   await setHourly(form.get("on") === "1");
   refreshAll();
 }
 
 export async function runScheduledNowAction(): Promise<void> {
-  if (isHosted()) throw new Error("Start the refresh from your Mac.");
+  if (isHosted()) throw new Told("Start the refresh from your Mac.");
   await runScheduledNow();
   refreshAll();
 }
@@ -766,33 +745,38 @@ export async function runScheduledNowAction(): Promise<void> {
 
 export async function setJobMarkAction(jobId: number, status: JobMark | null): Promise<void> {
   setJobMark(jobId, status);
+  if (status && status !== "saved" && status !== "hidden") saidApplied(jobId);
   // the button already shows it; the page refreshes once after the last tap (components/refresh-soon.ts)
 }
 
 export async function applyKitAction(jobId: number, fresh = false): Promise<{ kit: ApplyKit; model: string | null }> {
   const cached = fresh ? null : cachedAi(jobId, "kit");
   if (cached) return { kit: JSON.parse(cached.content) as ApplyKit, model: cached.model };
-  if (!aiReady()) throw new Error("Connect Gemini in Settings first (free key from Google AI Studio).");
+  if (!aiReady()) throw new Told("Connect Gemini in Settings first (free key from Google AI Studio).");
   const j = jobDetail(jobId);
-  if (!j) throw new Error("Job not found");
-  const { kit, model } = await applyKit(getProfile(), getSettings(), j);
-  saveAi(jobId, "kit", JSON.stringify(kit), model);
+  if (!j) throw new Told("Job not found");
+  const version = profileVersion();
+  const { kit, model } = await inPlainWords(applyKit(getProfile(), getSettings(), j));
+  saveAi(jobId, "kit", JSON.stringify(kit), model, version);
   return { kit, model };
 }
 
 export async function interviewPrepAction(jobId: number, fresh = false): Promise<{ prep: InterviewPrep; model: string | null }> {
   const cached = fresh ? null : cachedAi(jobId, "prep");
   if (cached) return { prep: JSON.parse(cached.content) as InterviewPrep, model: cached.model };
-  if (!aiReady()) throw new Error("Connect Gemini in Settings first (free key from Google AI Studio).");
+  if (!aiReady()) throw new Told("Connect Gemini in Settings first (free key from Google AI Studio).");
   const j = jobDetail(jobId);
-  if (!j) throw new Error("Job not found");
-  const { prep, model } = await interviewPrep(getProfile(), j);
-  saveAi(jobId, "prep", JSON.stringify(prep), model);
+  if (!j) throw new Told("Job not found");
+  const version = profileVersion();
+  const { prep, model } = await inPlainWords(interviewPrep(getProfile(), j));
+  saveAi(jobId, "prep", JSON.stringify(prep), model, version);
   return { prep, model };
 }
 
 /** The Dashboard's switches for the extension: submit by itself, choose for me, Claude answers, apply every day. */
 export async function setAutoApplyAction(submit: boolean, consent: boolean, more: { claude?: boolean; daily?: boolean; hour?: number } = {}): Promise<void> {
+  if (more.claude !== undefined && more.claude !== getSettings().forms_by_claude)
+    noteAiChange(more.claude ? "Claude: answers application forms first (paid by use, within its limits)" : "Claude: no longer first for application forms");
   saveSettings({
     auto_submit: submit === true,
     auto_consent: consent === true,
@@ -804,7 +788,45 @@ export async function setAutoApplyAction(submit: boolean, consent: boolean, more
 }
 
 export async function updateSavedAnswerAction(id: number, value: string): Promise<void> {
-  updateSavedAnswer(Number(id), String(value));
+  updateSavedAnswer(Number(id), String(value), profileVersion());
+  refreshAll();
+}
+
+/** "Still right": the answer is filled in again. */
+export async function confirmSavedAnswerAction(id: number): Promise<void> {
+  confirmSavedAnswer(Number(id), profileVersion());
+  refreshAll();
+}
+
+/** How long you've used a skill, in your own word: it goes before the résumé's dates. months null: you don't have it. Returns what's wrong, or null. */
+export async function saySkillAction(skill: string, months: number | null, basis: "work" | "own" | null = null): Promise<string | null> {
+  const n = months === null ? null : Number(months);
+  if (n !== null && !(Number.isFinite(n) && n > 0 && n <= 720)) return "Type the time as years and months, for example 2 and 6.";
+  if (!saySkill(String(skill), { months: n, basis: basis === "work" || basis === "own" ? basis : null, source: "profile" })) return "Type the name of a skill, for example Java.";
+  refreshAll();
+  return null;
+}
+
+/** Your experience in all, in months; null: back to what the dates say. Returns what's wrong, or null. */
+export async function sayTotalAction(months: number | null): Promise<string | null> {
+  const n = months === null ? null : Number(months);
+  if (n !== null && !(Number.isFinite(n) && n > 0 && n <= 720)) return "Type the time as years and months, for example 2 and 6.";
+  sayTotal(n);
+  refreshAll();
+  return null;
+}
+
+/** Back to what your résumé's dates say. */
+export async function forgetSkillAction(skill: string): Promise<void> {
+  forgetSkill(String(skill));
+  refreshAll();
+}
+
+/** You looked whether an application arrived: it counts as applied, or it can be sent again. */
+export async function settleAttemptAction(jobId: number, arrived: boolean): Promise<void> {
+  const d = desk();
+  if (!d.job(Number(jobId))) throw new Told("That job isn't here any more.");
+  d.byHand(Number(jobId), arrived === true);
   refreshAll();
 }
 
@@ -832,7 +854,7 @@ export async function saveSourceKeysAction(_prev: string | null, form: FormData)
     setSecret("adzuna_app_id", id);
     setSecret("adzuna_app_key", key);
     refreshAll();
-    return "Adzuna connected. New India roles arrive with the next morning refresh.";
+    return "Adzuna connected. New India roles arrive with the next update.";
   }
   if (which === "jooble") {
     const key = String(form.get("api_key") ?? "").trim();
@@ -840,7 +862,7 @@ export async function saveSourceKeysAction(_prev: string | null, form: FormData)
     if (!(await testJooble(key))) return "Jooble didn't accept that key.";
     setSecret("jooble_api_key", key);
     refreshAll();
-    return "Jooble connected. New India roles arrive with the next morning refresh.";
+    return "Jooble connected. New India roles arrive with the next update.";
   }
   return "Unknown source";
 }
@@ -866,7 +888,7 @@ export async function removeSourceKeyAction(which: "adzuna" | "jooble"): Promise
 
 export async function setDraftResumeAction(draftId: number, choice: ResumeChoice): Promise<void> {
   const ok = ["auto", "fullstack", "frontend", "ai", "backend", "tailored", "default", "none"];
-  if (!ok.includes(choice)) throw new Error("Unknown resume choice");
+  if (!ok.includes(choice)) throw new Told("Unknown resume choice");
   db()
     .prepare("UPDATE drafts SET resume_variant = ?, updated_at = ? WHERE id = ? AND status IN ('draft','approved','failed','skipped')")
     .run(choice === "auto" ? null : choice, now(), draftId);
@@ -883,7 +905,7 @@ export async function removeResumeVersionAction(v: Variant): Promise<void> {
 
 function assertAdmin() {
   const t = currentTenant();
-  if (!t || t.role !== "admin") throw new Error("Only the owner can do that.");
+  if (!t || t.role !== "admin") throw new Told("Only the owner can do that.");
   return t;
 }
 
@@ -901,6 +923,32 @@ export async function setSignupsAction(open: boolean): Promise<string> {
   setAppSetting("signups", open ? "open" : "closed");
   refreshAll();
   return open ? "Sign-ups are open." : "Sign-ups are closed.";
+}
+
+/**
+ * The emergency stop (lib/stop.ts). On: no run writes, plans or sends anything for anyone, and
+ * emails that wait at Google or Brevo are taken back at once, account by account.
+ */
+export async function stopForAllAction(on: boolean): Promise<string> {
+  assertAdmin();
+  stopForAll(on === true);
+  if (on !== true) {
+    refreshAll();
+    return "Everything goes on. Waiting emails get new times with the next run.";
+  }
+  let back = 0;
+  let trouble = 0;
+  await pool(listUsers().filter((u) => u.status === "active"), 3, async (u) => {
+    try {
+      const r = await runAs(tenantOf(u), () => recallPlanned());
+      back += r.back;
+      trouble += r.failed ? 1 : 0;
+    } catch {
+      trouble++; // that account's next run takes its emails back
+    }
+  });
+  refreshAll();
+  return `Stopped.${back ? ` ${back} planned email${back === 1 ? "" : "s"} taken back.` : ""}${trouble ? ` ${trouble} account${trouble === 1 ? "" : "s"} couldn't be asked just now; the next run takes care of ${trouble === 1 ? "it" : "them"}.` : ""}`;
 }
 
 export async function resetPasswordAction(userId: number): Promise<string> {
@@ -947,18 +995,30 @@ export async function changeMyPasswordAction(_prev: string | null, form: FormDat
   } catch (err) {
     return err instanceof AccountError ? err.message : String(err);
   }
-  // every other session ended with the change; this browser gets a fresh one
-  const u = getUser(me.userId);
-  if (u) {
-    (await cookies()).set(AUTH_COOKIE, await signSession(u.id, u.session_version), {
-      httpOnly: true,
-      secure: Boolean(process.env.VERCEL),
-      sameSite: "lax",
-      path: "/",
-      maxAge: 60 * 60 * 24 * SESSION_DAYS,
-    });
-  }
+  await stayIn(me.userId);
   return "Password changed. Your other devices are signed out.";
+}
+
+/** Every other sign-in has just ended: this browser gets a fresh one. */
+async function stayIn(userId: number): Promise<void> {
+  const u = getUser(userId);
+  if (!u) return;
+  (await cookies()).set(AUTH_COOKIE, await signSession(u.id, u.session_version), {
+    httpOnly: true,
+    secure: Boolean(process.env.VERCEL),
+    sameSite: "lax",
+    path: "/",
+    maxAge: 60 * 60 * 24 * SESSION_DAYS,
+  });
+}
+
+/** "Sign out everywhere else": a lost phone, a shared computer. The password and the browser extension stay as they are. */
+export async function signOutOthersAction(): Promise<string> {
+  const me = currentTenant();
+  if (!me) return "Sign in first.";
+  endSessions(me.userId);
+  await stayIn(me.userId);
+  return "Signed out everywhere except here.";
 }
 
 // ---------------------------------------------------------------- Sign in with Google
@@ -1012,6 +1072,7 @@ export async function savePipelineAction(_prev: string | null, form: FormData): 
     maxAgeHours: num("maxAgeHours", 0, 2160, cur.maxAgeHours),
     verifyEmails: form.get("verifyEmails") === "on",
     minConfidence: num("minConfidence", 0, 100, cur.minConfidence),
+    listBy: form.get("listBy") === "match" ? "match" : form.has("listBy") ? "new" : cur.listBy,
   };
   savePipelinePrefs(next);
   const days = num("jobMaxAgeDays", 0, 365, getSettings().job_max_age_days);
@@ -1025,7 +1086,7 @@ export async function savePipelineAction(_prev: string | null, form: FormData): 
 
 export async function saveLinkedInSearchesAction(_prev: string | null, form: FormData): Promise<string> {
   if (form.get("reset")) {
-    saveLinkedInPrefs(DEFAULT_LINKEDIN);
+    resetLinkedInPrefs();
     refreshAll();
     return "Saved: back to the suggested lists.";
   }
@@ -1118,7 +1179,7 @@ export async function saveAlertPrefsAction(_prev: string | null, form: FormData)
   if (next.maxYears < next.minYears) return "The most years can't be lower than the fewest.";
   saveAlertPrefs(next);
   refreshAll();
-  return next.on ? "Saved. New matches are sent with the next check (every hour)." : "Saved. Alerts are paused.";
+  return next.on ? "Saved. New matches are sent with the next check." : "Saved. Alerts are paused.";
 }
 
 export async function addWatchAction(_prev: string | null, form: FormData): Promise<string> {
@@ -1137,7 +1198,7 @@ export async function removeWatchAction(id: number): Promise<string> {
   return "Removed.";
 }
 
-/** Reads the companies you watch now and sends what matches (the hourly run does the same). */
+/** Reads the companies you watch now and sends what matches (each scheduled run does the same). */
 export async function checkAlertsNowAction(): Promise<string> {
   try {
     const boards = listWatched();
@@ -1155,15 +1216,29 @@ export async function checkAlertsNowAction(): Promise<string> {
 
 // ---------------------------------------------------------------- browser extension and today's apply list
 
-/** A new key for the browser extension, shown once (the old key stops working). */
-export async function createExtensionKeyAction(): Promise<string> {
-  const key = newExtensionKey();
-  refreshAll();
-  return key;
+/** A code the extension in this browser swaps for its own key: for what you ticked, once, within ten minutes. */
+export async function connectExtensionAction(grant: Grant): Promise<{ code: string } | { error: string }> {
+  try {
+    return { code: newConnectCode({ permissions: grant.permissions, workspaces: grant.workspaces.map(Number) }) };
+  } catch (e) {
+    return { error: (e as Error).message };
+  }
 }
 
-export async function removeExtensionKeyAction(): Promise<void> {
-  removeExtensionKey();
+/** What a connected browser may do from now on. Returns what's wrong, or null. */
+export async function setBrowserGrantAction(id: string, grant: Grant): Promise<string | null> {
+  try {
+    if (!setBrowserGrant(String(id), { permissions: grant.permissions, workspaces: grant.workspaces.map(Number) })) return "That browser isn't connected any more.";
+  } catch (e) {
+    return (e as Error).message;
+  }
+  refreshAll();
+  return null;
+}
+
+/** Disconnects one browser, or all of them: their keys stop working at once. */
+export async function disconnectBrowserAction(id?: string): Promise<void> {
+  disconnectBrowser(id === undefined ? undefined : String(id));
   refreshAll();
 }
 

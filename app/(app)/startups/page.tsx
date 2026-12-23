@@ -65,7 +65,7 @@ export default async function Startups({ searchParams }: { searchParams: Promise
         <FilterForm action="/startups" className="relative">
           <input type="hidden" name="f" value={filter} />
           <Icon name="search" className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-faint" />
-          <input name="q" defaultValue={q} placeholder="Search companies, roles, stack…" className="input pl-10" />
+          <input name="q" type="search" aria-label="Search companies, roles and stack" defaultValue={q} placeholder="Search companies, roles, stack…" className="input pl-10" />
         </FilterForm>
         <Pills items={FILTERS.map((f) => ({ key: f.key, label: f.label, href: `/startups?f=${f.key}${q ? `&q=${encodeURIComponent(q)}` : ""}` }))} active={filter} />
       </div>

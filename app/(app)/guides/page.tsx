@@ -15,6 +15,8 @@ const A = ({ href, children }: { href: string; children: ReactNode }) => (
 interface Guide {
   id: string;
   title: string;
+  /** in the list beside the guides, where the title is too long for it */
+  short?: string;
   icon: IconName;
   what: ReactNode;
   facts: string[]; // cost, time, where
@@ -50,7 +52,7 @@ function guides(accounts: boolean): Guide[] {
       ],
       tips: [
         accounts
-          ? "New jobs are picked up for everyone every hour (with a full read of every source at 6:00 India time); your autopilot runs right after, so nothing needs to stay open."
+          ? "New jobs are picked up for everyone through the day; your autopilot runs right after, so nothing needs to stay open."
           : "The refresh and the autopilot run on a schedule; nothing needs to stay open.",
         "The Dashboard shows what went out, what came back and what's planned next.",
       ],
@@ -104,9 +106,9 @@ function guides(accounts: boolean): Guide[] {
         </>,
       ],
       tips: [
-        "ColdDoor sends at most 100 emails a day through Gmail (50 by default), starting lower while a new sender warms up, well inside Google's limits.",
+        "ColdDoor sends at most 100 emails a day through Gmail, well inside Google's limits. A new sender starts at 20 and gets 10 more each day; you can set a lower number.",
         "No “App passwords” page? 2-Step Verification is off, or (for a work account) your administrator turned app passwords off.",
-        "Reading is read-only: sender, subject, date and reply headers of messages from people you emailed, never the text. Revoke the app password on the same Google page at any time.",
+        "Reading is read-only: the sender, subject and date of messages from people you emailed, and a short preview of the ones that answer you. Revoke the app password on the same Google page at any time.",
       ],
       open: { href: "/settings#connections", label: "Connect Gmail" },
     },
@@ -115,7 +117,7 @@ function guides(accounts: boolean): Guide[] {
       title: "Google sender (sends at the planned time)",
       icon: "clock",
       what: accounts
-        ? "A small script in your own Google account sends each email at its planned hour, from Google's servers. Without it, emails go out only when the hourly refresh runs."
+        ? "A small script in your own Google account sends each email at its planned hour, from Google's servers. Without it, emails go out only when a scheduled run comes by."
         : "A small script in your own Google account sends each email at its planned hour, from Google's servers, even when your computer is off.",
       facts: ["Free", "5–10 minutes", "Settings → Gmail → Google sender"],
       steps: [
@@ -212,29 +214,34 @@ function guides(accounts: boolean): Guide[] {
     {
       id: "extension",
       title: "Apply on careers pages with the browser extension",
+      short: "Browser extension",
       icon: "bolt",
-      what: "Emails reach founders; many roles also want an application on their careers page. The ColdDoor extension for Brave or Chrome fills those forms for you: your details and standard answers from your Profile, a cover letter and “why us” from the job's apply kit, and the résumé version that fits the role. You check everything and press Submit yourself.",
+      what: "Emails reach founders; many roles also want an application on their careers page. The ColdDoor extension for Brave or Chrome fills those forms for you: your details and standard answers from your Profile, a cover letter and “why us” from the job's apply kit, and the résumé version that fits the role. Each answer says where it's from. You check it and press Submit.",
       facts: ["Free", "About 3 minutes to set up", "Brave or Chrome"],
       steps: [
         <>
           Fill in your standard answers once (phone, notice period, CTC, start date, work authorisation) on{" "}
-          <Link className="font-medium text-brand-600 hover:underline" href="/profile#answers">Profile</Link>, and upload your résumé on{" "}
-          <Link className="font-medium text-brand-600 hover:underline" href="/fit">Best fit</Link>.
+          <Link className="font-medium text-brand-600 hover:underline" href="/profile#answers">Profile</Link>, upload your résumé on{" "}
+          <Link className="font-medium text-brand-600 hover:underline" href="/fit">Best fit</Link>, and look through{" "}
+          <Link className="font-medium text-brand-600 hover:underline" href="/profile#skills">Skills and how long</Link>: forms that ask for years are answered from there.
         </>,
         <>
           In <Link className="font-medium text-brand-600 hover:underline" href="/settings#extension">Settings → Browser extension</Link>, download the extension and unzip it.
         </>,
         <>Open brave://extensions (or chrome://extensions), switch on Developer mode, click Load unpacked and choose the colddoor-extension folder. Pin it from the puzzle-piece menu.</>,
-        <>Back in Settings, click Connect the extension.</>,
+        <>Back in Settings, tick what it may do and press Connect.</>,
         <>
           Open a role from the Dashboard&apos;s <em>Apply today</em> list (or any careers page), click the ColdDoor icon or press Alt+Shift+F, then <em>Fill this form</em>. Check
-          it, answer what&apos;s marked amber, press Submit, then click <em>I submitted it</em>.
+          it, answer what&apos;s marked amber and press Submit. When the site says it got your application, the job is marked applied; when it doesn&apos;t say, the Dashboard asks you
+          whether it arrived.
         </>,
       ],
       tips: [
-        "It never submits a form, never touches CAPTCHAs, and never answers questions about gender, ethnicity, disability, age, eligibility or how you heard about the job.",
+        "Submit is yours unless you switch on “Submit by itself” on the Dashboard. Even then it only submits on sites whose terms leave room for it, when nothing is missing, and never past a CAPTCHA.",
+        "Gender, date of birth, disability and the like are filled only from what you typed yourself and never go to the AI. Visa, legal and consent questions always wait for you.",
         "It never overwrites what you typed, and skips hidden fields, which are often traps for bots.",
-        "Making a new key in Settings turns off the old one; changing your password turns it off too.",
+        "On sites whose terms rule tools out (LinkedIn, Indeed, Upwork and others) it fills nothing: its popup has your details there, to copy.",
+        "Each browser has its own key: see them all in Settings and disconnect any of them. Changing your password disconnects all of them.",
       ],
       open: { href: "/settings#extension", label: "Set it up" },
     },
@@ -301,8 +308,8 @@ export default async function GuidesPage() {
             {list.map((g) => (
               <li key={g.id} className="shrink-0">
                 <a href={`#${g.id}`} className="flex items-center gap-2 rounded-xl px-3 py-2 text-sm font-medium text-muted transition hover:translate-x-0.5 hover:bg-white hover:text-ink hover:shadow-[0_4px_12px_-6px_rgba(46,31,140,0.25)]">
-                  <Icon name={g.icon} className="h-4 w-4" />
-                  <span className="whitespace-nowrap">{g.title.split(" (")[0]}</span>
+                  <Icon name={g.icon} className="h-4 w-4 shrink-0" />
+                  <span className="whitespace-nowrap lg:whitespace-normal">{g.short ?? g.title.split(" (")[0]}</span>
                 </a>
               </li>
             ))}

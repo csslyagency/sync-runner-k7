@@ -1,6 +1,7 @@
 import { db, now, parseJson } from "./db";
+import { draftSql, INTERVIEWS } from "./draft-sql";
 import { dueFollowups, pickRecipient } from "./drafts";
-import { dayBounds } from "./mailer";
+import { wantedSql } from "./freshness";
 import { attachmentPlan } from "./resume-versions";
 import { ATS_SOURCE_LIST, BOARD_SOURCES } from "./sources";
 import { deleteSetting, getSettings, putSetting, setting } from "./settings";
@@ -27,7 +28,7 @@ export interface MatchView {
 export type MatchFilter = "best" | "new" | "remote" | "india" | "visa" | "email" | "yc" | "hn" | "boards" | "companyboards" | "funded" | "all";
 
 const list = (xs: string[]) => xs.map((x) => `'${x.replace(/'/g, "''")}'`).join(",");
-const OPEN = "j.company_id = c.id AND j.closed_at IS NULL";
+const OPEN = `j.company_id = c.id AND j.closed_at IS NULL AND ${wantedSql("j")}`;
 const TOP = (col: string) => `(SELECT j.${col} FROM jobs j WHERE ${OPEN} ORDER BY j.rule_score DESC, j.id LIMIT 1)`;
 const HAS_JOB = (cond: string) => `EXISTS (SELECT 1 FROM jobs j WHERE ${OPEN} AND ${cond})`;
 const SCORE = "COALESCE(c.ai_score, c.best_score)";
@@ -243,16 +244,21 @@ export function clearStatsCache() {
   }
 }
 
-/** Every number the Matches page shows: cached totals plus live email counts (two small queries). */
+/** Every number the Matches page shows: cached totals, and the emails counted as the Dashboard and the Outbox count them. */
 export function stats() {
-  const { start, end } = dayBounds();
   const r = heavyStats();
+  const is = draftSql();
   const live = db()
     .prepare(
-      `SELECT (SELECT json_group_object(status, n) FROM (SELECT status, COUNT(*) AS n FROM drafts GROUP BY status)) AS drafts_json,
-              (SELECT COUNT(*) FROM drafts WHERE status IN ('scheduled','sent','replied','interview','closed') AND sent_at >= ? AND sent_at < ?) AS sentToday`,
+      `SELECT COALESCE(SUM(${is.went} AND sent_at <= ?), 0) AS sent,
+              COUNT(DISTINCT CASE WHEN ${is.answered} THEN company_id END) AS replied,
+              ${INTERVIEWS} AS interviews,
+              COALESCE(SUM(${is.toReview}), 0) AS review,
+              COALESCE(SUM(${is.approved}), 0) AS approved,
+              COALESCE(SUM(${is.planned}), 0) AS planned
+       FROM drafts`,
     )
-    .get(start, end) as { drafts_json: string | null; sentToday: number };
+    .get(now()) as Record<"sent" | "replied" | "interviews" | "review" | "approved" | "planned", number>;
   const num = (k: string) => Number(r[k] ?? 0);
   return {
     companies: num("companies"),
@@ -268,17 +274,31 @@ export function stats() {
     reachable: num("reachable"),
     guessed: num("guessed"),
     aiScored: num("aiScored"),
-    drafts: parseJson<Record<string, number>>(live.drafts_json, {}),
-    sentToday: Number(live.sentToday ?? 0),
+    emails: {
+      sent: Number(live.sent),
+      /** companies a person answered from */
+      replied: Number(live.replied),
+      interviews: Number(live.interviews),
+      toReview: Number(live.review),
+      approved: Number(live.approved),
+      scheduled: Number(live.planned),
+    },
     lastRefresh: (r.lastRefresh as string | null) ?? null,
   };
 }
 
 export type OutboxTab = "drafts" | "approved" | "scheduled" | "sent" | "followups" | "skipped";
 
-/** Scheduled emails whose time has passed have been sent: record it (one write, only when needed). */
+/** Planned through your own Gmail: it goes out when Google's sender or the scheduled run sends it, not by its time passing. */
+const OWN_MAIL = "COALESCE(provider, '') = 'gmail'";
+
+/**
+ * Emails Brevo holds are sent by Brevo at their time: once it has passed they're recorded as sent
+ * (one write, only when needed). Emails planned through your own Gmail are recorded when Google
+ * says so (lib/gas.ts) or when they're sent (lib/mailer.ts), never because their time passed.
+ */
 export function settleScheduled(): number {
-  return db().prepare("UPDATE drafts SET status = 'sent', updated_at = ? WHERE status = 'scheduled' AND sent_at <= ?").run(now(), now()).changes;
+  return db().prepare(`UPDATE drafts SET status = 'sent', updated_at = ? WHERE status = 'scheduled' AND sent_at <= ? AND NOT (${OWN_MAIL})`).run(now(), now()).changes;
 }
 
 export type OutboxDraft = DraftRow & {
@@ -292,21 +312,40 @@ export type OutboxDraft = DraftRow & {
   attach_href?: string | null;
 };
 
-/** Sent and skipped emails are shown this many at a time; the tabs you work through come whole. */
+/** Google's script sends every 10 minutes and hands back what's 90 minutes late: longer without an answer, and something isn't running. */
+const LATE_MS = 2 * 3_600_000;
+
+/** Emails are shown this many at a time, on every tab. */
 export const HISTORY_PAGE = 40;
 
-export function outbox(tab: OutboxTab, dueIds: number[], show = HISTORY_PAGE): OutboxDraft[] {
-  const due = new Set(dueIds);
+const outboxCond = (tab: OutboxTab, due: Set<number>): string => {
   const cond: Record<OutboxTab, string> = {
-    drafts: "d.status IN ('draft','failed')",
-    approved: "d.status IN ('approved','sending')",
-    scheduled: "d.status = 'scheduled'",
-    sent: "d.status IN ('sent','replied','interview','closed')",
+    drafts: draftSql("d").toReview,
+    approved: draftSql("d").approved,
+    scheduled: draftSql("d").planned,
+    sent: draftSql("d").went,
     followups: due.size ? `d.id IN (${[...due].map(Number).join(",")})` : "0",
     skipped: "d.status = 'skipped'",
   };
+  return cond[tab];
+};
+
+/** Words typed into the search: the company, the person, the address or the subject has them. */
+const FIND = "instr(lower(c.name || ' ' || COALESCE(d.to_name, '') || ' ' || COALESCE(d.to_email, '') || ' ' || d.subject), ?) > 0";
+const findArgs = (q: string): string[] => (q ? [q.toLowerCase()] : []);
+
+/** Every email of a tab (or of a search in it), also those further down than the page shows: how many, and which can be ticked. */
+export function outboxIds(tab: OutboxTab, dueIds: number[], q = ""): { total: number; ids: number[] } {
+  const rows = db()
+    .prepare(`SELECT d.id, d.status FROM drafts d JOIN companies c ON c.id = d.company_id WHERE ${outboxCond(tab, new Set(dueIds))} ${q ? `AND ${FIND}` : ""} LIMIT 5000`)
+    .all(...findArgs(q)) as { id: number; status: string }[];
+  return { total: rows.length, ids: rows.filter((r) => r.status !== "sending").map((r) => r.id) };
+}
+
+export function outbox(tab: OutboxTab, dueIds: number[], show = HISTORY_PAGE, q = ""): OutboxDraft[] {
+  const due = new Set(dueIds);
   const order: Record<OutboxTab, string> = {
-    drafts: "score DESC, d.id",
+    drafts: `${draftSql("d").unsure} DESC, score DESC, d.id`,
     approved: "score DESC, d.id",
     scheduled: "d.sent_at, d.id",
     sent: "d.sent_at DESC",
@@ -320,31 +359,33 @@ export function outbox(tab: OutboxTab, dueIds: number[], show = HISTORY_PAGE): O
               (SELECT j.title FROM jobs j WHERE j.id = d.job_id) AS job_title,
               (SELECT substr(COALESCE(j.text, ''), 1, 1500) FROM jobs j WHERE j.id = d.job_id) AS job_text
        FROM drafts d JOIN companies c ON c.id = d.company_id
-       WHERE ${cond[tab]}
+       WHERE ${outboxCond(tab, due)} ${q ? `AND ${FIND}` : ""}
        ORDER BY ${order[tab]}
        LIMIT ?`,
     )
-    .all(tab === "sent" || tab === "skipped" ? Math.min(2000, Math.max(HISTORY_PAGE, show)) : 300) as Omit<OutboxDraft, "followup_due">[];
+    .all(...findArgs(q), Math.min(2000, Math.max(HISTORY_PAGE, show))) as Omit<OutboxDraft, "followup_due">[];
   return rows.map((r) => {
     const plan = r.kind === "first" ? attachmentPlan(r) : { label: "", href: null };
     return { ...r, followup_due: due.has(r.id), attach_label: plan.label, attach_href: plan.href, job_text: null };
   });
 }
 
-/** Tab counts in one query. */
-export function outboxCounts(dueCount: number): Record<OutboxTab, number> & { overdueScheduled: number } {
+/** Tab counts in one query; overdueScheduled: at Brevo, past their time; late: from your Gmail, hours past their time and not confirmed; unsure: no answer came back. */
+export function outboxCounts(dueCount: number): Record<OutboxTab, number> & { overdueScheduled: number; late: number; unsure: number } {
   const r = db()
     .prepare(
       `SELECT
-        COALESCE(SUM(status IN ('draft','failed')), 0) AS drafts,
-        COALESCE(SUM(status IN ('approved','sending')), 0) AS approved,
-        COALESCE(SUM(status = 'scheduled'), 0) AS scheduled,
-        COALESCE(SUM(status IN ('sent','replied','interview','closed')), 0) AS sent,
+        COALESCE(SUM(${draftSql().toReview}), 0) AS drafts,
+        COALESCE(SUM(${draftSql().approved}), 0) AS approved,
+        COALESCE(SUM(${draftSql().planned}), 0) AS scheduled,
+        COALESCE(SUM(${draftSql().went}), 0) AS sent,
         COALESCE(SUM(status = 'skipped'), 0) AS skipped,
-        COALESCE(SUM(status = 'scheduled' AND sent_at <= ?), 0) AS overdueScheduled
+        COALESCE(SUM(status = 'scheduled' AND sent_at <= ? AND NOT (${OWN_MAIL})), 0) AS overdueScheduled,
+        COALESCE(SUM(status = 'scheduled' AND sent_at <= ? AND ${OWN_MAIL}), 0) AS late,
+        COALESCE(SUM(${draftSql().unsure}), 0) AS unsure
        FROM drafts`,
     )
-    .get(now()) as Record<string, number | null>;
+    .get(now(), new Date(Date.now() - LATE_MS).toISOString()) as Record<string, number | null>;
   const n = (k: string) => Number(r[k] ?? 0);
   return {
     drafts: n("drafts"),
@@ -354,6 +395,8 @@ export function outboxCounts(dueCount: number): Record<OutboxTab, number> & { ov
     followups: dueCount,
     skipped: n("skipped"),
     overdueScheduled: n("overdueScheduled"),
+    late: n("late"),
+    unsure: n("unsure"),
   };
 }
 

@@ -79,7 +79,7 @@ export function postLinkLabel(source: string | null | undefined): string {
 /** Where to credit a board, as several boards' terms ask (a followed link back to them). */
 export const SOURCE_HOME: Record<string, string> = {
   hn: "https://news.ycombinator.com",
-  yc: "https://www.workatastartup.com",
+  yc: "https://news.ycombinator.com/jobs",
   himalayas: "https://himalayas.app",
   remoteok: "https://remoteok.com",
   remotive: "https://remotive.com",

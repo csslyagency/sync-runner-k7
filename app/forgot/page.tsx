@@ -8,7 +8,6 @@ export const metadata = { title: "Forgot password" };
 
 const ERRORS: Record<string, string> = {
   email: "Enter a valid email address.",
-  mail: "The email with your code couldn't be sent right now. Try again in a few minutes, or ask the owner to reset your password.",
   other: "Something went wrong. Try again in a minute.",
 };
 
@@ -37,7 +36,7 @@ export default async function ForgotPage({ searchParams }: { searchParams: Promi
         <PendingButton className="btn btn-light w-full" pendingText="Sending the code…">
           Email me a code
         </PendingButton>
-        <p className="text-center text-sm text-white/55">
+        <p className="text-center text-sm text-white/65">
           Remembered it?{" "}
           <Link href="/login" className="font-semibold text-white underline decoration-white/30 underline-offset-4 hover:decoration-white">
             Sign in

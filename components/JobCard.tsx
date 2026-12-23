@@ -21,6 +21,7 @@ function ago(iso: string | null): string {
 }
 
 export function MatchPill({ score }: { score: number | null }) {
+  if ((score ?? 0) < 0) return <span className="chip shrink-0">You leave this out</span>;
   const s = Math.max(0, Math.min(100, score ?? 0));
   const best = s >= 80;
   const cls = s >= 80 ? "bg-emerald-50 text-emerald-700 border-emerald-200" : s >= 60 ? "bg-amber-50 text-amber-700 border-amber-200" : "bg-stone-100 text-stone-600 border-stone-200";
@@ -33,7 +34,6 @@ export function MatchPill({ score }: { score: number | null }) {
 
 export function JobCard({ j }: { j: JobListRow }) {
   const { why, watch, skills } = whyAndSkills(j.rule_reasons);
-  const posted = j.posted_at ?? j.created_at;
   const apply = j.apply_url || j.url;
   return (
     <article className="card card-hover min-w-0 p-4 sm:p-5">
@@ -45,7 +45,7 @@ export function JobCard({ j }: { j: JobListRow }) {
               {j.company}
             </Link>
             {j.batch && <span className="ml-1.5 text-xs text-orange-700">YC {j.batch}</span>}
-            <span className="text-faint"> · {j.posted_at ? `posted ${ago(j.posted_at)}` : `found ${ago(j.created_at)}`}</span>
+            <span className="text-faint"> · {j.posted_at ? `posted ${ago(j.posted_at)}` : `posting time unknown, found ${ago(j.created_at)}`}</span>
             {(daysAgo(j.created_at) ?? 9) < 1 / 24 && <span className="chip ml-1.5 border-emerald-200 bg-emerald-50 text-emerald-700">Just added</span>}
           </p>
           <Link href={`/jobs/${j.id}`} className="mt-0.5 block text-[18px] font-semibold leading-snug tracking-tight text-ink hover:text-brand-700">

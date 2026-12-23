@@ -1,10 +1,15 @@
 import Link from "@/components/Link";
 import { FilterForm } from "@/components/FilterForm";
 import { JobCard } from "@/components/JobCard";
+import { Select } from "@/components/Select";
 import { EmptyState, Icon, PageHeader, Pills } from "@/components/ui";
-import { jobTabCounts, JOBS_PAGE, listJobs, sourceBreakdown, type JobFilters, type JobTab } from "@/lib/jobs";
+import { inBands } from "@/lib/bands";
+import { jobTabCounts, JOBS_PAGE, leftOutCount, listJobs, sourceBreakdown, type JobFilters, type JobTab } from "@/lib/jobs";
+import { pipelinePrefs } from "@/lib/pipeline";
+import { getProfile } from "@/lib/profile";
 import { ATS_SOURCE_LIST, BOARD_SOURCES, sourceLabel } from "@/lib/sources";
 import { requireUser } from "@/lib/session";
+import { sayWishes, wishesOf, wishRoles } from "@/lib/wishes";
 
 export const metadata = { title: "Jobs" };
 
@@ -58,7 +63,9 @@ const MIN = [
   ["80", "80%+ match"],
 ];
 
-function parse(sp: SP): JobFilters {
+const HEADING = { new: "Every open role, newest first", match: "Every open role, best match first", added: "Every open role, latest found first" };
+
+function parse(sp: SP, listBy: "new" | "match"): JobFilters {
   const tab = (["all", "saved", "applied"].includes(sp.tab ?? "") ? sp.tab : "all") as JobTab;
   return {
     tab,
@@ -70,28 +77,35 @@ function parse(sp: SP): JobFilters {
     added: sp.added === "latest" ? "latest" : sp.added && Number(sp.added) > 0 ? Number(sp.added) : null,
     min: Number(sp.min ?? 0) || 0,
     source: sp.source ?? "",
-    sort: sp.sort === "new" ? "new" : sp.sort === "added" ? "added" : "match",
+    only: (["wanted", "visa", "pay", "out"] as const).find((o) => o === sp.only) ?? "",
+    sort: (["new", "match", "added"] as const).find((o) => o === sp.sort) ?? listBy,
     page: Math.max(1, Number(sp.p) || 1),
   };
 }
 
-function Select({ name, value, options }: { name: string; value: string; options: string[][] }) {
+/** What each list is for, for who can't see its first option. */
+const CHOICE: Record<string, string> = { where: "Where", mode: "Remote, hybrid or office", exp: "Years of experience", days: "Posted within", added: "Found within", min: "Lowest match score", source: "Source", only: "Only those that", sort: "Order" };
+
+function Choice({ name, value, options }: { name: string; value: string; options: string[][] }) {
   return (
-    <select name={name} defaultValue={value} className="input sm:text-sm" aria-label={name}>
+    <Select name={name} defaultValue={value} className="input sm:text-sm" aria-label={CHOICE[name] ?? name}>
       {options.map(([v, l]) => (
         <option key={v} value={v}>
           {l}
         </option>
       ))}
-    </select>
+    </Select>
   );
 }
 
 export default async function JobsPage({ searchParams }: { searchParams: Promise<SP> }) {
   await requireUser(); // this person's own data only
   const sp = await searchParams;
-  const f = parse(sp);
+  const f = parse(sp, pipelinePrefs().listBy);
   const { rows, total } = listJobs(f);
+  const looks = wishesOf(getProfile().preferences.wishes);
+  const said = sayWishes(looks);
+  const out = looks.exclude.length ? leftOutCount() : 0;
   const counts = jobTabCounts();
   const bySource = sourceBreakdown();
   const group = (list: string[]) => bySource.filter((x) => list.includes(x.source)).reduce((a, x) => a + x.n, 0);
@@ -122,12 +136,39 @@ export default async function JobsPage({ searchParams }: { searchParams: Promise
     <div className="space-y-6">
       <PageHeader
         eyebrow="Jobs"
-        title="Every open role, ranked for you"
-        subtitle="Live openings from companies' own careers pages, Hacker News, YC and remote boards, refreshed every morning. Apply on the company's site, or email the founder from Matches."
+        title={HEADING[f.sort]}
+        subtitle="Live openings from companies' own careers pages, Hacker News and remote job boards, read through the day. Apply on the company's site, or email the founder from Matches."
       />
 
+      <p className="-mt-2 text-sm text-muted">
+        {said ? (
+          <>
+            You look for <span className="font-medium text-ink">{said}</span> ·{" "}
+            <Link href="/profile#looking-for" className="font-medium text-brand-700 underline underline-offset-4">
+              Change
+            </Link>
+          </>
+        ) : (
+          <>
+            Say which roles, places and pay you look for, and the matches follow:{" "}
+            <Link href="/profile#looking-for" className="font-medium text-brand-700 underline underline-offset-4">
+              What you look for
+            </Link>
+          </>
+        )}
+        {out > 0 && f.only !== "out" && (
+          <>
+            {" "}
+            ·{" "}
+            <Link href={keep({ tab: "all", only: "out" })} className="underline underline-offset-4 hover:text-ink">
+              {out.toLocaleString()} left out
+            </Link>
+          </>
+        )}
+      </p>
+
       {origin.length > 0 && (
-        <p className="-mt-2 flex flex-wrap gap-x-3 gap-y-1 text-xs text-muted">
+        <p className="-mt-3 flex flex-wrap gap-x-3 gap-y-1 text-xs text-muted">
           <span className="font-medium text-ink">Where they come from:</span>
           {origin.map(([label, n]) => (
             <span key={label}>
@@ -161,30 +202,42 @@ export default async function JobsPage({ searchParams }: { searchParams: Promise
         <input type="hidden" name="tab" value={f.tab} />
         <div className="relative">
           <Icon name="search" className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-faint" />
-          <input name="q" defaultValue={f.q} placeholder="Search job titles and companies…" className="input pl-10" />
+          <input name="q" type="search" aria-label="Search job titles and companies" defaultValue={f.q} placeholder="Search job titles and companies…" className="input pl-10" />
         </div>
-        <div className="grid grid-cols-2 gap-2 sm:grid-cols-4 lg:grid-cols-7">
-          <Select name="where" value={f.where} options={WHERE} />
-          <Select name="mode" value={f.mode} options={MODE} />
-          <Select name="exp" value={f.exp === null ? "" : String(f.exp)} options={EXP} />
-          <Select name="days" value={f.days ? String(f.days) : ""} options={DAYS} />
-          <Select name="added" value={f.added ? String(f.added) : ""} options={ADDED} />
-          <Select name="min" value={String(f.min)} options={MIN} />
-          <Select name="source" value={f.source} options={sources} />
+        <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
+          <Choice name="where" value={f.where} options={WHERE} />
+          <Choice name="mode" value={f.mode} options={MODE} />
+          <Choice name="exp" value={f.exp === null ? "" : String(f.exp)} options={EXP} />
+          <Choice name="days" value={f.days ? String(f.days) : ""} options={DAYS} />
+          <Choice name="added" value={f.added ? String(f.added) : ""} options={ADDED} />
+          <Choice name="min" value={String(f.min)} options={MIN} />
+          <Choice name="source" value={f.source} options={sources} />
+          <Choice
+            name="only"
+            value={f.only ?? ""}
+            options={[
+              ["", "Every role"],
+              ...(wishRoles(looks).length || f.only === "wanted" ? [["wanted", "Only the roles you look for"]] : []),
+              ["visa", "Offers visa or relocation help"],
+              ["pay", "Says what it pays"],
+              ...(looks.exclude.length || f.only === "out" ? [["out", "The ones you leave out"]] : []),
+            ]}
+          />
         </div>
         <div className="flex flex-wrap items-center justify-between gap-2 text-sm">
           <span className="text-muted">
-            <strong className="text-ink">{total.toLocaleString()}</strong> {f.tab === "all" ? "open roles" : f.tab === "saved" ? "saved" : "applied"}
+            <strong className="text-ink">{total.toLocaleString()}</strong> {f.tab === "saved" ? "saved" : f.tab === "applied" ? "applied" : total === 1 ? "open role" : "open roles"}
+            {f.days ? ", counting only roles that say when they were posted" : ""}
           </span>
           <span className="flex items-center gap-2">
             <span className="text-xs text-muted">Sort</span>
-            <Select
+            <Choice
               name="sort"
               value={f.sort}
               options={[
-                ["match", "Best match"],
                 ["new", "Newest posted"],
-                ["added", "Recently added"],
+                ["match", "Best match"],
+                ["added", "Latest found"],
               ]}
             />
           </span>
@@ -196,11 +249,16 @@ export default async function JobsPage({ searchParams }: { searchParams: Promise
           {f.tab === "all" ? "Try a wider location or an older date range." : "Use Save or Mark applied on any job."}
         </EmptyState>
       ) : (
-        <div className="grid grid-cols-1 gap-3">
-          {rows.map((j) => (
-            <JobCard key={j.id} j={j} />
-          ))}
-        </div>
+        (f.sort === "new" ? inBands(rows, (j) => j.posted_at) : [{ title: "", rows }]).map((g) => (
+          <section key={g.title} className="space-y-3" aria-label={g.title || undefined}>
+            {g.title && <h2 className="pt-1 text-[13px] font-semibold uppercase tracking-wide text-muted">{g.title}</h2>}
+            <div className="grid grid-cols-1 gap-3">
+              {g.rows.map((j) => (
+                <JobCard key={j.id} j={j} />
+              ))}
+            </div>
+          </section>
+        ))
       )}
 
       {pages > 1 && (

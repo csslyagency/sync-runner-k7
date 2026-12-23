@@ -1,12 +1,9 @@
 /**
- * The Freelance & Contractor pass (GitHub Actions, its own step after the job refresh, so neither
- * can fail the other): reads each freelance source that's due (lib/freelance/sources.ts) once, and
- * gives every open freelance workspace the new listings in its own database. Sources are read no
- * more often than they ask, whoever is waiting. A workspace with its own Google for Jobs (JSearch)
- * key is also searched twice a day, within its free plan. The log has counts only: the run logs
- * are public.
+ * The contractor and freelance pass (GitHub Actions, its own step after the job refresh, so neither
+ * can fail the other): the listings first (lib/freelance/pass.ts), then what workspaces do by
+ * themselves (lib/freelance/work-pass.ts). The log has counts only: the run logs are public.
  *
- *   FOUNDERLINE_MULTI_USER=1 FOUNDERLINE_HOME_DB_URL=… FOUNDERLINE_GROUP_TOKEN=… npx tsx scripts/freelance-pass.ts
+ *   FOUNDERLINE_MULTI_USER=1 FOUNDERLINE_HOME_DB_URL=… FOUNDERLINE_CATALOG_DB_URL=… FOUNDERLINE_GROUP_TOKEN=… npx tsx scripts/freelance-pass.ts
  */
 
 async function main() {
@@ -14,69 +11,28 @@ async function main() {
     console.log("Freelance: workspaces need accounts (FOUNDERLINE_MULTI_USER=1); nothing to do.");
     return;
   }
-  const { appSetting, setAppSetting } = await import("../lib/accounts");
-  const { runAs } = await import("../lib/tenant");
-  const { allFreelanceWorkspaces, tenantIn } = await import("../lib/workspaces");
-  const { READERS } = await import("../lib/freelance/fetch");
-  const { integratedSources } = await import("../lib/freelance/sources");
-  const { takeFound } = await import("../lib/freelance/store");
-  const { JSearchError, jsearchDue, readJSearch } = await import("../lib/freelance/jsearch");
-  type Found = import("../lib/freelance/fetch").Found;
-
-  const spaces = allFreelanceWorkspaces();
-  if (!spaces.length) {
-    console.log("Freelance: no freelance workspaces yet.");
-    return;
+  const { freelancePass } = await import("../lib/freelance/pass");
+  const { workPass } = await import("../lib/freelance/work-pass");
+  const log = (l: string) => console.log(l);
+  const at = Date.now();
+  let fresh: number[] = [];
+  let failed: unknown = null;
+  try {
+    const r = await freelancePass({ log, budgetMs: Number(process.env.FREELANCE_BUDGET_MIN || 10) * 60_000 });
+    fresh = r.fresh;
+    console.log(`Freelance: ${r.status} in ${((Date.now() - at) / 1000).toFixed(1)} s`);
+  } catch (err) {
+    failed = err; // planned emails still go out, and the run still ends as failed
   }
-  const now = Date.now();
-  const SLACK_MS = 3 * 60_000; // a run a few minutes early still counts as due
-  const due = integratedSources().filter((s) => {
-    const last = Date.parse(appSetting(`freelance_read:${s.id}`, ""));
-    return !Number.isFinite(last) || now - last >= (s.everyMinutes ?? 60) * 60_000 - SLACK_MS;
-  });
-  const found: Found[] = [];
-  if (!due.length) console.log(`Freelance: no shared source due yet (${spaces.length} workspace${spaces.length === 1 ? "" : "s"} waiting).`);
-  for (const s of due) {
-    try {
-      const got = await READERS[s.id]();
-      found.push(...got);
-      setAppSetting(`freelance_read:${s.id}`, new Date().toISOString());
-      console.log(`Freelance: ${s.name}: ${got.length} listings`);
-    } catch (err) {
-      // one source failing doesn't stop the others; it's tried again next run
-      console.log(`Freelance: ${s.name}: failed (${err instanceof Error ? err.message.slice(0, 80) : "error"})`);
-    }
-  }
-  // Google for Jobs (JSearch) is read with each workspace's own key, twice a day, inside its own
-  // request limits (lib/freelance/jsearch.ts). The log says only how it went, never what was searched.
-  const WHY: Record<string, string> = { key: "its key was refused", limit: "its request limit is reached", other: "unreachable" };
-  let i = 0;
-  for (const w of spaces) {
-    i++;
-    try {
-      const r = await runAs(tenantIn(w.user, w), async () => {
-        let own: Found[] = [];
-        let note = "";
-        if (jsearchDue()) {
-          try {
-            own = await readJSearch();
-            note = `; Google for Jobs: ${own.length} listings`;
-          } catch (err) {
-            note = `; Google for Jobs: not read (${WHY[err instanceof JSearchError ? err.kind : "other"]})`;
-          }
-        }
-        const all = own.length ? [...found, ...own] : found;
-        if (all.length) return { ...takeFound(all), note };
-        return note ? { added: 0, updated: 0, repeats: 0, skipped: 0, note } : null; // say why Google for Jobs wasn't read
-      });
-      if (r) console.log(`Freelance: workspace ${i} of ${spaces.length}: ${r.added} new, ${r.updated} seen again, ${r.repeats} repeats, ${r.skipped} not freelance work or too old${r.note}`);
-    } catch (err) {
-      console.log(`Freelance: workspace ${i} of ${spaces.length}: failed (${err instanceof Error ? err.message.slice(0, 80) : "error"})`);
-    }
-  }
+  const from = Date.now();
+  // the workflow stops this step after 12 minutes, and one answer from the AI may take two
+  const minutes = Math.max(0.5, Math.min(Number(process.env.FREELANCE_WORK_MIN || 6), 9.5 - (from - at) / 60_000));
+  const w = await workPass({ log, fresh, budgetMs: minutes * 60_000 });
+  if (w.status) console.log(`Freelance: work by itself: ${w.status} in ${((Date.now() - from) / 1000).toFixed(1)} s`);
+  if (failed) throw failed;
 }
 
 main().catch((err) => {
-  console.error(err instanceof Error ? err.message : err);
+  console.error(err instanceof Error ? err.message.replace(/[^\s@]+@[^\s@]+/g, "(email)").slice(0, 200) : "failed");
   process.exit(1);
 });

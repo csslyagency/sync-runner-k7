@@ -1,8 +1,10 @@
 import crypto from "node:crypto";
+import fs from "node:fs";
 import path from "node:path";
-import Database from "libsql";
-import { keepStatements, stillOpen, withPing } from "./db";
+import type Database from "libsql";
+import { addColumns, columnsNow, connectionLost, isRead, keepStatements, openDatabase, stillOpen, withPing } from "./db";
 import type { Tenant } from "./tenant";
+import { Told } from "./told";
 
 /**
  * Accounts, when several people use one ColdDoor (FOUNDERLINE_MULTI_USER=1).
@@ -35,6 +37,8 @@ export interface UserRow {
   /** "Sign in with Google": the Google account's id (its "sub"), and its email for display */
   google_sub: string | null;
   google_email: string | null;
+  /** when this person showed that the email is theirs (a code sent to it, or Google's word); empty: nobody has checked */
+  email_proved_at: string | null;
 }
 
 const HOME_SCHEMA = `
@@ -55,7 +59,7 @@ CREATE TABLE IF NOT EXISTS users (
   locked_until TEXT
 );
 CREATE TABLE IF NOT EXISTS app_settings ("key" TEXT PRIMARY KEY, value TEXT NOT NULL);
--- the browser extension's key per person: only its SHA-256 hash (lib/extension.ts)
+-- the browser extension's keys, one for each browser: only their SHA-256 hash (lib/extension-keys.ts)
 CREATE TABLE IF NOT EXISTS extension_keys (
   key_hash TEXT PRIMARY KEY,
   user_id INTEGER NOT NULL,
@@ -63,8 +67,17 @@ CREATE TABLE IF NOT EXISTS extension_keys (
   last_used_at TEXT
 );
 CREATE INDEX IF NOT EXISTS extension_keys_user ON extension_keys (user_id);
+-- a code a signed-in page makes and the extension swaps for its key: once, within ten minutes (lib/extension-keys.ts)
+CREATE TABLE IF NOT EXISTS extension_codes (
+  code_hash TEXT PRIMARY KEY,
+  user_id INTEGER NOT NULL,
+  what TEXT NOT NULL,
+  created_at TEXT NOT NULL,
+  expires_at TEXT NOT NULL
+);
 -- workspaces (lib/workspaces.ts): a person's Regular Jobs workspace is their own database (users.db_url,
--- no row here); every other workspace (Freelance & Contractor) has a database of its own and a row here
+-- no row here); every workspace of client work has a database of its own and a row here. Its mode column
+-- (contractor, freelance, or empty for one that holds both, as they all did at first) is added below
 CREATE TABLE IF NOT EXISTS workspaces (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   kind TEXT NOT NULL CHECK (kind IN ('freelance')),
@@ -95,6 +108,78 @@ CREATE TABLE IF NOT EXISTS password_resets (
   sends INTEGER NOT NULL DEFAULT 0,
   window_start TEXT
 );
+-- the scheduled work (lib/scheduler.ts): who is working, when each source was read and is due again,
+-- how far each workspace has been given the shared listings, and a short history for the Health page.
+-- Counts, times and short codes only: nothing personal.
+CREATE TABLE IF NOT EXISTS leases (
+  name TEXT PRIMARY KEY,
+  holder TEXT NOT NULL,
+  acquired_at TEXT NOT NULL,
+  expires_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS source_health (
+  source TEXT PRIMARY KEY,
+  every_minutes INTEGER NOT NULL,
+  last_started_at TEXT,
+  last_success_at TEXT,
+  last_ms INTEGER,
+  last_count INTEGER,
+  last_added INTEGER,
+  last_changed INTEGER,
+  last_error TEXT,
+  failures INTEGER NOT NULL DEFAULT 0,
+  next_due_at TEXT
+);
+CREATE TABLE IF NOT EXISTS workspace_feeds (
+  workspace_id INTEGER PRIMARY KEY,
+  "cursor" INTEGER NOT NULL DEFAULT 0,
+  checked_at TEXT,
+  filled_at TEXT,
+  last_added INTEGER,
+  last_updated INTEGER,
+  last_error TEXT,
+  failures INTEGER NOT NULL DEFAULT 0,
+  retry_at TEXT
+);
+CREATE TABLE IF NOT EXISTS account_feeds (
+  user_id INTEGER PRIMARY KEY,
+  "cursor" INTEGER NOT NULL DEFAULT 0,
+  checked_at TEXT,
+  filled_at TEXT,
+  last_jobs INTEGER,
+  new_jobs_at TEXT,
+  autopilot_at TEXT,
+  last_error TEXT,
+  failures INTEGER NOT NULL DEFAULT 0
+);
+CREATE TABLE IF NOT EXISTS pipeline_runs (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  stage TEXT NOT NULL,
+  "trigger" TEXT NOT NULL DEFAULT '',
+  status TEXT NOT NULL,
+  started_at TEXT NOT NULL,
+  beat_at TEXT NOT NULL,
+  finished_at TEXT,
+  counts TEXT NOT NULL DEFAULT '{}',
+  error TEXT
+);
+CREATE INDEX IF NOT EXISTS pipeline_runs_stage ON pipeline_runs (stage, started_at);
+-- a mailbox used in more than one place keeps one daily limit, one pause and one email per person
+-- (lib/mailbox-ledger.ts). Addresses are keyed hashes; nothing here says what an email was about.
+CREATE TABLE IF NOT EXISTS mailbox_sends (
+  ref TEXT PRIMARY KEY,
+  mailbox TEXT NOT NULL,
+  recipient TEXT NOT NULL,
+  at TEXT NOT NULL,
+  state TEXT NOT NULL,
+  letter TEXT
+);
+CREATE INDEX IF NOT EXISTS mailbox_sends_day ON mailbox_sends (mailbox, at);
+CREATE INDEX IF NOT EXISTS mailbox_sends_person ON mailbox_sends (mailbox, recipient);
+CREATE TABLE IF NOT EXISTS mailbox_pauses (
+  mailbox TEXT PRIMARY KEY,
+  until TEXT NOT NULL
+);
 `;
 
 /** What a sign-up can be told (the sign-up page shows these by code, never text from the address bar). */
@@ -110,7 +195,7 @@ export const SIGNUP_MESSAGES = {
 } as const;
 export type SignupCode = keyof typeof SIGNUP_MESSAGES;
 
-export class AccountError extends Error {
+export class AccountError extends Told {
   constructor(
     message: string,
     readonly code?: SignupCode,
@@ -130,18 +215,24 @@ const STALE = /stream not found|stream expired|invalid baton|baton.*(expired|inv
  * Any question on the accounts database that finds its connection dropped (22 Dec: sign-ins with
  * Google and new workspaces failed after a few idle seconds) is asked again once on a new one.
  */
+let askingAgain = false; // one more try, on a new connection, never a chain of them
 export function retrying(conn: Conn): Conn {
   const prepare = conn.prepare.bind(conn);
   const exec = conn.exec.bind(conn);
-  const again = () => {
-    g.__flHome = undefined;
-    return homeDb();
+  const again = <T>(work: (fresh: Conn) => T): T => {
+    askingAgain = true;
+    try {
+      g.__flHome = undefined;
+      return work(homeDb());
+    } finally {
+      askingAgain = false;
+    }
   };
   (conn as unknown as { exec: (sql: string) => unknown }).exec = (sql: string) => {
     try {
       return exec(sql);
     } catch (err) {
-      if (STALE.test(String(err))) return again().exec(sql);
+      if (!askingAgain && STALE.test(String(err))) return again((c) => c.exec(sql));
       throw err;
     }
   };
@@ -150,9 +241,11 @@ export function retrying(conn: Conn): Conn {
     try {
       stmt = prepare(sql) as unknown as typeof stmt;
     } catch (err) {
-      if (STALE.test(String(err))) return again().prepare(sql);
+      if (!askingAgain && connectionLost(err)) return again((c) => c.prepare(sql)); // preparing changes nothing
       throw err;
     }
+    // after a dropped session the statement never ran; after any other fault only a read is asked again
+    const askAgain = (err: unknown) => !askingAgain && (isRead(sql) ? connectionLost(err) : STALE.test(String(err)));
     for (const m of ["run", "get", "all"]) {
       const f = stmt[m]?.bind(stmt);
       if (!f) continue;
@@ -160,7 +253,7 @@ export function retrying(conn: Conn): Conn {
         try {
           return f(...args);
         } catch (err) {
-          if (STALE.test(String(err))) return (again().prepare(sql) as unknown as typeof stmt)[m](...args);
+          if (askAgain(err)) return again((c) => (c.prepare(sql) as unknown as typeof stmt)[m](...args));
           throw err;
         }
       };
@@ -176,15 +269,18 @@ export function homeDb(): Conn {
   if (!url || !token) throw new AccountError("Accounts aren't set up (FOUNDERLINE_HOME_DB_URL / FOUNDERLINE_GROUP_TOKEN).");
   // a remote session idle for a while may have been dropped by Turso: replace it only when it was
   if (g.__flHome && Date.now() - g.__flHome.at > 30_000 && !stillOpen(g.__flHome.conn)) g.__flHome = undefined;
-  if (!g.__flHome && g.__flHomeChecked === url) g.__flHome = { conn: keepStatements(retrying(withPing(new Database(url, { authToken: token } as never)))), at: Date.now() };
+  if (!g.__flHome && g.__flHomeChecked === url) g.__flHome = { conn: keepStatements(retrying(withPing(openDatabase(url, { authToken: token })))), at: Date.now() };
   if (!g.__flHome) {
-    const conn = keepStatements(retrying(withPing(new Database(url, { authToken: token } as never))));
+    const conn = keepStatements(retrying(withPing(openDatabase(url, { authToken: token }))));
     conn.exec(HOME_SCHEMA);
-    const cols = new Set((conn.prepare("PRAGMA table_info(users)").all() as { name: string }[]).map((c) => c.name));
-    if (!cols.has("failed_logins")) conn.exec("ALTER TABLE users ADD COLUMN failed_logins INTEGER NOT NULL DEFAULT 0");
-    if (!cols.has("locked_until")) conn.exec("ALTER TABLE users ADD COLUMN locked_until TEXT");
-    if (!cols.has("google_sub")) conn.exec("ALTER TABLE users ADD COLUMN google_sub TEXT");
-    if (!cols.has("google_email")) conn.exec("ALTER TABLE users ADD COLUMN google_email TEXT");
+    const have = columnsNow(conn);
+    addColumns(conn, "users", { failed_logins: "INTEGER NOT NULL DEFAULT 0", locked_until: "TEXT", google_sub: "TEXT", google_email: "TEXT", email_proved_at: "TEXT" }, have("users"));
+    addColumns(conn, "workspaces", { mode: "TEXT" }, have("workspaces"));
+    // when a workspace has something to do by itself next (lib/freelance/automation.ts); empty: nothing
+    addColumns(conn, "workspace_feeds", { next_work_at: "TEXT" }, have("workspace_feeds"));
+    addColumns(conn, "mailbox_sends", { letter: "TEXT" }, have("mailbox_sends"));
+    // what a connected browser may do and where, when its key ends, and the one before (lib/extension-keys.ts)
+    addColumns(conn, "extension_keys", { scopes: "TEXT", workspaces: "TEXT", expires_at: "TEXT", name: "TEXT", renewed_at: "TEXT", previous_hash: "TEXT", previous_until: "TEXT" }, have("extension_keys"));
     // one ColdDoor account per Google account (after the columns exist, so older databases work too)
     conn.exec("CREATE UNIQUE INDEX IF NOT EXISTS users_google_sub ON users (google_sub) WHERE google_sub IS NOT NULL");
     g.__flHome = { conn, at: Date.now() };
@@ -235,6 +331,13 @@ export function passwordProblem(password: string): string | null {
 export function appSetting(key: string, fallback: string): string {
   const r = homeDb().prepare(`SELECT value FROM app_settings WHERE "key" = ?`).get(key) as { value: string } | undefined;
   return r?.value ?? fallback;
+}
+
+/** Several at once, in one request. */
+export function setAppSettings(entries: [key: string, value: string][]): void {
+  homeDb()
+    .prepare(`INSERT INTO app_settings ("key", value) SELECT value->>0, value->>1 FROM json_each(?) WHERE true ON CONFLICT("key") DO UPDATE SET value = excluded.value`)
+    .run(JSON.stringify(entries));
 }
 
 export function setAppSetting(key: string, value: string): void {
@@ -301,16 +404,18 @@ export function checkLogin(email: string, password: string): { user: UserRow } |
     verifyPassword(password, DUMMY_HASH);
     return { error: "invalid" };
   }
-  if (user.locked_until && Date.parse(user.locked_until) > Date.now()) return { error: "locked" };
-  if (!verifyPassword(password, user.password_hash)) {
-    const fails = (user.failed_logins ?? 0) + 1;
-    const lock = fails >= LOCK_AFTER;
-    homeDb()
-      .prepare("UPDATE users SET failed_logins = ?, locked_until = ? WHERE id = ?")
-      .run(lock ? 0 : fails, lock ? new Date(Date.now() + LOCK_MINUTES * 60_000).toISOString() : null, user.id);
-    forgetUser(user.id);
-    return { error: lock ? "locked" : "invalid" };
-  }
+  // The try is counted before the password is looked at, and the eighth closes the account in the same
+  // step (the right password opens it again): many sent in the same moment share the same eight.
+  const mine = homeDb()
+    .prepare(
+      `UPDATE users SET locked_until = CASE WHEN failed_logins + 1 >= ? THEN ? END, failed_logins = CASE WHEN failed_logins + 1 >= ? THEN 0 ELSE failed_logins + 1 END
+       WHERE id = ? AND (locked_until IS NULL OR locked_until <= ?) RETURNING locked_until AS until`,
+    )
+    .get(LOCK_AFTER, new Date(Date.now() + LOCK_MINUTES * 60_000).toISOString(), LOCK_AFTER, user.id, now()) as { until: string | null } | undefined;
+  forgetUser(user.id);
+  if (!mine) return { error: "locked" };
+  if (!verifyPassword(password, user.password_hash)) return { error: mine.until ? "locked" : "invalid" };
+  homeDb().prepare("UPDATE users SET failed_logins = 0, locked_until = NULL WHERE id = ?").run(user.id);
   if (user.status !== "active") return { error: "disabled" };
   return { user };
 }
@@ -369,7 +474,7 @@ export async function createPersonalDatabase({ workspace = false }: { workspace?
   const token = process.env.FOUNDERLINE_GROUP_TOKEN?.trim();
   for (let i = 0; i < 20; i++) {
     try {
-      const c = new Database(url, { authToken: token } as never);
+      const c = openDatabase(url, { authToken: token });
       c.prepare("SELECT 1").get();
       // the catalogue's own run history and crawl notes aren't this person's
       if (catalog) c.exec("DELETE FROM runs; DELETE FROM source_checks;");
@@ -382,9 +487,19 @@ export async function createPersonalDatabase({ workspace = false }: { workspace?
   return { name, url };
 }
 
+/** Deletes one account's (`fl-u-…`) or one freelance workspace's (`fl-w-…`) database, and nothing else. One that's gone already is fine. */
 export async function dropPersonalDatabase(name: string): Promise<void> {
-  if (!/^fl-u-[a-f0-9]+$/.test(name)) throw new AccountError("Only account databases can be deleted here.");
-  await turso(`/databases/${name}`, { method: "DELETE" });
+  if (!/^fl-[uw]-[a-f0-9]+$/.test(name)) throw new AccountError("Only account and workspace databases can be deleted here.");
+  const localDir = process.env.FOUNDERLINE_LOCAL_ACCOUNT_DIR?.trim(); // local tests: a file of their own (createPersonalDatabase)
+  if (localDir && !process.env.VERCEL) {
+    for (const end of ["", "-wal", "-shm"]) fs.rmSync(path.join(localDir, `${name}.db${end}`), { force: true });
+    return;
+  }
+  try {
+    await turso(`/databases/${name}`, { method: "DELETE" });
+  } catch (err) {
+    if (!/Turso said 404/.test(String(err))) throw err;
+  }
 }
 
 /** Rows read and written this month across every database (Turso's free plan blocks all of them past its limits). */
@@ -475,25 +590,40 @@ export async function createAccount(input: {
   const claimed = ownerUrl ? Boolean(homeDb().prepare("SELECT 1 FROM users WHERE db_url = ?").get(ownerUrl)) : true;
   const useOwnerDb = Boolean(ownerUrl) && !claimed;
   const db = useOwnerDb ? { name: dbNameFromUrl(ownerUrl!), url: ownerUrl! } : await createPersonalDatabase();
-  const r = homeDb()
-    .prepare(
-      `INSERT INTO users (email, name, password_hash, role, db_name, db_url, secret_material, created_at, last_login_at, google_sub, google_email)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING *`,
-    )
-    .get(
-      email,
-      name,
-      passwordHash,
-      isOwner ? "admin" : "member",
-      db.name,
-      db.url,
-      useOwnerDb ? process.env.FOUNDERLINE_OWNER_SECRET_MATERIAL?.trim() || null : null,
-      now(),
-      now(),
-      input.google?.sub ?? null,
-      input.google?.email ?? null,
-    ) as UserRow;
-  return r;
+  try {
+    // Making a database takes seconds, in which others can sign up too: whether there's a seat left
+    // (and still no owner) is looked at again in the same step that adds the person.
+    const r = homeDb()
+      .prepare(
+        `INSERT INTO users (email, name, password_hash, role, db_name, db_url, secret_material, created_at, last_login_at, google_sub, google_email, email_proved_at)
+         SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
+         WHERE (SELECT COUNT(*) FROM users) < ?${isOwner ? " AND NOT EXISTS (SELECT 1 FROM users WHERE role = 'admin')" : ""} RETURNING *`,
+      )
+      .get(
+        email,
+        name,
+        passwordHash,
+        isOwner ? "admin" : "member",
+        db.name,
+        db.url,
+        useOwnerDb ? process.env.FOUNDERLINE_OWNER_SECRET_MATERIAL?.trim() || null : null,
+        now(),
+        now(),
+        input.google?.sub ?? null,
+        input.google?.email ?? null,
+        input.google?.email.trim().toLowerCase() === email ? now() : null, // Google checked it; a password proves nothing
+        seatLimit(),
+      ) as UserRow | undefined;
+    if (r) return r;
+    throw userCount() >= seatLimit() ? signupError("full") : new AccountError("Somebody else became the owner in the same moment.");
+  } catch (e) {
+    // the answer can get lost on its way back although the account was made; otherwise nothing half-made stays
+    const made = homeDb().prepare("SELECT * FROM users WHERE db_name = ?").get(db.name) as UserRow | undefined;
+    if (made && !useOwnerDb) return made;
+    if (!useOwnerDb) await dropPersonalDatabase(db.name).catch(() => undefined);
+    if (!(e instanceof AccountError) && findUserByEmail(email)) throw signupError("taken"); // the same address twice in the same moment
+    throw e;
+  }
 }
 
 // ---------------------------------------------------------------- Google sign-in links
@@ -509,6 +639,12 @@ export function linkGoogle(id: number, sub: string, googleEmail: string): boolea
   homeDb().prepare("UPDATE users SET google_sub = ?, google_email = ? WHERE id = ?").run(sub, googleEmail.toLowerCase(), id);
   forgetUser(id);
   return true;
+}
+
+/** They've shown that the account's email is theirs. */
+export function proveEmail(id: number): void {
+  homeDb().prepare("UPDATE users SET email_proved_at = COALESCE(email_proved_at, ?) WHERE id = ?").run(now(), id);
+  forgetUser(id);
 }
 
 export function unlinkGoogle(id: number): void {
@@ -528,11 +664,24 @@ export function setUserRole(id: number, role: "admin" | "member"): void {
   forgetUser(id);
 }
 
+/** Every sign-in of this person ends, on every device. The one asking gets a fresh one from the new number. */
+export function endSessions(id: number): number {
+  homeDb().prepare("UPDATE users SET session_version = session_version + 1 WHERE id = ?").run(id);
+  forgetUser(id);
+  return getUser(id)?.session_version ?? 0;
+}
+
+/** Every browser this person connected stops at once: their keys, and a code nobody used yet. */
+export function dropExtensionKeys(id: number): void {
+  homeDb().prepare("DELETE FROM extension_keys WHERE user_id = ?").run(id);
+  homeDb().prepare("DELETE FROM extension_codes WHERE user_id = ?").run(id);
+}
+
 /** A temporary password the owner passes on; every session of that account ends. */
 export function resetPassword(id: number): string {
   const temp = crypto.randomBytes(9).toString("base64url");
   homeDb().prepare("UPDATE users SET password_hash = ?, session_version = session_version + 1 WHERE id = ?").run(hashPassword(temp), id);
-  homeDb().prepare("DELETE FROM extension_keys WHERE user_id = ?").run(id); // and the browser extension's key
+  dropExtensionKeys(id); // and the browser extension's keys
   forgetUser(id);
   return temp;
 }
@@ -545,7 +694,7 @@ export function changePassword(id: number, current: string, next: string): void 
   const weak = passwordProblem(next);
   if (weak) throw new AccountError(weak);
   homeDb().prepare("UPDATE users SET password_hash = ?, session_version = session_version + 1 WHERE id = ?").run(hashPassword(next), id);
-  homeDb().prepare("DELETE FROM extension_keys WHERE user_id = ?").run(id); // and the browser extension's key
+  dropExtensionKeys(id); // and the browser extension's keys
   forgetUser(id);
 }
 
@@ -553,16 +702,22 @@ export async function deleteAccount(id: number): Promise<void> {
   const u = getUser(id);
   if (!u) return;
   if (u.role === "admin" && listUsers().filter((x) => x.role === "admin" && x.status === "active").length <= 1) throw new AccountError("You can't delete the last owner.");
-  if (/^fl-u-[a-f0-9]+$/.test(u.db_name)) await dropPersonalDatabase(u.db_name);
+  // closed first: nobody signs in and no scheduled run opens it while its databases go. If the database
+  // service stops half-way, the account is still listed (switched off) and Delete can be pressed again.
+  setUserStatus(id, "disabled");
   // the workspaces they own go with them (their databases too); memberships elsewhere are removed
   const owned = homeDb().prepare("SELECT id, db_name FROM workspaces WHERE owner_user_id = ?").all(id) as { id: number; db_name: string }[];
   for (const w of owned) {
     if (/^fl-w-[a-f0-9]+$/.test(w.db_name)) await dropPersonalDatabase(w.db_name);
     homeDb().prepare("DELETE FROM workspace_members WHERE workspace_id = ?").run(w.id);
+    homeDb().prepare("DELETE FROM workspace_feeds WHERE workspace_id = ?").run(w.id);
+    homeDb().prepare("DELETE FROM mailbox_sends WHERE ref LIKE ?").run(`w${w.id}:%`);
     homeDb().prepare("DELETE FROM workspaces WHERE id = ?").run(w.id);
   }
+  if (/^fl-u-[a-f0-9]+$/.test(u.db_name)) await dropPersonalDatabase(u.db_name);
+  homeDb().prepare("DELETE FROM account_feeds WHERE user_id = ?").run(id);
   homeDb().prepare("DELETE FROM workspace_members WHERE user_id = ?").run(id);
-  homeDb().prepare("DELETE FROM extension_keys WHERE user_id = ?").run(id);
+  dropExtensionKeys(id);
   homeDb().prepare("DELETE FROM password_resets WHERE user_id = ?").run(id);
   homeDb().prepare("DELETE FROM users WHERE id = ?").run(id);
   forgetUser(id);

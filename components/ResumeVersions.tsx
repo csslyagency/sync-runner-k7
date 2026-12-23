@@ -1,10 +1,11 @@
 "use client";
 
-import { useActionState, useTransition } from "react";
 import { removeResumeVersionAction, uploadPdfAction } from "@/app/actions";
 import type { Variant } from "@/lib/resume";
 import { Icon, Spinner } from "./ui";
 import { useInBrowser } from "./useInBrowser";
+import { useUpload } from "./useUpload";
+import { usePress } from "./press";
 
 export interface VersionCard {
   variant: Variant;
@@ -15,10 +16,10 @@ export interface VersionCard {
   uploaded: string | null;
 }
 
-function Slot({ v }: { v: VersionCard }) {
-  const [message, action, pending] = useActionState(uploadPdfAction, null);
+function Slot({ v, maxMb }: { v: VersionCard; maxMb: number }) {
+  const { message, action, pending, onSubmit } = useUpload(uploadPdfAction, maxMb);
   const inBrowser = useInBrowser();
-  const [removing, start] = useTransition();
+  const [removing, press] = usePress();
   const has = Boolean(v.filename);
   return (
     <div className={`flex h-full flex-col rounded-2xl border p-4 ${has ? "border-line bg-white" : "border-dashed border-[#d9d5e8] bg-canvas/40"}`}>
@@ -50,7 +51,7 @@ function Slot({ v }: { v: VersionCard }) {
           </a>
         </div>
       )}
-      <form action={action} className="mt-auto space-y-2 pt-3">
+      <form action={action} onSubmit={onSubmit} className="mt-auto space-y-2 pt-3">
         <input type="hidden" name="kind" value={`version-${v.variant}`} />
         <input
           type="file"
@@ -58,7 +59,7 @@ function Slot({ v }: { v: VersionCard }) {
           accept="application/pdf"
           required
           aria-label={`${v.label} resume PDF`}
-          className="block w-full text-xs text-muted file:mr-3 file:h-8 file:rounded-lg file:border file:border-line file:bg-white file:px-3 file:text-xs file:font-semibold file:text-ink"
+          className="block w-full text-xs text-muted"
         />
         <div className="flex flex-wrap items-center gap-2">
         <button className="btn btn-sm btn-primary" disabled={pending} aria-busy={pending || undefined}>
@@ -72,7 +73,7 @@ function Slot({ v }: { v: VersionCard }) {
             disabled={removing}
             aria-busy={removing || undefined}
             onClick={() => {
-              if (window.confirm(`Remove the ${v.label} version? Those roles then get your full-stack version.`)) start(() => removeResumeVersionAction(v.variant));
+              if (window.confirm(`Remove the ${v.label} version? Those roles then get your full-stack version.`)) press(() => removeResumeVersionAction(v.variant));
             }}
           >
             {removing && <Spinner />}
@@ -81,16 +82,20 @@ function Slot({ v }: { v: VersionCard }) {
         )}
         </div>
       </form>
-      {message && <p className={`mt-2 text-xs ${/saved/.test(message) ? "text-emerald-700" : "text-red-700"}`}>{message}</p>}
+      {message && (
+        <p className={`mt-2 text-xs ${/saved/.test(message) ? "text-emerald-700" : "text-red-700"}`} role="status">
+          {message}
+        </p>
+      )}
     </div>
   );
 }
 
-export function ResumeVersions({ cards }: { cards: VersionCard[] }) {
+export function ResumeVersions({ cards, maxMb }: { cards: VersionCard[]; maxMb: number }) {
   return (
     <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
       {cards.map((c) => (
-        <Slot key={c.variant} v={c} />
+        <Slot key={c.variant} v={c} maxMb={maxMb} />
       ))}
     </div>
   );

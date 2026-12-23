@@ -1,13 +1,14 @@
 import Link from "@/components/Link";
-import { unlinkMyGoogleAction } from "@/app/actions";
+import { signOutOthersAction, unlinkMyGoogleAction } from "@/app/actions";
 import { ChangePasswordForm } from "@/components/AccountForms";
 import { ServerButton } from "@/components/Connections";
 import { GoogleButton, GoogleMark } from "@/components/GoogleButton";
-import { Card, PageHeader } from "@/components/ui";
+import { Card, Icon, PageHeader } from "@/components/ui";
 import { ThemeSwitch } from "@/components/ThemeSwitch";
 import { getUser, hasPassword } from "@/lib/accounts";
 import { GOOGLE_MESSAGES, googleReady } from "@/lib/google-auth";
 import { requireUser } from "@/lib/session";
+import { workspacesOf } from "@/lib/workspaces";
 
 export const metadata = { title: "Account" };
 
@@ -42,6 +43,17 @@ export default async function AccountPage({ searchParams }: { searchParams: Prom
           <ChangePasswordForm hasPassword={pw} />
         </div>
       </Card>
+      {me && (
+        <Card className="p-5 sm:p-6">
+          <h2 className="font-semibold">Other devices</h2>
+          <p className="mt-1 text-sm text-muted">
+            A sign-in lasts up to 30 days. End all the others if you lost a phone or used someone else&apos;s computer. The browser extension keeps its own connection: end that one in Settings.
+          </p>
+          <div className="mt-4">
+            <ServerButton action={signOutOthersAction} label="Sign out everywhere else" busy="Signing out…" className="btn btn-sm" />
+          </div>
+        </Card>
+      )}
       {showGoogle && (
         <Card className="p-5 sm:p-6">
           <h2 className="flex items-center gap-2 font-semibold">
@@ -80,6 +92,20 @@ export default async function AccountPage({ searchParams }: { searchParams: Prom
           <Link href="/privacy" className="font-medium text-brand-600 hover:underline">
             Privacy policy
           </Link>
+        </p>
+        <h3 className="mt-5 text-sm font-semibold">Take a copy</h3>
+        <p className="mt-1 text-sm text-muted">
+          One file for each workspace: what you wrote, what was sent and answered, and your settings. Your keys aren&apos;t in it, and your PDFs open from Profile.
+        </p>
+        <div className="mt-3 flex flex-wrap gap-2">
+          {(me ? workspacesOf(me.userId) : [{ id: 0, name: "Everything" }]).map((w) => (
+            <a key={w.id} className="btn btn-sm" href={`/api/export?type=everything&w=${w.id}`} download>
+              <Icon name="download" /> {w.name}
+            </a>
+          ))}
+        </div>
+        <p className="mt-5 text-sm text-muted">
+          To have your account and its databases deleted for good, ask the person who runs this ColdDoor (Admin, Accounts, Delete), or write to the address in the privacy policy.
         </p>
       </Card>
     </div>

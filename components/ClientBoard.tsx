@@ -1,10 +1,15 @@
 "use client";
 
-import { useActionState, useEffect, useRef, useState, useTransition } from "react";
+import { useEffect, useRef, useState } from "react";
 import { createClientAction, setClientStageAction } from "@/app/actions";
+import { WORK_CHIP, WORK_LABEL } from "@/lib/freelance/kinds";
 import { STAGES, type Client, type Stage } from "@/lib/freelance/stages";
 import Link from "./Link";
+import { KeepForm } from "./KeepForm";
+import { Select } from "./Select";
 import { Icon, Spinner } from "./ui";
+import { useHere } from "./workspace-here";
+import { useAnswer, usePress } from "./press";
 
 const BOARD: Stage[] = STAGES.map((s) => s.id).filter((s) => s !== "archived");
 const label = (s: Stage) => STAGES.find((x) => x.id === s)?.label ?? s;
@@ -12,6 +17,7 @@ const money = (n: number | null, cur: string) => (n === null ? "" : `${cur} ${n.
 const today = () => new Date().toISOString().slice(0, 10);
 
 function Card({ c, move }: { c: Client; move: (id: number, s: Stage) => void }) {
+  const here = useHere();
   const due = c.remindOn && c.remindOn <= today();
   return (
     <div
@@ -19,7 +25,7 @@ function Card({ c, move }: { c: Client; move: (id: number, s: Stage) => void }) 
       onDragStart={(e) => e.dataTransfer.setData("text/plain", String(c.id))}
       className="cursor-grab rounded-xl border border-line bg-white p-3 shadow-[0_1px_2px_rgba(18,17,26,0.06)] active:cursor-grabbing"
     >
-      <Link href={`/f/clients/${c.id}`} className="block text-[14px] font-semibold leading-snug hover:underline">
+      <Link href={`${here.base}/clients/${c.id}`} className="block text-[14px] font-semibold leading-snug hover:underline">
         {c.name}
       </Link>
       {c.project && <p className="mt-0.5 line-clamp-2 text-xs text-muted">{c.project}</p>}
@@ -29,6 +35,7 @@ function Card({ c, move }: { c: Client; move: (id: number, s: Stage) => void }) 
         ) : (
           c.proposedValue !== null && <span className="chip border-line bg-stone-50 text-muted">{money(c.proposedValue, c.currency)} quoted</span>
         )}
+        {here.mode === "combined" && <span className={`chip ${WORK_CHIP[c.belongs.work]}`}>{WORK_LABEL[c.belongs.work]}</span>}
         {c.remindOn && <span className={`chip ${due ? "border-amber-200 bg-amber-50 text-amber-800" : "border-line bg-white text-muted"}`}>{due ? "Due " : ""}{c.remindOn}</span>}
       </div>
       {c.nextStep && <p className="mt-1.5 text-xs text-ink/80">Next: {c.nextStep}</p>}
@@ -49,9 +56,10 @@ function Card({ c, move }: { c: Client; move: (id: number, s: Stage) => void }) 
 
 /** The client CRM: a board of stages (drag a card, or pick its stage) or a table. */
 export function ClientBoard({ clients, view }: { clients: Client[]; view: "board" | "table" }) {
+  const here = useHere();
   const [rows, setRows] = useState(clients);
   const [over, setOver] = useState<Stage | null>(null);
-  const [, start] = useTransition();
+  const [, press] = usePress();
   const strip = useRef<HTMLDivElement>(null);
   // the board opens at the first stage with cards (the early ones are often empty)
   useEffect(() => {
@@ -61,7 +69,9 @@ export function ClientBoard({ clients, view }: { clients: Client[]; view: "board
   }, [view]);
   const move = (id: number, stage: Stage) => {
     setRows((rs) => rs.map((r) => (r.id === id ? { ...r, stage } : r)).filter((r) => r.stage !== "archived"));
-    start(() => setClientStageAction(id, stage));
+    const was = rows.find((r) => r.id === id);
+    const back = () => was && setRows((now) => (now.some((r) => r.id === id) ? now.map((r) => (r.id === id ? was : r)) : [...now, was]));
+    press(() => setClientStageAction(here.id, id, stage), back);
   };
   if (view === "table")
     return (
@@ -82,7 +92,7 @@ export function ClientBoard({ clients, view }: { clients: Client[]; view: "board
               .map((c) => (
                 <tr key={c.id} className="hover:bg-canvas">
                   <td className="px-4 py-2.5 font-medium">
-                    <Link href={`/f/clients/${c.id}`} className="hover:underline">
+                    <Link href={`${here.base}/clients/${c.id}`} className="hover:underline">
                       {c.name}
                     </Link>
                   </td>
@@ -100,7 +110,7 @@ export function ClientBoard({ clients, view }: { clients: Client[]; view: "board
       </div>
     );
   return (
-    <div ref={strip} className="scroll-thin -mx-1 overflow-x-auto pb-3">
+    <div ref={strip} className="scroll-thin relative -mx-1 overflow-x-auto pb-3">
       <div className="flex min-w-max gap-3 px-1">
         {BOARD.map((s) => {
           const here = rows.filter((r) => r.stage === s);
@@ -122,10 +132,10 @@ export function ClientBoard({ clients, view }: { clients: Client[]; view: "board
               }}
               className={`flex shrink-0 flex-col rounded-2xl border p-2.5 transition ${here.length || over === s ? "w-60" : "w-36"} ${over === s ? "border-brand-300 bg-brand-50/70" : "border-line bg-canvas/70"}`}
             >
-              <h3 className="flex items-center justify-between px-1 pb-2 text-[13px] font-semibold">
+              <h2 className="flex items-center justify-between px-1 pb-2 text-[13px] font-semibold">
                 {label(s)}
                 <span className="rounded-full bg-white px-2 text-xs font-medium text-muted">{here.length}</span>
-              </h3>
+              </h2>
               <div className="flex min-h-[3rem] flex-col gap-2">
                 {here.map((c) => (
                   <Card key={c.id} c={c} move={move} />
@@ -142,7 +152,8 @@ export function ClientBoard({ clients, view }: { clients: Client[]; view: "board
 /** A client you add yourself: a referral, an email, a call. */
 export function AddClient() {
   const [open, setOpen] = useState(false);
-  const [message, action, pending] = useActionState(createClientAction, null);
+  const here = useHere();
+  const [message, action, pending] = useAnswer(createClientAction.bind(null, here.id));
   if (!open)
     return (
       <button type="button" className="btn btn-sm" onClick={() => setOpen(true)}>
@@ -150,7 +161,7 @@ export function AddClient() {
       </button>
     );
   return (
-    <form action={action} className="card grid gap-3 p-4 sm:grid-cols-3">
+    <KeepForm action={action} className="card grid gap-3 p-4 sm:grid-cols-3">
       <label className="block">
         <span className="label">Client</span>
         <input name="name" required maxLength={120} className="input" placeholder="Company or person" />
@@ -169,13 +180,13 @@ export function AddClient() {
       </label>
       <label className="block">
         <span className="label">Stage</span>
-        <select name="stage" defaultValue="new" className="input">
+        <Select name="stage" defaultValue="new" className="input">
           {STAGES.filter((s) => s.id !== "archived").map((s) => (
             <option key={s.id} value={s.id}>
               {s.label}
             </option>
           ))}
-        </select>
+        </Select>
       </label>
       <div className="flex flex-wrap items-center gap-2 sm:col-span-3">
         <button className="btn btn-primary btn-sm" disabled={pending} aria-busy={pending || undefined}>
@@ -187,6 +198,6 @@ export function AddClient() {
         </button>
         {message && <span className="text-sm text-red-700">{message}</span>}
       </div>
-    </form>
+    </KeepForm>
   );
 }

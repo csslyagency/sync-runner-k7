@@ -1,4 +1,4 @@
-import { SkeletonChips, SkeletonDraftCard, SkeletonHeader, SkeletonPage, SkeletonPills } from "@/components/Skeletons";
+import { SkeletonButtons, SkeletonChips, SkeletonDraftCard, SkeletonHeader, SkeletonPage, SkeletonPills } from "@/components/Skeletons";
 import { Skeleton } from "@/components/ui";
 
 /** Outbox: header, the sending card (status, today's sends, autopilot and buttons), tabs, the selection bar, emails. */
@@ -8,7 +8,7 @@ export default function Loading() {
       <SkeletonHeader eyebrow="w-20" title="w-72" lines={2} />
 
       <div className="card overflow-hidden">
-        <div className="grid grid-cols-1 gap-4 p-5 md:grid-cols-[1fr_auto] md:items-center">
+        <div className="grid grid-cols-1 gap-5 p-5 md:grid-cols-[1fr_19.5rem] md:items-start">
           <div className="min-w-0">
             <SkeletonChips widths={["w-36", "w-40"]} />
             <Skeleton className="mt-3 h-3.5 w-72 max-w-full" />
@@ -20,16 +20,12 @@ export default function Loading() {
               <Skeleton className="mt-2 h-2 rounded-full" />
             </div>
           </div>
-          <div className="flex flex-col gap-2 sm:flex-row md:w-80 md:flex-col">
-            <div className="rounded-xl border border-line bg-canvas/60 p-3 sm:flex-1 md:flex-none">
-              <Skeleton className="h-4 w-28" />
-              <Skeleton className="mt-2.5 h-3 w-full" />
-              <Skeleton className="mt-3 h-8 w-20 rounded-[10px]" />
-            </div>
-            <Skeleton className="h-10 rounded-control sm:flex-1 md:flex-none" />
-            <Skeleton className="h-10 rounded-control sm:flex-1 md:flex-none" />
-            <Skeleton className="h-10 rounded-control sm:flex-1 md:flex-none" />
+          <div className="rounded-xl border border-line bg-canvas/60 p-3">
+            <Skeleton className="h-4 w-28" />
+            <Skeleton className="mt-2.5 h-3 w-full" />
+            <Skeleton className="mt-3 h-8 w-20 rounded-[10px]" />
           </div>
+          <SkeletonButtons className="md:col-span-2" widths={["w-full sm:w-44", "w-full sm:w-44", "w-full sm:w-36", "w-full sm:w-28"]} />
         </div>
       </div>
 

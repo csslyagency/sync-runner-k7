@@ -1,120 +1,28 @@
-import crypto from "node:crypto";
-import { getUser, homeDb, tenantOf } from "./accounts";
-import { aiReady, applyKit, EXTENSION_WAIT_MS, formAnswers, type AnswerBasis, type ApplyKit, type FormQuestion } from "./ai";
-import { claudeConnected } from "./claude";
-import { db, now, parseJson } from "./db";
+import { applyKit, aiReady, EXTENSION_WAIT_MS, type ApplyKit, type FormQuestion } from "./ai";
+import { cleanEvidence, lastAttempt, openPresses, settleAttempt, startAttempt, type Attempt, type AttemptEvidence, type OpenPress } from "./apply-attempts";
+import { db, now } from "./db";
 import { getFile } from "./files";
+import { readsAsReceived } from "../extension/received.js";
+import { answerForm, forJob, writerName, writing, type FormAnswers } from "./form-answers";
 import { boardsIn } from "./ingest/ats";
-import { ANSWER_LABELS, cachedAi, getAnswers, jobDetail, saveAi, setJobMark, type JobMark } from "./jobs";
+import { cachedAi, getAnswers, jobDetail, saveAi, setJobMark, type JobMark } from "./jobs";
 import { getProfile } from "./profile";
 import { resumeVersions, versionForRole, VERSION_LABELS, VERSIONS } from "./resume-versions";
-import { savedForAi } from "./saved-answers";
-import { getSettings, putSetting, setting } from "./settings";
-import { currentTenant, multiUser, NoTenantError, runAs, tenantBag } from "./tenant";
+import { getSettings, setting } from "./settings";
+import { experienceInAll, isCurrent, profileVersion } from "./skill-facts";
+import { currentTenant } from "./tenant";
+import { Told } from "./told";
 
 /**
- * The browser extension ("Apply helper"): it fills a careers-page form from your ColdDoor
- * profile, attaches the résumé that fits the role and, when you say you submitted, marks the
- * job applied. You check the form and press Submit yourself; nothing here submits anything.
+ * What the browser extension ("Apply helper") gets for a page in Regular Jobs: the values to fill, the
+ * job it's about, the résumé that fits it, its letter and the answers. It also keeps the record of
+ * what was submitted. Who may ask, and for which workspace, is decided in lib/extension-keys.ts; the
+ * same for a client-work workspace is in lib/freelance/extension.ts.
  *
- * The extension signs in with a key you make in Settings (shown once). Only a SHA-256 hash of
- * the key is stored: in the accounts database next to your account (accounts mode), or in your
- * own settings (single-user mode). Making a new key replaces the old one; Turn off deletes it.
+ * Submit is pressed by you, or for your list when you switched that on. Each press is written down
+ * first, so a job is never sent twice, and counts as an application only once the site says so in
+ * its own words or you say it arrived (lib/apply-attempts.ts).
  */
-
-export const KEY_PREFIX = "cdx_";
-const hashKey = (key: string) => crypto.createHash("sha256").update(key).digest("hex");
-
-interface SingleKey {
-  hash: string;
-  created_at: string;
-  last_used_at: string | null;
-}
-
-export interface ExtensionKeyInfo {
-  created_at: string;
-  last_used_at: string | null;
-}
-
-/** Makes a new key for the signed-in person (the old one stops working) and returns it once. */
-export function newExtensionKey(): string {
-  const key = KEY_PREFIX + crypto.randomBytes(32).toString("base64url");
-  const hash = hashKey(key);
-  if (multiUser()) {
-    const t = currentTenant();
-    if (!t) throw new NoTenantError();
-    const home = homeDb();
-    home.prepare("DELETE FROM extension_keys WHERE user_id = ?").run(t.userId);
-    home.prepare("INSERT INTO extension_keys (key_hash, user_id, created_at) VALUES (?, ?, ?)").run(hash, t.userId, now());
-  } else {
-    putSetting("extension_key", JSON.stringify({ hash, created_at: now(), last_used_at: null } satisfies SingleKey));
-  }
-  return key;
-}
-
-export function extensionKeyInfo(): ExtensionKeyInfo | null {
-  if (multiUser()) {
-    const t = currentTenant();
-    if (!t) return null;
-    return (homeDb().prepare("SELECT created_at, last_used_at FROM extension_keys WHERE user_id = ?").get(t.userId) as ExtensionKeyInfo | undefined) ?? null;
-  }
-  const k = parseJson<SingleKey | null>(setting("extension_key"), null);
-  return k ? { created_at: k.created_at, last_used_at: k.last_used_at } : null;
-}
-
-export function removeExtensionKey(): void {
-  if (multiUser()) {
-    const t = currentTenant();
-    if (!t) throw new NoTenantError();
-    homeDb().prepare("DELETE FROM extension_keys WHERE user_id = ?").run(t.userId);
-  } else putSetting("extension_key", "");
-}
-
-// ---------------------------------------------------------------- the API's door
-
-const CORS = {
-  // the key in the Authorization header is the only way in (no cookies), so any origin may ask
-  "Access-Control-Allow-Origin": "*",
-  "Access-Control-Allow-Methods": "GET, POST, OPTIONS",
-  "Access-Control-Allow-Headers": "Authorization, Content-Type",
-  "Access-Control-Max-Age": "600",
-};
-
-export function json(body: unknown, status = 200): Response {
-  return new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json", "Cache-Control": "no-store", ...CORS } });
-}
-
-export function preflight(): Response {
-  return new Response(null, { status: 204, headers: CORS });
-}
-
-export function withCors(res: Response): Response {
-  for (const [k, v] of Object.entries(CORS)) res.headers.set(k, v);
-  return res;
-}
-
-const NOT_VALID = "This key doesn't work any more. Make a new one in ColdDoor → Settings → Browser extension.";
-const TOUCH_EVERY_MS = 10 * 60_000; // note "last used" at most every 10 minutes (each note is a write)
-
-/** Runs fn as the person whose extension key came with the request, or answers 401. */
-export async function withExtensionKey(req: Request, fn: () => Promise<Response>): Promise<Response> {
-  const m = /^Bearer\s+(cdx_[A-Za-z0-9_-]{20,100})\s*$/.exec(req.headers.get("authorization") ?? "");
-  if (!m) return json({ error: "Connect the extension first: paste your key from ColdDoor → Settings → Browser extension." }, 401);
-  const hash = hashKey(m[1]);
-  const stale = (at: string | null) => !at || Date.now() - Date.parse(at) > TOUCH_EVERY_MS;
-  if (multiUser()) {
-    const home = homeDb();
-    const row = home.prepare("SELECT user_id, last_used_at FROM extension_keys WHERE key_hash = ?").get(hash) as { user_id: number; last_used_at: string | null } | undefined;
-    const user = row ? getUser(row.user_id) : undefined;
-    if (!row || !user || user.status !== "active") return json({ error: NOT_VALID }, 401);
-    if (stale(row.last_used_at)) home.prepare("UPDATE extension_keys SET last_used_at = ? WHERE key_hash = ?").run(now(), hash);
-    return runAs(tenantOf(user), fn);
-  }
-  const k = parseJson<SingleKey | null>(setting("extension_key"), null);
-  if (!k?.hash || k.hash.length !== hash.length || !crypto.timingSafeEqual(Buffer.from(k.hash), Buffer.from(hash))) return json({ error: NOT_VALID }, 401);
-  if (stale(k.last_used_at)) putSetting("extension_key", JSON.stringify({ ...k, last_used_at: now() }));
-  return fn();
-}
 
 // ---------------------------------------------------------------- what a form gets filled with
 
@@ -132,6 +40,8 @@ export interface FillValues {
   website: string;
   headline: string;
   years_experience: string;
+  /** the same in whole months, for forms that ask years and months apart; "" when it isn't an exact time */
+  experience_total: string;
   notice_period: string;
   current_ctc: string;
   expected_ctc: string;
@@ -179,7 +89,6 @@ export function fillValues(): FillValues {
   const name = p.name.trim().replace(/\s+/g, " ");
   const parts = name.split(" ");
   const loc = p.location.split(",").map((x) => x.trim()).filter(Boolean);
-  const years = a.years_experience || (p.analysis?.years_experience ? String(p.analysis.years_experience) : "");
   const country = loc.length > 1 ? loc[loc.length - 1] : "";
   const phone = splitPhone(a.phone, country || p.location);
   const ctc = `${a.expected_ctc} ${a.current_ctc}`;
@@ -199,7 +108,7 @@ export function fillValues(): FillValues {
     github: p.github.trim(),
     website: p.website.trim(),
     headline: p.headline.trim(),
-    years_experience: years,
+    ...experienceInAll(),
     notice_period: a.notice_period,
     current_ctc: a.current_ctc,
     expected_ctc: a.expected_ctc,
@@ -227,7 +136,7 @@ export interface ExtJob {
   closed: boolean;
 }
 
-interface JobHit {
+export interface JobHit {
   id: number;
   title: string | null;
   company: string;
@@ -245,7 +154,7 @@ const toExt = (h: JobHit): ExtJob => ({
   id: h.id,
   title: h.title ?? "Role",
   company: h.company,
-  score: h.rule_score,
+  score: h.rule_score === null ? null : Math.max(0, h.rule_score),
   where: h.remote ?? h.location,
   mark: h.mark,
   closed: Boolean(h.closed_at),
@@ -462,39 +371,25 @@ export function markApplied(jobId: number, applied: boolean): JobMark | null {
   return cur === "applied" ? null : cur;
 }
 
-/** Who wrote something, for the extension: "Gemini" or "Claude". */
-export const writerName = (model: string | null | undefined) => (!model ? null : model.startsWith("claude") ? "Claude" : "Gemini");
-
-/**
- * What the AI is writing for this person right now. A form filled again before it's done waits for
- * the same answer: it isn't written (or paid for) twice.
- */
-function writing<T>(what: string, write: () => Promise<T>): Promise<T> {
-  const now = (tenantBag<{ __flWriting?: Map<string, Promise<unknown>> }>().__flWriting ??= new Map());
-  const same = now.get(what) as Promise<T> | undefined;
-  if (same) return same;
-  const work = write().finally(() => now.delete(what));
-  now.set(what, work);
-  return work;
-}
-
-/** The job's apply kit (cover letter, why this company, one-line pitch): cached, or written now (Gemini, or Claude when Gemini can't). */
+/** The job's apply kit (cover letter, why this company, one-line pitch): written before with today's profile, or now (Gemini, or Claude when Gemini can't). */
 export async function kitForJob(jobId: number, fresh = false): Promise<ApplyKit & { by?: string | null }> {
+  const version = profileVersion();
   const cached = fresh ? null : cachedAi(jobId, "kit");
-  if (cached) return { ...(JSON.parse(cached.content) as ApplyKit), by: writerName(cached.model) };
-  if (!aiReady()) throw new Error("Connect Gemini (or Claude) in ColdDoor → Settings first.");
+  if (cached && isCurrent(cached, version)) return { ...(JSON.parse(cached.content) as ApplyKit), by: writerName(cached.model) };
+  if (!aiReady()) throw new Told("Connect Gemini (or Claude) in ColdDoor → Settings first.");
   const j = jobDetail(jobId);
-  if (!j) throw new Error("Job not found");
+  if (!j) throw new Told("Job not found");
   return writing(`kit:${jobId}`, async () => {
     const { kit, model } = await applyKit(getProfile(), getSettings(), j, EXTENSION_WAIT_MS);
-    saveAi(jobId, "kit", JSON.stringify(kit), model);
+    saveAi(jobId, "kit", JSON.stringify(kit), model, version);
     return { ...kit, by: writerName(model) };
   });
 }
 
-export function cachedKit(jobId: number): ApplyKit | null {
+/** The kit if it's there and still true: one written before you changed your profile is written again when a form needs it. */
+export function cachedKit(jobId: number, version = profileVersion()): ApplyKit | null {
   const k = cachedAi(jobId, "kit");
-  return k ? (JSON.parse(k.content) as ApplyKit) : null;
+  return k && isCurrent(k, version) ? (JSON.parse(k.content) as ApplyKit) : null;
 }
 
 // ---------------------------------------------------------------- the form's own questions
@@ -525,98 +420,62 @@ export function cleanQuestions(raw: unknown): FormQuestion[] {
     if (options?.some((x) => /^(i )?(agree|consent|acknowledge|certify|declare)/i.test(x))) continue; // a consent choice
     const max = typeof o.max === "number" && Number.isInteger(o.max) && o.max > 0 ? Math.min(20_000, o.max) : undefined;
     const help = clean(o.help, 500) || undefined;
-    out.push({ id, label, help, type, options: options?.length ? options : undefined, max, required: o.required === true });
+    const n = (v: unknown) => (typeof v === "number" && Number.isFinite(v) ? v : undefined);
+    const step = o.step === null ? null : n(o.step);
+    out.push({ id, label, help, type, options: options?.length ? options : undefined, max, required: o.required === true, ...(type === "number" && { min: n(o.min), most: n(o.most), step: step === undefined ? 1 : step === null || step > 0 ? step : 1 }) });
     if (out.length >= 60) break;
   }
   return out;
 }
 
-/** The cache key of a question for a job: the same wording and options get the same answer. */
-function questionKey(q: FormQuestion): string {
-  const text = `${q.type}|${q.label.toLowerCase()}|${(q.options ?? []).join("|").toLowerCase()}`;
-  return `qa:${crypto.createHash("sha1").update(text).digest("hex").slice(0, 20)}`;
-}
+/** Answers for a form's own questions in Regular Jobs (lib/form-answers.ts). */
+export const answersFor = (jobId: number | null, questions: FormQuestion[], fresh = false): Promise<FormAnswers> => answerForm(forJob(jobId), questions, { fresh });
 
-type Written = { answer: string | string[]; basis: AnswerBasis };
+// ---------------------------------------------------------------- applications that were submitted
 
-/**
- * Answers for a form's own questions: saved ones first (per job, so filling again costs nothing),
- * the rest written in one AI call. An empty answer means "the profile doesn't say: leave it for the
- * candidate"; basis "unsure" means it's a likely answer the candidate confirms once.
- */
-export async function answersFor(
-  jobId: number | null,
-  questions: FormQuestion[],
-  fresh = false,
-): Promise<{ answers: Record<string, string | string[]>; basis: Record<string, AnswerBasis>; by: string | null; saved: number }> {
-  const answers: Record<string, string | string[]> = {};
-  const basis: Record<string, AnswerBasis> = {};
-  const todo: FormQuestion[] = [];
-  let saved = 0;
-  for (const q of questions) {
-    const hit = jobId && !fresh ? cachedAi(jobId, questionKey(q)) : null;
-    if (hit) {
-      const w = JSON.parse(hit.content) as Partial<Written>;
-      answers[q.id] = w.answer ?? "";
-      basis[q.id] = w.basis ?? "known";
-      saved++;
-    } else todo.push(q);
-  }
-  if (!todo.length) return { answers, basis, by: null, saved };
-  if (!aiReady() && !(getSettings().forms_by_claude && claudeConnected())) throw new Error("Connect Gemini (or Claude) in ColdDoor → Settings to have these answered.");
-  const a = getAnswers();
-  // answers you typed on other forms count as facts too (personal ones never go to the AI)
-  const standard = { ...Object.fromEntries((Object.keys(ANSWER_LABELS) as (keyof typeof ANSWER_LABELS)[]).map((k) => [ANSWER_LABELS[k], a[k]])), ...savedForAi() };
-  const j = jobId ? jobDetail(jobId) : null;
-  const v = fillValues();
-  const facts = { name: v.full_name, email: v.email, phone: v.dial_code && !/^\+/.test(v.phone) ? `${v.dial_code} ${v.phone}` : v.phone, location: v.location, source: j?.source ?? null };
-  // by question, not by the page's field ids: those can differ when the form is filled again
-  const out = await writing(`answers:${jobId}:${todo.map(questionKey).sort().join()}`, async () => {
-    const written = await formAnswers(getProfile(), standard, j, todo, facts);
-    const byQuestion = new Map<string, Written>();
-    for (const q of todo) {
-      const w: Written = { answer: written.answers[q.id] ?? "", basis: written.basis[q.id] ?? "known" };
-      byQuestion.set(questionKey(q), w);
-      if (jobId) saveAi(jobId, questionKey(q), JSON.stringify({ ...w, question: q.label }), written.model);
-    }
-    return { byQuestion, model: written.model };
-  });
-  for (const q of todo) {
-    const w = out.byQuestion.get(questionKey(q));
-    answers[q.id] = w?.answer ?? "";
-    basis[q.id] = w?.basis ?? "known";
-  }
-  return { answers, basis, by: writerName(out.model), saved };
-}
-
-// ---------------------------------------------------------------- what you already did at this company
-
-// ---------------------------------------------------------------- applications the extension submits
-
-/** What went out for a job: "pressed" (Submit was pressed, not confirmed yet) or "submitted" (the site confirmed it). */
-export interface SentApplication {
-  state: "pressed" | "submitted";
-  at: string;
-  auto: boolean; // sent by itself, not by your click
-  answers: { label: string; answer: string }[];
+export interface Claim {
+  auto: boolean;
+  answers: Attempt["answers"];
   by: string | null;
-  proof: string | null; // the site's own words ("Thank you for applying")
+  host?: string | null;
+  resume?: string | null;
+  /** you were told an earlier press was never confirmed, and want to press again */
+  again?: boolean;
 }
 
-export function sentApplication(jobId: number): SentApplication | null {
-  return parseJson<SentApplication | null>(cachedAi(jobId, "sent")?.content ?? null, null);
+export interface Claimed {
+  ok: boolean;
+  /** the attempt to settle afterwards */
+  attempt?: number;
+  why?: string;
+  /** unconfirmed: pressed before, and nobody knows whether it arrived */
+  code?: "off" | "applied" | "twin" | "unconfirmed" | "not-here";
 }
+
+const day = (at: string) => new Date(at).toLocaleDateString("en-GB", { day: "numeric", month: "short", timeZone: "UTC" });
+const UNSURE = (at: string) => `Submit was pressed for this job on ${day(at)}, and nothing says whether it arrived. Look for a confirmation email first.`;
+
+/** Marks this job as being sent, unless somebody (another browser, a run before) already did. (Written as versions before the attempts table read it.) */
+export function takeClaim(jobId: number, auto = false): boolean {
+  const was = JSON.stringify({ state: "pressed", at: now(), auto, answers: [], by: null, proof: null });
+  return db().prepare("INSERT INTO job_ai (job_id, kind, content, model, created_at) VALUES (?, 'sent', ?, NULL, ?) ON CONFLICT(job_id, kind) DO NOTHING").run(jobId, was, now()).changes > 0;
+}
+export const dropClaim = (jobId: number): void => void db().prepare("DELETE FROM job_ai WHERE job_id = ? AND kind = 'sent'").run(jobId);
 
 /**
  * Asked before Submit is pressed. Written down first, so a job is never sent twice: not after a
  * crash halfway, not from a second browser. Sending by itself needs your switch on, and stops when
- * Submit was pressed for this job before or you already applied; your own click may go again.
+ * Submit was pressed for this job before or you already applied. Your own click may go again, but
+ * after an earlier press nobody confirmed, only once you've been told.
  */
-export function claimApplication(jobId: number, auto: boolean, answers: SentApplication["answers"], by: string | null): { ok: boolean; why?: string } {
-  if (auto) {
-    if (!getSettings().auto_submit) return { ok: false, why: "Submitting by itself is switched off in ColdDoor." };
+export function claimApplication(jobId: number, c: Claim): Claimed {
+  const last = lastAttempt(jobId);
+  const open = last && (last.state === "unknown" || last.state === "pressed") ? last : null;
+  if (c.auto) {
+    if (!getSettings().auto_submit) return { ok: false, code: "off", why: "Submitting by itself is switched off in ColdDoor." };
     const mark = extJob(jobId)?.mark;
-    if (mark && mark !== "saved") return { ok: false, why: "You already applied to this one." };
+    if (mark && mark !== "saved") return { ok: false, code: "applied", why: "You already applied to this one." };
+    if (last?.state === "confirmed") return { ok: false, code: "applied", why: "This one was already submitted." };
     // the same role listed twice (two sources): sending one of them is enough
     const twin = db()
       .prepare(
@@ -625,26 +484,60 @@ export function claimApplication(jobId: number, auto: boolean, answers: SentAppl
          WHERE a.id = ? AND (m.status IN ('applied','interview','offer','rejected') OR s.job_id IS NOT NULL) LIMIT 1`,
       )
       .get(jobId);
-    if (twin) return { ok: false, why: "You already applied to this role through another listing." };
-    const row = JSON.stringify({ state: "pressed", at: now(), auto, answers, by, proof: null } satisfies SentApplication);
-    const took = db()
-      .prepare("INSERT INTO job_ai (job_id, kind, content, model, created_at) VALUES (?, 'sent', ?, NULL, ?) ON CONFLICT(job_id, kind) DO NOTHING")
-      .run(jobId, row, now()).changes;
-    return took ? { ok: true } : { ok: false, why: "Submit was already pressed once for this job. Check your email for a confirmation before you send it again." };
+    if (twin) return { ok: false, code: "twin", why: "You already applied to this role through another listing." };
+    if (open) return { ok: false, code: "unconfirmed", why: UNSURE(open.started_at) };
+    if (!takeClaim(jobId, true)) return { ok: false, code: "unconfirmed", why: "Submit was already pressed once for this job. Check your email for a confirmation before you send it again." };
+  } else {
+    if (open && !c.again) return { ok: false, code: "unconfirmed", why: `${UNSURE(open.started_at)} If it didn't arrive, say so in ColdDoor (Jobs → that job), and Submit works again.` };
+    takeClaim(jobId);
   }
-  saveAi(jobId, "sent", JSON.stringify({ state: "pressed", at: now(), auto, answers, by, proof: null } satisfies SentApplication), null);
-  return { ok: true };
+  return { ok: true, attempt: startAttempt(jobId, { auto: c.auto, by: c.by, host: c.host ?? null, resume: c.resume ?? null, answers: c.answers }) };
 }
 
-/** After Submit: the site confirmed it (kept as the record), or nothing was sent (the claim is given back). */
-export function settleApplication(jobId: number, result: "submitted" | "not-sent", proof: string | null): void {
-  if (result === "not-sent") {
-    db().prepare("DELETE FROM job_ai WHERE job_id = ? AND kind = 'sent'").run(jobId);
-    return;
-  }
-  const s = sentApplication(jobId);
-  saveAi(jobId, "sent", JSON.stringify({ ...(s ?? { at: now(), auto: false, answers: [], by: null }), state: "submitted", proof } satisfies SentApplication), null);
+export interface Outcome {
+  result: "submitted" | "not-sent" | "unknown";
+  proof: string | null;
+  evidence?: unknown;
+  attempt?: number | null;
 }
+
+/** What "submitted" from the browser is worth: confirmed when the site's words say it was received, else not known. */
+export function weighed(o: Outcome): { state: "confirmed" | "failed" | "unknown"; proof: string | null; evidence: AttemptEvidence | null } {
+  const proof = (o.proof ?? "").replace(/\s+/g, " ").trim().slice(0, 300) || null;
+  const evidence = cleanEvidence(o.evidence);
+  if (o.result === "not-sent") return { state: "failed", proof: null, evidence };
+  if (o.result === "submitted" && readsAsReceived(proof)) return { state: "confirmed", proof, evidence };
+  return { state: "unknown", proof: null, evidence: { ...evidence, signs: [...(evidence?.signs ?? []), ...(proof ? [`The page said “${proof.slice(0, 120)}”`] : [])] } };
+}
+
+/** After Submit: confirmed by the site (the job is marked applied), nothing sent (it can be pressed again), or not known (kept until you've looked). */
+export function settleApplication(jobId: number, o: Outcome): "confirmed" | "failed" | "unknown" {
+  const w = weighed(o);
+  const last = lastAttempt(jobId);
+  const id = o.attempt ?? (last && last.state !== "failed" ? last.id : null) ?? startAttempt(jobId, { auto: false, by: null, host: null, resume: null, answers: [] });
+  // a confirmed one stays confirmed, whatever a late report says
+  if (!settleAttempt(id, w.state, { by: w.state === "unknown" ? null : "site", proof: w.proof, evidence: w.evidence })) return "confirmed";
+  if (w.state === "failed") dropClaim(jobId);
+  if (w.state === "confirmed") {
+    markApplied(jobId, true);
+    db().prepare("UPDATE job_ai SET content = json_set(content, '$.state', 'submitted', '$.proof', ?) WHERE job_id = ? AND kind = 'sent' AND json_valid(content)").run(w.proof ?? "", jobId);
+  }
+  return w.state;
+}
+
+/** You looked, and say whether it arrived. */
+export function settleByHand(jobId: number, arrived: boolean): void {
+  const last = lastAttempt(jobId);
+  if (last && last.state !== "confirmed") settleAttempt(last.id, arrived ? "confirmed" : "failed", { by: "you" });
+  if (arrived) markApplied(jobId, true);
+  else dropClaim(jobId);
+}
+
+/** Jobs where Submit was pressed and nobody knows whether it arrived. */
+export const openJobPresses = (): OpenPress[] =>
+  openPresses((ids) => db().prepare(`SELECT j.id, COALESCE(j.title, 'Role') AS title, c.name AS company, COALESCE(j.apply_url, j.url) AS url FROM jobs j JOIN companies c ON c.id = j.company_id WHERE j.id IN (${ids.map(() => "?").join(",")})`).all(...ids) as { id: number; title: string; company: string; url: string | null }[]);
+
+// ---------------------------------------------------------------- what you already did at this company
 
 export interface CompanyHistory {
   /** your first email to the company, if any: when it went (or is planned), and whether they replied */

@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import { checkLogin, recordLogin } from "@/lib/accounts";
-import { AUTH_COOKIE, safeEqual, SESSION_DAYS, sessionToken, signSession } from "@/lib/auth";
+import { AUTH_COOKIE, safeEqual, safePath, SESSION_DAYS, sessionToken, signSession } from "@/lib/auth";
 import { multiUser } from "@/lib/tenant";
 
 const cookie = (url: URL) => ({ httpOnly: true, secure: url.protocol === "https:", sameSite: "lax" as const, path: "/", maxAge: 60 * 60 * 24 * SESSION_DAYS });
@@ -10,11 +10,10 @@ export async function POST(req: Request) {
   const form = await req.formData();
   const password = String(form.get("password") ?? "");
   const asked = String(form.get("next") ?? "");
-  // accounts: the workspace chooser (Regular Jobs or Freelance & Contractor), unless a page was asked for
+  // accounts: the workspace chooser (Regular Jobs, Contractor or Freelance), unless a page was asked for
   const next = !asked || asked === "/" ? (multiUser() ? "/start" : "/") : asked;
   const url = new URL(req.url);
-  // only a page of this site (not //other.site or /\\other.site)
-  const safeNext = /^\/(?![\/\\])/.test(next) && new URL(next, url).origin === url.origin ? next : "/";
+  const safeNext = safePath(next, "/"); // only a page of this site
   const back = (error: string) => NextResponse.redirect(new URL(`/login?error=${error}${safeNext !== "/" ? `&next=${encodeURIComponent(safeNext)}` : ""}`, url), 303);
 
   if (multiUser()) {

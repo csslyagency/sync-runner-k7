@@ -1,9 +1,10 @@
 "use client";
 
-import { useActionState, useState, useTransition } from "react";
+import { useState } from "react";
 import { connectGasAction, gasScriptAction } from "@/app/actions";
 import { LocalTime } from "./Connections";
 import { Icon, Spinner } from "./ui";
+import { useAnswer, usePress } from "./press";
 
 /** Setting up (or checking) the Google-side sender: the script to paste, and its web app address. */
 export function GasSetup({
@@ -25,12 +26,12 @@ export function GasSetup({
 }) {
   const [script, setScript] = useState<string | null>(null);
   const [copied, setCopied] = useState(false);
-  const [loading, start] = useTransition();
-  const [message, action, pending] = useActionState(connectGasAction, null);
+  const [loading, press] = usePress();
+  const [message, action, pending] = useAnswer(connectGasAction);
   const ok = message?.startsWith("Connected");
 
   const show = () =>
-    start(async () => {
+    press(async () => {
       setScript(await gasScriptAction());
       setCopied(false);
     });
@@ -51,13 +52,13 @@ export function GasSetup({
       {connected ? (
         <p className="text-xs leading-relaxed text-muted">
           A small script in your Google account sends each email from your Gmail at its planned time, on Google&apos;s servers. ColdDoor uploads the next three days
-          whenever it runs ({accounts ? "every refresh" : "your Mac\u2019s hourly job"}, or you opening this website, even on your phone). {waiting} waiting at Google · last in step{" "}
+          whenever it runs ({accounts ? "with every scheduled run" : "your Mac\u2019s hourly job"}, or you opening this website, even on your phone). {waiting} waiting at Google · last in step{" "}
           <LocalTime iso={syncedAt} />.
         </p>
       ) : (
         <p className="text-xs leading-relaxed text-muted">
           {accounts
-            ? "Right now emails go out only when the hourly refresh runs, not at each founder's exact best minute."
+            ? "Right now emails go out only when a scheduled run comes by, not at each founder's exact best minute."
             : "Right now your Mac sends, so nothing goes out while it\u2019s closed or asleep."}{" "}
           Set this up once (about 5 minutes) and Google sends each email at its planned time instead, while you&apos;re signed in as the Gmail above.
         </p>

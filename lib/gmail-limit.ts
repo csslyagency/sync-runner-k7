@@ -1,3 +1,5 @@
+import { gmailAddress } from "./gmail-account";
+import { mailboxPause, pauseMailbox } from "./mailbox-ledger";
 import { putSetting, setting } from "./settings";
 
 /**
@@ -8,6 +10,8 @@ import { putSetting, setting } from "./settings";
  * report that more tries meanwhile can make it last longer. So ColdDoor sends nothing from that
  * Gmail for 24 hours after such a notice, plans the waiting emails after that, and never marks the
  * address as one that bounces. (support.google.com/mail/answer/22839)
+ * The limit is the mailbox's, not the workspace's: when the same Gmail also sends for a contractor or
+ * freelance workspace, a notice met in one place stops it in all of them (lib/mailbox-ledger.ts).
  */
 
 export const LIMIT_PAUSE_MS = 24 * 3_600_000;
@@ -35,15 +39,22 @@ export function noticeText(raw: string): string {
   return decoded.join("\n");
 }
 
-/** "limit": the account's sending limit; "bounce": the address (or its server) refused it. */
-export function noticeKind(raw: string): "limit" | "bounce" {
-  return LIMIT_TEXT.test(noticeText(raw)) ? "limit" : "bounce";
+/** "Not delivered yet": Gmail keeps trying for days, and says so again if it fails for good. */
+const DELAY_TEXT = /delivery status notification \(delay\)|^action:\s*delayed\b|\bwill (keep trying|retry)\b[^.\n]{0,40}\b(hours?|days?)\b|temporary problem delivering/im;
+const FAILED_TEXT = /delivery status notification \(failure\)|^action:\s*failed\b/im;
+
+/** "limit": the account's sending limit; "delay": nothing is wrong yet; "bounce": the address (or its server) refused it. */
+export function noticeKind(raw: string): "limit" | "bounce" | "delay" {
+  const t = noticeText(raw);
+  if (LIMIT_TEXT.test(t)) return "limit";
+  return DELAY_TEXT.test(t) && !FAILED_TEXT.test(t) ? "delay" : "bounce";
 }
 
 /** Until when this Gmail sends nothing (a limit notice less than 24 hours old), or null. */
 export function gmailLimitUntil(at = Date.now()): number | null {
-  const t = Date.parse(setting("gmail_limit_until") ?? "");
-  return Number.isFinite(t) && t > at ? t : null;
+  const own = Date.parse(setting("gmail_limit_until") ?? "");
+  const t = Math.max(Number.isFinite(own) ? own : 0, mailboxPause(gmailAddress(), at) ?? 0);
+  return t > at ? t : null;
 }
 
 /** A limit notice arrived: nothing goes out until 24 hours after it (the later one wins). */
@@ -52,4 +63,5 @@ export function noteGmailLimit(noticeAt: string): void {
   if (!Number.isFinite(until)) return;
   const current = Date.parse(setting("gmail_limit_until") ?? "");
   if (!Number.isFinite(current) || until > current) putSetting("gmail_limit_until", new Date(until).toISOString());
+  pauseMailbox(gmailAddress(), until);
 }

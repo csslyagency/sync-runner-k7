@@ -1,4 +1,3 @@
-import { getText } from "../http";
 import { decodeEntities, stripTags } from "../text";
 
 /**
@@ -89,38 +88,4 @@ export function jobPostingsIn(html: string, pageUrl: string): PostingLike[] {
     }
   }
   return out;
-}
-
-// ---------------------------------------------------------------- robots.txt
-
-const robotsCache = new Map<string, string[]>();
-
-/** Disallow rules for "User-agent: *" on a domain (empty when there's no robots.txt). */
-async function disallowed(domain: string): Promise<string[]> {
-  if (robotsCache.has(domain)) return robotsCache.get(domain)!;
-  let rules: string[] = [];
-  try {
-    const r = await getText(`https://${domain}/robots.txt`, { timeoutMs: 6000, maxBytes: 200_000, accept: "text/plain" });
-    if (r.ok) {
-      let applies = false;
-      for (const raw of r.text.split(/\r?\n/)) {
-        const line = raw.replace(/#.*/, "").trim();
-        const [k, ...rest] = line.split(":");
-        const key = k?.trim().toLowerCase();
-        const val = rest.join(":").trim();
-        if (key === "user-agent") applies = val === "*";
-        else if (applies && key === "disallow" && val) rules.push(val);
-      }
-    }
-  } catch {
-    rules = [];
-  }
-  robotsCache.set(domain, rules);
-  return rules;
-}
-
-export async function robotsAllows(domain: string, path: string): Promise<boolean> {
-  const rules = await disallowed(domain);
-  const p = path || "/";
-  return !rules.some((r) => (r.endsWith("$") ? p === r.slice(0, -1) : p.startsWith(r.replace(/\*.*$/, ""))));
 }

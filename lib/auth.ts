@@ -24,6 +24,37 @@ export function safeEqual(a: string, b: string): boolean {
   return diff === 0;
 }
 
+/**
+ * A page of this app, or the fallback: never another site, however the address is dressed up. It's read
+ * the way a browser reads it, to which "/\t/evil.example", "/\\evil.example" and "/.//evil.example" are other sites.
+ */
+export function safePath(next: string | null | undefined, fallback: string): string {
+  if (!next?.startsWith("/")) return fallback;
+  try {
+    const here = "https://here.invalid";
+    const u = new URL(next, here);
+    const path = `${u.pathname}${u.search}${u.hash}`;
+    return u.origin === here && !path.startsWith("//") ? path : fallback;
+  } catch {
+    return fallback;
+  }
+}
+
+/**
+ * A form sent from somebody else's page (a browser says where a POST comes from). The forms used before
+ * signing in have no session to protect them: without this, a stranger's page could quietly sign you in
+ * to an account of theirs, or have codes emailed to you.
+ */
+export function fromElsewhere(headers: Pick<Headers, "get">): boolean {
+  const origin = headers.get("origin");
+  if (!origin) return headers.get("sec-fetch-site") === "cross-site";
+  try {
+    return new URL(origin).host !== (headers.get("x-forwarded-host") ?? headers.get("host"));
+  } catch {
+    return true; // "null": a page that hides where it is
+  }
+}
+
 // ---------------------------------------------------------------- accounts (FOUNDERLINE_MULTI_USER=1)
 
 /**

@@ -1,5 +1,5 @@
 import Link from "@/components/Link";
-import type { Capacity } from "@/lib/capacity";
+import type { Capacity, DayLine } from "@/lib/capacity";
 
 const TONE: Record<Capacity["binding"], string> = {
   "gmail-limit": "border-red-200 bg-red-50 text-red-900",
@@ -9,17 +9,32 @@ const TONE: Record<Capacity["binding"], string> = {
   none: "border-emerald-200 bg-emerald-50 text-emerald-900",
 };
 
-function Stat({ label, value, note, hot }: { label: string; value: string; note?: string; hot?: boolean }) {
+function Stat({ label, value, note, hot, href }: { label: string; value: string; note?: string; hot?: boolean; href?: string }) {
+  const inner = (
+    <>
+      <span className="block text-[12px] text-muted">{label}</span>
+      <span className="block font-medium tabular-nums">{value}</span>
+      {note && <span className="block text-[12px] text-muted">{note}</span>}
+    </>
+  );
+  const box = `rounded-xl p-3 ${hot ? "bg-amber-50 ring-1 ring-amber-200" : "bg-canvas"}`;
   return (
-    <div className={`rounded-xl p-3 ${hot ? "bg-amber-50 ring-1 ring-amber-200" : "bg-canvas"}`}>
-      <p className="text-[12px] text-muted">{label}</p>
-      <p className="font-medium tabular-nums">{value}</p>
-      {note && <p className="text-[12px] text-muted">{note}</p>}
-    </div>
+    <li className="contents">
+      {href ? (
+        <Link href={href} className={`${box} transition-colors hover:bg-brand-50/60`}>
+          {inner}
+        </Link>
+      ) : (
+        <div className={box}>{inner}</div>
+      )}
+    </li>
   );
 }
 
-/** Today's sending limits side by side, the one holding the day back marked, and what would help. */
+const dayName = (day: string) => new Date(`${day}T12:00:00Z`).toLocaleDateString("en-GB", { weekday: "short", day: "numeric", month: "short", timeZone: "UTC" });
+const HELD: Record<DayLine["tone"], string> = { full: "text-ink", short: "text-amber-800", quiet: "text-muted" };
+
+/** Each step from a good match to a sent email, the one that holds the day back marked, then the last week day by day. */
 export function CapacityPanel({ c, compact = false }: { c: Capacity; compact?: boolean }) {
   if (compact)
     return (
@@ -30,19 +45,24 @@ export function CapacityPanel({ c, compact = false }: { c: Capacity; compact?: b
         </Link>
       </p>
     );
+  const bounced = c.days.some((d) => d.bounced > 0);
   return (
     <div id="capacity" className="scroll-mt-24 space-y-3">
-      <div className="grid grid-cols-2 gap-2 text-sm lg:grid-cols-4">
-        <Stat label="New emails written today" value={`${c.writtenToday} of ${c.writeCap}`} note="the autopilot's daily count" hot={c.binding === "write-cap"} />
+      <ol className="grid grid-cols-2 gap-2 text-sm lg:grid-cols-4" aria-label="From match to sent">
+        <Stat label="Good matches, no address yet" value={String(c.noAddress)} note={c.noWebsite ? `${c.noWebsite} with no known website` : "being looked up"} />
+        <Stat label="Ready for a first email" value={c.ready >= 500 ? "500+" : String(c.ready)} note="recent role, trusted address" hot={c.binding === "matches"} />
+        <Stat label="New emails written today" value={`${c.writtenToday} of ${c.writeCap}`} note="the number you set below" hot={c.binding === "write-cap"} />
+        <Stat label="Waiting for your review" value={String(c.toReview)} href="/outbox" />
+        <Stat label="Approved, no time yet" value={String(c.approved)} href="/outbox?tab=approved" />
+        <Stat label="Planned, next 24 hours" value={String(c.planned)} href="/outbox?tab=scheduled" />
         <Stat
-          label={c.gmail ? "Sent in the last 24 hours" : "Sent today"}
+          label={c.gmail ? "Sent, any 24 hours" : "Sent today"}
           value={`${c.sentToday} of ${c.sendCap}`}
-          note={c.warming ? `warming up, grows to ${c.ceiling}` : `your limit${c.ceiling < 100 ? "" : " (Gmail allows about 100)"}`}
+          note={c.warming ? `warming up, grows to ${c.ceiling}` : c.elsewhere ? `${c.elsewhere} of them from your client work` : "planned ones count too"}
           hot={c.binding === "send-cap" || c.binding === "gmail-limit"}
         />
-        <Stat label="Ready for a first email" value={c.ready >= 500 ? "500+" : String(c.ready)} note="recent role, trusted address" hot={c.binding === "matches"} />
-        <Stat label="Good matches, no address yet" value={String(c.noAddress)} note={c.noWebsite ? `${c.noWebsite} with no known website` : "being looked up"} />
-      </div>
+        <Stat label="Not sure it went out" value={String(c.unsure)} note={c.unsure ? "have a look" : "none"} hot={c.unsure > 0} href="/outbox" />
+      </ol>
       <div className={`rounded-xl border px-3.5 py-2.5 text-sm ${TONE[c.binding]}`} role="status">
         <p className="font-medium">{c.headline}</p>
         {c.advice.length > 0 && (
@@ -52,6 +72,41 @@ export function CapacityPanel({ c, compact = false }: { c: Capacity; compact?: b
             ))}
           </ul>
         )}
+      </div>
+      <div className="rounded-xl border border-line p-3.5">
+        <h4 className="text-sm font-medium">The last 7 days</h4>
+        {c.typical && <p className="mt-0.5 text-xs text-muted">{c.typical.line}</p>}
+        <table className="mt-2 w-full text-left text-xs">
+          <thead className="text-muted">
+            <tr>
+              <th className="py-1 pr-2 font-medium">Day (UTC)</th>
+              <th className="py-1 pr-2 text-right font-medium">Written</th>
+              <th className="hidden py-1 pr-2 text-right font-medium sm:table-cell">Follow-ups</th>
+              <th className="py-1 pr-2 text-right font-medium">Sent</th>
+              {bounced && <th className="hidden py-1 pr-2 text-right font-medium sm:table-cell">Bounced</th>}
+              <th className="py-1 pl-2 font-medium">What held it back</th>
+            </tr>
+          </thead>
+          <tbody>
+            {c.days.map((d, i) => (
+              <tr key={d.day} className="border-t border-line align-top">
+                <td className="whitespace-nowrap py-1.5 pr-2">{i === 0 ? "Today" : dayName(d.day)}</td>
+                <td className="py-1.5 pr-2 text-right tabular-nums">{d.written}</td>
+                <td className="hidden py-1.5 pr-2 text-right tabular-nums sm:table-cell">{d.followups}</td>
+                <td className="py-1.5 pr-2 text-right font-medium tabular-nums">{d.sent}</td>
+                {bounced && <td className="hidden py-1.5 pr-2 text-right tabular-nums sm:table-cell">{d.bounced}</td>}
+                <td className={`py-1.5 pl-2 ${HELD[d.tone]}`}>
+                  {d.held ?? <span className="text-faint">nothing noted</span>}
+                  {d.aiRefused > 0 && <span className="text-muted"> · AI refused {d.aiRefused} times</span>}
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+        <p className="mt-2 text-[12px] leading-relaxed text-muted">
+          Written counts new first emails; each can lead to one follow-up later, and both count in the send limit. {c.gmail ? "Google's sender handles up to 24 an hour, so it isn't what limits a day. " : ""}A paid
+          AI plan writes when the free one is used up; it doesn&apos;t raise how many may be sent.
+        </p>
       </div>
     </div>
   );

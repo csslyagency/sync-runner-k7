@@ -1,6 +1,8 @@
 import { db } from "./db";
-import { gmailReady } from "./gmail-account";
+import { gmailAddress, gmailReady } from "./gmail-account";
 import { explainGmailError, sentCounts } from "./gmail-imap";
+import { mailboxKey } from "./mailbox-key";
+import { mailboxWroteTo } from "./mailbox-ledger";
 import type { RunLogger } from "./runner";
 import type { DraftRow } from "./types";
 
@@ -14,20 +16,7 @@ import type { DraftRow } from "./types";
  * it sends (lib/gas-script.ts).
  */
 
-/** The mailbox an address delivers to: case, spaces and "+tags" don't matter, and Gmail ignores dots. */
-export function mailboxKey(address: string | null | undefined): string {
-  const a = String(address ?? "")
-    .trim()
-    .toLowerCase()
-    .replace(/^mailto:/, "")
-    .replace(/^<+|>+$/g, "");
-  const at = a.lastIndexOf("@");
-  if (at < 1) return a;
-  const local = a.slice(0, at).replace(/\+.*$/, "");
-  let domain = a.slice(at + 1).replace(/\.+$/, "");
-  if (domain === "googlemail.com") domain = "gmail.com";
-  return `${domain === "gmail.com" ? local.replace(/\./g, "") : local}@${domain}`;
-}
+export { mailboxKey } from "./mailbox-key";
 
 /** Gone out, or on its way (planned, being sent, waiting at Google). */
 const OUT = ["scheduled", "sending", "sent", "replied", "interview", "closed"];
@@ -53,9 +42,27 @@ function emailsTo(address: string, { except = 0, open = false }: { except?: numb
   return rows.filter((r) => mailboxKey(r.to_email) === key);
 }
 
+/** Every mailbox that has an email from you, one on its way, or one waiting in a draft: read once, for looking through many companies. */
+export function usedMailboxes(): Set<string> {
+  const rows = db()
+    .prepare(`SELECT DISTINCT lower(trim(to_email)) AS a FROM drafts WHERE to_email IS NOT NULL AND (status IN ${OUT_SQL} OR status IN ('draft','approved') OR provider_ref LIKE 'gas:%')`)
+    .all() as { a: string }[];
+  return new Set(rows.map((r) => mailboxKey(r.a)));
+}
+
 /** For a new first email: does this address already have an email from you, on its way, or waiting in another draft? */
 export function addressUsed(address: string): boolean {
   return emailsTo(address, { open: true }).length > 0;
+}
+
+/** An email of this job search to that address that went out or is on its way: for client work that sends from the same Gmail. */
+export const wroteTo = (address: string): boolean => emailsTo(address).length > 0;
+
+/** Of these Message-IDs (in lower case), the ones that are emails of this job search: an answer to one of them is an answer to it. */
+export function lettersAmong(messageIds: string[]): string[] {
+  if (!messageIds.length) return [];
+  const rows = db().prepare("SELECT DISTINCT lower(trim(message_id)) AS id FROM drafts WHERE message_id IS NOT NULL AND lower(trim(message_id)) IN (SELECT value FROM json_each(?))").all(JSON.stringify(messageIds)) as { id: string }[];
+  return rows.map((r) => r.id);
 }
 
 const day = (iso: string | null) => (iso ? ` on ${iso.slice(0, 10)}` : "");
@@ -95,16 +102,26 @@ export function repeatProblem(
   return null;
 }
 
-/** Your Gmail's Sent mail, asked once for these emails' addresses (null when Gmail isn't connected or can't be asked; the reason is logged). */
+/**
+ * How many emails your Gmail sent to each of these emails' addresses, asked once for all of them: its
+ * Sent mail, and what your contractor or freelance workspaces have planned from the same Gmail (not
+ * in Sent mail yet). Null when Gmail isn't connected or can't be asked; the reason is logged.
+ */
 export async function gmailSentFor(drafts: Pick<DraftRow, "to_email">[], log: RunLogger): Promise<Map<string, number> | null> {
   const addresses = drafts.map((d) => d.to_email ?? "").filter(Boolean);
   if (!addresses.length || !gmailReady()) return null;
+  const also = mailboxWroteTo(gmailAddress(), addresses);
+  let counts: Map<string, number> | null = null;
   try {
-    return await sentCounts(addresses);
+    counts = await sentCounts(addresses);
   } catch (err) {
     log(`  Couldn't look in your Gmail's Sent mail (${explainGmailError(err)}); checked ColdDoor's own records only`);
-    return null;
   }
+  if (!also.size) return counts;
+  // two: that's one more than a first email or a follow-up may find there
+  counts ??= new Map();
+  for (const a of also) counts.set(a, Math.max(2, (counts.get(a) ?? 0) + 1));
+  return counts;
 }
 
 /** One address's count from gmailSentFor (null when unknown). */

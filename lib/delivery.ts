@@ -1,5 +1,7 @@
 import { brevoEvents, type BrevoEvent } from "./brevo";
 import { db, now, parseJson } from "./db";
+import { gmailAddress } from "./gmail-account";
+import { mailboxBounces } from "./mailbox-ledger";
 import { getSecret } from "./secrets";
 import { getSettings, putSetting, saveSettings, setting } from "./settings";
 
@@ -42,7 +44,11 @@ export function deliveryOf(events: BrevoEvent[]): { state: Delivery; at: string;
   return best;
 }
 
-type Bounced = Record<string, { at: string; reason: string | null }>;
+type Via = "brevo" | "gmail";
+/** `via`: what sent it (missing on ones remembered before 23 Dec 2026: see viaOf). */
+type Bounced = Record<string, { at: string; reason: string | null; via?: Via }>;
+const GMAIL_NOTICE = "Gmail bounce notice";
+const viaOf = (b: Bounced[string]): Via => b.via ?? (b.reason === GMAIL_NOTICE ? "gmail" : "brevo");
 
 /** An address that bounced before (never send to it again). */
 export function bouncedAddress(email: string | null | undefined): { at: string; reason: string | null } | null {
@@ -50,9 +56,9 @@ export function bouncedAddress(email: string | null | undefined): { at: string; 
   return parseJson<Bounced>(setting("bounced_emails"), {})[email.trim().toLowerCase()] ?? null;
 }
 
-export function rememberBounce(email: string, at: string, reason: string | null) {
+export function rememberBounce(email: string, at: string, reason: string | null, via: Via = "brevo") {
   const all = parseJson<Bounced>(setting("bounced_emails"), {});
-  all[email.trim().toLowerCase()] = { at, reason };
+  all[email.trim().toLowerCase()] = { at, reason, via };
   putSetting("bounced_emails", JSON.stringify(all));
 }
 
@@ -126,17 +132,36 @@ export async function syncDeliveries({ force = false }: { force?: boolean } = {}
   return { checked: rows.length, changed, bounced };
 }
 
+/** You switched the autopilot back on: bounces from before now were looked at, so they don't pause it again. */
+export function noteResumed(): void {
+  putSetting("automation_resumed_at", now());
+}
+
 /**
- * Too many bounces hurt the sender's reputation and can get a Brevo account suspended, so the
- * autopilot stops itself: 3 bounces or blocks in a week, or more than 8% once 10+ emails went out.
+ * Too many bounces hurt the sender's standing (and can get a Brevo account suspended), so the
+ * autopilot stops itself, counting the last 7 days or since you last switched it back on:
+ * - through Brevo: 3 bounces or blocks, or more than 8% once 10+ emails went out;
+ * - from your own Gmail (counted since 23 Dec 2026; before, only Brevo's were): the same 8%, or 3
+ *   that are also more than 5% of what went out, since a full week from one mailbox is hundreds. What
+ *   your contractor or freelance workspaces send from the same Gmail counts too: it's one mailbox.
  */
 export function bounceGuard(): string | null {
-  const r = db()
-    .prepare(
-      `SELECT COUNT(*) AS sent, COALESCE(SUM(delivery IN ('bounced', 'blocked')), 0) AS bad FROM drafts
-       WHERE provider = 'brevo' AND sent_at IS NOT NULL AND julianday(sent_at) > julianday('now', '-7 days') AND julianday(sent_at) <= julianday('now')`,
-    )
-    .get() as { sent: number; bad: number };
-  if (r.bad >= 3 || (r.sent >= 10 && r.bad / r.sent > 0.08)) return `Paused automatically: ${r.bad} of ${r.sent} emails this week bounced. Check those addresses, then resume`;
+  const from = Math.max(Date.now() - 7 * 86_400_000, Date.parse(setting("automation_resumed_at") ?? "") || 0);
+  const remembered = Object.values(parseJson<Bounced>(setting("bounced_emails"), {})).filter((b) => Date.parse(b.at) > from);
+  for (const via of ["brevo", "gmail"] as const) {
+    const r = db()
+      .prepare(
+        `SELECT COUNT(*) AS sent, COALESCE(SUM(delivery IN ('bounced', 'blocked') AND julianday(COALESCE(delivery_at, sent_at)) > julianday(?)), 0) AS bad FROM drafts
+         WHERE provider = ? AND sent_at IS NOT NULL AND julianday(sent_at) > julianday('now', '-7 days') AND julianday(sent_at) <= julianday('now')`,
+      )
+      .get(new Date(from).toISOString(), via) as { sent: number; bad: number };
+    const also = via === "gmail" ? mailboxBounces(gmailAddress(), from) : { sent: 0, bad: 0 };
+    const sent = Number(r.sent) + also.sent;
+    // an email approved again with a corrected address no longer says it bounced, but the bounce happened
+    const bad = Math.max(Number(r.bad), remembered.filter((b) => viaOf(b) === via).length) + also.bad;
+    const share = bad / Math.max(1, sent);
+    const tooMany = (bad >= 3 && (via === "brevo" || share > 0.05)) || (sent >= 10 && share > 0.08);
+    if (tooMany) return `Paused automatically: ${bad} of ${sent} emails this week bounced${via === "gmail" ? " (from your Gmail)" : ""}. Check those addresses, then resume`;
+  }
   return null;
 }

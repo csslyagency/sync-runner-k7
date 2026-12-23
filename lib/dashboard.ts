@@ -1,4 +1,5 @@
 import { db } from "./db";
+import { draftSql, INTERVIEWS } from "./draft-sql";
 import { getSettings } from "./settings";
 
 /**
@@ -6,8 +7,7 @@ import { getSettings } from "./settings";
  * what came back, what's planned, and how the automation is doing. A handful of small queries.
  */
 
-const SENT = "status IN ('sent','replied','interview','closed')";
-const REAL_REPLY = "reply_at IS NOT NULL AND COALESCE(reply_note, '') = ''";
+const { went: SENT, answered: REAL_REPLY } = draftSql();
 
 export interface DashboardData {
   /** every email that went out in the last 60 days (the chart buckets them by the viewer's own day) */
@@ -20,7 +20,6 @@ export interface DashboardData {
     followupsSent: number;
     contacted: number; // companies written to
     replied: number; // companies that answered (not counting automatic answers)
-    autoReplies: number;
     interviews: number;
     bounced: number;
     toReview: number;
@@ -31,7 +30,7 @@ export interface DashboardData {
   upcoming: { id: number; company: string; kind: string; at: string; toName: string | null }[];
   recentReplies: { id: number; company: string; at: string; auto: boolean; subject: string | null }[];
   followups: { overdue: number; next: { company: string; due: string }[] };
-  funnel: { label: string; value: number; hint: string }[];
+  funnel: { label: string; value: number; hint?: string; apart?: boolean; mixed?: boolean }[];
   lastAutopilot: { status: string; message: string | null; at: string } | null;
   lastRefresh: { status: string; message: string | null; at: string } | null;
   followupDays: number;
@@ -43,10 +42,16 @@ export function dashboardData(): DashboardData {
   const since = new Date(Date.now() - 60 * 86_400_000).toISOString();
   const nowIso = new Date().toISOString();
 
-  const sent = conn
-    .prepare(`SELECT sent_at AS at, CASE WHEN kind = 'first' THEN 'first' ELSE 'followup' END AS kind FROM drafts WHERE ${SENT} AND sent_at IS NOT NULL AND sent_at >= ? AND sent_at <= ? ORDER BY sent_at`)
-    .all(since, nowIso) as DashboardData["sent"];
-  const replies = (conn.prepare(`SELECT reply_at AS at FROM drafts WHERE ${REAL_REPLY} AND reply_at >= ? ORDER BY reply_at`).all(since) as { at: string }[]).map((r) => r.at);
+  // the chart's two rows, in one question
+  const went = conn
+    .prepare(
+      `SELECT sent_at AS at, CASE WHEN kind = 'first' THEN 'first' ELSE 'followup' END AS kind FROM drafts WHERE ${SENT} AND sent_at >= @since AND sent_at <= @now
+       UNION ALL SELECT reply_at, 'reply' FROM drafts WHERE ${REAL_REPLY} AND reply_at >= @since
+       ORDER BY 1`,
+    )
+    .all({ since, now: nowIso }) as { at: string; kind: "first" | "followup" | "reply" }[];
+  const sent = went.filter((r): r is DashboardData["sent"][number] => r.kind !== "reply").map(({ at, kind }) => ({ at, kind }));
+  const replies = went.filter((r) => r.kind === "reply").map((r) => r.at);
 
   const t = conn
     .prepare(
@@ -54,14 +59,13 @@ export function dashboardData(): DashboardData {
          COALESCE(SUM(${SENT} AND sent_at <= @now), 0) AS sent,
          COALESCE(SUM(${SENT} AND sent_at <= @now AND kind = 'first'), 0) AS firstSent,
          COALESCE(SUM(${SENT} AND sent_at <= @now AND kind != 'first'), 0) AS followupsSent,
-         (SELECT COUNT(DISTINCT company_id) FROM drafts WHERE ${SENT} AND sent_at <= @now AND kind = 'first') AS contacted,
-         (SELECT COUNT(DISTINCT company_id) FROM drafts WHERE ${REAL_REPLY}) AS replied,
-         (SELECT COUNT(*) FROM drafts WHERE reply_at IS NOT NULL AND COALESCE(reply_note, '') != '') AS autoReplies,
-         (SELECT COUNT(DISTINCT company_id) FROM drafts WHERE status = 'interview') AS interviews,
+         COUNT(DISTINCT CASE WHEN ${SENT} AND sent_at <= @now AND kind = 'first' THEN company_id END) AS contacted,
+         COUNT(DISTINCT CASE WHEN ${REAL_REPLY} THEN company_id END) AS replied,
+         ${INTERVIEWS} AS interviews,
          COALESCE(SUM(delivery IN ('bounced','blocked','spam')), 0) AS bounced,
-         COALESCE(SUM(status IN ('draft','failed') AND COALESCE(delivery, '') NOT IN ('bounced','blocked','spam')), 0) AS toReview,
-         COALESCE(SUM(status IN ('approved','sending')), 0) AS approved,
-         COALESCE(SUM(status = 'scheduled' AND sent_at > @now), 0) AS scheduled,
+         COALESCE(SUM(${draftSql().toReview}), 0) AS toReview,
+         COALESCE(SUM(${draftSql().approved}), 0) AS approved,
+         COALESCE(SUM(${draftSql().planned}), 0) AS scheduled,
          COALESCE(SUM(status = 'scheduled' AND provider_ref = 'gas'), 0) AS atGoogle
        FROM drafts`,
     )
@@ -86,23 +90,26 @@ export function dashboardData(): DashboardData {
       .all() as { id: number; company: string; at: string; auto: number; subject: string | null }[]
   ).map((r) => ({ ...r, auto: Boolean(r.auto) }));
 
-  // first emails still waiting for an answer, and when their follow-up is due
+  // first emails still waiting for an answer: how many are due a follow-up, and which come next
+  const cut = new Date(Date.now() - s.followup_days * 86_400_000).toISOString();
   const waiting = conn
     .prepare(
-      `SELECT c.name AS company, d.sent_at FROM drafts d JOIN companies c ON c.id = d.company_id
-       WHERE d.kind = 'first' AND d.status = 'sent' AND d.sent_at IS NOT NULL
-         AND COALESCE(d.delivery, '') NOT IN ('bounced', 'blocked', 'spam')
-         AND NOT EXISTS (SELECT 1 FROM drafts f WHERE f.parent_id = d.id)
-         AND NOT EXISTS (SELECT 1 FROM drafts r WHERE r.company_id = d.company_id AND (r.status IN ('replied', 'interview', 'closed') OR r.reply_at IS NOT NULL))
-       ORDER BY d.sent_at`,
+      `WITH waiting AS (
+         SELECT d.company_id, d.sent_at FROM drafts d
+         WHERE d.kind = 'first' AND d.status = 'sent' AND d.sent_at IS NOT NULL
+           AND COALESCE(d.delivery, '') NOT IN ('bounced', 'blocked', 'spam')
+           AND NOT EXISTS (SELECT 1 FROM drafts f WHERE f.parent_id = d.id)
+           AND NOT EXISTS (SELECT 1 FROM drafts r WHERE r.company_id = d.company_id AND (r.status IN ('replied', 'interview', 'closed') OR r.reply_at IS NOT NULL)))
+       SELECT c.name AS company, w.sent_at, (SELECT COUNT(*) FROM waiting WHERE sent_at <= @cut) AS overdue
+       FROM (SELECT * FROM waiting WHERE sent_at > @cut ORDER BY sent_at LIMIT 6) w JOIN companies c ON c.id = w.company_id
+       UNION ALL SELECT NULL, NULL, COUNT(*) FROM waiting WHERE sent_at <= @cut
+       ORDER BY 2`,
     )
-    .all() as { company: string; sent_at: string }[];
-  const dueOf = (sentAt: string) => new Date(Date.parse(sentAt) + s.followup_days * 86_400_000).toISOString();
-  const overdue = waiting.filter((w) => dueOf(w.sent_at) <= nowIso).length;
+    .all({ cut }) as { company: string | null; sent_at: string | null; overdue: number }[];
+  const overdue = Number(waiting[0]?.overdue ?? 0);
   const next = waiting
-    .map((w) => ({ company: w.company, due: dueOf(w.sent_at) }))
-    .filter((w) => w.due > nowIso)
-    .slice(0, 6);
+    .filter((w): w is { company: string; sent_at: string; overdue: number } => w.company !== null && w.sent_at !== null)
+    .map((w) => ({ company: w.company, due: new Date(Date.parse(w.sent_at) + s.followup_days * 86_400_000).toISOString() }));
 
   const matchCounts = conn
     .prepare(
@@ -114,18 +121,24 @@ export function dashboardData(): DashboardData {
             AND EXISTS (SELECT 1 FROM people p WHERE p.company_id = c.id AND p.email_status IN ('public','site','verified'))) AS reachable`,
     )
     .get({ min: s.min_score }) as { matches: number; reachable: number };
-  const pct = (a: number, b: number) => (b > 0 ? `${Math.round((a / b) * 100)}% of the step before` : "");
   const funnel = [
     { label: "Good matches hiring now", value: matchCounts.matches, hint: `score ${s.min_score}+ with open roles` },
-    { label: "With a founder's email", value: matchCounts.reachable, hint: pct(matchCounts.reachable, matchCounts.matches) },
-    { label: "Written to", value: n("contacted"), hint: "every company you've emailed" },
-    { label: "Replied", value: n("replied"), hint: pct(n("replied"), n("contacted")) },
-    { label: "Interviews", value: n("interviews"), hint: pct(n("interviews"), n("replied")) },
+    { label: "With a founder's email", value: matchCounts.reachable },
+    { label: "Written to", value: n("contacted"), hint: "every company you've emailed, also ones no longer hiring", apart: true },
+    { label: "Replied", value: n("replied") },
+    { label: "Interviews", value: n("interviews"), hint: "from emails and from jobs you applied to", mixed: true },
   ];
 
-  const run = (kind: string) =>
-    (conn.prepare("SELECT status, message, COALESCE(finished_at, started_at) AS at FROM runs WHERE kind = ? ORDER BY id DESC LIMIT 1").get(kind) as DashboardData["lastAutopilot"]) ??
-    null;
+  const runs = conn
+    .prepare(
+      `SELECT kind, status, message, COALESCE(finished_at, started_at) AS at FROM runs
+       WHERE id IN ((SELECT MAX(id) FROM runs WHERE kind = 'autopilot'), (SELECT MAX(id) FROM runs WHERE kind = 'ingest'))`,
+    )
+    .all() as (NonNullable<DashboardData["lastAutopilot"]> & { kind: string })[];
+  const run = (kind: string) => {
+    const r = runs.find((x) => x.kind === kind);
+    return r ? { status: r.status, message: r.message, at: r.at } : null;
+  };
 
   return {
     sent,
@@ -136,7 +149,6 @@ export function dashboardData(): DashboardData {
       followupsSent: n("followupsSent"),
       contacted: n("contacted"),
       replied: n("replied"),
-      autoReplies: n("autoReplies"),
       interviews: n("interviews"),
       bounced: n("bounced"),
       toReview: n("toReview"),

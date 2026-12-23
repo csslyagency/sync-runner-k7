@@ -1,15 +1,16 @@
 "use client";
 
-import { useActionState, useState } from "react";
+import { useState } from "react";
 import { removeGoogleClientAction, saveGoogleClientAction } from "@/app/actions";
 import { ServerButton } from "./Connections";
 import { GoogleMark } from "./GoogleButton";
 import { PasswordInput } from "./PasswordInput";
 import { Spinner } from "./ui";
+import { useAnswer } from "./press";
 
 /** Admin: the Google OAuth client behind "Continue with Google". */
 export function GoogleSetup({ state, clientId, redirect }: { state: "off" | "admin" | "environment"; clientId: string | null; redirect: string }) {
-  const [message, action, pending] = useActionState(saveGoogleClientAction, null);
+  const [message, action, pending] = useAnswer(saveGoogleClientAction);
   const [copied, setCopied] = useState(false);
   const saved = message?.startsWith("Saved");
   const on = state !== "off" || saved;

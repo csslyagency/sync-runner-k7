@@ -1,17 +1,19 @@
 "use client";
 
-import { useActionState } from "react";
 import { savePipelineAction } from "@/app/actions";
 import type { PipelinePrefs } from "@/lib/pipeline";
+import { KeepForm } from "./KeepForm";
+import { Select } from "./Select";
 import { Spinner } from "./ui";
+import { useAnswer } from "./press";
 
 const TIERS = ["Critical", "High", "Normal", "Low", "Optional"];
 
 /** Settings → Latest jobs first: freshness bands, an optional hour limit, and email checks. */
 export function PipelineForm({ prefs, minScore, maxDays }: { prefs: PipelinePrefs; minScore: number; maxDays: number }) {
-  const [message, action, pending] = useActionState(savePipelineAction, null);
+  const [message, action, pending] = useAnswer(savePipelineAction);
   return (
-    <form action={action} className="space-y-5">
+    <KeepForm action={action} saved={!pending && Boolean(message?.startsWith("Saved"))} className="space-y-5">
       <div>
         <span className="label">Freshness bands (hours since the role was posted)</span>
         <div className="grid grid-cols-2 gap-2 sm:grid-cols-5">
@@ -27,6 +29,14 @@ export function PipelineForm({ prefs, minScore, maxDays }: { prefs: PipelinePref
           match (at least {minScore}, your match score) goes first.
         </span>
       </div>
+      <label className="block max-w-md">
+        <span className="label">The Jobs page opens with</span>
+        <Select name="listBy" defaultValue={prefs.listBy} className="input w-64">
+          <option value="new">The newest posted first</option>
+          <option value="match">The best match first</option>
+        </Select>
+        <span className="mt-1 block text-xs text-muted">By when a role was posted, never by when ColdDoor found it. You can change the order on the page at any time.</span>
+      </label>
       <label className="block max-w-md">
         <span className="label">Hide jobs posted more than (days) ago</span>
         <input name="jobMaxAgeDays" type="number" min={0} max={365} defaultValue={maxDays} className="input w-32" />
@@ -64,6 +74,6 @@ export function PipelineForm({ prefs, minScore, maxDays }: { prefs: PipelinePref
         </button>
         {message && <p className={`text-sm ${message.startsWith("Saved") ? "text-emerald-700" : "text-red-700"}`}>{message}</p>}
       </div>
-    </form>
+    </KeepForm>
   );
 }

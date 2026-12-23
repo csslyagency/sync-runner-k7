@@ -1,3 +1,4 @@
+import { tidyPosted } from "../bands";
 import { db, now } from "../db";
 import type { EmailStatus, JobSource } from "../types";
 import { companyKey, wellFormed } from "../text";
@@ -127,17 +128,19 @@ export function mergeDuplicateCompanies(): number {
 
 /**
  * Marks postings as closed when their source no longer lists them.
- * `scope` limits it to what was actually re-read (one YC company, one job board, one source).
+ * `scope` limits it to what was actually re-read (one YC company, one job board, one source);
+ * `postedAfter` to the part of a long list that was: older roles have only moved further down it.
  */
-export function closeUnseen(scope: { source?: string; board?: string; boardPrefix?: string; companyId?: number }, since: string): number {
+export function closeUnseen(scope: { source?: string; board?: string; boardPrefix?: string; companyId?: number; postedAfter?: string }, since: string): number {
   const where: string[] = ["closed_at IS NULL", "(last_seen_at IS NULL OR last_seen_at < @since)"];
   if (scope.source) where.push("source = @source");
   if (scope.board) where.push("board = @board");
   if (scope.boardPrefix) where.push("board LIKE @prefix");
   if (scope.companyId) where.push("company_id = @companyId");
+  if (scope.postedAfter) where.push("posted_at > @postedAfter");
   return db()
     .prepare(`UPDATE jobs SET closed_at = @now WHERE ${where.join(" AND ")}`)
-    .run({ since, now: now(), source: scope.source ?? null, board: scope.board ?? null, prefix: `${scope.boardPrefix ?? ""}%`, companyId: scope.companyId ?? null }).changes;
+    .run({ since, now: now(), source: scope.source ?? null, board: scope.board ?? null, prefix: `${scope.boardPrefix ?? ""}%`, companyId: scope.companyId ?? null, postedAfter: scope.postedAfter ?? null }).changes;
 }
 
 /** Remembers when a slug / board / site was last read, so daily refreshes stay quick and polite. */
@@ -285,7 +288,7 @@ export function upsertJob(input: JobInput): number {
     url: j.url ?? null,
     apply_url: j.apply_url ?? null,
     text: j.text ?? null,
-    posted_at: j.posted_at ?? null,
+    posted_at: tidyPosted(j.posted_at ?? null),
     contact_emails: JSON.stringify(j.contact_emails ?? []),
     poster: j.poster ?? null,
     board: j.board ?? null,

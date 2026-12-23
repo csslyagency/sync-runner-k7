@@ -31,6 +31,19 @@ export interface Preferences {
   relocate_ok: boolean; // open to moving country if the company sponsors a visa
   avoid: string[]; // words that should sink a match (e.g. "clearance")
   max_years_required: number; // drop roles asking for more years than this
+  wishes?: JobWishes; // what you said you look for (lib/wishes.ts); missing: matching as it always was
+}
+
+export interface JobWishes {
+  presets: string[]; // ready-made roles (lib/roles.ts)
+  titles: string[]; // job titles of your own, for any profession
+  exclude: string[]; // a role with one of these in its title or employer is left out
+  types: ("full_time" | "part_time" | "contract" | "internship")[]; // empty: any
+  modes: ("remote" | "hybrid" | "onsite")[]; // empty: any
+  places: string[]; // countries where you can take a job without a new visa, as typed; empty: the usual rule (India, remote, visa help)
+  least: number | null; // the least you'd take
+  leastPer: "year" | "month";
+  currency: string;
 }
 
 export interface Profile {
@@ -188,6 +201,9 @@ export interface DraftRow {
   reply_kind?: string | null; // interview, positive, info, rejection, auto, ooo, other
   reply_seen_at?: string | null; // when you read it in ColdDoor
   reply_message_id?: string | null;
+  claim?: string | null; // the process that has it in hand while it's being sent (lib/send-state.ts)
+  claimed_at?: string | null;
+  outcome?: string | null; // "unknown": handed over, but no answer came back
   created_at: string;
   updated_at: string;
 }
@@ -219,6 +235,7 @@ export interface Settings {
   gemini_fallback_model: string; // used when the main model's free daily quota runs out
   gemini_tier: string; // "free" (Google's free tier: spaced out, no cost) or "paid" (billing on: faster, priced, monthly budget)
   gemini_monthly_usd: number; // paid tier: stop using Gemini for the month past this many US dollars (0 = no budget)
+  gemini_daily_usd: number; // paid tier: the most Gemini may cost in any 24 hours, in US dollars (0 = only the monthly budget)
   claude_backup: boolean; // Claude writes when Gemini can't (needs a Claude key in Settings)
   claude_model: string; // which Claude model the backup uses
   claude_daily_usd: number; // Claude's spending limit for any 24 hours, in US dollars

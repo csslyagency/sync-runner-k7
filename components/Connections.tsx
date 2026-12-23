@@ -1,18 +1,23 @@
 "use client";
 
-import { useActionState, useState, useTransition } from "react";
-import { addSenderAction, connectBrevoAction, connectClaudeAction, connectGeminiAction, connectGmailAction, setDefaultSenderAction, verifySenderAction } from "@/app/actions";
+import { unstable_rethrow } from "next/navigation";
+import { useState, useTransition } from "react";
+import { addSenderAction, connectBrevoAction, connectGeminiAction, connectGmailAction, setDefaultSenderAction, verifySenderAction } from "@/app/actions";
 import { PasswordInput } from "./PasswordInput";
 import { Icon, Spinner } from "./ui";
 import { useInBrowser } from "./useInBrowser";
+import { useHere } from "./workspace-here";
+import { whyNot } from "./why-not";
+import { useAnswer, usePress } from "./press";
 
 /** Gmail address + app password; checked by signing in once before anything is saved. */
-export function ConnectGmailForm({ defaultAddress }: { defaultAddress: string }) {
-  const [message, action, pending] = useActionState(connectGmailAction, null);
+export function ConnectGmailForm({ defaultAddress, stacked = false }: { defaultAddress: string; /** one field under the other, for a narrow column */ stacked?: boolean }) {
+  const here = useHere();
+  const [message, action, pending] = useAnswer(connectGmailAction.bind(null, here.id));
   const ok = message?.startsWith("Connected");
   return (
     <form action={action} className="space-y-2">
-      <div className="grid grid-cols-1 gap-2 sm:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_auto]">
+      <div className={`grid grid-cols-1 gap-2 ${stacked ? "" : "sm:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_auto]"}`}>
         <input name="address" type="email" required defaultValue={defaultAddress} placeholder="you@gmail.com" className="input" aria-label="Gmail address" autoComplete="off" />
         <PasswordInput name="password" required placeholder="16-letter app password" className="font-mono" ariaLabel="Gmail app password" />
         <button className="btn btn-primary shrink-0" disabled={pending} aria-busy={pending || undefined}>
@@ -41,13 +46,15 @@ export function LocalTime({ iso, empty = "not yet" }: { iso: string | null; empt
 }
 
 /** Paste-a-key form used to connect Gemini or Brevo. The key goes straight to the server and is stored encrypted. */
-export function ConnectKeyForm({ service, placeholder }: { service: "gemini" | "claude" | "brevo"; placeholder: string }) {
-  const [message, action, pending] = useActionState(service === "gemini" ? connectGeminiAction : service === "claude" ? connectClaudeAction : connectBrevoAction, null);
+export function ConnectKeyForm({ service, placeholder }: { service: "gemini" | "brevo"; placeholder: string }) {
+  const here = useHere();
+  const connect = service === "gemini" ? connectGeminiAction.bind(null, here.id) : connectBrevoAction;
+  const [message, action, pending] = useAnswer(connect);
   const ok = message?.startsWith("Connected");
   return (
     <form action={action} className="space-y-2">
       <div className="flex flex-col gap-2 sm:flex-row">
-        <PasswordInput name="key" required placeholder={placeholder} className="font-mono" ariaLabel={service === "gemini" ? "Gemini API key" : service === "claude" ? "Claude API key" : "Brevo API key"} />
+        <PasswordInput name="key" required placeholder={placeholder} className="font-mono" ariaLabel={service === "gemini" ? "Gemini API key" : "Brevo API key"} />
         <button className="btn btn-primary shrink-0" disabled={pending} aria-busy={pending || undefined}>
           {pending ? <Spinner /> : <Icon name="link" />}
           {pending ? "Checking…" : "Connect"}
@@ -75,7 +82,7 @@ export function ServerButton({
   const [pending, start] = useTransition();
   const [note, setNote] = useState<string | null>(null);
   return (
-    <span className="inline-flex flex-col gap-1">
+    <span className={`${className.includes("w-full") ? `flex w-full ${className.includes("sm:w-auto") ? "sm:w-auto" : ""}` : "inline-flex"} flex-col items-start gap-1`}>
       <button
         type="button"
         className={className}
@@ -88,7 +95,7 @@ export function ServerButton({
               const r = await action();
               setNote(typeof r === "string" ? r : null);
             } catch (e) {
-              setNote(e instanceof Error ? e.message : String(e));
+              setNote(whyNot(e));
             }
           });
         }}
@@ -96,13 +103,13 @@ export function ServerButton({
         {pending && <Spinner />}
         {pending ? busy : label}
       </button>
-      {note && <span className="max-w-xs text-xs text-muted">{note}</span>}
+      {note && <span role="status" className="max-w-xs text-xs text-muted">{note}</span>}
     </span>
   );
 }
 
 export function AddSenderForm({ defaultName }: { defaultName: string }) {
-  const [message, action, pending] = useActionState(addSenderAction, null);
+  const [message, action, pending] = useAnswer(addSenderAction);
   return (
     <form action={action} className="space-y-2">
       <div className="grid grid-cols-1 gap-2 sm:grid-cols-[1fr_1.4fr_auto]">
@@ -119,7 +126,7 @@ export function AddSenderForm({ defaultName }: { defaultName: string }) {
 }
 
 export function VerifySenderForm({ id }: { id: number }) {
-  const [message, action, pending] = useActionState(verifySenderAction, null);
+  const [message, action, pending] = useAnswer(verifySenderAction);
   return (
     <form action={action} className="flex flex-wrap items-center gap-2">
       <input type="hidden" name="id" value={id} />
@@ -134,14 +141,14 @@ export function VerifySenderForm({ id }: { id: number }) {
 }
 
 export function MakeDefaultButton({ email }: { email: string }) {
-  const [pending, start] = useTransition();
+  const [pending, press] = usePress();
   return (
     <button
       type="button"
       className="btn btn-sm btn-ghost"
       disabled={pending}
       aria-busy={pending || undefined}
-      onClick={() => start(() => setDefaultSenderAction(email))}
+      onClick={() => press(() => setDefaultSenderAction(email))}
     >
       {pending && <Spinner />}
       {pending ? "Saving…" : "Make default"}

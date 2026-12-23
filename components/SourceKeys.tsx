@@ -1,13 +1,13 @@
 "use client";
 
-import { useActionState } from "react";
 import { removeSourceKeyAction, saveSourceKeysAction } from "@/app/actions";
 import { ServerButton } from "./Connections";
 import { PasswordInput } from "./PasswordInput";
 import { Spinner } from "./ui";
+import { useAnswer } from "./press";
 
 export function SourceKeyForm({ which, connected }: { which: "adzuna" | "jooble"; connected: boolean }) {
-  const [message, action, pending] = useActionState(saveSourceKeysAction, null);
+  const [message, action, pending] = useAnswer(saveSourceKeysAction);
   if (connected)
     return (
       <div className="flex flex-wrap items-center gap-3">

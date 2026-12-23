@@ -3,8 +3,9 @@
 import { useState, useTransition } from "react";
 import { enableAutopilotAction, setAutomationAction } from "@/app/actions";
 import { Spinner } from "./ui";
+import { whyNot } from "./why-not";
 
-export type AutopilotState = { auto: boolean; paused: boolean; note: string; scheduled: number };
+export type AutopilotState = { auto: boolean; paused: boolean; stopped: boolean; note: string; scheduled: number };
 
 /**
  * The one control for the whole pipeline: on, the autopilot writes, approves and schedules new emails
@@ -24,13 +25,24 @@ export function AutopilotSwitch({ state, dark = false, compact = false }: { stat
       try {
         setNote(await fn());
       } catch (e) {
-        setNote(e instanceof Error ? e.message : String(e));
+        setNote(whyNot(e));
       }
     });
   };
 
+  // ColdDoor's owner stopped everything automatic (Admin): there's nothing to switch here until that ends
+  if (state.stopped)
+    return (
+      <div title="ColdDoor's owner stopped everything automatic. Approved emails wait.">
+        <p className={`flex items-center gap-2 text-sm font-semibold ${dark ? "text-white/90" : "text-ink"}`}>
+          <span className="h-2 w-2 shrink-0 rounded-full bg-amber-400" /> Stopped for everyone
+        </p>
+        <p className={`mt-1.5 text-[12px] ${dark ? "pl-4 text-white/65" : "text-muted"}`}>By ColdDoor&apos;s owner. Approved emails wait.</p>
+      </div>
+    );
+
   const tone = dark
-    ? { text: "text-white/85", muted: "text-white/50", btn: "border-white/15 bg-white/10 text-white hover:bg-white/15", ghost: "text-white/60 hover:text-white" }
+    ? { text: "text-white/85", muted: "text-white/65", btn: "border-white/15 bg-white/10 text-white hover:bg-white/15", ghost: "text-white/60 hover:text-white" }
     : { text: "text-ink", muted: "text-muted", btn: "btn btn-sm", ghost: "text-xs font-semibold text-red-700 hover:underline" };
   const dot = on ? "bg-emerald-400 shadow-[0_0_8px_rgba(52,211,153,0.8)]" : state.paused ? "bg-amber-400" : "bg-white/30";
   const label = on ? "Autopilot on" : state.paused ? "Autopilot paused" : "Autopilot off";
@@ -59,7 +71,7 @@ export function AutopilotSwitch({ state, dark = false, compact = false }: { stat
             {on ? "Pause" : state.paused ? "Resume" : "Turn on"}
           </button>
         </div>
-        <p className="mt-1.5 truncate pl-4 text-[12px] text-white/45" title={about}>
+        <p className="mt-1.5 truncate pl-4 text-[12px] text-white/65" title={about}>
           {on && state.scheduled > 0 ? (
             <>
               {state.scheduled} planned ·{" "}
@@ -84,7 +96,7 @@ export function AutopilotSwitch({ state, dark = false, compact = false }: { stat
             "You review each email"
           )}
         </p>
-        {note && <p className="mt-1.5 pl-4 text-[12px] text-white/55">{note}</p>}
+        {note && <p role="status" className="mt-1.5 pl-4 text-[12px] text-white/65">{note}</p>}
       </div>
     );
 
@@ -140,7 +152,7 @@ export function AutopilotSwitch({ state, dark = false, compact = false }: { stat
           </button>
         )}
       </div>
-      {note && <p className={`text-xs ${tone.muted}`}>{note}</p>}
+      {note && <p role="status" className={`text-xs ${tone.muted}`}>{note}</p>}
     </div>
   );
 }

@@ -8,6 +8,7 @@ import {
   getUser,
   linkGoogle,
   setAppSetting,
+  proveEmail,
   type UserRow,
 } from "./accounts";
 import { verifySession } from "./auth";
@@ -26,10 +27,13 @@ import { verifySession } from "./auth";
  * can be trusted without checking the signature; issuer, audience, expiry and nonce are checked.
  *
  * Who it signs in: the account already connected to that Google account; else the account with
- * the same email, connected on the spot, but only when Google is the authority for that email
- * (a gmail.com address, or a Google Workspace address whose domain Google confirms); else a new
- * account, under the usual sign-up rules (open, seats left). From the Account page a signed-in
- * person can connect any Google account they choose.
+ * the same email, connected on the spot, but only when both sides are known to be the same person:
+ * Google is the authority for that email (a gmail.com address, or a Google Workspace address whose
+ * domain Google confirms), and whoever has the ColdDoor account has shown the address is theirs
+ * (users.email_proved_at). Signing up with a password doesn't show that, so someone could have made
+ * the account with your address first and would then share it with you. Else a new account, under the
+ * usual sign-up rules (open, seats left). From the Account page a signed-in person can connect any
+ * Google account they choose.
  */
 
 const AUTH_URL = () => process.env.GOOGLE_AUTH_URL?.trim() || "https://accounts.google.com/o/oauth2/v2/auth"; // env only for local tests
@@ -47,7 +51,7 @@ export const GOOGLE_MESSAGES = {
   google_expired: "Google sign-in took too long or was started in another tab. Try again.",
   google_failed: "Google sign-in didn't work just now. Try again in a minute.",
   google_unverified: "Google hasn't verified that email address yet. Verify it with Google, or use your email and password.",
-  google_link: "There's already a ColdDoor account with this email. Sign in with your password, then connect Google on your Account page.",
+  google_link: "There's already a ColdDoor account with this email. Sign in with your password, or set a new one with Forgot password; then Google works too (or connect it on your Account page).",
   google_other: "This ColdDoor account is connected to a different Google account. Use that one, or your password.",
   google_taken: "That Google account is already connected to another ColdDoor account.",
   google_off: "Sign in with Google isn't set up yet: the owner turns it on in Admin.",
@@ -191,11 +195,6 @@ function readState(cookie: string | undefined): Pending | null {
   }
 }
 
-/** Only a page of this site (not //other.site or /\other.site). */
-export function safePath(next: string | null | undefined, fallback: string): string {
-  return next && /^\/(?![\/\\])/.test(next) ? next : fallback;
-}
-
 /** Step 1: the address to send the browser to at Google, and the cookie to set with it. */
 export function googleStart(origin: string, from: GoogleFrom, next: string): { location: string; cookie: string } | null {
   const client = googleClient();
@@ -292,12 +291,13 @@ async function accountFor(p: GoogleProfile): Promise<{ user: UserRow; created: b
   if (known) {
     if (known.status !== "active") throw new Stop("google_disabled");
     if (known.google_email !== p.email) linkGoogle(known.id, p.sub, p.email); // their Google email changed
+    if (!known.email_proved_at && p.authoritative && p.email === known.email.toLowerCase()) proveEmail(known.id);
     return { user: known, created: false };
   }
   const same = findUserByEmail(p.email);
   if (same) {
     if (same.google_sub && same.google_sub !== p.sub) throw new Stop("google_other");
-    if (!p.authoritative || same.password_hash === "") throw new Stop("google_link");
+    if (!p.authoritative || same.password_hash === "" || !same.email_proved_at) throw new Stop("google_link");
     if (same.status !== "active") throw new Stop("google_disabled");
     if (!linkGoogle(same.id, p.sub, p.email)) throw new Stop("google_taken");
     return { user: findUserByEmail(p.email) ?? same, created: false };
@@ -328,6 +328,7 @@ export async function googleFinish(params: URLSearchParams, stateCookie: string 
       const me = claims ? getUser(claims.u) : undefined;
       if (!me || me.status !== "active" || me.session_version !== claims!.v) throw new Stop("google_expired");
       if (!linkGoogle(me.id, profile.sub, profile.email)) throw new Stop("google_taken");
+      if (profile.authoritative && profile.email === me.email.toLowerCase()) proveEmail(me.id);
       return { ok: true, linked: true, from: "account", next: "/account" };
     }
     const { user, created } = await accountFor(profile);

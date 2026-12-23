@@ -12,7 +12,9 @@ import { checkedWithinDays, closeUnseen, markChecked, upsertCompany, upsertJob, 
  *   2. YC's public job board (ycombinator.com/jobs/role/...) adds companies with fresh posts.
  *   3. Each company page (ycombinator.com/companies/<slug>) names the founders with
  *      LinkedIn / X links and lists open roles; each job page has the full description.
- * robots.txt allows /jobs/* and /companies/<slug>; only /companies?<search> is disallowed.
+ * robots.txt allows /jobs/* and /companies/<slug>, but YC's terms of use forbid robots and scraping
+ * (ycombinator.com/legal, checked 23 Dec 2026), so this runs only with YC's written permission
+ * (COLDDOOR_YC_PERMISSION=1: see ycPagesAllowed).
  */
 
 interface FeedCompany {
@@ -127,6 +129,9 @@ function skillsText(skills: YcJob["skills"]): string {
     .filter(Boolean)
     .join(", ");
 }
+
+/** Without that permission nothing checks the roles read from YC's pages before: each goes three weeks after it was last seen. */
+export const closeUnchecked = (): number => closeUnseen({ source: "yc", boardPrefix: "yc:" }, new Date(Date.now() - 21 * 86_400_000).toISOString());
 
 const isEngineering = (j: YcJob) => j.role === "eng" || /engineer|developer|swe\b|programmer/i.test(j.title);
 

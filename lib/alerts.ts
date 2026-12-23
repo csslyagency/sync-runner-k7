@@ -2,10 +2,14 @@ import { db, now, parseJson } from "./db";
 import { siteUrl } from "./hosted";
 import { getText } from "./http";
 import { boardsIn, fetchBoard, NOT_ROLE, place, readBoard, ROLE, type Provider } from "./ingest/ats";
+import { getProfile } from "./profile";
 import type { RunLogger } from "./runner";
+import { discoveryStale } from "./scheduler";
 import { getSecret, setSecret } from "./secrets";
 import { COMPANY_BOARDS } from "./freshness";
 import { deleteSetting, putSetting, setting } from "./settings";
+import { isLeftOut, wished } from "./wishes";
+import { Told } from "./told";
 
 /**
  * Job alerts on Telegram, for the companies you watch (and, if you like, every new role
@@ -21,7 +25,7 @@ import { deleteSetting, putSetting, setting } from "./settings";
  *   keys, the chat id as a setting.
  */
 
-export class AlertError extends Error {}
+export class AlertError extends Told {}
 
 // ---------------------------------------------------------------- your settings
 
@@ -413,7 +417,7 @@ export async function addWatched(input: string): Promise<string> {
       .prepare(`INSERT OR IGNORE INTO job_alerts (job_id, status, sent_at) SELECT id, 'baseline', ? FROM jobs WHERE board = ? AND closed_at IS NULL`)
       .run(now(), boardKey(row));
   const where = `${providerName(found.provider)} board`;
-  if (r?.status !== 200) return `Watching ${found.name} (${where}). It didn't answer just now; ColdDoor tries again every hour.`;
+  if (r?.status !== 200) return `Watching ${found.name} (${where}). It didn't answer just now; ColdDoor tries again with the next check.`;
   const old = found.relevant - r.kept;
   return `Watching ${found.name} (${where}): ${r.total} openings, ${r.kept} recent software role${r.kept === 1 ? "" : "s"} in India, remote or with visa help${
     old > 0 ? ` (${old} more are listed but were posted over 60 days ago, so they're left out)` : ""
@@ -499,12 +503,14 @@ export async function runJobAlerts(log: RunLogger = () => {}): Promise<{ sent: n
        WHERE j.closed_at IS NULL AND c.status != 'skipped' AND (${where.join(" OR ")})
          AND NOT EXISTS (SELECT 1 FROM job_alerts a WHERE a.job_id = j.id)
          AND NOT EXISTS (SELECT 1 FROM job_marks m WHERE m.job_id = j.id AND m.status IN ('hidden', 'applied'))
-       ORDER BY COALESCE(j.posted_at, j.created_at) DESC LIMIT 2000`,
+       ORDER BY julianday(j.posted_at) IS NULL, julianday(j.posted_at) DESC, j.created_at DESC LIMIT 2000`,
     )
     .all(...args) as Candidate[];
   // the same role in several cities is one alert
   const groups = new Map<string, { jobs: Candidate[]; m: ReturnType<typeof matchJob> }>();
+  const looks = wished(getProfile().preferences.wishes);
   for (const r of rows) {
+    if (looks && isLeftOut(r, r.company, looks)) continue; // a word you leave out, in Profile
     const m = matchJob(r, p);
     if (!m.ok) continue;
     const key = `${r.company_id}|${normTitle(r.title)}`;
@@ -533,6 +539,17 @@ export async function runJobAlerts(log: RunLogger = () => {}): Promise<{ sent: n
     .join("; ");
   if (note) log(note);
   return { sent, waiting, note };
+}
+
+/** Once a day, for whoever connected Telegram: the job search has found nothing for hours because it isn't running. */
+export async function tellIfStale(at = Date.now()): Promise<boolean> {
+  if (!telegramStatus().connected) return false;
+  const since = discoveryStale("jobs", at);
+  if (!since || at - Date.parse(setting("stale_told_at") ?? "") < 20 * 3_600_000) return false;
+  putSetting("stale_told_at", new Date(at).toISOString()); // before sending: better one too few than one an hour
+  const hours = Math.round((at - Date.parse(since)) / 3_600_000);
+  await sendTelegram(`⚠️ ColdDoor hasn't looked for new jobs for ${hours} hours. <a href="${siteUrl()}/health">See Health</a> for what's wrong.`);
+  return true;
 }
 
 /** Recent alerts, for the Job alerts page. */

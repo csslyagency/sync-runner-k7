@@ -1,5 +1,8 @@
+import { dropOldAnswers } from "./ai-cache";
 import { db, now } from "./db";
 import { putSetting, setting } from "./settings";
+import { currentTenant } from "./tenant";
+import { hideKeys } from "./text";
 
 /**
  * What the AI has done and cost, per person (their own database): every Gemini and Claude call is
@@ -38,6 +41,7 @@ export function logAiUse(u: AiUse): void {
     const today = new Date().toISOString().slice(0, 10);
     if (setting("ai_usage_pruned") !== today) {
       conn.prepare("DELETE FROM ai_usage WHERE julianday(created_at) < julianday('now', ?)").run(`-${KEEP_DAYS} days`);
+      dropOldAnswers();
       putSetting("ai_usage_pruned", today);
     }
   } catch (err) {
@@ -78,6 +82,50 @@ export function monthSpend(provider: AiProvider): AiSpend {
   return spendWhere(provider, "created_at >= ?", `${new Date().toISOString().slice(0, 7)}-01`);
 }
 
+export interface AiSpendView {
+  /** the last 24 hours */
+  day: AiSpend;
+  /** this calendar month (UTC), and what it was for, the most used first */
+  month: AiSpend;
+  purposes: (AiSpend & { purpose: string })[];
+}
+
+/** Everything Settings shows about what the AI was used for, in one question (the checks before a call ask their own). */
+export function aiSpendView(): Record<AiProvider, AiSpendView> {
+  const month = `${new Date().toISOString().slice(0, 7)}-01`;
+  const day = new Date(Date.now() - 86_400_000).toISOString();
+  const empty = (): AiSpendView => ({ day: { ...NONE }, month: { ...NONE }, purposes: [] });
+  const out: Record<AiProvider, AiSpendView> = { gemini: empty(), claude: empty() };
+  try {
+    const rows = db()
+      .prepare(
+        `SELECT provider, COALESCE(purpose, 'writing') AS purpose, created_at >= ? AS in_month, created_at > ? AS in_day, COUNT(*) AS calls, COALESCE(SUM(usd), 0) AS usd,
+                COALESCE(SUM(input_tokens + output_tokens + cache_write_tokens + cache_read_tokens), 0) AS tokens
+         FROM ai_usage WHERE created_at >= ? GROUP BY 1, 2, 3, 4`,
+      )
+      .all(month, day, month < day ? month : day) as { provider: AiProvider; purpose: string; in_month: number; in_day: number; calls: number; usd: number; tokens: number }[];
+    const add = (to: AiSpend, r: { calls: number; usd: number; tokens: number }) => {
+      to.calls += Number(r.calls);
+      to.usd += Number(r.usd);
+      to.tokens += Number(r.tokens);
+    };
+    for (const r of rows) {
+      const v = out[r.provider];
+      if (!v) continue;
+      if (Number(r.in_day)) add(v.day, r);
+      if (!Number(r.in_month)) continue;
+      add(v.month, r);
+      let p = v.purposes.find((x) => x.purpose === r.purpose);
+      if (!p) v.purposes.push((p = { purpose: r.purpose, ...NONE }));
+      add(p, r);
+    }
+    for (const v of Object.values(out)) v.purposes = v.purposes.sort((a, b) => b.calls - a.calls).slice(0, 20);
+  } catch {
+    // no usage table yet
+  }
+  return out;
+}
+
 export interface AiUseRow {
   at: string;
   model: string;
@@ -97,6 +145,31 @@ export function recentAiUse(provider: AiProvider, limit = 5): AiUseRow[] {
   }
 }
 
+// ---------------------------------------------------------------- who changed what
+
+/**
+ * Writes down a change to the AI's plan, models, limits, keys or paid backup: anything that can cost
+ * money, or send your text somewhere else. Shown in Settings; never holds a key.
+ */
+export function noteAiChange(what: string): void {
+  const t = currentTenant();
+  try {
+    db()
+      .prepare("INSERT INTO ai_changes (by_user, by_name, what, created_at) VALUES (?, ?, ?, ?)")
+      .run(t?.userId ?? null, t?.name || null, hideKeys(what).slice(0, 300), now());
+  } catch (err) {
+    console.error("[ai] couldn't note a change:", err instanceof Error ? err.message : err);
+  }
+}
+
+export function recentAiChanges(limit = 8): { at: string; who: string | null; what: string }[] {
+  try {
+    return db().prepare("SELECT created_at AS at, by_name AS who, what FROM ai_changes ORDER BY id DESC LIMIT ?").all(limit) as { at: string; who: string | null; what: string }[];
+  } catch {
+    return [];
+  }
+}
+
 // ---------------------------------------------------------------- health
 
 export interface AiHealth {
@@ -109,7 +182,7 @@ export interface AiHealth {
 export function markAiHealth(provider: AiProvider, ok: boolean, error?: string): void {
   try {
     if (ok) putSetting(`ai_ok_at:${provider}`, now());
-    else putSetting(`ai_error:${provider}`, JSON.stringify({ at: now(), error: (error ?? "error").replace(/\s+/g, " ").slice(0, 300) }));
+    else putSetting(`ai_error:${provider}`, JSON.stringify({ at: now(), error: hideKeys(error ?? "error").replace(/\s+/g, " ").slice(0, 300) }));
   } catch {
     // health is a hint, never a reason to fail
   }

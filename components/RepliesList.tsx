@@ -1,12 +1,13 @@
 "use client";
 
 import Link from "@/components/Link";
-import { useState, useTransition } from "react";
+import { useState } from "react";
 import { markReplySeenAction, setJobMarkAction, setReplyKindAction } from "@/app/actions";
 import type { ReplyRow } from "@/lib/replies";
 import { LocalTime } from "./Connections";
 import { Icon, Spinner } from "./ui";
 import { useRefreshSoon } from "./refresh-soon";
+import { usePress } from "./press";
 
 const KINDS: { key: string; label: string; chip: string }[] = [
   { key: "interview", label: "Interview", chip: "border-emerald-200 bg-emerald-50 text-emerald-700" },
@@ -30,12 +31,12 @@ function Reply({ r, mailbox }: { r: ReplyRow; mailbox: string }) {
   const [kind, setKind] = useState(r.reply_kind ?? "other");
   const [mark, setMark] = useState(r.job_mark);
   const [open, setOpen] = useState(false);
-  const [pending, start] = useTransition();
+  const [pending, press] = usePress();
   const refreshSoon = useRefreshSoon();
   const k = KINDS.find((x) => x.key === kind) ?? KINDS[KINDS.length - 1];
   const read = (value: boolean) => {
     setSeen(value);
-    start(() => markReplySeenAction(r.id, value).then(refreshSoon));
+    press(() => markReplySeenAction(r.id, value).then(refreshSoon), () => setSeen(!value));
   };
   const expand = () => {
     setOpen((o) => !o);
@@ -54,14 +55,14 @@ function Reply({ r, mailbox }: { r: ReplyRow; mailbox: string }) {
             {r.reply_from ?? r.to_email} replied <LocalTime iso={r.reply_at} /> · you wrote <LocalTime iso={r.sent_at} />
           </p>
         </div>
-        <label className={`chip cursor-pointer ${k.chip}`} title="Change the kind if it's wrong">
+        <span className={`chip relative pr-5 ${k.chip}`} title="Change the kind if it's wrong">
           <select
-            className="cursor-pointer appearance-none bg-transparent pr-1 text-[12px] font-medium outline-none"
+            className="-my-1 cursor-pointer appearance-none bg-transparent py-1 text-[12px] font-medium outline-none [field-sizing:content] focus-visible:underline"
             value={kind}
             onChange={(e) => {
               const next = e.target.value;
               setKind(next);
-              start(() => setReplyKindAction(r.id, next));
+              press(() => setReplyKindAction(r.id, next), () => setKind(kind));
             }}
             aria-label="Kind of reply"
           >
@@ -71,11 +72,12 @@ function Reply({ r, mailbox }: { r: ReplyRow; mailbox: string }) {
               </option>
             ))}
           </select>
-        </label>
+          <Icon name="chevron" className="pointer-events-none absolute right-1.5 h-3 w-3 rotate-90" />
+        </span>
       </div>
       <button type="button" className="mt-2 block w-full text-left" onClick={expand} aria-expanded={open}>
         <p className="text-sm font-medium">{r.reply_subject || "(no subject)"}</p>
-        <p className={`mt-1 whitespace-pre-line text-sm text-muted ${open ? "" : "line-clamp-3"}`}>{r.reply_snippet || "No preview yet: it's read from Gmail with the next hourly run."}</p>
+        <p className={`mt-1 whitespace-pre-line text-sm text-muted ${open ? "" : "line-clamp-3"}`}>{r.reply_snippet || "No preview yet: it's read from Gmail with the next check."}</p>
       </button>
       {open && (
         <div className="mt-3 rounded-xl bg-canvas p-3 text-xs text-muted">
@@ -97,7 +99,7 @@ function Reply({ r, mailbox }: { r: ReplyRow; mailbox: string }) {
             disabled={pending}
             onClick={() => {
               setMark("interview");
-              start(() => setJobMarkAction(r.job_id!, "interview").then(refreshSoon));
+              press(() => setJobMarkAction(r.job_id!, "interview").then(refreshSoon), () => setMark(mark));
             }}
           >
             Mark the job &ldquo;Interview&rdquo;

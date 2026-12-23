@@ -1,5 +1,7 @@
 # December 2026 upgrades
 
+*Kept as history: all of this was merged and is live. What came after it is in the other files here.*
+
 Branch `feat/claude-backup-apply-answers`, seven commits on top of the live version (main `0c27cf8`).
 Nothing here is live until it's merged, pushed and deployed (see *Release* below).
 
@@ -81,6 +83,8 @@ Nothing is dropped or rewritten, so the previous code runs fine on the new schem
 6. **cron-job.org every 20 minutes** (22 Dec): GitHub's schedule turned out to fire only about 6 times a day, so the 20 minutes need the outside trigger. In cron-job.org, open the job that starts *Refresh and autopilot*, set its schedule to every 20 minutes (minutes 5, 25 and 45), and save. Keep the daily full refresh as it is.
 
 ## Limits and costs
+
+As they were that month; `docs/ai.md` and `docs/sending.md` have today's.
 
 - Gmail: about 100 a day (personal), the autopilot writes 30 a day unless you raise it.
 - Gemini paid (per million tokens): Hydrogen $1.50 in / $7.50 out (about 1 cent an email), 3.5 Flash-Lite $0.30 / $2.50.

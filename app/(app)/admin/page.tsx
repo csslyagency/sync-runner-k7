@@ -1,41 +1,20 @@
-import { deleteUserAction, resetPasswordAction, setSignupsAction, setUserRoleAction, setUserStatusAction } from "@/app/actions";
+import { deleteUserAction, resetPasswordAction, setSignupsAction, setUserRoleAction, setUserStatusAction, stopForAllAction } from "@/app/actions";
 import { SeatLimitForm } from "@/components/AccountForms";
 import { GoogleSetup } from "@/components/GoogleSetup";
 import { LocalTime, ServerButton } from "@/components/Connections";
+import { FreePlan } from "@/components/FreePlan";
+import { LocalWhen } from "@/components/LocalWhen";
 import { Card, PageHeader } from "@/components/ui";
 import { listUsers, seatLimit, signupsOpen, tursoUsage } from "@/lib/accounts";
 import { googleClient, redirectUri } from "@/lib/google-auth";
 import { requestOrigin } from "@/lib/origin";
+import { resetTrouble } from "@/lib/password-reset";
 import { requireAdmin } from "@/lib/session";
+import { stoppedForAll } from "@/lib/stop";
 
 export const metadata = { title: "Admin" };
 
 export const dynamic = "force-dynamic";
-
-/** Turso's free plan, for the meter (going over blocks every database until the month resets). */
-const FREE = { rowsRead: 500_000_000, rowsWritten: 10_000_000, storageBytes: 5 * 1024 ** 3, databases: 100 };
-
-function Meter({ label, used, limit, fmt }: { label: string; used: number; limit: number; fmt: (n: number) => string }) {
-  const pct = Math.min(100, Math.round((used / limit) * 100));
-  const tone = pct >= 85 ? "bg-red-500" : pct >= 60 ? "bg-amber-500" : "bg-emerald-500";
-  return (
-    <div className="rounded-xl bg-canvas p-3">
-      <div className="flex justify-between text-[12px] text-muted">
-        <span>{label}</span>
-        <span className="tabular-nums">{pct}%</span>
-      </div>
-      <p className="mt-0.5 text-sm font-medium tabular-nums">
-        {fmt(used)} <span className="font-normal text-muted">of {fmt(limit)}</span>
-      </p>
-      <div className="mt-2 h-1.5 overflow-hidden rounded-full bg-line">
-        <div className={`h-full rounded-full ${tone}`} style={{ width: `${pct}%` }} />
-      </div>
-    </div>
-  );
-}
-
-const num = (n: number) => (n >= 1e6 ? `${(n / 1e6).toFixed(1)}M` : n >= 1e3 ? `${(n / 1e3).toFixed(1)}k` : String(n));
-const bytes = (n: number) => (n >= 1024 ** 3 ? `${(n / 1024 ** 3).toFixed(2)} GB` : `${Math.round(n / 1024 ** 2)} MB`);
 
 export default async function AdminPage() {
   const me = await requireAdmin();
@@ -43,7 +22,9 @@ export default async function AdminPage() {
   const seats = seatLimit();
   const open = signupsOpen();
   const usage = await tursoUsage();
+  const stopped = stoppedForAll();
   const google = googleClient();
+  const noCodes = resetTrouble();
   const redirect = redirectUri(await requestOrigin());
   return (
     <div className="space-y-6">
@@ -64,6 +45,33 @@ export default async function AdminPage() {
         </div>
       </Card>
 
+      <Card className={`p-5 sm:p-6 ${stopped ? "border-amber-200" : ""}`}>
+        <div className="flex flex-wrap items-start justify-between gap-4">
+          <div className="min-w-0 flex-1 basis-72">
+            <h2 className="font-semibold">Emergency stop</h2>
+            <p className="mt-1 text-sm text-muted">
+              {stopped ? (
+                <>
+                  <strong className="text-ink">Everything automatic has been stopped since <LocalWhen iso={stopped} />.</strong> Approved emails wait, in every account. Finding jobs and reading replies go on.
+                </>
+              ) : (
+                <>
+                  Stops all automatic writing, planning and sending, in every account and workspace. Emails already waiting at Google or Brevo are taken back; one that&apos;s due within a minute may still go. Finding jobs and
+                  reading replies go on, and people can still send single proposals of client work themselves.
+                </>
+              )}
+            </p>
+          </div>
+          <ServerButton
+            action={stopForAllAction.bind(null, !stopped)}
+            label={stopped ? "Let everything go on" : "Stop everything"}
+            busy={stopped ? "Working…" : "Stopping, and taking emails back…"}
+            className={`btn btn-sm ${stopped ? "btn-primary" : "btn-danger"}`}
+            confirmText={stopped ? undefined : "Stop all automatic writing and sending, for everyone? Planned emails go back to Approved."}
+          />
+        </div>
+      </Card>
+
       <Card className="p-5 sm:p-6">
         <h2 className="font-semibold">Sign in with Google</h2>
         <p className="mt-1 text-sm text-muted">
@@ -79,12 +87,7 @@ export default async function AdminPage() {
         <h2 className="font-semibold">Free database plan (Turso), this month</h2>
         <p className="mt-1 text-sm text-muted">Shared by every account. Past any limit Turso blocks every database until the month resets, so keep an eye on reads.</p>
         {usage ? (
-          <div className="mt-4 grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-4">
-            <Meter label="Rows read" used={usage.rowsRead} limit={FREE.rowsRead} fmt={num} />
-            <Meter label="Rows written" used={usage.rowsWritten} limit={FREE.rowsWritten} fmt={num} />
-            <Meter label="Storage" used={usage.storageBytes} limit={FREE.storageBytes} fmt={bytes} />
-            <Meter label="Databases" used={usage.databases} limit={FREE.databases} fmt={String} />
-          </div>
+          <FreePlan usage={usage} />
         ) : (
           <p className="mt-3 text-sm text-muted">Turso didn&apos;t answer just now.</p>
         )}
@@ -94,6 +97,12 @@ export default async function AdminPage() {
         <div className="p-5 sm:p-6">
           <h2 className="font-semibold">Accounts</h2>
           <p className="mt-1 text-sm text-muted">Each has a database of its own. A reset gives a one-time password to pass on; switching an account off signs it out everywhere.</p>
+          {noCodes && (
+            <p role="status" className="mt-3 rounded-xl bg-amber-50 px-3.5 py-2.5 text-sm text-amber-900">
+              Someone asked for a password code <LocalTime iso={noCodes} empty="recently" /> and it couldn&apos;t be emailed. Codes go out from a connected Gmail: theirs, or yours. Check Settings, Sending email, or give
+              them a one-time password here.
+            </p>
+          )}
         </div>
         <ul className="divide-y divide-line border-t border-line">
           {users.map((u) => (

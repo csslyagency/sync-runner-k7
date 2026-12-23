@@ -1,7 +1,7 @@
 import Database from "libsql";
 import fs from "node:fs";
 import path from "node:path";
-import { currentTenant, multiUser, NoTenantError, readsThisRender } from "./tenant";
+import { currentTenant, multiUser, NoTenantError, readsThisRender, type Tenant } from "./tenant";
 
 // Turso rewrites unquoted keyword-like column names in CREATE TABLE to capitals (key → KEY),
 // and results then come back as row.KEY; the quotes around "key" below keep it lowercase.
@@ -95,7 +95,7 @@ CREATE TABLE IF NOT EXISTS drafts (
   subject TEXT NOT NULL, body TEXT NOT NULL,
   kind TEXT NOT NULL DEFAULT 'first',          -- first | followup
   parent_id INTEGER REFERENCES drafts(id) ON DELETE SET NULL,
-  status TEXT NOT NULL DEFAULT 'draft',        -- draft | approved | sending | sent | failed | skipped | replied | interview | closed
+  status TEXT NOT NULL DEFAULT 'draft',        -- draft | approved | scheduled | sending | sent | failed | skipped | replied | interview | closed
   generated_by TEXT,
   message_id TEXT, error TEXT,
   sent_at TEXT,
@@ -122,7 +122,7 @@ CREATE INDEX IF NOT EXISTS idx_drafts_status ON drafts(status);
 type Conn = InstanceType<typeof Database>;
 
 // Bump when migrate() gains a step: hosted databases run it once, then skip the checks.
-const SCHEMA_VERSION = "15";
+const SCHEMA_VERSION = "19";
 type GlobalWithDb = typeof globalThis & {
   __founderlineDb?: Conn;
   __founderlineSyncedAt?: number;
@@ -164,6 +164,10 @@ function migrate(conn: Conn) {
   if (!draft.has("reply_kind")) conn.exec("ALTER TABLE drafts ADD COLUMN reply_kind TEXT"); // interview, positive, info, rejection, auto, ooo, other
   if (!draft.has("reply_seen_at")) conn.exec("ALTER TABLE drafts ADD COLUMN reply_seen_at TEXT"); // when you read it in ColdDoor
   if (!draft.has("reply_message_id")) conn.exec("ALTER TABLE drafts ADD COLUMN reply_message_id TEXT");
+  // one process sends an email, and what became of it is known or said to be unknown (lib/send-state.ts)
+  if (!draft.has("claim")) conn.exec("ALTER TABLE drafts ADD COLUMN claim TEXT"); // the process that has it in hand
+  if (!draft.has("claimed_at")) conn.exec("ALTER TABLE drafts ADD COLUMN claimed_at TEXT");
+  if (!draft.has("outcome")) conn.exec("ALTER TABLE drafts ADD COLUMN outcome TEXT"); // 'unknown': handed over, no answer came back
   const profile = cols("profile");
   if (!profile.has("linkedin_text")) conn.exec("ALTER TABLE profile ADD COLUMN linkedin_text TEXT");
   if (!profile.has("resume_text")) conn.exec("ALTER TABLE profile ADD COLUMN resume_text TEXT");
@@ -205,6 +209,24 @@ function migrate(conn: Conn) {
     created_at TEXT NOT NULL
   )`);
   conn.exec("CREATE INDEX IF NOT EXISTS idx_ai_usage_created ON ai_usage(created_at)");
+  // answers the AI already gave, so the same question isn't asked twice (lib/ai-cache.ts)
+  conn.exec(`CREATE TABLE IF NOT EXISTS ai_cache (
+    id TEXT PRIMARY KEY,
+    purpose TEXT NOT NULL,
+    model TEXT NOT NULL,
+    answer TEXT NOT NULL,
+    uses INTEGER NOT NULL DEFAULT 0,
+    used_at TEXT,
+    created_at TEXT NOT NULL
+  )`);
+  // who changed the AI's plan, models, limits, keys or the paid backup, and to what (lib/ai-usage.ts)
+  conn.exec(`CREATE TABLE IF NOT EXISTS ai_changes (
+    id INTEGER PRIMARY KEY,
+    by_user INTEGER,
+    by_name TEXT,
+    what TEXT NOT NULL,
+    created_at TEXT NOT NULL
+  )`);
   // jobs from your LinkedIn job-alert emails (read from your Gmail when you switch it on)
   conn.exec(`CREATE TABLE IF NOT EXISTS inbox_jobs (
     id INTEGER PRIMARY KEY,
@@ -239,6 +261,63 @@ function migrate(conn: Conn) {
     created_at TEXT NOT NULL,
     updated_at TEXT NOT NULL
   )`);
+  // what each day's runs did and what held them back (lib/send-days.ts), for "why no more than this a day"
+  conn.exec(`CREATE TABLE IF NOT EXISTS sending_days (
+    day TEXT PRIMARY KEY,
+    runs INTEGER NOT NULL DEFAULT 0,
+    full_runs INTEGER NOT NULL DEFAULT 0,
+    no_match INTEGER NOT NULL DEFAULT 0,
+    ai_waiting INTEGER NOT NULL DEFAULT 0,
+    ai_stopped INTEGER NOT NULL DEFAULT 0,
+    held INTEGER NOT NULL DEFAULT 0,
+    no_slot INTEGER NOT NULL DEFAULT 0,
+    paused INTEGER NOT NULL DEFAULT 0,
+    for_you INTEGER NOT NULL DEFAULT 0
+  )`);
+  // where a saved answer may be used again (a company's own questions only there), when you last confirmed it and
+  // what your profile said then (lib/saved-answers.ts)
+  addColumns(conn, "saved_answers", { company: "TEXT", field_type: "TEXT", confirmed_at: "TEXT", profile_version: "TEXT" }, cols("saved_answers"));
+  // how long you've used a skill, in your own words (lib/skill-facts.ts); a form that asked about one nobody has said is kept too
+  conn.exec(`CREATE TABLE IF NOT EXISTS skill_facts (
+    skill TEXT PRIMARY KEY COLLATE NOCASE,
+    state TEXT NOT NULL,
+    months INTEGER,
+    basis TEXT,
+    source TEXT NOT NULL,
+    question TEXT,
+    confirmed_at TEXT,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+  )`);
+  // what your profile said when the AI wrote something, so an answer from an older profile isn't used as if it were new
+  addColumns(conn, "job_ai", { version: "TEXT" }, cols("job_ai"));
+  // every time Submit was pressed, and what became of it: kept apart from "applied" (lib/apply-attempts.ts)
+  conn.exec(`CREATE TABLE IF NOT EXISTS apply_attempts (
+    id INTEGER PRIMARY KEY,
+    job_id INTEGER NOT NULL,
+    state TEXT NOT NULL,
+    auto INTEGER NOT NULL DEFAULT 0,
+    written_by TEXT,
+    host TEXT,
+    resume TEXT,
+    answers TEXT NOT NULL DEFAULT '[]',
+    proof TEXT,
+    evidence TEXT,
+    started_at TEXT NOT NULL,
+    settled_at TEXT,
+    settled_by TEXT
+  )`);
+  conn.exec("CREATE INDEX IF NOT EXISTS idx_apply_attempts_job ON apply_attempts(job_id, id)");
+  conn.exec("CREATE INDEX IF NOT EXISTS idx_apply_attempts_state ON apply_attempts(state)");
+  // the ones from before the table: confirmed by the site, or pressed and never heard of again
+  conn.exec(`INSERT INTO apply_attempts (job_id, state, auto, written_by, answers, proof, started_at, settled_at, settled_by)
+    SELECT a.job_id, CASE json_extract(a.content, '$.state') WHEN 'submitted' THEN 'confirmed' ELSE 'unknown' END,
+           CASE WHEN json_extract(a.content, '$.auto') THEN 1 ELSE 0 END, json_extract(a.content, '$.by'),
+           COALESCE(json_extract(a.content, '$.answers'), '[]'), json_extract(a.content, '$.proof'),
+           COALESCE(json_extract(a.content, '$.at'), a.created_at), a.created_at, CASE json_extract(a.content, '$.state') WHEN 'submitted' THEN 'site' END
+    FROM job_ai a WHERE a.kind = 'sent' AND json_valid(a.content) AND NOT EXISTS (SELECT 1 FROM apply_attempts t WHERE t.job_id = a.job_id)`);
+  // a running job stamps this every minute, so one whose server died is noticed in minutes (lib/runner.ts)
+  if (!cols("runs").has("beat_at")) conn.exec("ALTER TABLE runs ADD COLUMN beat_at TEXT");
   conn.exec(`INSERT INTO settings ("key", value) VALUES ('schema_version', '${SCHEMA_VERSION}') ON CONFLICT("key") DO UPDATE SET value = excluded.value`);
 }
 
@@ -304,6 +383,20 @@ export function toPositional(sql: string): Positional | null {
 const REMOTE_IDLE_MS = 30_000;
 const STALE = /stream not found|stream expired|invalid baton|baton.*(expired|invalid)/i;
 
+/**
+ * A fault on the way to the database, not an answer from it: the session was dropped, the connection
+ * closed or the service was briefly away (22 Dec: "connection closed before message completed"
+ * stopped two workspaces mid-pass). Whether the statement ran is unknown, so only reads, and work
+ * that's safe to run twice, may be tried again.
+ */
+export const connectionLost = (err: unknown): boolean =>
+  STALE.test(String(err)) || /connection (closed|reset|refused|aborted)|closed before message|broken pipe|error sending request|operation timed out|dns error|unexpected eof|end of file before|fetch failed|ECONNRESET|ETIMEDOUT|EPIPE|socket hang up|other side closed|(HTTP )?status[= ](code )?(429|50[0234])/i.test(String(err));
+
+/** The next question for this database opens a new connection. */
+export function forgetConnection(t: Tenant): void {
+  (globalThis as GlobalWithDb).__flTenantDbs?.delete(t.localPath ? `file:${t.localPath}` : t.dbUrl);
+}
+
 const inTransaction = (conn: Conn) => {
   try {
     return Boolean((conn as unknown as { inTransaction: boolean }).inTransaction);
@@ -311,6 +404,17 @@ const inTransaction = (conn: Conn) => {
     return false;
   }
 };
+
+// one statement is tried at most twice: the new connection it's tried on doesn't try again itself
+let tryingAgain = false;
+function onFreshConnection<T>(work: (conn: Conn) => T): T {
+  tryingAgain = true;
+  try {
+    return work(freshConnection());
+  } finally {
+    tryingAgain = false;
+  }
+}
 
 function freshConnection(): Conn {
   if (multiUser()) {
@@ -334,6 +438,72 @@ function keeper<T>(on: boolean) {
       return stmt;
     },
   };
+}
+
+/**
+ * With a database file the driver gives a statement its new values before putting it back to the
+ * start. .all(), .run() and .iterate() cope with that; .get() after one of them answers for the
+ * values before, so for somebody else's row, and after a question that was refused it's refused the
+ * same way again (tests/statements.test.ts). From then on .get() has a statement of its own, a new one
+ * after each refusal. A database far away gets the values with every question: nothing to do there.
+ */
+function getApart(conn: Conn): Conn {
+  type Ways = Record<string, ((...values: unknown[]) => unknown) | undefined>;
+  const prepare = conn.prepare.bind(conn) as unknown as (sql: string) => Ways;
+  (conn as unknown as { prepare: (sql: string) => Ways }).prepare = (sql) => {
+    const stmt = prepare(sql);
+    let own: Ways | undefined;
+    let used = false;
+    for (const way of ["all", "run", "iterate"]) {
+      const ask = stmt[way]?.bind(stmt);
+      if (ask) stmt[way] = (...values) => ((used = true), ask(...values));
+    }
+    const get = stmt.get?.bind(stmt);
+    if (get)
+      stmt.get = (...values) => {
+        try {
+          return used ? (own ??= prepare(sql)).get!(...values) : get(...values);
+        } catch (e) {
+          used = true;
+          own = undefined;
+          throw e;
+        }
+      };
+    return stmt;
+  };
+  return conn;
+}
+
+/** Every database the app opens is opened here: a file on this computer, or one far away (libsql://…). */
+export function openDatabase(where: string, options?: object): Conn {
+  const conn = new Database(where, options as never);
+  return /^(libsql|https?|wss?):/i.test(where) ? conn : getApart(conn);
+}
+
+const columnsOf = (conn: Pick<Conn, "prepare">, table: string) => new Set((conn.prepare(`PRAGMA table_info(${table})`).all() as { name: string }[]).map((c) => c.name));
+
+/** Every table's columns in one question: a database far away answers table by table slowly. */
+export function columnsNow(conn: Pick<Conn, "prepare">): (table: string) => Set<string> {
+  const all = new Map<string, Set<string>>();
+  try {
+    const rows = conn.prepare("SELECT m.name AS in_table, p.name AS col FROM sqlite_master m JOIN pragma_table_info(m.name) p WHERE m.type = 'table'").all() as { in_table: string; col: string }[];
+    for (const r of rows) (all.get(r.in_table) ?? all.set(r.in_table, new Set()).get(r.in_table)!).add(r.col);
+  } catch {
+    // it can't say it like that: each table is asked below
+  }
+  return (table) => all.get(table) ?? columnsOf(conn, table);
+}
+
+/** Columns that came after a table was first made. Only ever added; two servers starting together may both try, and that's fine. */
+export function addColumns(conn: Pick<Conn, "exec" | "prepare">, table: string, columns: Record<string, string>, have = columnsOf(conn, table)): void {
+  for (const [name, type] of Object.entries(columns)) {
+    if (have.has(name)) continue;
+    try {
+      conn.exec(`ALTER TABLE ${table} ADD COLUMN ${name} ${type}`);
+    } catch (err) {
+      if (!/duplicate column/i.test(String(err))) throw err;
+    }
+  }
 }
 
 /** For a connection used as it is (the accounts database): keeps its prepared statements. */
@@ -360,7 +530,8 @@ export function withPing(conn: Conn): Conn {
   return conn;
 }
 
-const READS = { test: (sql: string) => /^\s*(SELECT|WITH)\b/i.test(sql) && !/\b(INSERT|UPDATE|DELETE|REPLACE)\s+(INTO|OR|FROM|[a-z_]+\s+SET)\b/i.test(sql) };
+/** A statement that only reads. */
+export const isRead = (sql: string): boolean => /^\s*(SELECT|WITH)\b/i.test(sql) && !/\b(INSERT|UPDATE|DELETE|REPLACE)\s+(INTO|OR|FROM|[a-z_]+\s+SET)\b/i.test(sql);
 const copy = (v: unknown): unknown => (Array.isArray(v) ? v.map((r) => ({ ...(r as object) })) : v && typeof v === "object" ? { ...v } : v);
 
 let connections = 0;
@@ -369,7 +540,8 @@ let connections = 0;
 export function wrapConnection(conn: Conn, remote: boolean = Boolean(TURSO_URL && REMOTE)): Conn {
   const id = ++connections; // part of what a render remembers: two people's databases never share an answer
   const prepare = conn.prepare.bind(conn) as (sql: string) => unknown;
-  const canRetry = (err: unknown) => Boolean(remote && STALE.test(String(err)) && !inTransaction(conn));
+  // a dropped session never ran the statement; after any other fault only a read is asked again
+  const canRetry = (err: unknown, reads = false) => Boolean(remote && !tryingAgain && (reads ? connectionLost(err) : STALE.test(String(err))) && !inTransaction(conn));
   const kept = keeper<Record<string, (...args: unknown[]) => unknown>>(remote);
   const exec = conn.exec.bind(conn);
   (conn as unknown as { exec: (sql: string) => unknown }).exec = (sql: string) => {
@@ -380,12 +552,12 @@ export function wrapConnection(conn: Conn, remote: boolean = Boolean(TURSO_URL &
     const known = kept.get(sql);
     if (known) return known;
     const p = toPositional(sql);
-    const reads = READS.test(sql);
+    const reads = isRead(sql);
     let stmt: Record<string, (...args: unknown[]) => unknown>;
     try {
       stmt = prepare(p ? p.sql : sql) as typeof stmt;
     } catch (err) {
-      if (canRetry(err)) return freshConnection().prepare(sql);
+      if (canRetry(err, true)) return onFreshConnection((c) => c.prepare(sql)); // preparing changes nothing
       throw err;
     }
     const order = (args: unknown[]) => {
@@ -413,7 +585,7 @@ export function wrapConnection(conn: Conn, remote: boolean = Boolean(TURSO_URL &
           if (key) seen!.set(key, copy(out));
           return out;
         } catch (err) {
-          if (m !== "iterate" && canRetry(err)) return (freshConnection().prepare(sql) as unknown as typeof stmt)[m](...args);
+          if (m !== "iterate" && canRetry(err, reads)) return onFreshConnection((c) => (c.prepare(sql) as unknown as typeof stmt)[m](...args));
           throw err;
         }
       };
@@ -425,7 +597,7 @@ export function wrapConnection(conn: Conn, remote: boolean = Boolean(TURSO_URL &
 
 function openLocal(file: string): Conn {
   fs.mkdirSync(path.dirname(file), { recursive: true });
-  const conn = new Database(file);
+  const conn = openDatabase(file);
   conn.pragma("journal_mode = WAL");
   conn.pragma("foreign_keys = ON");
   conn.pragma("busy_timeout = 5000");
@@ -453,7 +625,7 @@ function tenantDb(): Conn {
     let conn: Conn;
     if (t.localPath) conn = openLocal(t.localPath);
     else {
-      conn = withPing(new Database(t.dbUrl, { authToken: process.env.FOUNDERLINE_GROUP_TOKEN?.trim() ?? "" } as never));
+      conn = withPing(openDatabase(t.dbUrl, { authToken: process.env.FOUNDERLINE_GROUP_TOKEN?.trim() ?? "" }));
       const checked = (g.__flSchemaOk ??= new Set());
       if (!checked.has(key)) {
         if (!schemaCurrent(conn)) {
@@ -482,14 +654,14 @@ export function db(): Conn {
     if (TURSO_URL && REMOTE) {
       // Vercel: query Turso directly. A local copy would be re-downloaded on every cold start
       // (each new server starts empty), which eats Turso's monthly sync allowance.
-      conn = new Database(TURSO_URL, { authToken: TURSO_TOKEN } as never);
+      conn = openDatabase(TURSO_URL, { authToken: TURSO_TOKEN });
       if (!schemaCurrent(conn)) {
         conn.exec(SCHEMA);
         migrate(conn);
       }
     } else if (TURSO_URL) {
       fs.mkdirSync(path.dirname(REPLICA_PATH), { recursive: true });
-      conn = new Database(REPLICA_PATH, { syncUrl: TURSO_URL, authToken: TURSO_TOKEN } as never);
+      conn = openDatabase(REPLICA_PATH, { syncUrl: TURSO_URL, authToken: TURSO_TOKEN });
       (conn as unknown as { sync(): unknown }).sync();
       g.__founderlineSyncedAt = Date.now();
       // Schema changes are idempotent; skip the round trips once the remote has them.
@@ -500,7 +672,7 @@ export function db(): Conn {
       }
     } else {
       fs.mkdirSync(path.dirname(DB_PATH), { recursive: true });
-      conn = new Database(DB_PATH);
+      conn = openDatabase(DB_PATH);
       conn.pragma("journal_mode = WAL");
       conn.pragma("foreign_keys = ON");
       conn.pragma("busy_timeout = 5000");

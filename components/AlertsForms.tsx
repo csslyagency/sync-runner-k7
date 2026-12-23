@@ -1,18 +1,19 @@
 "use client";
 
-import { useActionState } from "react";
 import { addWatchAction, connectTelegramAction, disconnectTelegramAction, findTelegramChatAction, saveAlertPrefsAction, testTelegramAction } from "@/app/actions";
 import type { AlertPrefs } from "@/lib/alerts";
 import { ServerButton } from "./Connections";
 import { PasswordInput } from "./PasswordInput";
+import { KeepForm } from "./KeepForm";
 import { Spinner } from "./ui";
+import { useAnswer } from "./press";
 
 const note = (message: string | null, good: (m: string) => boolean) =>
   message && <p className={`text-sm ${good(message) ? "text-emerald-700" : "text-red-700"}`}>{message}</p>;
 
 /** Telegram: your own bot (from @BotFather), then the chat it should write to. */
 export function TelegramConnect({ connected, bot }: { connected: boolean; bot: string | null }) {
-  const [message, action, pending] = useActionState(connectTelegramAction, null);
+  const [message, action, pending] = useAnswer(connectTelegramAction);
   if (connected)
     return (
       <div className="space-y-3">
@@ -63,7 +64,7 @@ export function TelegramConnect({ connected, bot }: { connected: boolean; bot: s
 
 /** Add a company to watch: a careers-page or job-board link, or just its name. */
 export function WatchAdd() {
-  const [message, action, pending] = useActionState(addWatchAction, null);
+  const [message, action, pending] = useAnswer(addWatchAction);
   return (
     <form action={action} className="space-y-2">
       <div className="flex flex-col gap-2 sm:flex-row">
@@ -73,6 +74,7 @@ export function WatchAdd() {
           maxLength={300}
           autoComplete="off"
           className="input min-w-0 flex-1"
+          aria-label="Company to watch"
           placeholder="Careers page or job board link (jobs.lever.co/acme), or a company name"
         />
         <button className="btn btn-primary shrink-0" disabled={pending} aria-busy={pending || undefined}>
@@ -99,9 +101,9 @@ function Check({ name, label, hint, defaultChecked }: { name: string; label: str
 
 /** Which new roles become alerts. */
 export function AlertFilters({ prefs }: { prefs: AlertPrefs }) {
-  const [message, action, pending] = useActionState(saveAlertPrefsAction, null);
+  const [message, action, pending] = useAnswer(saveAlertPrefsAction);
   return (
-    <form action={action} className="space-y-5">
+    <KeepForm action={action} saved={!pending && Boolean(message?.startsWith("Saved"))} className="space-y-5">
       <div className="grid gap-3 sm:grid-cols-2">
         <Check name="on" label="Send job alerts" defaultChecked={prefs.on} />
         <Check name="watched" label="New roles at companies I watch" defaultChecked={prefs.watched} />
@@ -147,7 +149,7 @@ export function AlertFilters({ prefs }: { prefs: AlertPrefs }) {
         <Check name="skipJunior" label="Skip intern, trainee and junior titles" defaultChecked={prefs.skipJunior} />
         <Check name="skipSenior" label="Skip senior, lead, staff, principal and manager titles" defaultChecked={prefs.skipSenior} />
         <label className="flex items-center gap-2.5 text-sm">
-          <span>At most</span>
+          <span className="whitespace-nowrap">At most</span>
           <input name="perRun" type="number" min={1} max={50} defaultValue={prefs.perRun} className="input w-20" aria-label="Alerts per check" />
           <span>alerts per check (the rest come next time)</span>
         </label>
@@ -160,6 +162,6 @@ export function AlertFilters({ prefs }: { prefs: AlertPrefs }) {
         </button>
         {note(message, (m) => m.startsWith("Saved"))}
       </div>
-    </form>
+    </KeepForm>
   );
 }

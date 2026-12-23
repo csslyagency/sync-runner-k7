@@ -1,9 +1,12 @@
 "use client";
 
-import { useActionState } from "react";
 import { addClientNoteAction, updateClientAction } from "@/app/actions";
 import { STAGES, type Client } from "@/lib/freelance/stages";
+import { KeepForm } from "./KeepForm";
+import { Select } from "./Select";
 import { Spinner } from "./ui";
+import { useHere } from "./workspace-here";
+import { useAnswer } from "./press";
 
 function Field({ label, hint, children, wide }: { label: string; hint?: string; children: React.ReactNode; wide?: boolean }) {
   return (
@@ -17,21 +20,22 @@ function Field({ label, hint, children, wide }: { label: string; hint?: string; 
 
 /** A client card's details: who, what, the stage, what was quoted and what was confirmed. */
 export function ClientForm({ c }: { c: Client }) {
-  const [message, action, pending] = useActionState(updateClientAction.bind(null, c.id), null);
+  const here = useHere();
+  const [message, action, pending] = useAnswer(updateClientAction.bind(null, here.id, c.id));
   return (
-    <form action={action} className="card space-y-4 p-5 sm:p-6">
+    <KeepForm action={action} saved={!pending && Boolean(message?.startsWith("Saved"))} className="card space-y-4 p-5 sm:p-6">
       <div className="grid gap-4 sm:grid-cols-2">
         <Field label="Client">
           <input name="name" defaultValue={c.name} required maxLength={120} className="input" />
         </Field>
         <Field label="Stage">
-          <select name="stage" defaultValue={c.stage} className="input">
+          <Select name="stage" defaultValue={c.stage} className="input">
             {STAGES.map((s) => (
               <option key={s.id} value={s.id}>
                 {s.label}
               </option>
             ))}
-          </select>
+          </Select>
         </Field>
         <Field label="Project" wide>
           <input name="project" defaultValue={c.project} maxLength={200} className="input" />
@@ -74,16 +78,17 @@ export function ClientForm({ c }: { c: Client }) {
         </button>
         {message && <span className={`text-sm ${message === "Saved." ? "text-emerald-700" : "text-red-700"}`}>{message}</span>}
       </div>
-    </form>
+    </KeepForm>
   );
 }
 
 /** A note on the client's timeline (a call, what they said, what you agreed). */
 export function NoteForm({ id }: { id: number }) {
-  const [message, action, pending] = useActionState(addClientNoteAction.bind(null, id), null);
+  const here = useHere();
+  const [message, action, pending] = useAnswer(addClientNoteAction.bind(null, here.id, id));
   return (
     <form action={action} className="space-y-2" key={message === "Added." ? Date.now() : "note"}>
-      <textarea name="note" rows={3} maxLength={4000} className="input" placeholder="What happened: a call, what they asked, what you agreed…" />
+      <textarea name="note" aria-label="Note" rows={3} maxLength={4000} className="input" placeholder="What happened: a call, what they asked, what you agreed…" />
       <div className="flex items-center gap-3">
         <button className="btn btn-sm" disabled={pending} aria-busy={pending || undefined}>
           {pending && <Spinner />}

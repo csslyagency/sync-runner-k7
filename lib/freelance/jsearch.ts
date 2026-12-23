@@ -1,7 +1,13 @@
+import { onceEach } from "../roles";
 import { getSecret } from "../secrets";
-import { putSetting, setting } from "../settings";
+import { setting } from "../settings";
+import { currentTenant } from "../tenant";
+import type { WorkspaceMode } from "../workspace-types";
 import { address, budget, httpUrl, iso, plainText, type Found } from "./fetch";
 import { getBusinessProfile } from "./profile";
+import { putWorkSetting } from "./schema";
+import { getWorkSearch, rolesOf } from "./search";
+import { Told } from "../told";
 
 /**
  * JSearch (OpenWeb Ninja, sold on RapidAPI): Google for Jobs results, which include listings
@@ -10,7 +16,7 @@ import { getBusinessProfile } from "./profile";
  * LinkedIn and Wellfound forbid scrapers). Request and response format checked on its RapidAPI
  * page, version v5, on 22 Dec 2026: GET /search, data.jobs[], one request per 10-result page.
  *
- * Each Freelance & Contractor workspace uses its own key, stored encrypted in its own database.
+ * Each contractor or freelance workspace uses its own key, stored encrypted in its own database.
  * The free Basic plan allows 200 requests a month (hard-limited, no card). ColdDoor counts every
  * request and stays inside: two searches twice a day (about 124 a month), at most PER_DAY a day
  * and FREE_PER_MONTH a calendar month, and none once RapidAPI's own count says the plan is used up.
@@ -22,7 +28,7 @@ export const FREE_PER_MONTH = 200;
 export const PER_DAY = 6;
 export const EVERY_MS = 12 * 3_600_000;
 
-export class JSearchError extends Error {
+export class JSearchError extends Told {
   constructor(
     message: string,
     readonly kind: "key" | "limit" | "other",
@@ -82,8 +88,8 @@ export function jsearchRoom(t = Date.now()): string | null {
 }
 
 function noteRequest(headers: Headers, t = Date.now()): void {
-  putSetting("jsearch_month", `${monthOf(t)}|${counted("jsearch_month", monthOf(t)) + 1}`);
-  putSetting("jsearch_day", `${dayOf(t)}|${counted("jsearch_day", dayOf(t)) + 1}`);
+  putWorkSetting("jsearch_month", `${monthOf(t)}|${counted("jsearch_month", monthOf(t)) + 1}`);
+  putWorkSetting("jsearch_day", `${dayOf(t)}|${counted("jsearch_day", dayOf(t)) + 1}`);
   noteProviderCount(headers, t);
 }
 
@@ -92,8 +98,8 @@ function noteProviderCount(headers: Headers, t = Date.now()): void {
   const remaining = numberOrNull(headers.get("x-ratelimit-requests-remaining"));
   const reset = numberOrNull(headers.get("x-ratelimit-requests-reset"));
   if (remaining === null || reset === null) return;
-  putSetting("jsearch_remaining", String(remaining));
-  putSetting("jsearch_reset_at", new Date(t + Math.max(0, reset) * 1000).toISOString());
+  putWorkSetting("jsearch_remaining", String(remaining));
+  putWorkSetting("jsearch_reset_at", new Date(t + Math.max(0, reset) * 1000).toISOString());
 }
 
 /** Due for its twice-a-day read: a key, room left, and 12 hours since the last one. */
@@ -139,7 +145,7 @@ export function asRole(s: string): string {
   const v = s.trim().replace(/\s+/g, " ").slice(0, 60);
   if (!v) return "";
   if (/\b(developers?|engineers?|designers?|writers?|consultants?|managers?|marketers?|analysts?|architects?|specialists?|editors?|copywriters?|administrators?|scientists?|testers?|experts?|freelancers?|programmers?)\b/i.test(v)) return v;
-  if (/\bdevelopment$/i.test(v)) return v.replace(/development$/i, "developer");
+  if (/\b(development|builds?)$/i.test(v)) return v.replace(/(development|builds?)$/i, "developer");
   if (/\bdesign$/i.test(v)) return `${v}er`;
   if (/\bwriting$/i.test(v)) return v.replace(/writing$/i, "writer");
   if (/\bconsulting$/i.test(v)) return v.replace(/consulting$/i, "consultant");
@@ -153,8 +159,27 @@ export interface JSearchSettings {
   /** one or two searches, one per line, as saved; empty means the default */
   words: string;
   defaultWords: string;
+  /** the searches that take turns while the box is empty, from "What you look for" */
+  turns: string[];
   country: string;
   defaultCountry: string;
+}
+
+/**
+ * Each role you look for, then each with the words people use when they hire for this kind of
+ * work. A search looks back three days and a day has room for four, so twelve can take turns and
+ * nothing posted falls between two turns of the same one.
+ */
+export const TURNS = 12;
+const HIRING_WORDS: Record<WorkspaceMode, string[]> = {
+  contractor: ["contract", "consulting", "immediate requirement"],
+  freelance: ["freelance", "paid project", "development partner"],
+  combined: ["contract", "freelance", "consulting"],
+};
+function searchTurns(): string[] {
+  const roles = onceEach(rolesOf(getWorkSearch())).slice(0, TURNS);
+  const words = HIRING_WORDS[currentTenant()?.workspace?.mode ?? "combined"];
+  return [...roles, ...words.flatMap((w) => roles.map((r) => `${r} ${w}`))].slice(0, TURNS);
 }
 
 export function jsearchSettings(): JSearchSettings {
@@ -165,6 +190,7 @@ export function jsearchSettings(): JSearchSettings {
   return {
     words: setting("jsearch_words") ?? "",
     defaultWords,
+    turns: searchTurns(),
     country: JSEARCH_COUNTRIES.some(([c]) => c === saved) ? saved : defaultCountry,
     defaultCountry,
   };
@@ -179,19 +205,22 @@ export function saveJSearchSettings(rawWords: string, rawCountry: string): strin
   if (lines.length > 2) return "Two searches at most (one per line): each search uses one of your requests.";
   const country = String(rawCountry ?? "").trim().toLowerCase();
   if (country && !JSEARCH_COUNTRIES.some(([c]) => c === country)) return "Choose a country from the list.";
-  putSetting("jsearch_words", lines.join("\n"));
-  if (country) putSetting("jsearch_country", country);
+  putWorkSetting("jsearch_words", lines.join("\n"));
+  if (country) putWorkSetting("jsearch_country", country);
   return null;
 }
 
 /**
  * The two searches of each read: contract and part-time roles posted in the last three days.
- * One line of words: everything, then remote only. Two lines: one search for each.
+ * One line of words: everything, then remote only. Two lines: one search for each. No words, but
+ * roles you look for: the next two whose turn it is.
  */
-export function jsearchQueries(): Record<string, string>[] {
+export function jsearchQueries(turn = Number(setting("jsearch_turn")) || 0): Record<string, string>[] {
   const s = jsearchSettings();
+  const n = s.words ? 0 : s.turns.length;
   const lines = (s.words || s.defaultWords).split("\n").filter(Boolean).slice(0, 2);
   const base = { country: s.country, date_posted: "3days", employment_types: "CONTRACTOR,PARTTIME", num_pages: "1" };
+  if (n > 1) return [turn % n, (turn + 1) % n].map((i) => ({ query: s.turns[i], ...base, ...(getWorkSearch().remoteOnly && { work_from_home: "true" }) }));
   return lines.length > 1 ? lines.map((query) => ({ query, ...base })) : [{ query: lines[0], ...base }, { query: lines[0], ...base, work_from_home: "true" }];
 }
 
@@ -281,16 +310,20 @@ export async function readJSearch(key = getSecret("jsearch_api_key")): Promise<F
   if (!key) throw new JSearchError("This workspace has no JSearch key.", "key");
   const out: Found[] = [];
   let problem: JSearchError | null = null;
-  for (const params of jsearchQueries()) {
+  const turn = Number(setting("jsearch_turn")) || 0;
+  let done = 0;
+  for (const params of jsearchQueries(turn)) {
     try {
       out.push(...(await jsearchSearch(key, params)));
+      done++;
     } catch (e) {
       problem = e instanceof JSearchError ? e : new JSearchError("JSearch couldn't be reached just now.", "other");
       if (problem.kind !== "other") break;
     }
   }
-  putSetting("jsearch_read_at", new Date().toISOString());
-  putSetting("jsearch_error", problem?.message ?? "");
+  if (done) putWorkSetting("jsearch_turn", String((turn + done) % 27_720)); // divides by every number of turns up to 12
+  putWorkSetting("jsearch_read_at", new Date().toISOString());
+  putWorkSetting("jsearch_error", problem?.message ?? "");
   if (problem && !out.length) throw problem;
   const seen = new Set<string>();
   return out.filter((f) => !seen.has(f.externalId) && Boolean(seen.add(f.externalId)));

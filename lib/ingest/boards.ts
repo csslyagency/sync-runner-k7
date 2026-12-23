@@ -1,25 +1,31 @@
-import { getJson, getText } from "../http";
-import { sleep, type RunLogger } from "../runner";
-import { decodeEntities, domainOf, extractEmails, isCompanyHost, isPersonalDomain, stripTags, truncate } from "../text";
-import type { JobSource } from "../types";
-import { classifyVisa, experienceAsk } from "./hn";
-import { db, now } from "../db";
-import { closeUnseen, upsertCompany, upsertJob } from "./store";
+import { postedByThen } from "../bands";
+import { get, offTheHour } from "../freelance/fetch";
+import type { RunLogger } from "../runner";
+import { decodeEntities, stripTags, truncate } from "../text";
+import { now } from "../db";
+import { closeGone, json, keepRole, lookAt, nextPage, pause, type Candidate, type Look, type SourceOutcome } from "./found";
+import { BOARDS, BOARD_IDS, type BoardId } from "./names";
 
 /**
- * Remote job boards that publish a feed for this kind of use. Every job links back
- * to the board's own page, as their API terms ask.
- *   Himalayas  himalayas.app/jobs/api/search   (worldwide or India-open remote jobs)
- *   RemoteOK   remoteok.com/api                (latest ~100 jobs)
- *   Remotive   remotive.com/api/remote-jobs    (a small public sample; their API asks for few calls a day)
- *   WWR        weworkremotely.com/categories/<category>.rss
- *   Workable   jobs.workable.com/api/v1/jobs   (public job search, India + remote; robots allows /api)
- *   Arbeitnow  arbeitnow.com/api/job-board-api (EU-leaning; remote roles only)
- *   4 Day Week 4dayweek.io/api/v2/jobs
+ * Remote job boards that publish a feed for this kind of use, each read no more often than it asks
+ * (names.ts; what each allows, and where it says so: docs/sources.md). Every job links back to the
+ * board's own page, as their terms ask.
+ *   Himalayas       himalayas.app/jobs/api/search   (worldwide or India-open remote jobs)
+ *   Remote OK       remoteok.com/api                (latest ~100 jobs)
+ *   WWR             weworkremotely.com/categories/<category>.rss
+ *   Jobicy          jobicy.com/api/v2/remote-jobs
+ *   Working Nomads  workingnomads.com/api/exposed_jobs
+ *   Workable        jobs.workable.com/api/v1/jobs   (public job search, India + remote; robots allows /api)
+ *   Arbeitnow       arbeitnow.com/api/job-board-api (EU-leaning; remote roles only)
+ *   4 Day Week      4dayweek.io/api/v2/jobs
  * These name the company, rarely the founder. When we learn the company's website
  * (WWR prints it), the email search runs on that site like any other startup.
+ *
+ * Remotive isn't read any more: its rules don't allow showing its jobs to people who have to sign in.
  */
 
+const HOUR = 3_600_000;
+const DAY = 24 * HOUR;
 const ROLE = /\b(engineer|developer|programmer|swe|sde|full[\s-]?stack|front[\s-]?end|back[\s-]?end|web dev)/i;
 const NOT_ROLE = /\b(sales|account executive|recruiter|marketing|designer|support|customer success|writer|teacher|tutor|assistant|bookkeeper|accountant|virtual assistant)\b/i;
 
@@ -33,59 +39,18 @@ function safeIso(s: string | null | undefined): string {
   return new Date(0).toISOString(); // unknown date: treated as old and filtered out
 }
 
-interface Candidate {
-  source: JobSource;
-  sourceId: string;
-  company: string;
-  title: string;
-  url: string;
-  applyUrl?: string | null; // some boards require their own application link on Apply buttons
-  postedAt: string;
-  remote: string;
-  location: string;
-  salary: string | null;
-  text: string;
-  website: string | null;
-}
-
-function keep(c: Candidate, maxAgeDays: number): boolean {
+/** Developer roles that aren't too old: what this list is for. */
+function wanted(c: Candidate, maxAgeDays: number): boolean {
   if (!c.company || !c.title) return false;
   if (!ROLE.test(c.title) || NOT_ROLE.test(c.title)) return false;
-  const age = (Date.now() - Date.parse(c.postedAt)) / 86_400_000;
+  const age = (Date.now() - Date.parse(c.postedAt ?? "")) / DAY;
   return Number.isFinite(age) && age <= maxAgeDays;
 }
 
-function store(c: Candidate): void {
-  let domain = domainOf(c.website);
-  if (domain && (!isCompanyHost(domain) || isPersonalDomain(domain))) domain = null;
-  const companyId = upsertCompany({
-    name: truncate(c.company.trim(), 80),
-    website: domain ? `https://${domain}` : null,
-    domain,
-  });
-  // the same role found through another source already: keep one
-  const twin = db()
-    .prepare("SELECT 1 AS ok FROM jobs WHERE company_id = ? AND lower(trim(title)) = lower(trim(?)) AND closed_at IS NULL AND source != ? LIMIT 1")
-    .get(companyId, truncate(c.title, 200), c.source);
-  if (twin) return;
-  upsertJob({
-    source: c.source,
-    source_id: c.sourceId,
-    company_id: companyId,
-    title: truncate(c.title, 200),
-    location: c.location || null,
-    remote: c.remote,
-    visa: classifyVisa("", c.text),
-    salary: c.salary,
-    experience: experienceAsk(c.text),
-    url: c.url,
-    apply_url: c.applyUrl || c.url,
-    text: truncate(c.text, 6000),
-    posted_at: c.postedAt,
-    contact_emails: extractEmails(c.text).filter((e) => domain && e.endsWith(`@${domain}`)),
-    poster: null,
-    board: c.source,
-  });
+/** A list with the newest first was read down to this job: anything newer that isn't on it is gone. */
+function coversDownTo(look: Look, last: string | number | null | undefined): void {
+  const t = typeof last === "number" ? last : Date.parse(last ?? "");
+  if (Number.isFinite(t) && t > 0) look.covers(t);
 }
 
 // ---------------------------------------------------------------- Himalayas
@@ -106,37 +71,43 @@ interface HimalayasJob {
 
 const HIMALAYAS_QUERIES = ["full stack", "frontend", "backend", "software engineer", "react", "node", "typescript", "ai engineer"];
 
-async function himalayas(maxAgeDays: number, log: RunLogger): Promise<Candidate[]> {
-  const out: Candidate[] = [];
+async function himalayas(look: Look): Promise<void> {
   const seen = new Set<string>();
+  const oldest = Date.now() - look.maxAgeDays * DAY;
+  // a short look goes back to the last one, and a little further: their search is up to an hour old itself
+  const stop = look.since === null ? oldest : Math.max(oldest, look.since - 3 * HOUR);
+  let reached = 0; // how far back every search got
   for (const mode of ["worldwide", "india"] as const) {
     for (const q of HIMALAYAS_QUERIES) {
       // India has far more matches than the worldwide feed (1,300+ software roles), so read deeper there.
-      for (let page = 1; page <= (mode === "india" ? 25 : 8); page++) {
+      const pages = look.since !== null ? 3 : mode === "india" ? 25 : 8;
+      let last = Infinity;
+      let done = false;
+      for (let page = 1; page <= pages && !done; page++) {
         const params = new URLSearchParams({ q, sort: "recent", page: String(page), ...(mode === "india" ? { country: "IN" } : { worldwide: "true" }) });
-        const d = await getJson<{ jobs?: HimalayasJob[] }>(`https://himalayas.app/jobs/api/search?${params}`);
-        const jobs = d?.jobs ?? [];
-        await sleep(700);
-        if (!jobs.length) break;
-        let old = false;
+        const url = `https://himalayas.app/jobs/api/search?${params}`;
+        const jobs = (await (page === 1 ? json<{ jobs?: HimalayasJob[] }>(url) : nextPage<{ jobs?: HimalayasJob[] }>(url)))?.jobs ?? [];
+        await pause(1050); // 60 requests a minute at most
+        if (!jobs.length) done = true;
         for (const j of jobs) {
-          const postedAt = new Date(j.pubDate * 1000).toISOString();
-          if ((Date.now() - j.pubDate * 1000) / 86_400_000 > maxAgeDays) {
-            old = true;
+          const posted = j.pubDate * 1000;
+          last = Math.min(last, posted);
+          if (posted < stop) {
+            done = true;
             continue;
           }
           if (seen.has(j.guid)) continue;
           seen.add(j.guid);
           const restr = j.locationRestrictions ?? [];
           if (restr.length && !restr.some((r) => /india/i.test(r))) continue;
-          out.push({
+          look.add({
             source: "himalayas",
             sourceId: j.guid,
             company: j.companyName,
             title: j.title,
             url: j.guid,
             applyUrl: j.applicationLink ?? null, // Himalayas' terms: Apply buttons use applicationLink
-            postedAt,
+            postedAt: new Date(posted).toISOString(),
             remote: restr.length ? (restr.length === 1 ? "Remote (India/APAC)" : `Remote (${restr.length} countries incl. India)`) : "Remote (worldwide)",
             location: restr.length ? truncate(restr.join(", "), 120) : "Anywhere",
             salary: j.minSalary || j.maxSalary ? `${j.currency ?? ""} ${j.minSalary ?? ""}–${j.maxSalary ?? ""}`.trim() : null,
@@ -144,12 +115,11 @@ async function himalayas(maxAgeDays: number, log: RunLogger): Promise<Candidate[
             website: null,
           });
         }
-        if (old) break;
       }
+      if (!done) reached = Math.max(reached, last);
     }
-    log(`  Himalayas (${mode}): ${out.length} jobs so far`);
   }
-  return out;
+  if (look.since === null) look.covers(reached);
 }
 
 // ---------------------------------------------------------------- RemoteOK
@@ -167,18 +137,18 @@ interface RemoteOkJob {
   salary_max?: number;
 }
 
-async function remoteok(): Promise<Candidate[]> {
-  const d = await getJson<RemoteOkJob[]>("https://remoteok.com/api");
-  return (d ?? [])
-    .slice(1) // first element is the API's legal notice
+async function remoteok(look: Look): Promise<void> {
+  const jobs = (await json<RemoteOkJob[]>("https://remoteok.com/api")).slice(1); // first element is the API's legal notice
+  coversDownTo(look, jobs.at(-1)?.date);
+  jobs
     .filter((j) => {
       const loc = (j.location ?? "").trim();
       return !loc || /worldwide|anywhere|global|^remote$|india|asia|apac/i.test(loc);
     })
-    .map((j) => {
+    .forEach((j) => {
       const loc = (j.location ?? "").trim();
-      return {
-        source: "remoteok" as const,
+      look.add({
+        source: "remoteok",
         sourceId: String(j.id),
         company: j.company,
         title: j.position,
@@ -189,40 +159,8 @@ async function remoteok(): Promise<Candidate[]> {
         salary: j.salary_min || j.salary_max ? `USD ${j.salary_min || ""}–${j.salary_max || ""}` : null,
         text: `${stripTags(decodeEntities(j.description ?? ""))}${j.tags?.length ? `\n\nTags: ${j.tags.join(", ")}` : ""}`,
         website: null,
-      };
+      });
     });
-}
-
-// ---------------------------------------------------------------- Remotive
-
-interface RemotiveJob {
-  id: number;
-  url: string;
-  title: string;
-  company_name: string;
-  publication_date: string;
-  candidate_required_location?: string;
-  salary?: string;
-  description?: string;
-}
-
-async function remotive(): Promise<Candidate[]> {
-  const d = await getJson<{ jobs?: RemotiveJob[] }>("https://remotive.com/api/remote-jobs?category=software-dev");
-  return (d?.jobs ?? [])
-    .filter((j) => /worldwide|anywhere|india|apac|asia/i.test(j.candidate_required_location ?? "worldwide"))
-    .map((j) => ({
-      source: "remotive" as const,
-      sourceId: String(j.id),
-      company: j.company_name,
-      title: j.title,
-      url: j.url,
-      postedAt: safeIso(j.publication_date),
-      remote: /india|apac|asia/i.test(j.candidate_required_location ?? "") ? "Remote (India/APAC)" : "Remote (worldwide)",
-      location: j.candidate_required_location || "Worldwide",
-      salary: j.salary || null,
-      text: stripTags(j.description ?? ""),
-      website: null,
-    }));
 }
 
 // ---------------------------------------------------------------- We Work Remotely
@@ -234,13 +172,14 @@ function rssTag(item: string, name: string): string {
   return m ? decodeEntities(m[1].replace(/<!\[CDATA\[|\]\]>/g, "")).trim() : "";
 }
 
-async function wwr(log: RunLogger): Promise<Candidate[]> {
-  const out: Candidate[] = [];
+async function wwr(look: Look): Promise<void> {
+  let reached = 0;
   for (const cat of WWR_CATEGORIES) {
-    const r = await getText(`https://weworkremotely.com/categories/${cat}.rss`, { accept: "application/rss+xml" });
-    await sleep(500);
-    if (!r.ok) continue;
-    for (const item of r.text.match(/<item>[\s\S]*?<\/item>/g) ?? []) {
+    const rss = String(await get(`https://weworkremotely.com/categories/${cat}.rss`, "text"));
+    await pause(500);
+    const items = rss.match(/<item>[\s\S]*?<\/item>/g) ?? [];
+    reached = Math.max(reached, Date.parse(rssTag(items.at(-1) ?? "", "pubDate")) || 0);
+    for (const item of items) {
       const region = rssTag(item, "region");
       if (region && !/anywhere|asia|india|apac/i.test(region)) continue; // "USA Only", "Europe Only" …
       const title = rssTag(item, "title");
@@ -248,7 +187,7 @@ async function wwr(log: RunLogger): Promise<Candidate[]> {
       const descHtml = rssTag(item, "description");
       const website = /<strong>URL:<\/strong>\s*<a href="([^"]+)"/.exec(descHtml)?.[1] ?? null;
       const link = rssTag(item, "link") || rssTag(item, "guid");
-      out.push({
+      look.add({
         source: "wwr",
         sourceId: link,
         company: company.trim(),
@@ -263,8 +202,7 @@ async function wwr(log: RunLogger): Promise<Candidate[]> {
       });
     }
   }
-  log(`  We Work Remotely: ${out.length} worldwide / Asia jobs in the three programming categories`);
-  return out;
+  coversDownTo(look, reached);
 }
 
 // ---------------------------------------------------------------- Jobicy
@@ -284,12 +222,13 @@ interface JobicyJob {
   salaryCurrency?: string;
 }
 
-async function jobicy(): Promise<Candidate[]> {
-  const d = await getJson<{ jobs?: JobicyJob[] }>("https://jobicy.com/api/v2/remote-jobs?count=50&industry=dev");
-  return (d?.jobs ?? [])
-    .filter((j) => /anywhere|worldwide|apac|asia|india/i.test(j.jobGeo ?? "anywhere"))
-    .map((j) => ({
-      source: "jobicy" as const,
+async function jobicy(look: Look): Promise<void> {
+  await offTheHour();
+  const jobs = (await json<{ jobs?: JobicyJob[] }>("https://jobicy.com/api/v2/remote-jobs?count=50&industry=dev")).jobs ?? [];
+  coversDownTo(look, jobs.length ? safeIso(jobs.at(-1)!.pubDate) : null);
+  for (const j of jobs.filter((x) => /anywhere|worldwide|apac|asia|india/i.test(x.jobGeo ?? "anywhere")))
+    look.add({
+      source: "jobicy",
       sourceId: String(j.id),
       company: decodeEntities(j.companyName ?? ""),
       title: decodeEntities(j.jobTitle ?? ""),
@@ -300,7 +239,7 @@ async function jobicy(): Promise<Candidate[]> {
       salary: j.annualSalaryMin || j.annualSalaryMax ? `${j.salaryCurrency ?? "USD"} ${j.annualSalaryMin ?? ""}–${j.annualSalaryMax ?? ""}` : null,
       text: `${j.jobLevel ? `Level: ${j.jobLevel}\n\n` : ""}${stripTags(j.jobDescription ?? j.jobExcerpt ?? "")}`,
       website: null,
-    }));
+    });
 }
 
 // ---------------------------------------------------------------- Working Nomads
@@ -316,12 +255,12 @@ interface WorkingNomadsJob {
   pub_date: string;
 }
 
-async function workingNomads(): Promise<Candidate[]> {
-  const d = await getJson<WorkingNomadsJob[]>("https://www.workingnomads.com/api/exposed_jobs/");
-  return (d ?? [])
-    .filter((j) => /development|engineering|software/i.test(j.category_name ?? "") && (!j.location || /anywhere|worldwide|global|asia|apac|india/i.test(j.location)))
-    .map((j) => ({
-      source: "workingnomads" as const,
+async function workingNomads(look: Look): Promise<void> {
+  const jobs = await json<WorkingNomadsJob[]>("https://www.workingnomads.com/api/exposed_jobs/");
+  coversDownTo(look, jobs.at(-1)?.pub_date);
+  for (const j of jobs.filter((x) => /development|engineering|software/i.test(x.category_name ?? "") && (!x.location || /anywhere|worldwide|global|asia|apac|india/i.test(x.location))))
+    look.add({
+      source: "workingnomads",
       sourceId: j.url,
       company: j.company_name,
       title: j.title,
@@ -332,13 +271,13 @@ async function workingNomads(): Promise<Candidate[]> {
       salary: null,
       text: `${stripTags(j.description ?? "")}${j.tags ? `\n\nTags: ${j.tags}` : ""}`,
       website: null,
-    }));
+    });
 }
 
 // ---------------------------------------------------------------- all boards
 
-/** Workable's public job search: software roles in India and remote, newest first, two pages a query. */
-async function workableJobs(log: RunLogger): Promise<Candidate[]> {
+/** Workable's public job search: software roles in India and remote, two pages a query (in no date order). */
+async function workableJobs(look: Look): Promise<void> {
   type W = {
     nextPageToken?: string;
     jobs?: {
@@ -354,22 +293,24 @@ async function workableJobs(log: RunLogger): Promise<Candidate[]> {
       requirementsSection?: string;
     }[];
   };
-  const out = new Map<string, Candidate>();
+  const seen = new Set<string>();
   for (const query of ["software engineer", "full stack developer", "frontend developer", "backend developer", "react developer", "node.js developer"]) {
     for (const location of ["India", "Remote"]) {
       let token: string | undefined;
       for (let page = 0; page < 2; page++) {
         const url = `https://jobs.workable.com/api/v1/jobs?query=${encodeURIComponent(query)}&location=${encodeURIComponent(location)}${token ? `&pageToken=${encodeURIComponent(token)}` : ""}`;
-        const d = await getJson<W>(url).catch(() => null);
-        for (const j of d?.jobs ?? []) {
+        const d = await json<W>(url);
+        for (const j of d.jobs ?? []) {
+          if (seen.has(j.id)) continue;
+          seen.add(j.id);
           const where = [j.location?.city, j.location?.countryName].filter(Boolean).join(", ");
-          out.set(j.id, {
+          look.add({
             source: "workablejobs",
             sourceId: j.id,
             company: j.company?.title ?? "",
             title: j.title,
             url: j.url,
-            postedAt: safeIso(j.created ?? j.updated),
+            postedAt: j.created ? safeIso(j.created) : postedByThen(j.updated),
             remote: j.workplace === "remote" ? `Remote${j.location?.countryName ? ` (${j.location.countryName})` : ""}` : "",
             location: where,
             salary: null,
@@ -377,25 +318,24 @@ async function workableJobs(log: RunLogger): Promise<Candidate[]> {
             website: j.company?.website ?? null,
           });
         }
-        token = d?.nextPageToken;
+        await pause(400);
+        token = d.nextPageToken;
         if (!token) break;
-        await sleep(400);
       }
     }
   }
-  log(`  Workable: ${out.size} roles from 24 searches`);
-  return [...out.values()];
 }
 
-/** Arbeitnow: mostly European roles in German; only the remote ones are useful here. */
-async function arbeitnow(): Promise<Candidate[]> {
+/** Arbeitnow: mostly European roles in German; only the remote ones are useful here. A page holds about a day. */
+async function arbeitnow(look: Look): Promise<void> {
   type A = { data?: { slug: string; company_name: string; title: string; description?: string; remote?: boolean; url: string; location?: string; created_at?: number }[] };
-  const out: Candidate[] = [];
+  let last = 0;
   for (let page = 1; page <= 3; page++) {
-    const d = await getJson<A>(`https://www.arbeitnow.com/api/job-board-api?page=${page}`).catch(() => null);
-    for (const j of d?.data ?? []) {
+    const url = `https://www.arbeitnow.com/api/job-board-api?page=${page}`;
+    const jobs = (await (page === 1 ? json<A>(url) : nextPage<A>(url)))?.data ?? [];
+    for (const j of jobs) {
       if (!j.remote) continue;
-      out.push({
+      look.add({
         source: "arbeitnow",
         sourceId: j.slug,
         company: j.company_name,
@@ -409,13 +349,16 @@ async function arbeitnow(): Promise<Candidate[]> {
         website: null,
       });
     }
-    await sleep(500);
+    if (!jobs.length) break;
+    last = (jobs.at(-1)!.created_at ?? 0) * 1000;
+    if (look.since !== null && last && last < look.since - 3 * HOUR) break;
+    await pause(500);
   }
-  return out;
+  coversDownTo(look, last);
 }
 
 /** 4 Day Week: companies with shorter weeks; salary and work arrangement are given. */
-async function fourDayWeek(): Promise<Candidate[]> {
+async function fourDayWeek(look: Look): Promise<void> {
   type F = {
     data?: {
       id: number | string;
@@ -433,14 +376,14 @@ async function fourDayWeek(): Promise<Candidate[]> {
     }[];
     has_more?: boolean;
   };
-  const out: Candidate[] = [];
   for (let page = 1; page <= 4; page++) {
-    const d = await getJson<F>(`https://4dayweek.io/api/v2/jobs?page=${page}`).catch(() => null);
+    const url = `https://4dayweek.io/api/v2/jobs?page=${page}`;
+    const d = await (page === 1 ? json<F>(url) : nextPage<F>(url));
     for (const j of d?.data ?? []) {
       const company = typeof j.company === "string" ? j.company : (j.company?.name ?? "");
       const site = typeof j.company === "object" ? (j.company?.website ?? null) : null;
       const where = Array.isArray(j.locations) ? j.locations.map((l) => (typeof l === "string" ? l : ((l as { name?: string })?.name ?? ""))).filter(Boolean).join(", ") : "";
-      out.push({
+      look.add({
         source: "fourdayweek",
         sourceId: String(j.id),
         company,
@@ -454,43 +397,51 @@ async function fourDayWeek(): Promise<Candidate[]> {
         website: site,
       });
     }
-    if (!d?.has_more) break;
-    await sleep(500);
+    if (!d?.has_more) return look.covers(0); // that was all of it
+    await pause(500);
   }
-  return out;
 }
 
-export async function collectBoards(log: RunLogger, { maxAgeDays = 30 } = {}): Promise<{ jobs: number; companies: number; withSite: number }> {
+const READERS: Partial<Record<BoardId, (look: Look) => Promise<void>>> = {
+  himalayas,
+  remoteok,
+  wwr,
+  jobicy,
+  workingnomads: workingNomads,
+  workablejobs: workableJobs,
+  arbeitnow,
+  fourdayweek: fourDayWeek,
+};
+
+export interface BoardRound {
+  maxAgeDays?: number;
+  /** the boards due now (all of them unless told) */
+  only?: BoardId[];
+  /** read each list all the way down (once a day), not just what's new since last time */
+  deep?: boolean;
+  lastRead?: (id: BoardId) => number | null;
+  onRead?: (r: SourceOutcome) => void;
+}
+
+/** Reads these boards side by side (they're different sites) and keeps the developer roles. `read`: how many answered. */
+export async function collectBoards(log: RunLogger, { maxAgeDays = 30, only = BOARD_IDS, deep = true, lastRead = () => null, onRead }: BoardRound = {}): Promise<{ jobs: number; companies: number; withSite: number; read: number }> {
   const started = now();
-  const results: Candidate[] = [];
-  const succeeded = new Set<JobSource>();
-  const run = async (name: string, source: JobSource, fn: () => Promise<Candidate[]>) => {
-    try {
-      const got = await fn();
-      results.push(...got);
-      if (got.length) succeeded.add(source); // an empty answer is more likely an outage than zero jobs
-      log(`${name}: ${got.length} remote engineering jobs fetched`);
-    } catch (err) {
-      log(`${name} failed: ${err instanceof Error ? err.message : err}`);
-    }
-  };
-  await run("Himalayas", "himalayas", () => himalayas(maxAgeDays, log));
-  await run("RemoteOK", "remoteok", remoteok);
-  await run("Remotive", "remotive", remotive);
-  await run("We Work Remotely", "wwr", () => wwr(log));
-  await run("Jobicy", "jobicy", jobicy);
-  await run("Working Nomads", "workingnomads", workingNomads);
-  await run("Workable job search", "workablejobs", () => workableJobs(log));
-  await run("Arbeitnow", "arbeitnow", arbeitnow);
-  await run("4 Day Week", "fourdayweek", fourDayWeek);
-  const kept = results.filter((c) => keep(c, maxAgeDays));
+  const ids = only.filter((id) => READERS[id]);
+  const seen = await Promise.all(ids.map((id) => lookAt(id, { maxAgeDays, since: deep ? null : (lastRead(id) ?? Date.now() - 7 * DAY) }, READERS[id]!)));
   const companies = new Set<string>();
+  let jobs = 0;
   let withSite = 0;
-  for (const c of kept) {
-    store(c);
-    companies.add(c.company.toLowerCase());
-    if (c.website) withSite++;
+  for (const s of seen) {
+    const kept = s.found.filter((c) => wanted(c, maxAgeDays));
+    for (const c of kept) {
+      keepRole(c);
+      companies.add(c.company.toLowerCase());
+      if (c.website) withSite++;
+    }
+    jobs += kept.length;
+    const gone = closeGone(s, started);
+    log(s.outcome.count === null ? `${BOARDS[s.id].name}: failed (${s.outcome.error})` : `${BOARDS[s.id].name}: ${s.found.length} remote roles read, ${kept.length} for developers${gone ? `, ${gone} closed` : ""}`);
   }
-  for (const source of succeeded) closeUnseen({ source }, started);
-  return { jobs: kept.length, companies: companies.size, withSite };
+  for (const s of seen) onRead?.(s.outcome); // now that they're kept
+  return { jobs, companies: companies.size, withSite, read: seen.filter((s) => s.outcome.count !== null).length };
 }

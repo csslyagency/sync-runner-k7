@@ -1,19 +1,24 @@
-import { aiReady, draftEmail, draftFollowup, geminiReady, QuotaError, scoreBatch, writerModel, writerTag } from "./ai";
-import { addressUsed, mailboxKey } from "./repeat-guard";
+import { aiReady, draftEmail, draftFollowup, geminiReady, keptScores, QuotaError, scoreBatch, writerModel, writerTag } from "./ai";
+import { addressUsed, mailboxKey, usedMailboxes } from "./repeat-guard";
 import { claudeModel, claudeReady } from "./claude";
 import { db, now, parseJson } from "./db";
+import { concerns, myFacts } from "./evidence";
+import { CHECK_FIRST, checkNote, needsCheck } from "./text-checks";
 import { getProfile } from "./profile";
 import { pool, type RunLogger } from "./runner";
 import { getSettings } from "./settings";
 import { HOSTED_BUDGET_S, isHosted } from "./hosted";
-import { buildTailoredPdf, resumeAvailable } from "./resume";
-import { firstName, truncate } from "./text";
+import { buildTailoredPdf, loadResume, resumeAvailable } from "./resume";
+import { firstName } from "./text";
 import { bouncedAddress } from "./delivery";
 import { postAsks } from "./post-asks";
-import { freshJobSql, isFreshJob } from "./freshness";
+import { freshJobSql, isFreshJob, wantedSql } from "./freshness";
 import { pipelinePrefs, priorityLabel, priorityRank, priorityRankSql } from "./pipeline";
-import { checkEmail } from "./email-check";
+import { checkEmail, NO_ANSWER, NO_ANSWER_COSTS } from "./email-check";
+import { approveDrafts } from "./mailer";
+import { noteDay } from "./send-days";
 import type { CompanyRow, DraftRow, JobRow, PersonRow, Profile, Settings } from "./types";
+import { Told } from "./told";
 
 const STATUS_RANK: Record<string, number> = { public: 4, verified: 3, site: 2, guess: 1, none: 0 };
 
@@ -35,11 +40,13 @@ export function pickRecipient(people: PersonRow[]): PersonRow | null {
  * None when every role is old or closed: the email is then about the company itself (recent
  * funding), never about a stale role.
  */
-export function bestJob(jobs: JobRow[], minScore = getSettings().min_score): JobRow | null {
+type Dated = Pick<JobRow, "source" | "posted_at" | "created_at" | "closed_at" | "rule_score">;
+
+export function bestJob<J extends Dated>(jobs: J[], minScore = getSettings().min_score): J | null {
   const fresh = jobs.filter((j) => isFreshJob(j));
   const good = fresh.filter((j) => (j.rule_score ?? 0) >= minScore);
   const pool = good.length ? good : fresh;
-  const key = (j: JobRow) => [priorityRank(good.length ? j.posted_at : null), -(j.rule_score ?? 0)];
+  const key = (j: J) => [priorityRank(good.length ? j.posted_at : null), -(j.rule_score ?? 0)];
   return [...pool].sort((a, b) => {
     const [ra, sa] = key(a);
     const [rb, sb] = key(b);
@@ -52,7 +59,7 @@ export function companyBundle(companyId: number) {
   const company = conn.prepare("SELECT * FROM companies WHERE id = ?").get(companyId) as CompanyRow | undefined;
   if (!company) return null;
   // live openings first, so a draft is never written about a role that has closed
-  const jobs = conn.prepare("SELECT * FROM jobs WHERE company_id = ? ORDER BY (closed_at IS NOT NULL), rule_score DESC").all(companyId) as JobRow[];
+  const jobs = conn.prepare("SELECT * FROM jobs WHERE company_id = ? ORDER BY (closed_at IS NOT NULL), rule_score DESC, id").all(companyId) as JobRow[];
   const people = conn.prepare("SELECT * FROM people WHERE company_id = ? ORDER BY is_founder DESC, id").all(companyId) as PersonRow[];
   const drafts = conn.prepare("SELECT * FROM drafts WHERE company_id = ? ORDER BY id DESC").all(companyId) as DraftRow[];
   return { company, jobs, people, drafts };
@@ -66,18 +73,8 @@ export function templateDraft(p: Profile, s: Settings, company: CompanyRow, job:
     .split("\n")
     .map((l) => l.replace(/^[-•*]\s*/, "").trim())
     .filter(Boolean);
-  const text = `${company.one_liner ?? ""} ${job?.text ?? ""}`.toLowerCase();
-  const pick = (re: RegExp) => proofs.find((x) => re.test(x.toLowerCase()));
-  const chosen = [
-    /(\bai\b|llm|agent|gpt|claude|model)/.test(text) ? pick(/claude|ai interview/) : undefined,
-    /(commerce|checkout|payment|stripe|shop|store|fintech|billing)/.test(text) ? pick(/stripe|medusa|razorpay/) : undefined,
-    /(crm|sales|lead|pipeline|internal tool|dashboard|admin)/.test(text) ? pick(/crm|dashboard/) : undefined,
-    /(performance|speed|frontend|ui|react)/.test(text) ? pick(/pagespeed|frontend/) : undefined,
-    proofs[0],
-    proofs[1],
-  ].filter((x, i, arr): x is string => Boolean(x) && arr.indexOf(x) === i);
   // Proof points are written as first-person sentences on the profile page; tidy fragments anyway.
-  const lines = chosen.slice(0, 3).map((x) => {
+  const lines = closestProofs(proofs, `${company.one_liner ?? ""} ${job?.title ?? ""} ${job?.text ?? ""}`).map((x) => {
     const t = x.replace(/\.$/, "") + ".";
     return /^(built|led|raised|cleared|integrated|deployed|shipped|created|designed|took|moved|reduced|improved|grew|solved|wrote|set up)\b/i.test(t) ? `I ${t[0].toLowerCase()}${t.slice(1)}` : t;
   });
@@ -87,31 +84,39 @@ export function templateDraft(p: Profile, s: Settings, company: CompanyRow, job:
   const seen =
     job?.source === "hn"
       ? `I saw ${company.name}'s post in the Hacker News "Who is hiring?" thread${hasRole ? ` for the ${roleShort} role` : ""}.`
-      : `I saw the ${hasRole ? roleShort : "engineering"} opening at ${company.name} on YC's job board.`;
-  const hook = company.one_liner ? ` What you're building (${truncate(company.one_liner.replace(/\.$/, ""), 90)}) is close to what I've been shipping.` : "";
-  const body = `Hi ${greet},
-
-${seen}${hook}
-
-${lines.join("\n\n")}
-
-I'm based in ${p.location || "India"} and open to remote work or relocating. Would you be open to a short call?
-
-${s.signature || p.name}`;
+      : job
+        ? `I saw the ${hasRole ? roleShort : "engineering"} opening at ${company.name}${job.source === "yc" ? " on YC's job board" : ""}.`
+        : `I'm writing about engineering work at ${company.name}.`;
+  const open = [p.preferences.remote_ok && "remote work", p.preferences.relocate_ok && "relocating"].filter(Boolean).join(" or ");
+  const where = [p.location && `based in ${p.location}`, open && `open to ${open}`].filter(Boolean).join(" and ");
+  const body = [`Hi ${greet},`, `${seen}${lines.length ? ` ${lines.length > 1 ? "A few things" : "Something"} I've done that may be useful there:` : ""}`, ...lines, `${where ? `I'm ${where}. ` : ""}Would you be open to a short call?`, s.signature || p.name].join("\n\n");
   return { subject, body };
 }
 
-type NewDraft = Omit<DraftRow, "id" | "created_at" | "updated_at" | "message_id" | "error" | "sent_at" | "resume_path" | "sender_email" | "sender_name" | "provider" | "provider_ref" | "resume_variant" | "delivery" | "delivery_at" | "delivery_note" | "reply_at" | "reply_from" | "reply_subject" | "reply_note">;
+const COMMON = new Set("about after also and any app apps are been before both build building built but can could each for from had has have into its just like made make many more most much new not one only our out over own per product products role roles same shipped some system systems team teams than that the their them then there these they this those through time tool tools use used users using very was were what when where which while who will with work worked working would year years you your".split(" "));
+const telling = (text: string): Set<string> => new Set((text.toLowerCase().match(/[a-z][a-z0-9+#.]{2,}/g) ?? []).map((w) => w.replace(/[.]+$/, "").replace(/(?<=[a-z]{3})s$/, "")).filter((w) => w.length > 2 && !COMMON.has(w)));
+
+/** The proof points closest to a post, by the words they share; otherwise in your own order. */
+export function closestProofs(proofs: string[], text: string, n = 3): string[] {
+  const theirs = telling(text);
+  return proofs
+    .map((line, i) => ({ line, i, shared: [...telling(line)].filter((w) => theirs.has(w)).length }))
+    .sort((a, b) => b.shared - a.shared || a.i - b.i)
+    .slice(0, n)
+    .map((x) => x.line);
+}
+
+type NewDraft = { error?: string | null } & Omit<DraftRow, "id" | "created_at" | "updated_at" | "message_id" | "error" | "sent_at" | "resume_path" | "sender_email" | "sender_name" | "provider" | "provider_ref" | "resume_variant" | "delivery" | "delivery_at" | "delivery_note" | "reply_at" | "reply_from" | "reply_subject" | "reply_note">;
 
 function insertDraft(d: NewDraft): number {
   const t = now();
   return Number(
     (db()
       .prepare(
-        `INSERT INTO drafts (company_id, job_id, person_id, to_email, to_name, subject, body, kind, parent_id, status, generated_by, created_at, updated_at)
-         VALUES (@company_id, @job_id, @person_id, @to_email, @to_name, @subject, @body, @kind, @parent_id, @status, @generated_by, @t, @t) RETURNING id`,
+        `INSERT INTO drafts (company_id, job_id, person_id, to_email, to_name, subject, body, kind, parent_id, status, generated_by, error, created_at, updated_at)
+         VALUES (@company_id, @job_id, @person_id, @to_email, @to_name, @subject, @body, @kind, @parent_id, @status, @generated_by, @error, @t, @t) RETURNING id`,
       )
-      .get({ ...d, t }) as { id: number }).id,
+      .get({ ...d, error: d.error ?? null, t }) as { id: number }).id,
   );
 }
 
@@ -119,7 +124,7 @@ function insertDraft(d: NewDraft): number {
 export async function tailorResumeForDraft(draftId: number): Promise<{ ref: string; variant: string; pages: number }> {
   const conn = db();
   const d = conn.prepare("SELECT * FROM drafts WHERE id = ?").get(draftId) as DraftRow | undefined;
-  if (!d) throw new Error("Draft not found");
+  if (!d) throw new Told("Draft not found");
   const company = conn.prepare("SELECT name, one_liner FROM companies WHERE id = ?").get(d.company_id) as { name: string; one_liner: string | null };
   const job = (d.job_id ? conn.prepare("SELECT * FROM jobs WHERE id = ?").get(d.job_id) : conn.prepare("SELECT * FROM jobs WHERE company_id = ? ORDER BY rule_score DESC LIMIT 1").get(d.company_id)) as JobRow | undefined;
   const slug = company.name.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0, 40);
@@ -129,7 +134,7 @@ export async function tailorResumeForDraft(draftId: number): Promise<{ ref: stri
 }
 
 export async function tailorDrafts(log: RunLogger, ids?: number[]): Promise<string> {
-  if (!resumeAvailable()) throw new Error("Resume data (data/resume.json) or Google Chrome is missing");
+  if (!resumeAvailable()) throw new Told(loadResume() ? "Google Chrome is needed to print the PDFs" : "No resume data yet (add it on Best fit)");
   const conn = db();
   const rows = (
     ids?.length
@@ -154,8 +159,9 @@ export async function tailorDrafts(log: RunLogger, ids?: number[]): Promise<stri
   return `${done} tailored resumes`;
 }
 
-/** Creates one first-touch draft per company (skips companies that already have one). Returns the new draft ids. */
 /**
+ * Creates one first-touch draft per company (skips companies that already have one). Returns the new
+ * draft ids, and how many wait because the AI refused.
  * requireAi (the autopilot in automatic mode, where nothing is read before it goes out): never the
  * template. Gemini gets a second try after a short wait ("high demand" 503s pass), else that company
  * waits for the next run; once both models' free quota is used up, writing stops for the day.
@@ -164,12 +170,13 @@ export async function createDraftsDetailed(
   log: RunLogger,
   companyIds: number[],
   { useAi, requireAi = false }: { useAi?: boolean; requireAi?: boolean } = {},
-): Promise<{ message: string; ids: number[] }> {
+): Promise<{ message: string; ids: number[]; waiting: number; stopped: boolean }> {
   const p = getProfile();
   const s = getSettings();
   let ai = useAi !== false && aiReady();
-  if (requireAi && !ai) return { message: "No AI is connected (Gemini or Claude), so nothing was written", ids: [] };
+  if (requireAi && !ai) return { message: "No AI is connected (Gemini or Claude), so nothing was written", ids: [], waiting: 0, stopped: true };
   let quotaGone = false;
+  let quotaSpent = false; // the AI ran out halfway: the rest are templates, and wait for you
   let waiting = 0;
   log(
     ai
@@ -178,6 +185,8 @@ export async function createDraftsDetailed(
         : `Writing with ${claudeModel().id} (Gemini isn't connected)`
       : "Writing from templates (connect Gemini in Settings for personal emails)",
   );
+  const me = ai ? myFacts(p, s) : undefined; // what the emails are checked against, read once
+  let toCheck = 0;
   let made = 0;
   let byClaude = 0;
   let skipped = 0;
@@ -206,12 +215,15 @@ export async function createDraftsDetailed(
     const job = bestJob(b.jobs);
     let draft: { subject: string; body: string };
     let by = "template";
+    let note: string | null = null; // what to look at before it goes
     if (ai) {
       let out: Awaited<ReturnType<typeof draftEmail>> | null = null;
       for (let attempt = 1; attempt <= (requireAi ? 2 : 1) && !out; attempt++) {
         try {
-          out = await draftEmail(p, s, { company: b.company, job, person });
+          // one you skipped before: another version is wanted, not that one again
+          out = await draftEmail(p, s, { company: b.company, job, person }, { me, fresh: b.drafts.some((d) => d.kind === "first") });
         } catch (err) {
+          if (!requireAi) note = `${CHECK_FIRST} the AI couldn't write this one, so it's the plain template. (${String(err instanceof Error ? err.message : err).slice(0, 200)})`;
           if (err instanceof QuotaError) {
             if (requireAi) {
               quotaGone = true;
@@ -219,6 +231,7 @@ export async function createDraftsDetailed(
               return;
             }
             ai = false;
+            quotaSpent = true;
             log(`  ${err.message} The rest use the template.`);
             break;
           }
@@ -233,9 +246,12 @@ export async function createDraftsDetailed(
       if (out) {
         draft = out;
         by = writerTag(out.model);
+        note = checkNote(out.concerns);
+        if (note) toCheck++;
       } else draft = templateDraft(p, s, b.company, job, person);
     } else {
       draft = templateDraft(p, s, b.company, job, person);
+      if (quotaSpent) note = `${CHECK_FIRST} the AI's allowance is used up, so it's the plain template.`;
     }
     const draftId = insertDraft({
       company_id: id,
@@ -249,6 +265,7 @@ export async function createDraftsDetailed(
       parent_id: null,
       status: "draft",
       generated_by: by,
+      error: note,
     });
     ids.push(draftId);
     if (s.resume_mode === "tailored" && resumeAvailable()) {
@@ -265,8 +282,10 @@ export async function createDraftsDetailed(
   });
   const left = quotaGone ? 0 : companyIds.length - made - skipped - repeats - waiting; // not reached in time
   return {
-    message: `${made} drafts written${byClaude ? ` (${byClaude} by Claude)` : ""}${skipped ? `, ${skipped} companies already had one` : ""}${repeats ? `, ${repeats} skipped (you already emailed them)` : ""}${waiting ? `, ${waiting} waiting for the AI` : ""}${quotaGone ? " (the AI's allowance is used up for now)" : ""}${left > 0 && isHosted() ? `; ${left} left for the next run (Vercel's time limit)` : ""}`,
+    message: `${made} drafts written${byClaude ? ` (${byClaude} by Claude)` : ""}${toCheck ? `, ${toCheck} with something in it to check` : ""}${skipped ? `, ${skipped} companies already had one` : ""}${repeats ? `, ${repeats} skipped (you already emailed them)` : ""}${waiting ? `, ${waiting} waiting for the AI` : ""}${quotaGone ? " (the AI's allowance is used up for now)" : ""}${left > 0 && isHosted() ? `; ${left} left for the next run (Vercel's time limit)` : ""}`,
     ids,
+    waiting,
+    stopped: quotaGone,
   };
 }
 
@@ -276,22 +295,39 @@ export async function createDrafts(log: RunLogger, companyIds: number[], opts: {
   return approved.length ? `${message}; ${approved.length} approved automatically` : message;
 }
 
-/** Companies to write to next: best score first, with an email, no first email yet. */
+/** Recently funded companies without an eligible role: after every company with a dated role. */
+const UNKNOWN_FUNDED = 200_000;
+/** How many good matches a run looks through for ones it can write to, and how many at a time. */
+const LOOK_THROUGH = 1000;
+const LOOK_AT_ONCE = 60;
+
+export interface NextCompanies {
+  ids: number[];
+  /** passed over: everyone there with a usable address was emailed before (or is being written to), or it bounced */
+  used: number;
+  /** passed over: the post asks applicants for something a person has to answer, so it's left for you */
+  forYou: number;
+}
+
 /**
- * Companies to write to next: best score first, an open role, no first email yet.
+ * Companies to write to next: latest jobs first, an open role, no first email yet, someone there
+ * you haven't emailed.
  * sendableOnly (automatic mode): only where the address can go out without you (published by the
  * founder, on their site, or confirmed; guessed only if allowed; never one that bounced), and never a
  * post with instructions for applicants or a request that AI-written applications say so: those are
  * left for you to apply to personally.
+ *
+ * Companies that are passed over stay at the top of the list on every run, so the ones behind them
+ * are looked at too, page by page, until there are enough (until 23 Dec 2026 a run looked at four
+ * times what it needed, and a day's worth of passed-over ones could leave it with nothing to write).
  */
-/** Recently funded companies without an eligible role: after every company with a dated role. */
-const UNKNOWN_FUNDED = 200_000;
-
-export function nextCompaniesToDraft(count: number, { sendableOnly = false }: { sendableOnly?: boolean } = {}): number[] {
-  if (count <= 0) return [];
+export function nextCompanies(count: number, { sendableOnly = false }: { sendableOnly?: boolean } = {}): NextCompanies {
+  const out: NextCompanies = { ids: [], used: 0, forYou: 0 };
+  if (count <= 0) return out;
+  const conn = db();
   const s = getSettings();
   const trusted = ["public", "site", "verified", ...(s.allow_guessed ? ["guess"] : [])];
-  const rows = db()
+  const rows = conn
     .prepare(
       `SELECT c.id FROM companies c
        WHERE c.status != 'skipped'
@@ -309,23 +345,73 @@ export function nextCompaniesToDraft(count: number, { sendableOnly = false }: { 
        -- latest jobs first: the freshest eligible role's band, then the better match (lib/pipeline.ts)
        ORDER BY COALESCE((SELECT MIN(${priorityRankSql("j")}) FROM jobs j WHERE j.company_id = c.id AND ${freshJobSql("j")}
                             AND (j.rule_score >= ? OR c.ai_score >= ?)), ${UNKNOWN_FUNDED}),
-                COALESCE(c.ai_score, (SELECT MAX(j.rule_score) FROM jobs j WHERE j.company_id = c.id AND ${freshJobSql("j")}), c.best_score, 55) DESC
-       LIMIT ?`,
+                COALESCE(c.ai_score, (SELECT MAX(j.rule_score) FROM jobs j WHERE j.company_id = c.id AND ${freshJobSql("j")}), c.best_score, 55) DESC, c.id
+       LIMIT ${LOOK_THROUGH}`,
     )
-    .all(...(sendableOnly ? trusted : []), s.min_score, s.min_score, s.min_score, s.min_score, sendableOnly ? count * 4 : count) as { id: number }[];
-  if (!sendableOnly) return rows.map((r) => r.id);
-  const out: number[] = [];
-  for (const { id } of rows) {
-    if (out.length >= count) break;
-    const b = companyBundle(id);
-    if (!b) continue;
-    const person = pickRecipient(b.people.filter((pp) => pp.email && !addressUsed(pp.email)));
-    if (!person?.email || !trusted.includes(person.email_status ?? "") || bouncedAddress(person.email)) continue;
-    const asks = postAsks(bestJob(b.jobs)?.text);
-    if (asks.traps.length || asks.checks.length) continue;
-    out.push(id);
+    .all(...(sendableOnly ? trusted : []), s.min_score, s.min_score, s.min_score, s.min_score) as { id: number }[];
+  if (!rows.length) return out;
+  const taken = usedMailboxes();
+  for (let i = 0; i < rows.length && out.ids.length < count; i += LOOK_AT_ONCE) {
+    const page = rows.slice(i, i + LOOK_AT_ONCE).map((r) => r.id);
+    const marks = page.map(() => "?").join(",");
+    const people = groupBy(conn.prepare(`SELECT * FROM people WHERE company_id IN (${marks}) AND email IS NOT NULL ORDER BY is_founder DESC, id`).all(...page) as PersonRow[], (p) => p.company_id);
+    // who the email would go to, when there's still someone nobody wrote to
+    const recipient = (id: number): PersonRow | null => {
+      const person = pickRecipient((people.get(id) ?? []).filter((p) => p.email && !taken.has(mailboxKey(p.email))));
+      if (!person?.email || (sendableOnly && (!trusted.includes(person.email_status ?? "") || bouncedAddress(person.email)))) return null;
+      return person;
+    };
+    const reachable = page.filter((id) => recipient(id));
+    out.used += page.length - reachable.length;
+    // what a post asks of applicants, for the role each email would be about
+    const asks = sendableOnly ? postsAsking(reachable, s.min_score) : new Set<number>();
+    for (const id of reachable) {
+      if (asks.has(id)) {
+        out.forYou++;
+        continue;
+      }
+      if (out.ids.length >= count) continue;
+      const person = recipient(id); // again: two companies can share a founder, and one of them was just picked
+      if (!person) {
+        out.used++;
+        continue;
+      }
+      out.ids.push(id);
+      taken.add(mailboxKey(person.email));
+    }
   }
   return out;
+}
+
+export const nextCompaniesToDraft = (count: number, opts: { sendableOnly?: boolean } = {}): number[] => nextCompanies(count, opts).ids;
+
+function groupBy<T>(rows: T[], key: (row: T) => number): Map<number, T[]> {
+  const out = new Map<number, T[]>();
+  for (const r of rows) out.set(key(r), [...(out.get(key(r)) ?? []), r]);
+  return out;
+}
+
+/** Which of these companies' best role carries instructions for whoever applies. */
+function postsAsking(companyIds: number[], minScore: number): Set<number> {
+  if (!companyIds.length) return new Set();
+  const conn = db();
+  const jobs = conn
+    .prepare(
+      `SELECT id, company_id, source, posted_at, created_at, closed_at, rule_score FROM jobs
+       WHERE company_id IN (${companyIds.map(() => "?").join(",")}) AND closed_at IS NULL ORDER BY rule_score DESC, id`,
+    )
+    .all(...companyIds) as (Dated & { id: number; company_id: number })[];
+  const best = [...groupBy(jobs, (j) => j.company_id).values()].map((list) => bestJob(list, minScore)).filter((j) => j !== null);
+  if (!best.length) return new Set();
+  const texts = conn.prepare(`SELECT company_id, text FROM jobs WHERE id IN (${best.map(() => "?").join(",")})`).all(...best.map((j) => j.id)) as { company_id: number; text: string | null }[];
+  return new Set(
+    texts
+      .filter((t) => {
+        const asks = postAsks(t.text);
+        return asks.traps.length > 0 || asks.checks.length > 0;
+      })
+      .map((t) => t.company_id),
+  );
 }
 
 /** First emails written today (the autopilot's daily budget counts these, so hourly runs don't add up). */
@@ -333,45 +419,57 @@ export function firstDraftsToday(): number {
   return (db().prepare("SELECT COUNT(*) AS n FROM drafts WHERE kind = 'first' AND julianday(created_at) >= julianday('now', 'start of day')").get() as { n: number }).n;
 }
 
+/** How long a mail server may stay silent before the email is left for you. */
+const ASK_AGAIN_MS = 2 * 86_400_000;
+
 /**
  * Automatic sending mode: new drafts that are safe to send without a read-through
- * (address published by the founder, on their site or confirmed by you; no [ADD: …] gaps)
- * are approved. Guessed addresses only if you allow them.
+ * (address published by the founder, on their site or confirmed by you; no [ADD: …] gaps; nothing in
+ * it that your profile doesn't back up, lib/evidence.ts; not the template standing in for the AI) are
+ * approved. Guessed addresses only if you allow them.
  */
 export async function autoApprove(newIds: number[], log: RunLogger, { dryRun = false }: { dryRun?: boolean } = {}): Promise<number[]> {
   const s = getSettings();
   if (s.send_mode !== "auto" && !dryRun) return [];
   // AI drafts (Gemini's or Claude's) from the last 3 days that a crashed run never got to approve (13 Dec: two
-  // runs failed after writing, and 19 good emails sat in To review); ones sent back to review
-  // with a reason (error set) stay there
+  // runs failed after writing, and 19 good emails sat in To review), and ones whose mail server
+  // didn't answer last time; ones sent back to review for any other reason (error set) stay there
   const stranded = (
     db()
       .prepare(
-        `SELECT id FROM drafts WHERE status = 'draft' AND error IS NULL AND (generated_by LIKE 'gemini:%' OR generated_by LIKE 'claude:%')
+        `SELECT id FROM drafts WHERE status = 'draft' AND (error IS NULL OR error LIKE ?) AND (generated_by LIKE 'gemini:%' OR generated_by LIKE 'claude:%')
            AND julianday(created_at) > julianday('now', '-3 days')`,
       )
-      .all() as { id: number }[]
+      .all(`Held for your review:%${NO_ANSWER.replace(/'/g, "_")}%`) as { id: number }[]
   ).map((r) => r.id);
   const ids = [...new Set([...newIds, ...stranded])];
   if (!ids.length) return [];
   const rows = db()
     .prepare(
-      `SELECT d.id, d.body, d.to_email, p.email_status, c.name AS company, j.posted_at
+      `SELECT d.id, d.body, d.error, d.to_email, d.created_at, p.email_status, c.name AS company, j.posted_at
        FROM drafts d LEFT JOIN people p ON p.id = d.person_id JOIN companies c ON c.id = d.company_id LEFT JOIN jobs j ON j.id = d.job_id
        WHERE d.status = 'draft' AND d.id IN (${ids.map(() => "?").join(",")})
        ORDER BY ${priorityRankSql("j")}, d.id`,
     )
-    .all(...ids) as { id: number; body: string; to_email: string | null; email_status: string | null; company: string; posted_at: string | null }[];
+    .all(...ids) as { id: number; body: string; error: string | null; to_email: string | null; created_at: string; email_status: string | null; company: string; posted_at: string | null }[];
+  for (const r of rows) if (needsCheck(r.error)) log(`  ${r.company}: waits for you. ${r.error}`);
   const basic = rows.filter(
-    (r) => r.to_email && !/\[ADD:/.test(r.body) && (["public", "site", "verified"].includes(r.email_status ?? "") || (r.email_status === "guess" && s.allow_guessed)),
+    (r) => r.to_email && !needsCheck(r.error) && !/\[ADD:/.test(r.body) && (["public", "site", "verified"].includes(r.email_status ?? "") || (r.email_status === "guess" && s.allow_guessed)),
   );
   // only confident, deliverable addresses go out unread (the rest wait in To review with the reason)
   const p = pipelinePrefs();
   const ok: typeof basic = [];
+  let held = rows.filter((r) => needsCheck(r.error)).length;
+  let later = 0;
   for (const r of basic) {
     if (p.verifyEmails) {
       const v = await checkEmail(r.to_email, r.email_status);
+      if (v.sendable && v.unanswered && v.confidence < p.minConfidence && v.confidence + NO_ANSWER_COSTS >= p.minConfidence && Date.now() - Date.parse(r.created_at) < ASK_AGAIN_MS) {
+        later++; // only the mail server's silence is missing: the next run asks again
+        continue;
+      }
       if (!v.sendable || v.confidence < p.minConfidence) {
+        held++;
         const why = `Held for your review: ${v.reasons.join(", ")} (confidence ${v.confidence}/100, automatic sending needs ${p.minConfidence})`;
         if (!dryRun) db().prepare("UPDATE drafts SET error = ?, updated_at = ? WHERE id = ? AND status = 'draft'").run(why, now(), r.id);
         log(`  ${r.company}: ${why}`);
@@ -384,37 +482,43 @@ export async function autoApprove(newIds: number[], log: RunLogger, { dryRun = f
     for (const r of ok) log(`  Dry run, would send: ${r.company} → ${r.to_email} (${priorityLabel(priorityRank(r.posted_at, p), p)})`);
     return ok.map((r) => r.id);
   }
-  if (ok.length) db().prepare(`UPDATE drafts SET status = 'approved', updated_at = ? WHERE id IN (${ok.map(() => "?").join(",")})`).run(now(), ...ok.map((r) => r.id));
+  approveDrafts(ok.map((r) => r.id));
+  if (held) noteDay({ held });
+  if (later) log(`  ${later} wait for their mail server to answer; the next run asks again`);
   const leftOver = ok.filter((r) => !newIds.includes(r.id)).length;
   if (leftOver) log(`  ${leftOver} written earlier and still waiting were approved too`);
-  if (rows.length - ok.length > 0) log(`  ${rows.length - ok.length} left for you to review (guessed address or a gap to fill)`);
+  if (rows.length - ok.length - later > 0) log(`  ${rows.length - ok.length - later} left for you to review (a guessed address, a gap to fill, or something to check)`);
   return ok.map((r) => r.id);
 }
 
 /** Gemini re-scores the top companies by rule score and records why they fit. */
 export async function aiScoreTop(log: RunLogger, limit = 60): Promise<string> {
-  if (!aiReady()) throw new Error("Connect Gemini in Settings first.");
+  if (!aiReady()) throw new Told("Connect Gemini in Settings first.");
   const p = getProfile();
   const conn = db();
-  const companies = conn
-    .prepare("SELECT * FROM companies WHERE status != 'skipped' AND best_score IS NOT NULL ORDER BY best_score DESC LIMIT ?")
-    .all(limit) as CompanyRow[];
-  const jobsOf = conn.prepare("SELECT * FROM jobs WHERE company_id = ? ORDER BY rule_score DESC LIMIT 3");
-  const batches: CompanyRow[][] = [];
-  for (let i = 0; i < companies.length; i += 8) batches.push(companies.slice(i, i + 8));
+  const jobsOf = conn.prepare(`SELECT * FROM jobs j WHERE company_id = ? AND ${wantedSql("j")} ORDER BY rule_score DESC LIMIT 3`);
+  const companies = (conn.prepare("SELECT * FROM companies WHERE status != 'skipped' AND best_score IS NOT NULL ORDER BY best_score DESC LIMIT ?").all(limit) as CompanyRow[]).map((company) => ({
+    company,
+    jobs: jobsOf.all(company.id) as JobRow[],
+  }));
   const upd = conn.prepare("UPDATE companies SET ai_score = ?, ai_reason = ?, ai_angle = ?, updated_at = ? WHERE id = ?");
-  let done = 0;
+  const write = (r: { company_id: number; score: number; reason: string; angle: string }) => upd.run(Math.max(0, Math.min(100, Math.round(r.score))), r.reason, r.angle, now(), r.company_id);
+  // one whose posts are the same as last time, for the same profile, isn't asked about again
+  const kept = keptScores(p, companies);
+  for (const { company } of companies) {
+    const k = kept.get(company.id);
+    if (k && (company.ai_score !== Math.round(k.score) || company.ai_reason !== k.reason)) write(k);
+  }
+  if (kept.size) log(`  ${kept.size} haven't changed since they were last ranked`);
+  const todo = companies.filter((c) => !kept.has(c.company.id));
+  const batches: (typeof companies)[] = [];
+  for (let i = 0; i < todo.length; i += 8) batches.push(todo.slice(i, i + 8));
+  let done = kept.size;
   const started = Date.now();
   await pool(batches, 1, async (batch) => {
     if (isHosted() && (Date.now() - started) / 1000 > HOSTED_BUDGET_S - 20) return;
-    const results = await scoreBatch(
-      p,
-      batch.map((company) => ({ company, jobs: jobsOf.all(company.id) as JobRow[] })),
-    );
-    for (const r of results) {
-      if (!batch.some((c) => c.id === r.company_id)) continue;
-      upd.run(Math.max(0, Math.min(100, Math.round(r.score))), r.reason, r.angle, now(), r.company_id);
-    }
+    const results = await scoreBatch(p, batch);
+    for (const r of results) if (batch.some((c) => c.company.id === r.company_id)) write(r);
     done += batch.length;
     log(`  Scored ${done}/${companies.length}`);
   });
@@ -454,6 +558,7 @@ export async function createDueFollowups(
   log(`Writing ${due.length} follow-up${due.length === 1 ? "" : "s"} (no reply after ${getSettings().followup_days} days)…`);
   let written = 0;
   let approved = 0;
+  let failures = 0;
   for (const d of due) {
     if (until && Date.now() > until) {
       log("  The rest wait for the next run (time limit)");
@@ -463,14 +568,21 @@ export async function createDueFollowups(
     try {
       id = await createFollowup(d.id, { requireAi: true });
     } catch (err) {
-      log(`  Stopped: ${err instanceof Error ? err.message : err}`);
-      break; // most often Gemini's free quota for today: the rest wait for the next run
+      const why = err instanceof Error ? err.message : String(err);
+      // the AI's quota or budget: the rest wait for the next run. One it just can't write mustn't
+      // hold up the others behind it (the oldest comes first on every run)
+      if (err instanceof QuotaError || /spending limit|monthly budget|daily budget|isn't connected/i.test(why) || ++failures >= 3) {
+        log(`  Stopped: ${why}`);
+        break;
+      }
+      log(`  ${d.company_name}: ${why.slice(0, 160)}; tried again on the next run`);
+      continue;
     }
     written++;
-    const f = db().prepare("SELECT body, to_email FROM drafts WHERE id = ?").get(id) as { body: string; to_email: string | null };
-    if (approve && f.to_email && !/\[ADD:/.test(f.body) && !bouncedAddress(f.to_email)) {
-      db().prepare("UPDATE drafts SET status = 'approved', updated_at = ? WHERE id = ? AND status = 'draft'").run(now(), id);
-      approved++;
+    const f = db().prepare("SELECT body, to_email, error FROM drafts WHERE id = ?").get(id) as { body: string; to_email: string | null; error: string | null };
+    if (needsCheck(f.error)) log(`  ${d.company_name}: the follow-up waits for you. ${f.error}`);
+    else if (approve && f.to_email && !/\[ADD:/.test(f.body) && !bouncedAddress(f.to_email)) {
+      approved += approveDrafts([id]);
     }
   }
   return { written, approved };
@@ -479,22 +591,25 @@ export async function createDueFollowups(
 export async function createFollowup(parentId: number, { requireAi = false }: { requireAi?: boolean } = {}): Promise<number> {
   const conn = db();
   const parent = conn.prepare("SELECT * FROM drafts WHERE id = ?").get(parentId) as DraftRow | undefined;
-  if (!parent) throw new Error("Original email not found");
-  if (requireAi && !aiReady()) throw new Error("Gemini isn't connected");
+  if (!parent) throw new Told("Original email not found");
+  if (requireAi && !aiReady()) throw new Told("Gemini isn't connected");
   const company = conn.prepare("SELECT * FROM companies WHERE id = ?").get(parent.company_id) as CompanyRow;
   const p = getProfile();
   const s = getSettings();
   const greet = parent.to_name && !/inbox|\(HN\)/i.test(parent.to_name) ? firstName(parent.to_name) : `${company.name} team`;
   let body: string;
   let by = "template";
+  let note: string | null = null;
   if (aiReady()) {
-    const out = await draftFollowup(p, s, { subject: parent.subject, body: parent.body, company: company.name, firstName: greet });
+    const out = await draftFollowup(p, s, { subject: parent.subject, body: parent.body, company: company.name, firstName: greet, sentAt: parent.sent_at });
     body = out.body;
     by = writerTag(out.model);
+    note = checkNote(out.concerns);
   } else {
+    const link = p.github || p.website;
     body = `Hi ${greet},
 
-Following up on my note from last week about engineering roles at ${company.name}. If it helps, my GitHub is at ${p.github || "my profile"} and I'm happy to do a short paid trial task.
+Following up on my earlier note about engineering roles at ${company.name}.${link ? ` If it helps, you can see my work at ${link}.` : ""}
 
 Would a 15-minute call this week or next work?
 
@@ -512,6 +627,7 @@ ${s.signature || p.name}`;
     parent_id: parent.id,
     status: "draft",
     generated_by: by,
+    error: note,
   });
 }
 
@@ -532,22 +648,24 @@ export function templateDraftIds(): number[] {
 export async function rewriteDraft(draftId: number): Promise<{ subject: string; body: string; generated_by: string; company: string }> {
   const conn = db();
   const d = conn.prepare("SELECT * FROM drafts WHERE id = ?").get(draftId) as DraftRow | undefined;
-  if (!d) throw new Error("Draft not found");
-  if (!["draft", "failed"].includes(d.status)) throw new Error("Only drafts waiting for review can be rewritten");
-  if (!aiReady()) throw new Error("Connect Gemini in Settings first");
+  if (!d) throw new Told("Draft not found");
+  if (!["draft", "failed"].includes(d.status)) throw new Told("Only drafts waiting for review can be rewritten");
+  if (!aiReady()) throw new Told("Connect Gemini in Settings first");
   const p = getProfile();
   const s = getSettings();
   const company = conn.prepare("SELECT * FROM companies WHERE id = ?").get(d.company_id) as CompanyRow;
   let subject = d.subject;
   let body: string;
   let model: string;
+  let note: string | null;
   let jobId = d.job_id;
   if (d.kind === "followup") {
     const parent = d.parent_id ? (conn.prepare("SELECT * FROM drafts WHERE id = ?").get(d.parent_id) as DraftRow | undefined) : undefined;
     const greet = d.to_name && !/inbox|\(HN\)/i.test(d.to_name) ? firstName(d.to_name) : `${company.name} team`;
-    const out = await draftFollowup(p, s, { subject: parent?.subject ?? d.subject, body: parent?.body ?? "", company: company.name, firstName: greet });
+    const out = await draftFollowup(p, s, { subject: parent?.subject ?? d.subject, body: parent?.body ?? "", company: company.name, firstName: greet, sentAt: parent?.sent_at }, { fresh: true });
     body = out.body;
     model = out.model;
+    note = checkNote(out.concerns);
   } else {
     let job = d.job_id ? ((conn.prepare("SELECT * FROM jobs WHERE id = ?").get(d.job_id) as JobRow | undefined) ?? null) : null;
     if (!job || !isFreshJob(job)) {
@@ -556,16 +674,30 @@ export async function rewriteDraft(draftId: number): Promise<{ subject: string; 
       jobId = job?.id ?? null;
     }
     const person = d.person_id ? ((conn.prepare("SELECT * FROM people WHERE id = ?").get(d.person_id) as PersonRow | undefined) ?? null) : null;
-    const out = await draftEmail(p, s, { company, job, person });
+    const out = await draftEmail(p, s, { company, job, person }, { fresh: true });
     subject = out.subject.trim();
     body = out.body;
     model = out.model;
+    note = checkNote(out.concerns);
   }
   const by = writerTag(model);
+  // a note about something else (its address, a refusal) stays
   conn
-    .prepare("UPDATE drafts SET subject = ?, body = ?, job_id = ?, generated_by = ?, updated_at = ? WHERE id = ? AND status IN ('draft', 'failed')")
-    .run(subject, body.trim(), jobId, by, now(), draftId);
+    .prepare(`UPDATE drafts SET subject = ?, body = ?, job_id = ?, generated_by = ?, error = CASE WHEN error IS NULL OR error LIKE '${CHECK_FIRST}%' THEN ? ELSE error END, updated_at = ? WHERE id = ? AND status IN ('draft', 'failed')`)
+    .run(subject, body.trim(), jobId, by, note, now(), draftId);
   return { subject, body: body.trim(), generated_by: by, company: company.name };
+}
+
+/** What's still to check in a waiting email after you changed it; null when nothing is. */
+export function noteAfterEdit(draftId: number): string | null {
+  const conn = db();
+  const d = conn.prepare("SELECT * FROM drafts WHERE id = ?").get(draftId) as DraftRow | undefined;
+  const company = d && (conn.prepare("SELECT * FROM companies WHERE id = ?").get(d.company_id) as CompanyRow | undefined);
+  if (!d || !company) return null;
+  const parent = d.parent_id ? (conn.prepare("SELECT subject, body FROM drafts WHERE id = ?").get(d.parent_id) as { subject: string; body: string } | undefined) : undefined;
+  const job = d.job_id ? (conn.prepare("SELECT * FROM jobs WHERE id = ?").get(d.job_id) as JobRow | undefined) : undefined;
+  const person = d.person_id ? (conn.prepare("SELECT * FROM people WHERE id = ?").get(d.person_id) as PersonRow | undefined) : undefined;
+  return checkNote(concerns(d, myFacts(getProfile(), getSettings()), { company, job, person, before: parent && `${parent.subject}\n${parent.body}` }));
 }
 
 /** Rewrites waiting template drafts with Gemini, two at a time, stopping when the free daily quota runs out. */

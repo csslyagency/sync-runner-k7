@@ -1,6 +1,7 @@
 import { now, parseJson } from "./db";
 import { deleteSetting, putSetting, setting } from "./settings";
 import { getSecret } from "./secrets";
+import { Told } from "./told";
 
 /**
  * Brevo (free plan: 300 emails a day) through its REST API, with the API key you connect
@@ -16,7 +17,7 @@ import { getSecret } from "./secrets";
 
 const BASE = process.env.BREVO_API_BASE?.trim() || "https://api.brevo.com/v3";
 
-export class BrevoError extends Error {
+export class BrevoError extends Told {
   constructor(
     message: string,
     public status: number,
@@ -215,6 +216,22 @@ export async function sendBrevo(m: BrevoMessage): Promise<{ messageId: string | 
     } else throw err;
   }
   return { messageId: r?.messageId ?? r?.messageIds?.[0] ?? null };
+}
+
+/**
+ * Does Brevo have the email handed over under this batch id (or message id)? Null: it couldn't say.
+ * For a hand-over whose answer never came (developers.brevo.com: GET /smtp/emailStatus/{identifier}).
+ */
+export async function brevoHas(id: string): Promise<boolean | null> {
+  try {
+    const r = await brevo<{ count?: number; batches?: unknown[]; status?: string } | null>(`/smtp/emailStatus/${encodeURIComponent(id)}`);
+    if (r?.status) return true;
+    const n = r?.count ?? r?.batches?.length;
+    return typeof n === "number" ? n > 0 : null;
+  } catch (err) {
+    if (err instanceof BrevoError && (err.status === 404 || (err.status === 400 && /not found/i.test(err.message)))) return false;
+    return null;
+  }
 }
 
 /** Cancels a scheduled email (by our batch id or Brevo's message id). */

@@ -1,12 +1,13 @@
 import { ImapFlow } from "imapflow";
 import { gmailAddress, gmailPassword } from "./gmail-account";
+import { Told } from "./told";
 
 /**
  * Signing in to your Gmail over IMAP (with the app password from Settings), shared by the reply
  * reader (lib/gmail.ts) and the repeat check (lib/repeat-guard.ts). Everything here is read-only.
  */
 
-export class GmailError extends Error {}
+export class GmailError extends Told {}
 
 /** Google's answers, in words that say what to do. */
 export function explainGmailError(err: unknown): string {
@@ -63,7 +64,7 @@ export async function allMail(c: ImapFlow): Promise<string> {
  * read-only. Keys: the addresses in lower case. Throws when Gmail can't be asked, or when its
  * search answers for an address nobody has (then every answer would be wrong).
  */
-export async function sentCounts(addresses: string[]): Promise<Map<string, number>> {
+export async function sentCounts(addresses: string[], creds?: { address: string; password: string }): Promise<Map<string, number>> {
   const out = new Map<string, number>();
   const list = [...new Set(addresses.map((a) => a.trim().toLowerCase()))].filter((a) => /^[^\s@"()<>,;:\\]+@[a-z0-9.-]+\.[a-z]{2,}$/.test(a));
   if (!list.length) return out;
@@ -79,6 +80,61 @@ export async function sentCounts(addresses: string[]): Promise<Map<string, numbe
     } finally {
       lock.release();
     }
-  });
+  }, creds);
+  return out;
+}
+
+/** One email to look for in Sent mail. */
+export interface LookFor {
+  key: string;
+  /** the Message-ID it was given before it was handed over */
+  messageId: string | null;
+  to: string;
+  /** when it was handed over */
+  since: string;
+}
+
+/** An email's copy in Sent mail: when it went, and Gmail's number for the conversation. */
+export interface SentCopy {
+  at: string;
+  thread: string | null;
+}
+
+/** When each of these went out, for whoever needs no more than that. */
+export async function findSent(items: LookFor[], creds?: { address: string; password: string }): Promise<Map<string, string>> {
+  return new Map([...(await findSentCopies(items, creds))].map(([key, copy]) => [key, copy.at]));
+}
+
+/**
+ * Which of these emails your Gmail's Sent mail has, and when each went out: by its Message-ID, else
+ * (Gmail may give an email another one) by its address since the moment it was handed over. One
+ * sign-in, read-only. Throws when Gmail can't be asked or its search can't be trusted.
+ */
+export async function findSentCopies(items: LookFor[], creds?: { address: string; password: string }): Promise<Map<string, SentCopy>> {
+  const out = new Map<string, SentCopy>();
+  if (!items.length) return out;
+  await withGmail(async (c) => {
+    const lock = await c.getMailboxLock(await allMail(c), { readOnly: true });
+    try {
+      const uids = async (q: string) => (await c.search({ gmraw: `in:sent ${q}` }, { uid: true })) || [];
+      if ((await uids(`rfc822msgid:nobody-${Date.now()}@colddoor.invalid`)).length || (await uids(`to:nobody-${Date.now()}@colddoor.invalid`)).length)
+        throw new GmailError("Gmail's search found an email nobody sent, so its answers can't be trusted");
+      for (const x of items) {
+        const id = /^<([^<>\s"\\()]+)>$/.exec(x.messageId ?? "")?.[1];
+        let found = id ? await uids(`rfc822msgid:${id}`) : [];
+        const since = Date.parse(x.since);
+        if (!found.length && /^[^\s@"()<>,;:\\]+@[a-z0-9.-]+\.[a-z]{2,}$/i.test(x.to) && Number.isFinite(since)) found = await uids(`to:${x.to.toLowerCase()} after:${Math.floor(since / 1000) - 60}`);
+        if (!found.length) continue;
+        const copy: SentCopy = { at: x.since, thread: null };
+        for await (const m of c.fetch([found[0]], { uid: true, internalDate: true, threadId: true }, { uid: true })) {
+          if (m.internalDate) copy.at = new Date(m.internalDate).toISOString();
+          copy.thread = m.threadId ?? null;
+        }
+        out.set(x.key, copy);
+      }
+    } finally {
+      lock.release();
+    }
+  }, creds);
   return out;
 }

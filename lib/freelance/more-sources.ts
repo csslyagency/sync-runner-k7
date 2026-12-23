@@ -1,5 +1,5 @@
 /**
- * Four more free job feeds for the Freelance & Contractor workspace, read only as each one's own
+ * Four more free job feeds for contractor and freelance workspaces, read only as each one's own
  * API documentation and terms allow (checked 22 Dec 2026): AI Trainer, OpenTrain, RemoteJobs.org and
  * 4 Day Week. Each has a pure parser (parseX: one API answer in, listings out) and a reader (fromX:
  * its requests one after another, four at most, no keys, no cookies). Only contract, freelance,

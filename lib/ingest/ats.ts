@@ -1,3 +1,4 @@
+import { postedByThen } from "../bands";
 import { db, now } from "../db";
 import { getText } from "../http";
 import { pool, type RunLogger } from "../runner";
@@ -5,7 +6,8 @@ import { decodeEntities, extractEmails, isGenericEmail, stripTags, truncate } fr
 import type { CompanyRow, JobSource } from "../types";
 import { classifyVisa, experienceAsk } from "./hn";
 import { fetchKeka, fetchWorkday, fetchZohoRecruit, touchJob } from "./ats-more";
-import { jobPostingsIn, robotsAllows, type PostingLike } from "./jsonld";
+import { robotsAllows } from "../robots";
+import { jobPostingsIn, type PostingLike } from "./jsonld";
 import { checkedWithinDays, closeUnseen, lastChecked, markChecked, upsertCompany, upsertJob } from "./store";
 
 /**
@@ -166,7 +168,7 @@ function pageVar<T>(text: string, name: string): T | null {
 /**
  * The kind of work as the board labels it (Lever's commitment, Ashby's employmentType, Recruitee's
  * employment type), kept as the first line of the role's text: "Employment type: Contract". The
- * Freelance & Contractor workspace finds contract, freelance and part-time roles by it.
+ * workspace of client work finds contract, freelance and part-time roles by it.
  */
 export function employmentLine(raw: string | null | undefined): string {
   const v = String(raw ?? "").trim();
@@ -214,7 +216,7 @@ export async function fetchBoard(provider: Provider, slug: string): Promise<Boar
           url: j.absolute_url,
           location: j.location?.name ?? "",
           remoteFlag: null,
-          postedAt: j.first_published ?? j.updated_at ?? null,
+          postedAt: j.first_published ?? postedByThen(j.updated_at),
           text: html(j.content),
         })),
       };
@@ -486,7 +488,7 @@ export async function fetchBoard(provider: Provider, slug: string): Promise<Boar
           url: p.url_active_page || p.url_comeet_hosted_page || `https://www.comeet.com/jobs/${company}/${uid}`,
           location: [p.location?.city || p.location?.name, p.location?.country].filter(Boolean).join(", "),
           remoteFlag: p.location?.is_remote || /remote/i.test(p.workplace_type ?? "") ? true : null,
-          postedAt: p.time_updated ?? null, // last updated: the closest thing to a date the page has
+          postedAt: postedByThen(p.time_updated), // the page only says when it last changed
           text: html((p.custom_fields?.details ?? []).map((d) => d.value ?? "").join(" ")),
         }));
       return { status: r.status, company: co?.name ?? null, jobs };
@@ -753,7 +755,11 @@ function boardsFromData(): BoardRef[] {
   return [...out.values()];
 }
 
-/** Reads each company website (home, careers, jobs) once a week for job-board links and a hiring inbox. */
+/**
+ * Reads each company website (home, careers, jobs) once a week for job-board links and a hiring inbox:
+ * companies with an open role, and the YC startups ColdDoor knows with or without one (their own
+ * careers pages are how it follows them).
+ */
 export async function scanCompanySites(
   log: RunLogger,
   { maxSites = 1500, companyIds }: { maxSites?: number; companyIds?: number[] } = {},
@@ -765,7 +771,7 @@ export async function scanCompanySites(
       : conn
           .prepare(
             `SELECT c.* FROM companies c WHERE c.domain IS NOT NULL
-               AND EXISTS (SELECT 1 FROM jobs j WHERE j.company_id = c.id AND j.closed_at IS NULL)
+               AND (c.batch IS NOT NULL OR EXISTS (SELECT 1 FROM jobs j WHERE j.company_id = c.id AND j.closed_at IS NULL))
              ORDER BY COALESCE(c.ai_score, c.best_score, 0) DESC`,
           )
           .all()

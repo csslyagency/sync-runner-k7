@@ -1,4 +1,4 @@
-import { gmailLimitUntil } from "./gmail-limit";
+import { gmailLimitUntil, noteGmailLimit, noticeKind } from "./gmail-limit";
 import crypto from "node:crypto";
 import { bouncedAddress } from "./delivery";
 import { BrevoError, cachedSenders, cancelBrevo, sendBrevo } from "./brevo";
@@ -9,6 +9,7 @@ import { getSecret } from "./secrets";
 import { startRun, sleep, type RunLogger } from "./runner";
 import { getSettings, isWorkAddress, putSetting, setting, smtpConfig } from "./settings";
 import { gmailAddress, gmailPassword, gmailReady } from "./gmail-account";
+import { mailboxTimes } from "./mailbox-ledger";
 import { gasCancel, gasReady, syncGoogle } from "./gas";
 import { cleanControl } from "./text";
 import { holdStaleEmails } from "./freshness";
@@ -17,6 +18,11 @@ import { pipelinePrefs, priorityRankSql } from "./pipeline";
 import type { DraftRow, PersonRow, Settings } from "./types";
 import { tenantBag } from "./tenant";
 import { gmailSentFor, repeatProblem, sentIn } from "./repeat-guard";
+import { noteDay } from "./send-days";
+import { claimDraft, markUnsure, neverLeft, notReached, oneAtATime, settleClaim, settleUnsure } from "./send-state";
+import { STOPPED_NOTE, stoppedForAll } from "./stop";
+import { CHECK_FIRST } from "./text-checks";
+import { Told } from "./told";
 
 /**
  * Sending rules (all enforced here, not just in the UI):
@@ -26,19 +32,25 @@ import { gmailSentFor, repeatProblem, sentIn } from "./repeat-guard";
  * - a daily cap (Brevo's free plan allows 300), ramped up over about ten days for a new sender
  * - with Brevo, emails are scheduled into the recipient's working hours, at least 90 s apart,
  *   so they arrive like a person's mail rather than a blast
- * - with Gmail, the same plan is made here and your Mac's hourly run sends whatever is due
- *   through your own Gmail (plain text, saved in your Sent folder), at most 100 a day
+ * - with Gmail, the same plan is made here and Google's own sender (lib/gas.ts) or the scheduled
+ *   run sends whatever is due through your own Gmail (plain text, saved in your Sent folder), at
+ *   most 100 in any 24 hours
+ * - one process sends an email, once; one whose answer never came is settled before anything else
+ *   happens to it (lib/send-state.ts)
+ * - it goes from the address it was approved for: when another one is connected since, it waits for you
  */
 
 type GlobalWithSend = { __founderlineStopSend?: boolean };
 
 export type Provider = "brevo" | "smtp" | "gmail";
 const SENT_LIKE = "('scheduled','sent','replied','interview','closed')";
+/** What a sending limit counts: planned, being sent (or not sure), sent, and sent but bounced. */
+const COUNTED = "(status IN ('scheduled','sending','sent','replied','interview','closed') OR (status = 'failed' AND delivery = 'bounced'))";
 const DAY = 86_400_000;
 const WARMUP_START = 30;
 const WARMUP_STEP = 30;
-/** A personal Gmail account allows ~500 a day; cold email from one stays far below that. */
-export const GMAIL_MAX = 100; // Google allows about 100 a day from a personal Gmail
+/** Gmail itself blocks a personal account at about 500 a day; cold email from one stays far below that. */
+export const GMAIL_MAX = 100; // what Google's own sender (Apps Script) allows a personal account a day
 const GMAIL_WARMUP_START = 20;
 const GMAIL_WARMUP_STEP = 10;
 
@@ -60,14 +72,16 @@ export function dayBounds(t = Date.now()): { start: string; end: string } {
   return { start: new Date(s).toISOString(), end: new Date(s + DAY).toISOString() };
 }
 
-/** When the current sender first sent (Gmail warms up on its own, from its first email). */
+/** When the current sender first sent (Gmail warms up on its own, from its first email), as part of a question about drafts. */
+const firstSendSql = (gmail: boolean) => `MIN(CASE WHEN status IN ${SENT_LIKE}${gmail ? " AND provider = 'gmail'" : ""} THEN sent_at END)`;
+
 function firstSendMs(): number | null {
-  const gmail = getSettings().send_via === "gmail";
-  const r = db()
-    .prepare(`SELECT MIN(sent_at) AS t FROM drafts WHERE status IN ${SENT_LIKE} AND sent_at IS NOT NULL${gmail ? " AND provider = 'gmail'" : ""}`)
-    .get() as { t: string | null };
+  const r = db().prepare(`SELECT ${firstSendSql(getSettings().send_via === "gmail")} AS t FROM drafts`).get() as { t: string | null };
   return r.t ? Date.parse(r.t) : null;
 }
+
+/** The most a day once a sender has warmed up: your daily limit, and never more than 100 from Gmail. */
+export const sendCeiling = (s: Settings): number => (s.send_via === "gmail" ? Math.min(s.daily_cap, GMAIL_MAX) : s.daily_cap);
 
 /**
  * Cap for one UTC day: your daily limit, or less while a new sender warms up (Brevo: 30, 60,
@@ -75,7 +89,7 @@ function firstSendMs(): number | null {
  */
 export function capForDay(s: Settings, dayStart: number, first: number | null): number {
   const gmail = s.send_via === "gmail";
-  const ceiling = gmail ? Math.min(s.daily_cap, GMAIL_MAX) : s.daily_cap;
+  const ceiling = sendCeiling(s);
   if (!s.warmup) return ceiling;
   const firstDay = utcDayStart(first ?? dayStart);
   const idx = Math.max(0, Math.round((dayStart - firstDay) / DAY));
@@ -84,26 +98,46 @@ export function capForDay(s: Settings, dayStart: number, first: number | null): 
 
 export function sentOn(t = Date.now()): number {
   const { start, end } = dayBounds(t);
-  return (db().prepare(`SELECT COUNT(*) AS n FROM drafts WHERE status IN ${SENT_LIKE} AND sent_at >= ? AND sent_at < ?`).get(start, end) as { n: number }).n;
+  return (db().prepare(`SELECT COUNT(*) AS n FROM drafts WHERE ${COUNTED} AND sent_at >= ? AND sent_at < ?`).get(start, end) as { n: number }).n;
 }
 
 export const sentToday = () => sentOn();
 
 /** Sent (or due to go) in the 24 hours before t: what Gmail's limit counts. */
 export function sentInLast24h(t = Date.now()): number {
-  return (
+  const own = (
     db()
-      .prepare(`SELECT COUNT(*) AS n FROM drafts WHERE status IN ${SENT_LIKE} AND sent_at > ? AND sent_at <= ?`)
+      .prepare(`SELECT COUNT(*) AS n FROM drafts WHERE ${COUNTED} AND sent_at > ? AND sent_at <= ?`)
       .get(new Date(t - DAY).toISOString(), new Date(t).toISOString()) as { n: number }
   ).n;
+  return own + elsewhereFromGmail(t - DAY, t).length;
+}
+
+/** What your contractor or freelance workspaces send from the same Gmail (lib/mailbox-ledger.ts): one mailbox has one limit. */
+export function elsewhereFromGmail(from: number, to = Infinity): number[] {
+  if (getSettings().send_via !== "gmail" || !gmailAddress()) return [];
+  return mailboxTimes(gmailAddress(), from).filter((x) => x <= to);
+}
+
+/** When this job search sent from its Gmail, or is going to, from `since` on: for client work that shares the mailbox. */
+export function gmailSendTimes(since: number): number[] {
+  const rows = db().prepare(`SELECT sent_at FROM drafts WHERE ${COUNTED} AND provider = 'gmail' AND sent_at > ? ORDER BY sent_at`).all(new Date(since).toISOString()) as { sent_at: string }[];
+  return rows.map((r) => Date.parse(r.sent_at)).filter(Number.isFinite);
 }
 
 export function dailyAllowance(): { cap: number; used: number; left: number; warming: boolean } {
   const s = getSettings();
-  const cap = capForDay(s, utcDayStart(Date.now()), firstSendMs());
+  const t = Date.now();
+  const gmail = s.send_via === "gmail";
   // Gmail counts any 24 hours, not a calendar day (support.google.com/mail/answer/22839)
-  const used = s.send_via === "gmail" ? sentInLast24h() : sentToday();
-  return { cap, used, left: Math.max(0, cap - used), warming: s.warmup && cap < s.daily_cap };
+  const { start, end } = dayBounds(t);
+  const window = gmail ? "sent_at > ? AND sent_at <= ?" : "sent_at >= ? AND sent_at < ?";
+  const r = db()
+    .prepare(`SELECT ${firstSendSql(gmail)} AS began, COALESCE(SUM(${COUNTED} AND ${window}), 0) AS n FROM drafts`)
+    .get(...(gmail ? [new Date(t - DAY).toISOString(), new Date(t).toISOString()] : [start, end])) as { began: string | null; n: number };
+  const cap = capForDay(s, utcDayStart(t), r.began ? Date.parse(r.began) : null);
+  const used = Number(r.n) + (gmail ? elsewhereFromGmail(t - DAY, t).length : 0);
+  return { cap, used, left: Math.max(0, cap - used), warming: s.warmup && cap < sendCeiling(s) };
 }
 
 // ---------------------------------------------------------------- senders
@@ -161,11 +195,30 @@ export function resumeAttachment(d: Parameters<typeof attachmentFile>[0]): { fil
   return f ? { filename: f.filename, content: f.content, contentType: f.contentType } : null;
 }
 
+/** The address an email approved now goes from (null while nothing is connected): approving binds it. */
+export function approvalSender(): string | null {
+  const provider = sendingProvider();
+  if (provider === "gmail") return gmailAddress() || null;
+  return (getSettings().sender_email || (provider === "smtp" ? smtpConfig()?.user : "") || "").toLowerCase() || null;
+}
+
+/** Approves emails and writes down where each goes from: your Gmail when that sends, else the sender picked for it (or your usual one). */
+export function approveDrafts(ids: number[], from: string[] = ["draft"]): number {
+  if (!ids.length) return 0;
+  const sender = approvalSender();
+  const keep = sendingProvider() === "gmail" ? "COALESCE(?, sender_email)" : "COALESCE(NULLIF(sender_email, ''), ?)";
+  return db()
+    // a note about what to check first has done its work: you looked, and it goes
+    .prepare(`UPDATE drafts SET status = 'approved', sender_email = ${keep}, delivery = NULL, delivery_at = NULL, delivery_note = NULL, error = CASE WHEN error LIKE '${CHECK_FIRST}%' THEN NULL ELSE error END, updated_at = ? WHERE id IN (${ids.map(() => "?").join(",")}) AND status IN (${from.map(() => "?").join(",")})`)
+    .run(sender, now(), ...ids, ...from).changes;
+}
+
 /** What stops sending as a whole (empty = ready). */
 export function sendBlockers(): string[] {
   const s = getSettings();
   if (s.send_mode === "draft") return ["Draft-only mode is on: ColdDoor writes emails but never sends them. Change it in Settings → Sending."];
   if (s.send_mode === "dryrun") return ["Dry run is on: ColdDoor shows what it would send but sends nothing. Change it in Settings → Sending."];
+  if (stoppedForAll()) return [STOPPED_NOTE];
   const provider = sendingProvider();
   const out: string[] = [];
   if (!provider) {
@@ -214,6 +267,8 @@ function draftProblem(d: DraftRow): string | null {
   const from = senderFor(d, s).email;
   if (!from) return "No sender address";
   if (isWorkAddress(from)) return `${from} is a blocked (work) address`;
+  const bound = (d.sender_email ?? "").trim().toLowerCase();
+  if (sendingProvider() === "gmail" && bound && bound !== from) return `It was approved to go from ${bound}, and ${from} is connected now. Approve it again to send it from ${from}`;
   if (sendingProvider() === "brevo" && !cachedSenders().some((x) => x.email === from && x.active)) return `${from} isn't a verified Brevo sender`;
   return null;
 }
@@ -267,7 +322,7 @@ function localParts(t: number, tz: string): { hour: number; minute: number; week
   return { hour: Number(parts.hour), minute: Number(parts.minute), weekday: parts.weekday };
 }
 
-function inWindow(t: number, tz: string, s: Settings): boolean {
+export function inWindow(t: number, tz: string, s: Pick<Settings, "weekdays_only" | "send_window_start" | "send_window_end">): boolean {
   const { hour, minute, weekday } = localParts(t, tz);
   if (s.weekdays_only && (weekday === "Sat" || weekday === "Sun")) return false;
   const h = hour + minute / 60;
@@ -284,15 +339,25 @@ export interface Slots {
   taken: number[]; // sorted
   perDay: Map<number, number>;
   first: number | null;
+  /** Gmail's limit pause of the mailbox these belong to, when that isn't this workspace's own (client work) */
+  pausedUntil?: number | null;
+}
+
+/** The times a mailbox is taken, as findSlot reads them. */
+export function slotsFrom(times: number[], pausedUntil: number | null = null): Slots {
+  const taken = [...times].sort((a, b) => a - b);
+  const perDay = new Map<number, number>();
+  for (const t of taken) perDay.set(utcDayStart(t), (perDay.get(utcDayStart(t)) ?? 0) + 1);
+  return { taken, perDay, first: taken[0] ?? null, pausedUntil };
 }
 
 export function loadSlots(): Slots {
   // from the start of today, or 24 hours back if that's earlier (Gmail's limit counts any 24 hours)
   const since = new Date(Math.min(Date.parse(dayBounds().start), Date.now() - DAY)).toISOString();
   const rows = db()
-    .prepare(`SELECT sent_at FROM drafts WHERE status IN ${SENT_LIKE} AND sent_at >= ?`)
+    .prepare(`SELECT sent_at FROM drafts WHERE ${COUNTED} AND sent_at >= ?`)
     .all(since) as { sent_at: string }[];
-  const taken = rows.map((r) => Date.parse(r.sent_at)).filter(Number.isFinite).sort((a, b) => a - b);
+  const taken = [...rows.map((r) => Date.parse(r.sent_at)).filter(Number.isFinite), ...elsewhereFromGmail(Date.parse(since))].sort((a, b) => a - b);
   const perDay = new Map<number, number>();
   for (const t of taken) perDay.set(utcDayStart(t), (perDay.get(utcDayStart(t)) ?? 0) + 1);
   return { taken, perDay, first: firstSendMs() };
@@ -334,13 +399,15 @@ function countIn(taken: number[], from: number, to: number): { n: number; first:
  */
 export function findSlot(slots: Slots, tz: string | null, s: Settings, from = Date.now()): number | null {
   const gmail = s.send_via === "gmail";
-  const pause = gmail ? gmailLimitUntil(from) : null;
+  const pause = gmail ? (slots.pausedUntil === undefined ? gmailLimitUntil(from) : slots.pausedUntil) : null;
   const start = Math.max(from + 3 * 60_000, pause ?? 0);
   const limit = Math.max(from, pause ?? 0) + HORIZON_MS;
   let t = start + Math.floor(Math.random() * 60_000);
   while (t < limit) {
     if (tz && !inWindow(t, tz, s)) {
       t += STEP_MS;
+      // back to the minute their hours begin: what's planned first must also go first
+      while (inWindow(t, tz, s) && inWindow(t - 60_000, tz, s)) t -= 60_000;
       continue;
     }
     const day = utcDayStart(t);
@@ -375,10 +442,22 @@ function takeSlot(slots: Slots, t: number) {
   slots.first ??= t;
 }
 
-/** Hands approved emails to Brevo with a send time each (fast: no waiting between emails). */
+/** Brevo's answers about the account rather than one email: key or IP address refused, no credits left, too many calls. */
+const NOT_NOW = new Set([401, 402, 403, 429]);
+/** After this many hand-overs in a row without an answer the run stops, so an outage can't leave every email unsure. */
+const SILENT_IN_A_ROW = 2;
+
+/** Two runs planning at once would give the same minutes away twice: one plans, the other leaves it to that one. */
+export const PLANNING = "Another run is planning emails right now";
+
+/** Gives approved emails a send time each (Brevo gets them at once; no waiting between emails). */
 export async function scheduleApproved(log: RunLogger, ids?: number[]): Promise<string> {
   const blockers = sendBlockers();
-  if (blockers.length) throw new Error(blockers.join(" "));
+  if (blockers.length) throw new Told(blockers.join(" "));
+  return (await oneAtATime("plan", 10 * 60_000, () => planApproved(log, ids))) ?? PLANNING;
+}
+
+async function planApproved(log: RunLogger, ids?: number[]): Promise<string> {
   holdStaleEmails(log); // nothing goes out about a role that has gone old or closed
   const conn = db();
   const s = getSettings();
@@ -417,12 +496,18 @@ export async function scheduleApproved(log: RunLogger, ids?: number[]): Promise<
   let scheduled = 0;
   let waiting = 0;
   let repeats = 0;
+  let silent = 0; // hand-overs in a row Brevo didn't answer
+  let stopped = "";
   // Brevo takes each email now, so your Gmail's Sent mail is asked now; with Gmail it's asked
   // right before an email is handed to Google or sent (lib/gas.ts, sendDueGmail)
   const inGmail = sendingProvider() === "brevo" ? await gmailSentFor(rows, log) : null;
   for (const d of rows) {
     if (isHosted() && (Date.now() - started) / 1000 > HOSTED_BUDGET_S) {
       log("Stopped near Vercel's time limit; the rest stay approved. Press Schedule again.");
+      break;
+    }
+    if (stoppedForAll()) {
+      stopped = "by ColdDoor's owner"; // pressed while this run was at work
       break;
     }
     const repeat = repeatProblem(d, sentIn(inGmail, d.to_email));
@@ -438,7 +523,7 @@ export async function scheduleApproved(log: RunLogger, ids?: number[]): Promise<
       if (!v.sendable) problem = `Not sent: ${v.reasons[0]}`;
     }
     if (problem) {
-      conn.prepare("UPDATE drafts SET status = 'draft', error = ?, updated_at = ? WHERE id = ?").run(problem, now(), d.id);
+      conn.prepare("UPDATE drafts SET status = 'draft', error = ?, updated_at = ? WHERE id = ? AND status = 'approved'").run(problem, now(), d.id);
       log(`  Back to review #${d.id} (${d.to_email ?? "no email"}): ${problem}`);
       continue;
     }
@@ -450,18 +535,22 @@ export async function scheduleApproved(log: RunLogger, ids?: number[]): Promise<
     }
     const from = senderFor(d, s);
     if (sendingProvider() === "gmail") {
-      takeSlot(slots, t);
-      conn
+      const planned = conn
         .prepare(
-          "UPDATE drafts SET status = 'scheduled', sent_at = ?, message_id = NULL, provider = 'gmail', provider_ref = NULL, sender_email = ?, sender_name = ?, error = NULL, updated_at = ? WHERE id = ?",
+          "UPDATE drafts SET status = 'scheduled', sent_at = ?, message_id = NULL, provider = 'gmail', provider_ref = NULL, sender_email = ?, sender_name = ?, error = NULL, updated_at = ? WHERE id = ? AND status = 'approved'",
         )
-        .run(new Date(t).toISOString(), from.email, from.name, now(), d.id);
+        .run(new Date(t).toISOString(), from.email, from.name, now(), d.id).changes;
+      if (!planned) continue; // changed meanwhile (edited, skipped, taken back)
+      takeSlot(slots, t);
       scheduled++;
       log(`  ${new Date(t).toISOString().slice(5, 16).replace("T", " ")} UTC → ${d.to_email} (${zoneWords(tz)}, from your Gmail)`);
       continue;
     }
     const batchId = crypto.randomUUID();
     const resume = d.kind === "first" ? resumeAttachment(d) : null;
+    const at = new Date(t).toISOString();
+    const claim = claimDraft(d, "approved", { provider: "brevo", sender: from, ref: batchId, at });
+    if (!claim) continue; // another run has it
     try {
       const { messageId } = await sendBrevo({
         sender: { name: from.name, email: from.email },
@@ -471,87 +560,146 @@ export async function scheduleApproved(log: RunLogger, ids?: number[]): Promise<
         subject: cleanControl(d.subject),
         text: cleanControl(d.body),
         attachment: resume ? { name: resume.filename, content: resume.content } : null,
-        scheduledAt: new Date(t).toISOString(),
+        scheduledAt: at,
         batchId,
         tags: ["founderline", d.kind],
         idempotencyKey: `fl-${d.id}-${batchId.slice(0, 8)}`,
       });
       takeSlot(slots, t);
-      conn
-        .prepare(
-          "UPDATE drafts SET status = 'scheduled', sent_at = ?, message_id = ?, provider = 'brevo', provider_ref = ?, sender_email = ?, sender_name = ?, error = NULL, updated_at = ? WHERE id = ?",
-        )
-        .run(new Date(t).toISOString(), messageId, batchId, from.email, from.name, now(), d.id);
+      settleClaim(claim, "scheduled", { messageId });
       scheduled++;
-      log(`  ${new Date(t).toISOString().slice(5, 16).replace("T", " ")} UTC → ${d.to_email} (${zoneWords(tz)})`);
+      silent = 0;
+      log(`  ${at.slice(5, 16).replace("T", " ")} UTC → ${d.to_email} (${zoneWords(tz)})`);
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
-      conn.prepare("UPDATE drafts SET status = 'failed', error = ?, updated_at = ? WHERE id = ?").run(msg, now(), d.id);
-      log(`  Failed ${d.to_email}: ${msg}`);
-      if (err instanceof BrevoError && (err.status === 401 || err.status === 403)) break;
+      const cause = (err as { cause?: unknown } | null)?.cause ?? err;
+      if (err instanceof BrevoError ? NOT_NOW.has(err.status) : notReached(cause)) {
+        // it's about Brevo or the account, not this email: it stays approved, and so do the rest
+        settleClaim(claim, "approved", { error: `Waiting: ${msg.slice(0, 300)}`, sentAt: null, messageId: null, ref: null });
+        stopped = msg;
+        break;
+      }
+      if (err instanceof BrevoError ? err.status < 500 : neverLeft(cause)) {
+        settleClaim(claim, "failed", { error: msg, sentAt: null, messageId: null, ref: null });
+        log(`  Failed ${d.to_email}: ${msg}`);
+        silent = 0;
+        continue;
+      }
+      // Brevo may have it all the same: never handed over again until Brevo says (lib/send-state.ts)
+      takeSlot(slots, t);
+      markUnsure(claim, msg);
+      log(`  Not sure about ${d.to_email}: Brevo didn't answer (${msg.slice(0, 120)})`);
+      if (++silent >= SILENT_IN_A_ROW) {
+        stopped = "Brevo isn't answering";
+        break;
+      }
     }
   }
-  return `${scheduled} scheduled${waiting ? `, ${waiting} wait for a free slot (they're scheduled on a later run)` : ""}${repeats ? `, ${repeats} not sent (you already emailed them)` : ""}`;
+  if (stopped) log(`  Stopped: ${stopped}. The rest stay approved and are tried again on the next run.`);
+  if (waiting) noteDay({ no_slot: waiting });
+  return `${scheduled} scheduled${stopped ? `, stopped (${stopped.slice(0, 160)}); the rest stay approved` : ""}${waiting ? `, ${waiting} wait for a free slot (they're scheduled on a later run)` : ""}${repeats ? `, ${repeats} not sent (you already emailed them)` : ""}`;
 }
 
 /** Takes a scheduled email back before it goes out. */
 export async function cancelScheduled(draftId: number): Promise<void> {
   const d = db().prepare("SELECT * FROM drafts WHERE id = ?").get(draftId) as DraftRow | undefined;
-  if (!d || d.status !== "scheduled") throw new Error("That email isn't scheduled");
-  if (d.sent_at && Date.parse(d.sent_at) <= Date.now() + 60_000) throw new Error("It's already going out");
+  if (!d || d.status !== "scheduled") throw new Told("That email isn't scheduled");
+  if (d.sent_at && Date.parse(d.sent_at) <= Date.now() + 60_000) throw new Told("It's already going out");
   if (d.provider === "gmail") {
     // waiting at Google: removed there first (or on the next sync, if Google can't be reached now)
     if (d.provider_ref === "gas") await gasCancel([d.id]);
-    db().prepare("UPDATE drafts SET status = 'approved', sent_at = NULL, message_id = NULL, provider_ref = NULL, updated_at = ? WHERE id = ?").run(now(), draftId);
+    db().prepare("UPDATE drafts SET status = 'approved', sent_at = NULL, message_id = NULL, provider_ref = NULL, updated_at = ? WHERE id = ? AND status = 'scheduled'").run(now(), draftId);
     return;
   }
   const ref = d.provider_ref || d.message_id;
-  if (!ref) throw new Error("No Brevo id saved for this email");
+  if (!ref) throw new Told("No Brevo id saved for this email");
   await cancelBrevo(ref);
-  db().prepare("UPDATE drafts SET status = 'approved', sent_at = NULL, message_id = NULL, provider_ref = NULL, updated_at = ? WHERE id = ?").run(now(), draftId);
+  db().prepare("UPDATE drafts SET status = 'approved', sent_at = NULL, message_id = NULL, provider_ref = NULL, updated_at = ? WHERE id = ? AND status = 'scheduled'").run(now(), draftId);
+}
+
+/**
+ * The emergency stop (lib/stop.ts): every planned email comes back from where it waits and is
+ * approved again, without a time. Nothing is lost, and one that went out before Google heard of it is
+ * written down as sent by the next sync.
+ */
+export async function recallPlanned(log: RunLogger = () => {}): Promise<{ back: number; failed: number }> {
+  const conn = db();
+  const rows = conn
+    .prepare("SELECT id, provider, provider_ref FROM drafts WHERE status = 'scheduled' AND sent_at > ? ORDER BY sent_at LIMIT 500")
+    .all(new Date(Date.now() + 60_000).toISOString()) as Pick<DraftRow, "id" | "provider" | "provider_ref">[];
+  const out = { back: 0, failed: 0 };
+  // Google first, all at once: what it can't be told now, it's told with the next sync
+  const atGoogle = rows.filter((r) => r.provider === "gmail" && r.provider_ref === "gas").map((r) => r.id);
+  if (atGoogle.length && !(await gasCancel(atGoogle))) log("Google couldn't be reached to take the planned emails back; it's asked again with the next run");
+  const mine = rows.filter((r) => r.provider === "gmail").map((r) => r.id);
+  if (mine.length)
+    out.back += conn
+      .prepare("UPDATE drafts SET status = 'approved', sent_at = NULL, message_id = NULL, provider_ref = NULL, updated_at = ? WHERE status = 'scheduled' AND id IN (SELECT value FROM json_each(?))")
+      .run(now(), JSON.stringify(mine)).changes;
+  for (const r of rows.filter((x) => x.provider !== "gmail")) {
+    try {
+      await cancelScheduled(r.id);
+      out.back++;
+    } catch (err) {
+      out.failed++;
+      log(`  #${r.id} couldn't be taken back: ${err instanceof Error ? err.message : err}`);
+    }
+  }
+  if (out.back) log(`${out.back} planned email${out.back === 1 ? "" : "s"} taken back; ${out.back === 1 ? "it waits" : "they wait"} as approved`);
+  return out;
 }
 
 // ---------------------------------------------------------------- SMTP (your own mailbox)
 
-async function sendSmtp(d: DraftRow, log: RunLogger): Promise<boolean> {
+async function sendSmtp(d: DraftRow, log: RunLogger): Promise<"sent" | "not sent" | "no answer" | "stop"> {
   const conn = db();
   const s = getSettings();
   const t = await transport();
-  if (!t) throw new Error("SMTP not configured");
+  if (!t) throw new Told("SMTP not configured");
   const repeat = repeatProblem(d, sentIn(await gmailSentFor([d], log), d.to_email));
   if (repeat) {
     skipRepeat(d, repeat, log);
-    return false;
+    return "not sent";
   }
   const problem = draftProblem(d);
   if (problem) {
-    conn.prepare("UPDATE drafts SET status = 'draft', error = ?, updated_at = ? WHERE id = ?").run(problem, now(), d.id);
+    conn.prepare("UPDATE drafts SET status = 'draft', error = ?, updated_at = ? WHERE id = ? AND status = 'approved'").run(problem, now(), d.id);
     log(`  Back to review #${d.id} (${d.to_email ?? "no email"}): ${problem}`);
-    return false;
+    return "not sent";
   }
-  conn.prepare("UPDATE drafts SET status = 'sending', error = NULL, updated_at = ? WHERE id = ?").run(now(), d.id);
   const parent = d.parent_id ? (conn.prepare("SELECT message_id FROM drafts WHERE id = ?").get(d.parent_id) as { message_id: string | null } | undefined) : undefined;
   const resume = d.kind === "first" ? resumeAttachment(d) : null;
   const from = senderFor(d, s);
+  const claim = claimDraft(d, "approved", { provider: "smtp", sender: from, at: now() });
+  if (!claim) return "not sent"; // another run has it
   try {
     const info = await t.sendMail({
       from: { name: from.name, address: from.email },
       to: d.to_name && !/inbox|\(HN\)/i.test(d.to_name) ? { name: d.to_name, address: d.to_email! } : d.to_email!,
-      subject: d.subject,
-      text: d.body,
+      subject: cleanControl(d.subject),
+      text: cleanControl(d.body),
+      messageId: claim.messageId,
       ...(resume ? { attachments: [resume] } : {}),
       ...(parent?.message_id ? { inReplyTo: parent.message_id, references: [parent.message_id] } : {}),
     });
-    conn
-      .prepare("UPDATE drafts SET status = 'sent', sent_at = ?, message_id = ?, provider = 'smtp', sender_email = ?, sender_name = ?, updated_at = ? WHERE id = ?")
-      .run(now(), info.messageId ?? null, from.email, from.name, now(), d.id);
+    settleClaim(claim, "sent", { sentAt: now(), messageId: info.messageId ?? claim.messageId });
     log(`  Sent to ${d.to_email} — “${d.subject}”`);
-    return true;
+    return "sent";
   } catch (err) {
     const msg = err instanceof Error ? err.message : String(err);
-    conn.prepare("UPDATE drafts SET status = 'failed', error = ?, updated_at = ? WHERE id = ?").run(msg, now(), d.id);
-    log(`  Failed ${d.to_email}: ${msg}`);
-    return false;
+    if (notReached(err)) {
+      settleClaim(claim, "approved", { error: `Waiting: the mail server couldn't be reached (${msg.slice(0, 200)})`, sentAt: null, messageId: null });
+      log(`  Couldn't reach the mail server: ${msg}. The rest stay approved.`);
+      return "stop";
+    }
+    if (neverLeft(err)) {
+      settleClaim(claim, "failed", { error: msg, sentAt: null, messageId: null });
+      log(`  Failed ${d.to_email}: ${msg}`);
+      return "not sent";
+    }
+    markUnsure(claim, msg);
+    log(`  Not sure about ${d.to_email}: ${msg}`);
+    return "no answer";
   }
 }
 
@@ -563,6 +711,7 @@ async function smtpQueue(log: RunLogger): Promise<string> {
   holdStaleEmails(log);
   const conn = db();
   let sent = 0;
+  let silent = 0;
   const started = Date.now();
   while (true) {
     if (isHosted() && (Date.now() - started) / 1000 > HOSTED_BUDGET_S) {
@@ -580,8 +729,14 @@ async function smtpQueue(log: RunLogger): Promise<string> {
     }
     const next = conn.prepare("SELECT * FROM drafts WHERE status = 'approved' ORDER BY kind = 'followup' DESC, id LIMIT 1").get() as DraftRow | undefined;
     if (!next) break;
-    const ok = await sendSmtp(next, log);
+    const r = await sendSmtp(next, log);
+    const ok = r === "sent";
     if (ok) sent++;
+    silent = r === "no answer" ? silent + 1 : 0;
+    if (r === "stop" || silent >= SILENT_IN_A_ROW) {
+      if (r !== "stop") log("  Stopped: the mail server isn't answering. The rest stay approved.");
+      break;
+    }
     const more = conn.prepare("SELECT 1 FROM drafts WHERE status = 'approved' LIMIT 1").get();
     if (ok && more) {
       // Vercel can't wait minutes between emails inside one run, so hosted runs pause 20–45 s.
@@ -597,14 +752,15 @@ async function smtpQueue(log: RunLogger): Promise<string> {
 /** Brevo: schedules every approved email into working hours. SMTP: sends them one by one with pauses. */
 export function startSendQueue(ids?: number[]): number {
   const blockers = sendBlockers();
-  if (blockers.length) throw new Error(blockers.join(" "));
+  if (blockers.length) throw new Told(blockers.join(" "));
   tenantBag<GlobalWithSend>().__founderlineStopSend = false;
   const provider = sendingProvider();
   return startRun("send", async (log) => {
+    await settleUnsure(log); // what the last run left without an answer first
     if (provider === "smtp") return smtpQueue(log);
     const planned = await scheduleApproved(log, ids);
     if (provider !== "gmail" || !gasReady()) return planned;
-    const g = await syncGoogle(log); // straight to Google, so they go out even if no computer is on later
+    const g = await syncGoogle(log, { wait: true }); // straight to Google, so they go out even if no computer is on later
     return `${planned}${g.note ? `; ${g.note}` : ""}`;
   });
 }
@@ -639,9 +795,9 @@ async function gmailTransport() {
 const GMAIL_STOP = /\b(421|454|534|535)\b|daily user sending limit|sending limit exceeded|username and password not accepted|application-specific password|too many login|temporarily (rejected|blocked)/i;
 
 /**
- * Sends the Gmail-planned emails that are due (your Mac's hourly run; never from the website).
- * Each must still fall in the recipient's working hours, since the Mac may have been asleep at
- * the planned time; one that doesn't goes back to Approved and is planned again.
+ * Sends the Gmail-planned emails that are due (the scheduled run, when Google's own sender isn't
+ * connected; never from the website). Each must still fall in the recipient's working hours, since
+ * the run may come late; one that doesn't goes back to Approved and is planned again.
  */
 type MailTransport = { sendMail(o: object): Promise<{ messageId?: string }>; close(): void };
 
@@ -665,13 +821,16 @@ export async function sendDueGmail(
   let sent = 0;
   let replanned = 0;
   let refused = 0;
+  let unsure = 0;
+  let silent = 0;
   let stopped = "";
+  let away = false;
+  let halted = false;
   try {
     for (const [i, d] of due.entries()) {
       const zone = zoneOf(d);
       if (zone && !inWindow(Date.now(), zone, s)) {
-        conn.prepare("UPDATE drafts SET status = 'approved', sent_at = NULL, updated_at = ? WHERE id = ?").run(now(), d.id);
-        replanned++;
+        replanned += conn.prepare("UPDATE drafts SET status = 'approved', sent_at = NULL, updated_at = ? WHERE id = ? AND status = 'scheduled'").run(now(), d.id).changes;
         continue;
       }
       const repeat = repeatProblem(d, sentIn(inGmail, d.to_email));
@@ -681,40 +840,62 @@ export async function sendDueGmail(
       }
       const problem = draftProblem(d);
       if (problem) {
-        conn.prepare("UPDATE drafts SET status = 'draft', error = ?, updated_at = ? WHERE id = ?").run(problem, now(), d.id);
+        conn.prepare("UPDATE drafts SET status = 'draft', error = ?, updated_at = ? WHERE id = ? AND status = 'scheduled'").run(problem, now(), d.id);
         log(`  Back to review #${d.id} (${d.to_email ?? "no email"}): ${problem}`);
         continue;
+      }
+      if (stoppedForAll()) {
+        halted = true; // pressed while this run was at work: the rest keep their place
+        break;
       }
       const from = senderFor(d, s);
       const parent = d.parent_id ? (conn.prepare("SELECT message_id FROM drafts WHERE id = ?").get(d.parent_id) as { message_id: string | null } | undefined) : undefined;
       const resume = d.kind === "first" && s.attach_resume ? resumeAttachment(d) : null;
-      conn.prepare("UPDATE drafts SET status = 'sending', updated_at = ? WHERE id = ?").run(now(), d.id);
+      const claim = claimDraft(d, "scheduled", { provider: "gmail", sender: from });
+      if (!claim) continue; // another run has it
       try {
         const info = await t.sendMail({
           from: { name: from.name, address: from.email },
           to: d.to_name && !/inbox|\(HN\)/i.test(d.to_name) ? { name: d.to_name, address: d.to_email! } : d.to_email!,
           subject: cleanControl(d.subject),
           text: cleanControl(d.body),
+          messageId: claim.messageId,
           ...(resume ? { attachments: [{ filename: resume.filename, content: resume.content, contentType: resume.contentType }] } : {}),
           // a follow-up answers the first email, so it lands in the same thread
           ...(parent?.message_id ? { inReplyTo: parent.message_id, references: [parent.message_id] } : {}),
         });
-        conn
-          .prepare("UPDATE drafts SET status = 'sent', sent_at = ?, message_id = ?, provider = 'gmail', sender_email = ?, sender_name = ?, error = NULL, updated_at = ? WHERE id = ?")
-          .run(now(), info.messageId ?? null, from.email, from.name, now(), d.id);
+        settleClaim(claim, "sent", { sentAt: now(), messageId: info.messageId ?? claim.messageId });
         sent++;
+        silent = 0;
         log(`  Sent from your Gmail → ${d.to_email}: “${d.subject}”`);
       } catch (err) {
         const msg = (err instanceof Error ? err.message : String(err)).replace(/\s+/g, " ").slice(0, 220);
         if (GMAIL_STOP.test(msg)) {
-          // nothing is lost: it stays planned and is tried again on the next run
-          conn.prepare("UPDATE drafts SET status = 'scheduled', error = ?, updated_at = ? WHERE id = ?").run(`Gmail: ${msg}`, now(), d.id);
+          // nothing is lost: it stays planned and is tried again on the next run; after a limit, a day later
+          settleClaim(claim, "scheduled", { error: `Gmail: ${msg}`, messageId: null });
+          if (noticeKind(msg) === "limit") noteGmailLimit(now());
           stopped = msg;
           break;
         }
-        conn.prepare("UPDATE drafts SET status = 'failed', error = ?, updated_at = ? WHERE id = ?").run(`Gmail refused it: ${msg}`, now(), d.id);
-        refused++;
-        log(`  Gmail refused ${d.to_email}: ${msg}`);
+        if (notReached(err)) {
+          settleClaim(claim, "scheduled", { messageId: null }); // it keeps its place for the next run
+          away = true;
+          break;
+        }
+        if (neverLeft(err)) {
+          settleClaim(claim, "failed", { error: `Gmail refused it: ${msg}`, sentAt: null, messageId: null });
+          refused++;
+          silent = 0;
+          log(`  Gmail refused ${d.to_email}: ${msg}`);
+        } else {
+          markUnsure(claim, msg);
+          unsure++;
+          log(`  Not sure about ${d.to_email}: the connection was lost (${msg})`);
+          if (++silent >= SILENT_IN_A_ROW) {
+            away = true;
+            break;
+          }
+        }
       }
       if (i < due.length - 1) await sleep(gapMs ? gapMs() : 30_000 + Math.floor(Math.random() * 60_000)); // a person's pace, not a blast
     }
@@ -723,11 +904,15 @@ export async function sendDueGmail(
   }
   putSetting("gmail_send_error", stopped ? `Gmail stopped sending: ${stopped}` : "");
   if (stopped) log(`  Gmail stopped sending for now: ${stopped}`);
+  if (away) log("  Couldn't get an answer from Gmail; the rest keep their place for the next run.");
   const note = [
     sent ? `${sent} sent from your Gmail` : "",
     replanned ? `${replanned} planned again (outside their working hours now)` : "",
     refused ? `${refused} refused by Gmail` : "",
+    unsure ? `${unsure} not sure (in To review)` : "",
     stopped ? "Gmail paused sending (see Settings)" : "",
+    away ? "Gmail couldn't be reached (tried again on the next run)" : "",
+    halted ? "stopped by ColdDoor's owner" : "",
   ]
     .filter(Boolean)
     .join(", ");

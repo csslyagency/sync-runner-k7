@@ -46,8 +46,6 @@ export default async function Home({ searchParams }: { searchParams: Promise<{ f
   const list = matches(filter, 40, sp.q ?? "");
   const a = profile.analysis;
   const allowance = dailyAllowance();
-  const toReview = (st.drafts.draft ?? 0) + (st.drafts.failed ?? 0);
-  const sentTotal = (st.drafts.sent ?? 0) + (st.drafts.scheduled ?? 0) + (st.drafts.replied ?? 0) + (st.drafts.interview ?? 0) + (st.drafts.closed ?? 0);
   const q = sp.q ? `&q=${encodeURIComponent(sp.q)}` : "";
 
   return (
@@ -57,13 +55,13 @@ export default async function Home({ searchParams }: { searchParams: Promise<{ f
           <div className="flex flex-wrap items-center gap-2 text-xs font-medium text-white/60">
             <span className="inline-flex items-center gap-1.5 rounded-full border border-white/15 bg-white/[0.06] px-2.5 py-1">
               <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-emerald-400" />
-              Refreshed {timeAgo(st.lastRefresh)}
+              {st.lastRefresh ? `Refreshed ${timeAgo(st.lastRefresh)}` : "Not refreshed yet"}
             </span>
             <span>{st.companies.toLocaleString()} hiring startups · {st.jobs.toLocaleString()} live roles</span>
           </div>
           <h1 className="mt-4 max-w-2xl text-[28px] font-semibold leading-[1.1] tracking-tight sm:text-[40px]">
             {(profile.name || me?.name) ? `Hi ${(profile.name || me?.name || "").trim().split(" ")[0]}, ` : ""}
-            <span className="bg-gradient-to-r from-white via-[#d9d2ff] to-[#a5f3fc] bg-clip-text text-transparent">here&apos;s who&apos;s hiring today</span>
+            <span className="bg-gradient-to-r from-[#fff] via-[#d9d2ff] to-[#a5f3fc] bg-clip-text text-transparent">here&apos;s who&apos;s hiring today</span>
           </h1>
           <p className="mt-3 max-w-xl text-[16px] leading-relaxed text-white/70">
             Startups and companies hiring now, ranked against your profile, with the founder to write to.{" "}
@@ -75,7 +73,7 @@ export default async function Home({ searchParams }: { searchParams: Promise<{ f
               { label: "Live roles", value: st.jobs.toLocaleString(), hint: "Browse every role", href: "/jobs" },
               { label: "New today", value: st.newToday.toLocaleString(), hint: "Fresh openings", href: "/?f=new" },
               { label: "Founder emails", value: st.reachable.toLocaleString(), hint: st.guessed ? `+${st.guessed} guessed` : "Known addresses", href: "/?f=email" },
-              { label: "To review", value: toReview.toLocaleString(), hint: `${allowance.left} of ${allowance.cap} sends left today`, href: "/outbox" },
+              { label: "To review", value: st.emails.toReview.toLocaleString(), hint: `${allowance.left} of ${allowance.cap} sends left today`, href: "/outbox" },
             ].map((t) => (
               <Link
                 key={t.label}
@@ -84,7 +82,7 @@ export default async function Home({ searchParams }: { searchParams: Promise<{ f
               >
                 <p className="text-xs font-medium text-white/60">{t.label}</p>
                 <p className="mt-1.5 text-2xl font-semibold leading-none tracking-tight tabular-nums sm:text-[28px]">{t.value}</p>
-                <p className="mt-1.5 truncate text-[12px] text-white/45 group-hover:text-white/70">{t.hint} →</p>
+                <p className="mt-1.5 text-pretty text-[12px] leading-snug text-white/65 group-hover:text-white/80">{t.hint}&nbsp;→</p>
               </Link>
             ))}
           </div>
@@ -118,7 +116,7 @@ export default async function Home({ searchParams }: { searchParams: Promise<{ f
                 variant="glass"
                 stretch
                 icon={<Icon name="refresh" />}
-                title="Hacker News, YC, careers pages, remote boards and job APIs, then an email search. Runs by itself every morning."
+                title="Hacker News, careers pages, remote boards and job APIs, then an email search. It also runs by itself."
               />
             )}
           </div>
@@ -136,14 +134,14 @@ export default async function Home({ searchParams }: { searchParams: Promise<{ f
             <FilterForm action="/" className="relative">
               <input type="hidden" name="f" value={filter} />
               <Icon name="search" className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-faint" />
-              <input name="q" defaultValue={sp.q ?? ""} placeholder="Search companies, roles, stack…" className="input pl-10" />
+              <input name="q" type="search" aria-label="Search companies, roles and stack" defaultValue={sp.q ?? ""} placeholder="Search companies, roles, stack…" className="input pl-10" />
             </FilterForm>
             <Pills items={FILTERS.map((f) => ({ key: f.key, label: f.label, href: `/?f=${f.key}${q}` }))} active={filter} />
           </div>
 
           {list.length === 0 ? (
             <EmptyState icon="search" title="Nothing here yet">
-              Try another filter, or wait for the morning refresh to bring in new posts.
+              Try another filter, or wait for the next update to bring in new posts.
             </EmptyState>
           ) : (
             <div className="grid grid-cols-1 gap-3">
@@ -166,19 +164,19 @@ export default async function Home({ searchParams }: { searchParams: Promise<{ f
           <div className="card overflow-hidden">
             <div className="bg-gradient-to-br from-brand-600 to-brand-900 p-5 text-white">
               <div className="flex items-center justify-between">
-                <p className="text-xs font-medium uppercase tracking-wider text-white/70">Your outreach</p>
+                <p className="text-xs font-medium uppercase tracking-wider text-white/85">Your outreach</p>
                 <Icon name="send" className="h-4 w-4 text-white/70" />
               </div>
-              <p className="mt-2 text-3xl font-semibold tabular-nums">{sentTotal}</p>
-              <p className="text-sm text-white/75">
-                emails sent · {(st.drafts.replied ?? 0) + (st.drafts.interview ?? 0)} replies · {st.drafts.interview ?? 0} interviews
+              <p className="mt-2 text-3xl font-semibold tabular-nums">{st.emails.sent.toLocaleString()}</p>
+              <p className="text-sm text-white/85">
+                emails sent · {st.emails.replied} {st.emails.replied === 1 ? "company" : "companies"} replied · {st.emails.interviews} {st.emails.interviews === 1 ? "interview" : "interviews"}
               </p>
             </div>
             <div className="grid grid-cols-3 divide-x divide-line border-b border-line text-center">
               {[
-                ["To review", toReview],
-                ["Approved", st.drafts.approved ?? 0],
-                ["Scheduled", st.drafts.scheduled ?? 0],
+                ["To review", st.emails.toReview],
+                ["Approved", st.emails.approved],
+                ["Scheduled", st.emails.scheduled],
               ].map(([k, v]) => (
                 <div key={String(k)} className="p-3">
                   <p className="text-lg font-semibold tabular-nums">{v}</p>
@@ -230,7 +228,7 @@ export default async function Home({ searchParams }: { searchParams: Promise<{ f
           </Link>
 
           <p className="px-1 text-xs leading-relaxed text-faint">
-            Sources: Hacker News &ldquo;Who is hiring?&rdquo;, YC&apos;s job board, companies&apos; own careers pages and remote boards. No LinkedIn scraping. Nothing is
+            Sources: Hacker News &ldquo;Who is hiring?&rdquo;, YC startups&apos; job ads there, companies&apos; own careers pages and remote boards. No LinkedIn scraping. Nothing is
             sent until you approve it, or until you switch on automatic sending in Settings.
           </p>
         </aside>

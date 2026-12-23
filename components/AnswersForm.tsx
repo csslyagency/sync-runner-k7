@@ -1,9 +1,10 @@
 "use client";
 
-import { useActionState } from "react";
 import { saveAnswersAction } from "@/app/actions";
 import type { ApplyAnswers } from "@/lib/jobs";
+import { KeepForm } from "./KeepForm";
 import { Spinner } from "./ui";
+import { useAnswer } from "./press";
 
 const FIELDS: { key: keyof ApplyAnswers; label: string; placeholder: string; wide?: boolean }[] = [
   { key: "phone", label: "Phone", placeholder: "+91 …" },
@@ -18,9 +19,9 @@ const FIELDS: { key: keyof ApplyAnswers; label: string; placeholder: string; wid
 ];
 
 export function AnswersForm({ answers }: { answers: ApplyAnswers }) {
-  const [message, action, pending] = useActionState(saveAnswersAction, null);
+  const [message, action, pending] = useAnswer(saveAnswersAction);
   return (
-    <form action={action} className="space-y-3">
+    <KeepForm action={action} saved={!pending && Boolean(message?.startsWith("Saved"))} className="space-y-3">
       <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
         {FIELDS.map((f) => (
           <label key={f.key} className={f.wide ? "sm:col-span-2" : ""}>
@@ -40,6 +41,6 @@ export function AnswersForm({ answers }: { answers: ApplyAnswers }) {
         </button>
         {message && <span className="text-xs text-emerald-700">{message}</span>}
       </div>
-    </form>
+    </KeepForm>
   );
 }

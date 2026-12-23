@@ -6,6 +6,16 @@ import { applyKitAction, interviewPrepAction } from "@/app/actions";
 import type { ApplyKit, InterviewPrep } from "@/lib/ai";
 import { CopyBlock } from "./CopyBlock";
 import { Icon, Spinner } from "./ui";
+import { whyNot } from "./why-not";
+
+/** Written with what your profile said then: it may not be true any more. */
+function Before() {
+  return (
+    <p className="rounded-xl bg-amber-50 px-3.5 py-2.5 text-sm text-amber-900" role="note">
+      Your profile has changed since this was written. Write it again before you use it.
+    </p>
+  );
+}
 
 function NeedsGemini() {
   return (
@@ -18,7 +28,7 @@ function NeedsGemini() {
   );
 }
 
-export function ApplyKitPanel({ jobId, ready, initial }: { jobId: number; ready: boolean; initial: { kit: ApplyKit; model: string | null } | null }) {
+export function ApplyKitPanel({ jobId, ready, initial }: { jobId: number; ready: boolean; initial: { kit: ApplyKit; model: string | null; before?: boolean } | null }) {
   const [data, setData] = useState(initial);
   const [err, setErr] = useState<string | null>(null);
   const [pending, start] = useTransition();
@@ -28,7 +38,7 @@ export function ApplyKitPanel({ jobId, ready, initial }: { jobId: number; ready:
       try {
         setData(await applyKitAction(jobId, fresh));
       } catch (e) {
-        setErr(e instanceof Error ? e.message : String(e));
+        setErr(whyNot(e));
       }
     });
   if (!ready && !data) return <NeedsGemini />;
@@ -41,6 +51,7 @@ export function ApplyKitPanel({ jobId, ready, initial }: { jobId: number; ready:
         </button>
       ) : (
         <>
+          {data.before && <Before />}
           <CopyBlock label="One-line pitch (summary field)" text={data.kit.pitch} rows={2} />
           <CopyBlock label="Why do you want to work here?" text={data.kit.why_company} rows={4} />
           <CopyBlock label="Cover letter" text={data.kit.cover_letter} rows={12} />
@@ -53,12 +64,12 @@ export function ApplyKitPanel({ jobId, ready, initial }: { jobId: number; ready:
           </div>
         </>
       )}
-      {err && <p className="text-sm text-red-700">{err}</p>}
+      {err && <p role="alert" className="text-sm text-red-700">{err}</p>}
     </div>
   );
 }
 
-export function PrepPanel({ jobId, ready, initial }: { jobId: number; ready: boolean; initial: { prep: InterviewPrep; model: string | null } | null }) {
+export function PrepPanel({ jobId, ready, initial }: { jobId: number; ready: boolean; initial: { prep: InterviewPrep; model: string | null; before?: boolean } | null }) {
   const [data, setData] = useState(initial);
   const [err, setErr] = useState<string | null>(null);
   const [pending, start] = useTransition();
@@ -68,7 +79,7 @@ export function PrepPanel({ jobId, ready, initial }: { jobId: number; ready: boo
       try {
         setData(await interviewPrepAction(jobId, fresh));
       } catch (e) {
-        setErr(e instanceof Error ? e.message : String(e));
+        setErr(whyNot(e));
       }
     });
   if (!ready && !data) return <NeedsGemini />;
@@ -81,6 +92,7 @@ export function PrepPanel({ jobId, ready, initial }: { jobId: number; ready: boo
         </button>
       ) : (
         <>
+          {data.before && <Before />}
           <div className="divide-y divide-line rounded-2xl border border-line">
             {data.prep.questions.map((q) => (
               <details key={q.question} className="group p-3.5">
@@ -121,7 +133,7 @@ export function PrepPanel({ jobId, ready, initial }: { jobId: number; ready: boo
           </div>
         </>
       )}
-      {err && <p className="text-sm text-red-700">{err}</p>}
+      {err && <p role="alert" className="text-sm text-red-700">{err}</p>}
     </div>
   );
 }

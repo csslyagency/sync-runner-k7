@@ -1,13 +1,16 @@
 import { analyzeProfileAction, saveProfileAction } from "@/app/actions";
 import { RunButton } from "@/components/RunButton";
+import { SaveForm } from "@/components/SaveForm";
 import { SubmitButton } from "@/components/SubmitButton";
 import { PageHeader } from "@/components/ui";
 import { AnswersForm } from "@/components/AnswersForm";
-import { SavedAnswers } from "@/components/SavedAnswers";
+import { JobWishesForm } from "@/components/JobWishesForm";
+import { SavedAnswersList, SkillsSection } from "@/components/FormFacts";
 import { aiReady } from "@/lib/ai";
 import { getAnswers } from "@/lib/jobs";
-import { listSavedAnswers } from "@/lib/saved-answers";
-import { getProfile } from "@/lib/profile";
+import { DEFAULT_PREFERENCES, getProfile } from "@/lib/profile";
+import { placesSaid } from "@/lib/places";
+import { firstWishes, JOB_MODES, JOB_TYPES, WISH_PRESETS, wishesOf } from "@/lib/wishes";
 import { requireUser } from "@/lib/session";
 
 export const metadata = { title: "Profile" };
@@ -18,17 +21,36 @@ export default async function ProfilePage() {
   const ai = aiReady();
   const answers = getAnswers();
   const a = p.analysis;
+  const looks = p.preferences.wishes ? wishesOf(p.preferences.wishes) : firstWishes(p, DEFAULT_PREFERENCES);
+  const options = (from: Record<string, string>) => Object.entries(from).map(([id, label]) => ({ id, label }));
   return (
     <div className="space-y-6">
       <PageHeader eyebrow="Profile" title="Your profile" subtitle="Used for matching and for every email Gemini writes. Upload your LinkedIn or resume PDF on Best fit to see what to change." />
+      <section id="looking-for" className="card scroll-mt-24 p-5 sm:p-6">
+        <h2 className="font-semibold">What you look for</h2>
+        <p className="mt-1 mb-5 max-w-3xl text-sm text-muted">
+          Raises the roles that suit you and lowers the rest, with the reason on each. Nothing is hidden, except what you leave out isn&apos;t written about. ColdDoor&apos;s
+          list holds software roles that are remote, in India or with visa help; other professions only turn up where such a company posts them.
+        </p>
+        <JobWishesForm
+          w={looks}
+          choices={{ presets: WISH_PRESETS, modes: options(JOB_MODES), types: options(JOB_TYPES) }}
+          places={placesSaid(looks.places)}
+          saved={Boolean(p.preferences.wishes)}
+        />
+      </section>
       <section id="answers" className="card scroll-mt-24 p-5 sm:p-6">
         <h2 className="font-semibold">Answers for application forms</h2>
         <p className="mt-1 mb-4 text-sm text-muted">Fill these in once: the browser extension uses them on every application form, and every job&apos;s apply kit shows them with a Copy button.</p>
         <AnswersForm answers={answers} />
-        <SavedAnswers items={listSavedAnswers().map(({ id, question, value, personal }) => ({ id, question, value, personal }))} />
+        <div id="saved" className="mt-6 scroll-mt-24 border-t border-line pt-5">
+          <h3 className="text-sm font-semibold">Answers saved from application forms</h3>
+          <SavedAnswersList />
+        </div>
       </section>
+      <SkillsSection papers="résumé" />
     <div className="grid grid-cols-1 gap-6 lg:grid-cols-[minmax(0,1fr)_360px]">
-      <form action={saveProfileAction} className="card space-y-4 p-5 sm:p-6">
+      <SaveForm action={saveProfileAction} className="card space-y-4 p-5 sm:p-6">
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
           {(
             [
@@ -62,19 +84,11 @@ export default async function ProfilePage() {
         <fieldset className="grid grid-cols-1 gap-3 rounded-2xl border border-line p-4 sm:grid-cols-2">
           <legend className="px-1 text-sm font-semibold">Matching</legend>
           <label>
-            <span className="label">Role words (comma or new line)</span>
-            <textarea name="roles" defaultValue={p.preferences.roles.join(", ")} className="input min-h-[5rem] sm:text-[14px]" />
-          </label>
-          <label>
             <span className="label">Your stack (raises a match)</span>
             <textarea name="skills" defaultValue={p.preferences.skills.join(", ")} className="input min-h-[5rem] sm:text-[14px]" />
           </label>
           <label>
-            <span className="label">Places you can work from</span>
-            <textarea name="locations" defaultValue={p.preferences.locations.join(", ")} className="input min-h-[4rem] sm:text-[14px]" />
-          </label>
-          <label>
-            <span className="label">Deal-breaker words (sink a match)</span>
+            <span className="label">Words in a post that count against it</span>
             <textarea name="avoid" defaultValue={p.preferences.avoid.join(", ")} className="input min-h-[4rem] sm:text-[14px]" />
           </label>
           <label>
@@ -91,7 +105,7 @@ export default async function ProfilePage() {
           </div>
         </fieldset>
         <SubmitButton label="Save and re-score" />
-      </form>
+      </SaveForm>
 
       <aside className="space-y-4">
         <div className="card p-5 sm:p-6 lg:sticky lg:top-6">

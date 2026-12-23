@@ -45,7 +45,13 @@ export const COMPANY_BOARDS = [
   "careers",
 ] as const;
 
-type JobDates = Pick<JobRow, "source" | "posted_at" | "created_at" | "closed_at">;
+type JobDates = Pick<JobRow, "source" | "posted_at" | "created_at" | "closed_at"> & Partial<Pick<JobRow, "rule_score">>;
+
+/** The score of a role with a word you leave out (lib/score.ts): below every other, so lists can tell from the score alone. */
+export const LEFT_OUT = -1;
+export const isOut = (j: Partial<Pick<JobRow, "rule_score">>): boolean => (j.rule_score ?? 0) <= LEFT_OUT;
+/** SQL: not a role you leave out. */
+export const wantedSql = (alias = "j"): string => `COALESCE(${alias}.rule_score, 0) > ${LEFT_OUT}`;
 
 export const freshDays = (source: string | null | undefined): number =>
   (COMPANY_BOARDS as readonly string[]).includes(source ?? "") ? BOARD_FRESH_DAYS : FRESH_DAYS;
@@ -82,9 +88,9 @@ export function jobAgeDays(j: Pick<JobRow, "posted_at" | "created_at">, at = Dat
   return Number.isFinite(base) ? (at - base) / 86_400_000 : null;
 }
 
-/** Still listed and recent enough to write about (your hour limit, when you set one). */
+/** Still listed, recent enough to write about (your hour limit, when you set one), and not one you leave out. */
 export function isFreshJob(j: JobDates, at = Date.now()): boolean {
-  if (j.closed_at) return false;
+  if (j.closed_at || isOut(j)) return false;
   const age = jobAgeDays(j, at);
   return age === null || age <= limitDays(j.source);
 }
@@ -96,13 +102,14 @@ export function freshJobSql(alias = "j"): string {
   const max = pipelinePrefs().maxAgeHours;
   const cap = maxJobAgeDays();
   const days = (d: number) => Number(cap ? Math.min(d, cap) : d);
-  if (max > 0) return `(${alias}.closed_at IS NULL AND COALESCE((${age}) <= ${days(max / 24)}, 1))`;
-  return `(${alias}.closed_at IS NULL AND COALESCE(${age} <= CASE WHEN ${alias}.source IN (${boards}) THEN ${days(BOARD_FRESH_DAYS)} ELSE ${days(FRESH_DAYS)} END, 1))`;
+  if (max > 0) return `(${alias}.closed_at IS NULL AND ${wantedSql(alias)} AND COALESCE((${age}) <= ${days(max / 24)}, 1))`;
+  return `(${alias}.closed_at IS NULL AND ${wantedSql(alias)} AND COALESCE(${age} <= CASE WHEN ${alias}.source IN (${boards}) THEN ${days(BOARD_FRESH_DAYS)} ELSE ${days(FRESH_DAYS)} END, 1))`;
 }
 
 /** Why an email about this role shouldn't go out now, or null if it's fine. */
 export function staleReason(j: JobDates, kind: "first" | "followup" = "first"): string | null {
   if (j.closed_at) return "the role is no longer listed, so it's probably filled";
+  if (isOut(j)) return "it has a word you leave out (Profile → What you look for)";
   const age = jobAgeDays(j);
   const limit = limitDays(j.source, kind);
   if (age !== null && age > limit)
@@ -124,7 +131,7 @@ export function holdStaleEmails(log: RunLogger = () => {}): number {
   const soon = new Date(Date.now() + 15 * 60_000).toISOString();
   const rows = conn
     .prepare(
-      `SELECT d.id, d.kind, d.status, d.provider, d.provider_ref, d.sent_at, j.source, j.posted_at, j.created_at, j.closed_at, c.name AS company
+      `SELECT d.id, d.kind, d.status, d.provider, d.provider_ref, d.sent_at, j.source, j.posted_at, j.created_at, j.closed_at, j.rule_score, c.name AS company
        FROM drafts d JOIN jobs j ON j.id = d.job_id JOIN companies c ON c.id = d.company_id
        WHERE d.status IN ('approved', 'scheduled') AND COALESCE(d.error, '') NOT LIKE ?`,
     )

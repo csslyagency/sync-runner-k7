@@ -10,11 +10,11 @@ import { SourceCredit } from "@/components/SourceCredit";
 import { Avatar, Card, Icon } from "@/components/ui";
 import { parseJson } from "@/lib/db";
 import { companyBundle } from "@/lib/drafts";
+import { isOut } from "@/lib/freshness";
 import { attachmentPlan } from "@/lib/resume-versions";
-import { sendingProvider, senderOptions } from "@/lib/mailer";
-import { getSettings } from "@/lib/settings";
+import { approvalSender, sendingProvider, senderOptions } from "@/lib/mailer";
 import { postLinkLabel } from "@/lib/sources";
-import { daysAgo, truncate } from "@/lib/text";
+import { daysAgo, inDays, truncate } from "@/lib/text";
 import { requireUser } from "@/lib/session";
 
 export const metadata = { title: "Startup" };
@@ -25,7 +25,6 @@ export default async function StartupPage({ params }: { params: Promise<{ id: st
   const b = companyBundle(Number(id));
   if (!b) notFound();
   const { company, jobs, people, drafts } = b;
-  const s = getSettings();
   const best = jobs[0];
   const reasons = parseJson<string[]>(best?.rule_reasons, []);
   const peopleById = new Map(people.map((p) => [p.id, p]));
@@ -150,8 +149,9 @@ export default async function StartupPage({ params }: { params: Promise<{ id: st
               ...(d.kind === "first" ? (({ label, href }) => ({ attach_label: label, attach_href: href }))(attachmentPlan(d)) : {}),
             }}
             senders={senders}
-            defaultSender={s.sender_email}
-            canCancel={sendingProvider() === "brevo"}
+            defaultSender={approvalSender() ?? ""}
+            onlySender={sendingProvider() === "gmail"}
+            canCancel={sendingProvider() === "brevo" || sendingProvider() === "gmail"}
           />
         ))}
       </section>
@@ -166,8 +166,8 @@ export default async function StartupPage({ params }: { params: Promise<{ id: st
               <h3 className="font-semibold">{j.title}</h3>
               <SourceCredit source={j.source} />
               {j.closed_at && <span className="chip border-stone-300">Closed</span>}
-              {j.posted_at && <span className="text-xs text-faint">{Math.round(daysAgo(j.posted_at) ?? 0)} days ago</span>}
-              <span className="ml-auto text-xs text-faint">fit {j.rule_score}</span>
+              {j.posted_at && <span className="text-xs text-faint">{inDays(daysAgo(j.posted_at) ?? 0)}</span>}
+              <span className="ml-auto text-xs text-faint">{isOut(j) ? "you leave this out" : `fit ${j.rule_score}`}</span>
             </div>
             <div className="mt-2 flex flex-wrap gap-1.5">
               {[j.remote, j.location, j.visa, j.experience, j.salary].filter(Boolean).map((x, i) => (

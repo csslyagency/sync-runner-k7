@@ -1,5 +1,5 @@
 import { db, now } from "../db";
-import { getText } from "../http";
+import { getText, UA } from "../http";
 import { decodeEntities, stripTags } from "../text";
 
 /**
@@ -33,7 +33,6 @@ export interface MoreResult {
   jobs: MoreJob[];
 }
 
-const UA = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Safari/537.36";
 const html = (s: string | null | undefined) => stripTags(decodeEntities(s ?? ""));
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 

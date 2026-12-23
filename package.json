@@ -8,7 +8,9 @@
     "build": "node scripts/pack-extension.mjs && next build",
     "pack-extension": "node scripts/pack-extension.mjs",
     "start": "next start -p 4930",
+    "test": "node --import tsx --import ./tests/guard.mjs --test --test-reporter=spec \"tests/*.test.ts\"",
     "typecheck": "tsc --noEmit",
+    "sources-doc": "tsx scripts/sources-doc.ts",
     "autopilot": "tsx scripts/autopilot.ts",
     "ingest": "tsx scripts/ingest.ts",
     "send": "tsx scripts/send.ts"
@@ -23,7 +25,7 @@
     "@sparticuz/chromium": "^147.0.0",
     "imapflow": "^2.12.2",
     "libsql": "^0.5.29",
-    "next": "^16.5.1",
+    "next": "^16.5.3",
     "nodemailer": "^10.6.6",
     "puppeteer-core": "^26.1.0",
     "react": "^19.3.1",

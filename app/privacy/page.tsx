@@ -5,7 +5,7 @@ export const metadata = { title: "Privacy policy" };
 
 /** Who to write to about this policy (also the support email on Google's sign-in screen). */
 const CONTACT = "cssly.agency@gmail.com";
-const UPDATED = "16 December 2026";
+const UPDATED = "23 December 2026";
 
 function Section({ title, children }: { title: string; children: React.ReactNode }) {
   return (
@@ -22,7 +22,7 @@ const List = ({ children }: { children: React.ReactNode }) => <ul className="lis
 export default function PrivacyPage() {
   return (
     <div className="min-h-screen bg-canvas">
-      <div className="mx-auto max-w-2xl px-5 py-10 sm:py-14">
+      <main className="mx-auto max-w-2xl px-5 py-10 sm:py-14">
         <div className="flex items-center justify-between gap-4">
           <Link href="/login" aria-label="ColdDoor sign-in">
             <Logo size={32} />
@@ -35,8 +35,9 @@ export default function PrivacyPage() {
         <h1 className="mt-10 text-[32px] font-semibold leading-tight tracking-tight">Privacy policy</h1>
         <p className="mt-2 text-sm text-muted">Last updated {UPDATED}</p>
         <p className="mt-6 text-[15px] leading-relaxed text-ink/80">
-          ColdDoor (colddoor.vercel.app) is a job-search tool. It finds startups that are hiring, helps you write to their founders from your own Gmail, and helps you
-          fill in job applications. It is run by its owner for a small group of people. This page says what ColdDoor keeps, why, and who else handles it.
+          ColdDoor (colddoor.vercel.app) is a tool for finding work. It finds startups that are hiring, helps you write to their founders from your own Gmail, helps you
+          fill in job applications, and helps contractors and freelancers find projects and write proposals. It is run by its owner for a small group of people. This page
+          says what ColdDoor keeps, why, and who else handles it.
         </p>
 
         <Section title="What ColdDoor keeps about you">
@@ -51,15 +52,21 @@ export default function PrivacyPage() {
               mark jobs (saved, applied, hidden).
             </li>
             <li>
-              <strong>Replies:</strong> if you connect Gmail, the sender, subject, date and reply headers of answers from people you emailed, and bounce notices. Never
-              message bodies.
+              <strong>Contractor and freelance workspaces,</strong> if you make them: your business profile and services, the listings you keep, your proposals and the
+              emails sent with them, and the clients, contacts, notes and dates you write down.
             </li>
             <li>
-              <strong>Keys you connect</strong> (Gemini, Brevo, a Gmail app password, your Apps Script link, a Telegram bot token): stored encrypted with AES-256-GCM.
+              <strong>Replies:</strong> if you connect Gmail, the sender, subject, date and reply headers of answers from people you emailed, the first lines of each
+              answer as a short preview, and bounce notices. The rest of a message is read to tell what kind of answer it is, and is not kept. In client work, reading is
+              off until you switch it on, and previews are deleted after 180 days unless you choose another time.
+            </li>
+            <li>
+              <strong>Keys you connect</strong> (Gemini, Claude, Brevo, a Gmail app password, a job-search key, your Apps Script link, a Telegram bot token): stored
+              encrypted with AES-256-GCM, and never shown again in full.
             </li>
           </List>
           <p>
-            Each person&apos;s data lives in a database of their own, and ColdDoor&apos;s pages never show it to anyone else. The owner, who runs the service, sees each
+            Each person&apos;s data lives in a database of their own (each contractor or freelance workspace too), and ColdDoor&apos;s pages never show it to anyone else. The owner, who runs the service, sees each
             account&apos;s name, email and last sign-in on the Admin page and, as the operator, has technical access to the databases; that access is used only to run
             and fix ColdDoor.
           </p>
@@ -84,7 +91,8 @@ export default function PrivacyPage() {
           <List>
             <li>
               <strong>Gmail</strong> (with a Google app password you create): ColdDoor sends the emails you approve through your Gmail, and opens your mail read-only to
-              spot replies and bounces (headers only; nothing is marked read, moved or deleted). Password-reset codes are emailed from your connected Gmail, or else from
+              spot replies and bounces (nothing is marked read, moved or deleted). It opens the messages that answer something you sent, bounce notices, and job
+              alerts if you ask it to read those. Password-reset codes are emailed from your connected Gmail, or else from
               the owner&apos;s.
             </li>
             <li>
@@ -93,7 +101,14 @@ export default function PrivacyPage() {
             </li>
             <li>
               <strong>Gemini</strong> (your own API key): your profile, the job post and company details are sent to Google&apos;s Gemini API to write emails, cover
-              letters and interview prep. On Gemini&apos;s free tier, Google may use what is sent to improve its products.
+              letters, proposals and interview prep. On Gemini&apos;s free tier, Google may use what is sent to improve its products.
+            </li>
+            <li>
+              <strong>Claude</strong> (your own API key, and only once you&apos;ve switched it on as a paid backup): the same text goes to Anthropic&apos;s API when
+              Gemini can&apos;t answer.
+            </li>
+            <li>
+              <strong>A job-search service</strong> (your own key): it receives the roles, skills and places you search for, not who you are.
             </li>
             <li>
               <strong>Brevo</strong> (your own key): sends the emails you approve.
@@ -103,8 +118,12 @@ export default function PrivacyPage() {
               token is stored encrypted; the list of companies you watch and the filters you set stay in your database.
             </li>
             <li>
-              <strong>The browser extension:</strong> works on a page only when you click it. It fills that application form from your profile and saved answers,
-              attaches your résumé and, when you say you submitted, marks the job as applied. It never submits a form for you.
+              <strong>The browser extension:</strong> works on an application page when you press Fill, or when you open a job or start your list from ColdDoor. It
+              sends ColdDoor the page&apos;s address and title and the form&apos;s questions, fills the form from your profile and saved answers and attaches your résumé.
+              Submit is yours, unless you switch on submitting by itself. For each time Submit is pressed, ColdDoor keeps the answers that went out, the site&apos;s own
+              confirmation and the page&apos;s address; what you type about gender, health and the like is kept for the next forms only with &ldquo;Remember these&rdquo;
+              ticked, and never goes to the AI. In your browser it holds a key for ColdDoor, which you can end in Settings, the list of jobs it&apos;s filling and, until the
+              browser closes, what those forms were filled with. It never holds your password or your AI keys.
             </li>
           </List>
         </Section>
@@ -136,20 +155,24 @@ export default function PrivacyPage() {
         </Section>
 
         <Section title="Cookies">
-          <p>One cookie keeps you signed in (for up to 30 days), and short-lived ones are used during Google sign-in and password resets. None are for ads or tracking.</p>
+          <p>
+            One cookie keeps you signed in (for up to 30 days), others remember which workspace you were in, and short-lived ones are used during Google sign-in and password resets. Your browser also keeps the
+            look you chose (light or dark) and whether keyboard shortcuts are on. None are for ads or tracking.
+          </p>
         </Section>
 
         <Section title="Keeping and deleting your data">
           <p>
-            Your data stays until you remove it. Disconnecting a key in Settings deletes it. To delete your whole account and its database, ask the owner or write to the
+            Your data stays until you remove it. Disconnecting a key in Settings deletes it, and so does removing a résumé, a saved answer or a draft. On the Account page you can
+            download everything ColdDoor keeps in each of your workspaces, except your keys. To delete your whole account and its databases, ask the owner or write to the
             address below; it is removed for good.
           </p>
         </Section>
 
         <Section title="Security">
           <p>
-            Passwords are hashed with scrypt, connected keys are encrypted, every page is served over HTTPS, each account has its own database, and changing your password
-            signs you out everywhere else.
+            Passwords are hashed with scrypt, connected keys are encrypted, every page is served over HTTPS and each workspace has its own database. Changing your password
+            signs you out everywhere else, and so does a button on the Account page.
           </p>
         </Section>
 
@@ -168,7 +191,7 @@ export default function PrivacyPage() {
             Back to ColdDoor
           </Link>
         </p>
-      </div>
+      </main>
     </div>
   );
 }

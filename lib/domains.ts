@@ -2,6 +2,7 @@ import dns from "node:dns/promises";
 import { db, now } from "./db";
 import { freshJobSql } from "./freshness";
 import { getText } from "./http";
+import { mayRead } from "./robots";
 import { pool, type RunLogger } from "./runner";
 import { getSettings } from "./settings";
 import { isCompanyHost } from "./text";
@@ -116,7 +117,7 @@ async function resolves(domain: string): Promise<boolean> {
 
 /** The site answers and its home page names the company (and, for a guess, says it hires). */
 async function homeNames(domain: string, name: string, { hiring = false } = {}): Promise<boolean> {
-  if (!(await resolves(domain))) return false;
+  if (!(await resolves(domain)) || !(await mayRead(`https://${domain}/`))) return false;
   const page = await getText(`https://${domain}`, { timeoutMs: 8000, maxBytes: 400_000 });
   if (!page.ok || !page.text) return false;
   // a parked or for-sale domain, or one that sends you elsewhere, isn't the company's site
@@ -156,7 +157,7 @@ export async function findDomain(c: Lookup): Promise<{ domain: string | null; ho
   if (named && (await resolves(named))) return { domain: named, how: "job links" };
   // 3. the job's page on the careers service: its header or data usually carries the company's site
   const page = c.jobs.map((j) => j.url).find((u): u is string => Boolean(u && /^https?:\/\//.test(u)));
-  if (page) {
+  if (page && (await mayRead(page))) {
     const r = await getText(page, { timeoutMs: 10_000, maxBytes: 1_500_000 });
     if (r.ok && r.text) {
       sitesIn(r.text, 2, seen);

@@ -1,5 +1,6 @@
+import { jobsInTheAir } from "./apply-attempts";
 import { db, parseJson } from "./db";
-import { maxJobAgeDays } from "./freshness";
+import { isOut, maxJobAgeDays, wantedSql } from "./freshness";
 import type { JobMark } from "./jobs";
 import { guessTimeZone } from "./mailer";
 import { getProfile } from "./profile";
@@ -8,7 +9,7 @@ import { putSetting, setting } from "./settings";
 /**
  * Today's apply list (Dashboard): the best-fit open roles to apply to on their careers pages
  * today, one per company, your saved jobs first. Picked once a day (your own day, from the
- * location on your Profile) so it doesn't reshuffle with every hourly refresh; what you apply to
+ * location on your Profile) so it doesn't reshuffle with every refresh; what you apply to
  * stays on it with a tick. "Applied today" counts every job you mark applied, on the list or not.
  */
 
@@ -51,11 +52,14 @@ export interface ApplyCounts {
 export function appliedCounts(): ApplyCounts {
   const tz = zone();
   const today = dayKey(Date.now(), tz);
-  const recent = db()
-    .prepare("SELECT applied_at FROM job_marks WHERE applied_at IS NOT NULL AND applied_at > ?")
-    .all(new Date(Date.now() - 2 * 86_400_000).toISOString()) as { applied_at: string }[];
-  const total = (db().prepare("SELECT COUNT(*) AS n FROM job_marks WHERE status IN ('applied','interview','offer','rejected')").get() as { n: number }).n;
-  return { today: recent.filter((r) => dayKey(Date.parse(r.applied_at), tz) === today).length, total };
+  const r = db()
+    .prepare(
+      `SELECT COALESCE(SUM(status IN ('applied','interview','offer','rejected')), 0) AS total,
+         json_group_array(applied_at) FILTER (WHERE applied_at > ?) AS recent FROM job_marks`,
+    )
+    .get(new Date(Date.now() - 2 * 86_400_000).toISOString()) as { total: number; recent: string };
+  const recent = JSON.parse(r.recent) as string[];
+  return { today: recent.filter((at) => dayKey(Date.parse(at), tz) === today).length, total: Number(r.total) };
 }
 
 export interface ApplyItem {
@@ -67,6 +71,8 @@ export interface ApplyItem {
   apply: string | null;
   place: string | null;
   mark: JobMark | null;
+  /** Submit was pressed for it, and nobody knows whether it arrived: not filled again until you've said */
+  open: boolean;
 }
 
 interface Stored {
@@ -83,7 +89,7 @@ function pick(n: number, except: Set<number>): number[] {
       `WITH best AS (
          SELECT j.id FROM jobs j JOIN companies c ON c.id = j.company_id LEFT JOIN job_marks m ON m.job_id = j.id
          WHERE j.closed_at IS NULL AND c.status != 'skipped'
-           AND (m.status IS NULL OR m.status = 'saved')
+           AND (m.status = 'saved' OR (m.status IS NULL AND ${wantedSql("j")}))
            AND julianday(COALESCE(j.posted_at, j.created_at)) > julianday('now', CASE WHEN m.status = 'saved' THEN '-30 days' ELSE ? END)
            AND j.company_id NOT IN (SELECT j2.company_id FROM job_marks m2 JOIN jobs j2 ON j2.id = m2.job_id WHERE m2.status IN ('applied','interview','offer','rejected'))
          ORDER BY m.status = 'saved' DESC, COALESCE(j.rule_score, 0) DESC, COALESCE(j.posted_at, j.created_at) DESC
@@ -121,11 +127,12 @@ function load(ids: number[]): ApplyItem[] {
        WHERE j.id IN (${placeholders})`,
     )
     .all(...ids) as (ApplyItem & { closed_at: string | null; age: number | null })[];
-  const byId = new Map(rows.map((r) => [r.id, r]));
+  const inTheAir = jobsInTheAir();
+  const byId = new Map(rows.map((r) => [r.id, { ...r, open: inTheAir.has(r.id) }]));
   const maxAge = maxJobAgeDays();
-  // what you applied to stays with its tick; one that went past your age limit since it was picked goes
+  // what you applied to stays with its tick; one that went past your age limit since it was picked goes, and so does one you now leave out
   const yours = (r: ApplyItem) => Boolean(r.mark && r.mark !== "saved" && r.mark !== "hidden");
-  const tooOld = (r: { age: number | null; mark: JobMark | null }) => Boolean(maxAge && r.age !== null && r.age > maxAge && r.mark !== "saved");
+  const tooOld = (r: { age: number | null; mark: JobMark | null; score: number | null }) => r.mark !== "saved" && (Boolean(maxAge && r.age !== null && r.age > maxAge) || isOut({ rule_score: r.score }));
   return ids
     .map((id) => byId.get(id))
     .filter((r): r is ApplyItem & { closed_at: string | null; age: number | null } => Boolean(r) && r!.mark !== "hidden" && (!r!.closed_at || yours(r!)) && (yours(r!) || !tooOld(r!)))
@@ -145,7 +152,7 @@ export function applyToday(): ApplyToday {
   const day = dayKey(Date.now(), zone());
   let stored = parseJson<Stored | null>(setting("apply_list"), null);
   if (!stored || stored.day !== day) {
-    stored = { day, ids: pick(target, new Set()) };
+    stored = { day, ids: pick(target, jobsInTheAir()) };
     putSetting("apply_list", JSON.stringify(stored));
   }
   return { day, target, items: load(stored.ids), counts: appliedCounts() };
@@ -155,20 +162,22 @@ export function applyToday(): ApplyToday {
 export function addToApplyToday(n = 5): number {
   const t = applyToday();
   const current = parseJson<Stored | null>(setting("apply_list"), null) ?? { day: t.day, ids: [] };
-  const more = pick(Math.max(1, Math.min(20, n)), new Set(current.ids));
+  const more = pick(Math.max(1, Math.min(20, n)), new Set([...current.ids, ...jobsInTheAir()]));
   putSetting("apply_list", JSON.stringify({ day: t.day, ids: [...current.ids, ...more] } satisfies Stored));
   return more.length;
 }
 
 /**
- * The next role on today's list that you haven't applied to (the browser extension's "Next job"),
- * skipping the ones given. Adds a few more to the list when it runs out.
+ * Roles on today's list you can apply to now: not applied to, and none that may have gone out already.
+ */
+export const toApply = (): ApplyItem[] => applyToday().items.filter((i) => Boolean(i.apply && /^https?:\/\//i.test(i.apply)) && (!i.mark || i.mark === "saved") && !i.open);
+
+/**
+ * The next of them (the browser extension's "Next job"), skipping the ones given. Adds a few more to
+ * the list when it runs out.
  */
 export function nextOnApplyList(skip: number[]): ApplyItem | null {
   const seen = new Set(skip);
-  const find = () =>
-    applyToday().items.find(
-      (i) => !seen.has(i.id) && Boolean(i.apply && /^https?:\/\//i.test(i.apply)) && !(i.mark && i.mark !== "saved"),
-    ) ?? null;
+  const find = () => toApply().find((i) => !seen.has(i.id)) ?? null;
   return find() ?? (addToApplyToday(5) > 0 ? find() : null);
 }

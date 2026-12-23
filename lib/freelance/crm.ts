@@ -1,10 +1,14 @@
 import { parseJson } from "../db";
+import type { Work } from "../workspace-types";
+import type { OpportunityClass } from "./classify";
+import { belongs, belongsWith } from "./kinds";
 import { freelanceDb } from "./schema";
 import { isStage, OPEN_STAGES, STAGES, stageLabel, type Client, type Stage } from "./stages";
 import type { Opportunity } from "./store";
+import { Told } from "../told";
 
 /**
- * The client CRM of a Freelance & Contractor workspace: one card per client or project, from the
+ * The client CRM of a contractor or freelance workspace: one card per client or project, from the
  * first look to won or lost, with what was said and agreed. Kept in the workspace's own database,
  * apart from the job search's application history. Values are only what you type: a quote stays
  * an estimate until you mark the work won with a confirmed amount.
@@ -33,7 +37,19 @@ interface Row {
   created_at: string;
   updated_at: string;
   stage_at: string;
+  work: Work | null;
+  // its listing's kind (null when it was added by hand)
+  o_class: OpportunityClass | null;
+  o_confidence: number | null;
+  o_reason: string | null;
+  o_kind_set: OpportunityClass | null;
 }
+
+/** A card with what its listing is, in one request. */
+export const LISTING_KIND = "o.class AS o_class, o.confidence AS o_confidence, o.reason AS o_reason, o.kind_set AS o_kind_set";
+const CARDS = `SELECT c.*, ${LISTING_KIND} FROM clients c LEFT JOIN opportunities o ON o.id = c.opportunity_id`;
+export const listingBelongs = (r: Pick<Row, "o_class" | "o_confidence" | "o_reason" | "o_kind_set">) =>
+  r.o_class ? belongs({ cls: r.o_class, confidence: r.o_confidence ?? 0, reason: r.o_reason ?? "", kindSet: r.o_kind_set }) : null;
 
 const fromRow = (r: Row): Client => ({
   id: r.id,
@@ -55,23 +71,24 @@ const fromRow = (r: Row): Client => ({
   createdAt: r.created_at,
   updatedAt: r.updated_at,
   stageAt: r.stage_at,
+  belongs: belongsWith(r.work, listingBelongs(r)),
 });
 
 const now = () => new Date().toISOString();
 
-export class CrmError extends Error {}
+export class CrmError extends Told {}
 
 function event(clientId: number, kind: "note" | "stage" | "proposal" | "value", body: string): void {
   freelanceDb().prepare("INSERT INTO client_events (client_id, kind, body, at) VALUES (?, ?, ?, ?)").run(clientId, kind, body.slice(0, 4000), now());
 }
 
 export function getClient(id: number): Client | null {
-  const r = freelanceDb().prepare("SELECT * FROM clients WHERE id = ?").get(id) as Row | undefined;
+  const r = freelanceDb().prepare(`${CARDS} WHERE c.id = ?`).get(id) as Row | undefined;
   return r ? fromRow(r) : null;
 }
 
 export function clientForOpportunityId(opportunityId: number): Client | null {
-  const r = freelanceDb().prepare("SELECT * FROM clients WHERE opportunity_id = ?").get(opportunityId) as Row | undefined;
+  const r = freelanceDb().prepare(`${CARDS} WHERE c.opportunity_id = ?`).get(opportunityId) as Row | undefined;
   return r ? fromRow(r) : null;
 }
 
@@ -218,6 +235,16 @@ export function updateClient(id: number, input: ClientInput): Client {
   return getClient(id)!;
 }
 
+/** You say which kind of work a card is (null: go by its listing again). Kept on its timeline. */
+export function setClientWork(id: number, work: Work | null): Client | null {
+  const c = getClient(id);
+  if (!c) return null;
+  const t = now();
+  freelanceDb().prepare("UPDATE clients SET work = ?, work_at = ?, updated_at = ? WHERE id = ?").run(work, work ? t : null, t, id);
+  event(id, "note", work ? `Marked as ${work} work` : "Kind of work: goes by its listing again");
+  return getClient(id);
+}
+
 export function addNote(id: number, note: string): void {
   const body = text(note, 4000);
   if (!body) throw new CrmError("Write something first.");
@@ -238,7 +265,7 @@ export function clientEvents(id: number): { id: number; kind: string; body: stri
 export function listClients({ archived = false }: { archived?: boolean } = {}): Client[] {
   return (
     freelanceDb()
-      .prepare(`SELECT * FROM clients WHERE ${archived ? "1" : "stage <> 'archived'"} ORDER BY stage_at DESC, id DESC LIMIT 1000`)
+      .prepare(`${CARDS} WHERE ${archived ? "1" : "c.stage <> 'archived'"} ORDER BY c.stage_at DESC, c.id DESC LIMIT 1000`)
       .all() as Row[]
   ).map(fromRow);
 }

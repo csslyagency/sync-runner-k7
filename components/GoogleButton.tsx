@@ -37,7 +37,7 @@ export function GoogleButton({ href, label = "Continue with Google", dark = true
 /** The "or" line between Google and the email form. */
 export function OrLine() {
   return (
-    <div className="flex items-center gap-3 text-[12px] font-medium uppercase tracking-wider text-white/40" aria-hidden>
+    <div className="flex items-center gap-3 text-[12px] font-medium uppercase tracking-wider text-white/65" aria-hidden>
       <span className="h-px flex-1 bg-white/12" />
       or
       <span className="h-px flex-1 bg-white/12" />

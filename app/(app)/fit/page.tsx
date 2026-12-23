@@ -6,6 +6,7 @@ import { ResumeVersions } from "@/components/ResumeVersions";
 import { TailorPreview } from "@/components/TailorPreview";
 import { UploadPdf } from "@/components/UploadPdf";
 import { PageHeader } from "@/components/ui";
+import { uploadMaxMb } from "@/lib/freelance/file-limit";
 import { aiReady } from "@/lib/ai";
 import { db } from "@/lib/db";
 import { fileExists } from "@/lib/files";
@@ -19,8 +20,11 @@ import { requireUser } from "@/lib/session";
 export const metadata = { title: "Best fit" };
 
 function Mark({ v }: { v: boolean | null }) {
-  if (v === null) return <span className="text-stone-300">—</span>;
-  return v ? <span className="text-emerald-600">✓</span> : <span className="text-faint">✗</span>;
+  return (
+    <span role="img" aria-label={v === null ? "not known" : v ? "yes" : "no"} className={v ? "text-emerald-600" : "text-faint"}>
+      {v === null ? "–" : v ? "✓" : "✗"}
+    </span>
+  );
 }
 
 export default async function FitPage() {
@@ -58,16 +62,18 @@ export default async function FitPage() {
       <PageHeader
         eyebrow="Best fit"
         title="Your LinkedIn and resume, tuned for your matches"
-        subtitle={`Built from the ${jobsRead} live openings that match you best. Everything suggested comes from your own resume; nothing is invented.`}
+        subtitle={`${jobsRead > 1 ? `Built from the ${jobsRead} live openings that match you best.` : jobsRead ? "Built from the one live opening that matches you." : "Filled in as soon as live openings match your profile."} Everything suggested comes from your own resume; nothing is invented.`}
       />
 
       <section className="grid grid-cols-1 gap-4 md:grid-cols-2">
         <UploadPdf
+          maxMb={uploadMaxMb()}
           kind="linkedin"
           label={linkedinUploaded ? "LinkedIn PDF: uploaded (upload again after you edit it)" : "Upload your LinkedIn PDF"}
           hint="On LinkedIn: your profile → Resources (or More) → Save to PDF. The app compares it with your resume and shows what to fix."
         />
         <UploadPdf
+          maxMb={uploadMaxMb()}
           kind="resume"
           label={resumeFile ? `Resume PDF: ${resumeFile}` : "Upload your resume PDF"}
           hint="Becomes the default attachment and is checked against what your matches ask for."
@@ -93,7 +99,9 @@ export default async function FitPage() {
       <section className="grid grid-cols-1 gap-6 lg:grid-cols-[minmax(0,1fr)_minmax(0,1fr)]">
         <div className="card overflow-x-auto p-5 sm:p-6">
           <h2 className="font-semibold">What your matches ask for</h2>
-          <p className="mt-1 text-xs text-muted">Share of your top {jobsRead} live openings that mention each skill, and whether your resume and LinkedIn show it.</p>
+          <p className="mt-1 text-xs text-muted">
+            {jobsRead > 1 ? `Share of your top ${jobsRead} live openings that mention each skill` : "The skills your matches mention"}, and whether your resume and LinkedIn show it.
+          </p>
           {easyWins.length > 0 && (
             <p className="mt-3 rounded-lg bg-emerald-50 p-2 text-xs text-emerald-900">
               <strong>Easy wins:</strong> on your resume but missing from LinkedIn: {easyWins.map((r) => r.keyword).join(", ")}.
@@ -109,23 +117,23 @@ export default async function FitPage() {
             <thead className="text-left text-xs uppercase tracking-wide text-muted">
               <tr>
                 <th className="py-1.5">Skill</th>
-                <th className="py-1.5 text-right">Matches</th>
-                <th className="py-1.5 text-center">Resume</th>
-                <th className="py-1.5 text-center">LinkedIn</th>
+                <th className="py-1.5 pl-3 text-right">Matches</th>
+                <th className="py-1.5 pl-3 text-center">Resume</th>
+                <th className="py-1.5 pl-3 text-center">LinkedIn</th>
               </tr>
             </thead>
             <tbody>
               {rows.slice(0, 28).map((r) => (
                 <tr key={r.keyword} className="border-t border-line">
                   <td className="py-1.5">{r.keyword}</td>
-                  <td className="py-1.5 text-right tabular-nums">
-                    <span className="mr-2 inline-block h-1.5 rounded bg-brand-200 align-middle" style={{ width: `${Math.max(4, r.share)}px` }} />
+                  <td className="whitespace-nowrap py-1.5 pl-3 text-right tabular-nums">
+                    <span className="mr-2 hidden h-1.5 rounded bg-brand-200 align-middle sm:inline-block" style={{ width: `${Math.max(4, r.share)}px` }} />
                     {r.share}%
                   </td>
-                  <td className="py-1.5 text-center">
+                  <td className="py-1.5 pl-3 text-center">
                     <Mark v={r.onResume} />
                   </td>
-                  <td className="py-1.5 text-center">
+                  <td className="py-1.5 pl-3 text-center">
                     <Mark v={r.onLinkedIn} />
                   </td>
                 </tr>
@@ -166,7 +174,7 @@ export default async function FitPage() {
             Attachment settings
           </Link>
         </div>
-        <ResumeVersions cards={versionCards} />
+        <ResumeVersions maxMb={uploadMaxMb()} cards={versionCards} />
       </section>
 
       <section className="card space-y-4 p-5 sm:p-6">

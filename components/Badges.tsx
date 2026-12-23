@@ -30,8 +30,10 @@ const STATUS: Record<DraftStatus, { cls: string; label: string }> = {
   closed: { cls: "bg-stone-100 text-stone-500 border-stone-200", label: "Closed" },
 };
 
-export function StatusPill({ status }: { status: DraftStatus }) {
-  const s = STATUS[status] ?? STATUS.draft;
+const UNSURE = { cls: "bg-amber-50 text-amber-800 border-amber-200", label: "Not sure it went out" };
+
+export function StatusPill({ status, unsure = false }: { status: DraftStatus; unsure?: boolean }) {
+  const s = unsure ? UNSURE : (STATUS[status] ?? STATUS.draft);
   return <span className={`chip ${s.cls}`}>{s.label}</span>;
 }
 

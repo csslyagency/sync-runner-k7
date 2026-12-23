@@ -1,4 +1,5 @@
-import { NextResponse } from "next/server";
+import { after, NextResponse } from "next/server";
+import { cronAllowed } from "@/lib/cron-key";
 
 export const dynamic = "force-dynamic";
 export const maxDuration = 300;
@@ -8,11 +9,11 @@ export const maxDuration = 300;
  * follow-ups are written, approved and handed to each person's Google sender even when no
  * computer is on. Only Vercel's scheduler can call it: it sends `Authorization: Bearer $CRON_SECRET`.
  * With accounts it runs every active person's autopilot, each in their own database; anyone whose
- * autopilot already ran in the last 2 hours (an hourly refresh) is skipped.
+ * autopilot already ran in the last 2 hours (an hourly refresh) is skipped. It's also the one clock
+ * that isn't GitHub's, so it's the one that notices when the job search itself has stopped.
  */
 export async function GET(req: Request) {
-  const secret = process.env.CRON_SECRET;
-  if (!secret || req.headers.get("authorization") !== `Bearer ${secret}`) return new NextResponse("Unauthorized", { status: 401 });
+  if (!cronAllowed(req)) return new NextResponse("Unauthorized", { status: 401 });
   const force = new URL(req.url).searchParams.get("force") === "1";
   const { db } = await import("@/lib/db");
   const { startRun } = await import("@/lib/runner");
@@ -34,10 +35,14 @@ export async function GET(req: Request) {
   if (!multiUser()) return NextResponse.json({ ok: true, ...once() });
 
   const { listUsers, tenantOf } = await import("@/lib/accounts");
+  const { tellIfStale } = await import("@/lib/alerts");
+  const { keepBlockedDomains } = await import("@/lib/settings");
+  keepBlockedDomains(); // the scheduled runs elsewhere follow the same rule
   const results: Record<string, unknown> = {};
   for (const u of listUsers().filter((x) => x.status === "active")) {
     try {
       results[`user ${u.id}`] = runAs(tenantOf(u), once);
+      after(() => runAs(tenantOf(u), tellIfStale).then(() => undefined, () => undefined));
     } catch (err) {
       results[`user ${u.id}`] = { error: err instanceof Error ? err.message : String(err) };
     }
