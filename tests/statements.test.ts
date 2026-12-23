@@ -4,9 +4,10 @@ import { madeUpPerson, throwawayAccounts } from "./helpers";
 
 /**
  * A question asked before is kept and asked again with other values. With a database file the driver
- * then answers .get() for the values before, when the last one was .all(), .run() or .iterate():
- * for one account's number with another account's row. Every way of asking after every other way,
- * on every kind of connection the app has.
+ * then answers .get() for the values before, when the last one was .all(), .run() or .iterate(): for
+ * one account's number with another account's row. After a question that was refused it's refused
+ * again, whatever it asks. Every way of asking after every other way, on every kind of connection
+ * the app has.
  */
 
 const dir = throwawayAccounts();
@@ -29,6 +30,15 @@ function everyWay(conn: Conn, what: string) {
       const writes = `UPDATE zz_tried SET n = n + 1 WHERE id = ? /* ${first} ${then} */`;
       for (const [way, id] of [[first, 1], [then, 2], [then, 3]] as const) ask(writes, way, id);
       assert.deepEqual(((conn.prepare("SELECT n FROM zz_tried ORDER BY id") as Asked).all() as { n: number }[]).map((r) => r.n), [1, 1, 1], `${label}, writing`);
+
+      // the first is refused (there's a 1 already); what's asked next isn't
+      const adds = `INSERT INTO zz_tried (id) VALUES (?) RETURNING id /* ${first} ${then} */`;
+      const add = (way: (typeof WAYS)[number], id: number) => ask(adds, way, id);
+      assert.throws(() => add(first, 1), /UNIQUE/, `${label}, refused`);
+      add(then, 4);
+      assert.throws(() => add(then, 4), /UNIQUE/, `${label}, refused`);
+      add(then, 5);
+      assert.deepEqual(((conn.prepare("SELECT id FROM zz_tried ORDER BY id") as Asked).all() as { id: number }[]).map((r) => r.id), [1, 2, 3, 4, 5], `${label}, after a refusal`);
     }
   }
 }

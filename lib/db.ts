@@ -443,8 +443,9 @@ function keeper<T>(on: boolean) {
 /**
  * With a database file the driver gives a statement its new values before putting it back to the
  * start. .all(), .run() and .iterate() cope with that; .get() after one of them answers for the
- * values before, so for somebody else's row (tests/statements.test.ts). From then on .get() has a
- * statement of its own. A database far away gets the values with every question: nothing to do there.
+ * values before, so for somebody else's row, and after a question that was refused it's refused the
+ * same way again (tests/statements.test.ts). From then on .get() has a statement of its own, a new one
+ * after each refusal. A database far away gets the values with every question: nothing to do there.
  */
 function getApart(conn: Conn): Conn {
   type Ways = Record<string, ((...values: unknown[]) => unknown) | undefined>;
@@ -458,7 +459,16 @@ function getApart(conn: Conn): Conn {
       if (ask) stmt[way] = (...values) => ((used = true), ask(...values));
     }
     const get = stmt.get?.bind(stmt);
-    if (get) stmt.get = (...values) => (used ? (own ??= prepare(sql)).get!(...values) : get(...values));
+    if (get)
+      stmt.get = (...values) => {
+        try {
+          return used ? (own ??= prepare(sql)).get!(...values) : get(...values);
+        } catch (e) {
+          used = true;
+          own = undefined;
+          throw e;
+        }
+      };
     return stmt;
   };
   return conn;
