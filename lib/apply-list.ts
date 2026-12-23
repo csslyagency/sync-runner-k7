@@ -52,11 +52,14 @@ export interface ApplyCounts {
 export function appliedCounts(): ApplyCounts {
   const tz = zone();
   const today = dayKey(Date.now(), tz);
-  const recent = db()
-    .prepare("SELECT applied_at FROM job_marks WHERE applied_at IS NOT NULL AND applied_at > ?")
-    .all(new Date(Date.now() - 2 * 86_400_000).toISOString()) as { applied_at: string }[];
-  const total = (db().prepare("SELECT COUNT(*) AS n FROM job_marks WHERE status IN ('applied','interview','offer','rejected')").get() as { n: number }).n;
-  return { today: recent.filter((r) => dayKey(Date.parse(r.applied_at), tz) === today).length, total };
+  const r = db()
+    .prepare(
+      `SELECT COALESCE(SUM(status IN ('applied','interview','offer','rejected')), 0) AS total,
+         json_group_array(applied_at) FILTER (WHERE applied_at > ?) AS recent FROM job_marks`,
+    )
+    .get(new Date(Date.now() - 2 * 86_400_000).toISOString()) as { total: number; recent: string };
+  const recent = JSON.parse(r.recent) as string[];
+  return { today: recent.filter((at) => dayKey(Date.parse(at), tz) === today).length, total: Number(r.total) };
 }
 
 export interface ApplyItem {

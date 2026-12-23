@@ -82,20 +82,48 @@ export function monthSpend(provider: AiProvider): AiSpend {
   return spendWhere(provider, "created_at >= ?", `${new Date().toISOString().slice(0, 7)}-01`);
 }
 
-/** This calendar month's calls by what they were for, the most used first. */
-export function monthByPurpose(provider: AiProvider): (AiSpend & { purpose: string })[] {
+export interface AiSpendView {
+  /** the last 24 hours */
+  day: AiSpend;
+  /** this calendar month (UTC), and what it was for, the most used first */
+  month: AiSpend;
+  purposes: (AiSpend & { purpose: string })[];
+}
+
+/** Everything Settings shows about what the AI was used for, in one question (the checks before a call ask their own). */
+export function aiSpendView(): Record<AiProvider, AiSpendView> {
+  const month = `${new Date().toISOString().slice(0, 7)}-01`;
+  const day = new Date(Date.now() - 86_400_000).toISOString();
+  const empty = (): AiSpendView => ({ day: { ...NONE }, month: { ...NONE }, purposes: [] });
+  const out: Record<AiProvider, AiSpendView> = { gemini: empty(), claude: empty() };
   try {
     const rows = db()
       .prepare(
-        `SELECT COALESCE(purpose, 'writing') AS purpose, COUNT(*) AS calls, COALESCE(SUM(usd), 0) AS usd,
+        `SELECT provider, COALESCE(purpose, 'writing') AS purpose, created_at >= ? AS in_month, created_at > ? AS in_day, COUNT(*) AS calls, COALESCE(SUM(usd), 0) AS usd,
                 COALESCE(SUM(input_tokens + output_tokens + cache_write_tokens + cache_read_tokens), 0) AS tokens
-         FROM ai_usage WHERE provider = ? AND created_at >= ? GROUP BY 1 ORDER BY 2 DESC LIMIT 20`,
+         FROM ai_usage WHERE created_at >= ? GROUP BY 1, 2, 3, 4`,
       )
-      .all(provider, `${new Date().toISOString().slice(0, 7)}-01`) as { purpose: string; calls: number; usd: number; tokens: number }[];
-    return rows.map((r) => ({ purpose: r.purpose, calls: Number(r.calls), usd: Number(r.usd), tokens: Number(r.tokens) }));
+      .all(month, day, month < day ? month : day) as { provider: AiProvider; purpose: string; in_month: number; in_day: number; calls: number; usd: number; tokens: number }[];
+    const add = (to: AiSpend, r: { calls: number; usd: number; tokens: number }) => {
+      to.calls += Number(r.calls);
+      to.usd += Number(r.usd);
+      to.tokens += Number(r.tokens);
+    };
+    for (const r of rows) {
+      const v = out[r.provider];
+      if (!v) continue;
+      if (Number(r.in_day)) add(v.day, r);
+      if (!Number(r.in_month)) continue;
+      add(v.month, r);
+      let p = v.purposes.find((x) => x.purpose === r.purpose);
+      if (!p) v.purposes.push((p = { purpose: r.purpose, ...NONE }));
+      add(p, r);
+    }
+    for (const v of Object.values(out)) v.purposes = v.purposes.sort((a, b) => b.calls - a.calls).slice(0, 20);
   } catch {
-    return [];
+    // no usage table yet
   }
+  return out;
 }
 
 export interface AiUseRow {

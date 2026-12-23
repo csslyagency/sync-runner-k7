@@ -71,12 +71,11 @@ export function dayBounds(t = Date.now()): { start: string; end: string } {
   return { start: new Date(s).toISOString(), end: new Date(s + DAY).toISOString() };
 }
 
-/** When the current sender first sent (Gmail warms up on its own, from its first email). */
+/** When the current sender first sent (Gmail warms up on its own, from its first email), as part of a question about drafts. */
+const firstSendSql = (gmail: boolean) => `MIN(CASE WHEN status IN ${SENT_LIKE}${gmail ? " AND provider = 'gmail'" : ""} THEN sent_at END)`;
+
 function firstSendMs(): number | null {
-  const gmail = getSettings().send_via === "gmail";
-  const r = db()
-    .prepare(`SELECT MIN(sent_at) AS t FROM drafts WHERE status IN ${SENT_LIKE} AND sent_at IS NOT NULL${gmail ? " AND provider = 'gmail'" : ""}`)
-    .get() as { t: string | null };
+  const r = db().prepare(`SELECT ${firstSendSql(getSettings().send_via === "gmail")} AS t FROM drafts`).get() as { t: string | null };
   return r.t ? Date.parse(r.t) : null;
 }
 
@@ -127,9 +126,16 @@ export function gmailSendTimes(since: number): number[] {
 
 export function dailyAllowance(): { cap: number; used: number; left: number; warming: boolean } {
   const s = getSettings();
-  const cap = capForDay(s, utcDayStart(Date.now()), firstSendMs());
+  const t = Date.now();
+  const gmail = s.send_via === "gmail";
   // Gmail counts any 24 hours, not a calendar day (support.google.com/mail/answer/22839)
-  const used = s.send_via === "gmail" ? sentInLast24h() : sentToday();
+  const { start, end } = dayBounds(t);
+  const window = gmail ? "sent_at > ? AND sent_at <= ?" : "sent_at >= ? AND sent_at < ?";
+  const r = db()
+    .prepare(`SELECT ${firstSendSql(gmail)} AS began, COALESCE(SUM(${COUNTED} AND ${window}), 0) AS n FROM drafts`)
+    .get(...(gmail ? [new Date(t - DAY).toISOString(), new Date(t).toISOString()] : [start, end])) as { began: string | null; n: number };
+  const cap = capForDay(s, utcDayStart(t), r.began ? Date.parse(r.began) : null);
+  const used = Number(r.n) + (gmail ? elsewhereFromGmail(t - DAY, t).length : 0);
   return { cap, used, left: Math.max(0, cap - used), warming: s.warmup && cap < sendCeiling(s) };
 }
 

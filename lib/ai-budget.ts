@@ -25,11 +25,12 @@ export interface GeminiMoney {
   month: { spent: number; limit: number };
 }
 
-export function geminiMoney(): GeminiMoney {
+/** `spent`: what a page has already read; before a call it's asked anew. */
+export function geminiMoney(spent = { day: aiSpend("gemini", 1), month: monthSpend("gemini") }): GeminiMoney {
   const s = getSettings();
   return {
-    day: { spent: aiSpend("gemini", 1).usd, limit: limit(s.gemini_daily_usd, GEMINI_DAY_MAX) },
-    month: { spent: monthSpend("gemini").usd, limit: limit(s.gemini_monthly_usd, GEMINI_MONTH_MAX) },
+    day: { spent: spent.day.usd, limit: limit(s.gemini_daily_usd, GEMINI_DAY_MAX) },
+    month: { spent: spent.month.usd, limit: limit(s.gemini_monthly_usd, GEMINI_MONTH_MAX) },
   };
 }
 

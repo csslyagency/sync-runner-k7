@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "@/components/Link";
-import { useState, useTransition } from "react";
+import { memo, useState, useTransition } from "react";
 import { useInBrowser } from "./useInBrowser";
 import {
   bulkDraftAction,
@@ -58,7 +58,7 @@ function when(iso: string | null): string {
   return sameDay ? d.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }) : d.toLocaleString([], { weekday: "short", day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });
 }
 
-export function DraftCard({
+export const DraftCard = memo(function DraftCard({
   draft,
   senders = [],
   defaultSender = "",
@@ -78,7 +78,7 @@ export function DraftCard({
   aiOn?: boolean;
   selectable?: boolean;
   selected?: boolean;
-  onSelect?: (checked: boolean) => void;
+  onSelect?: (id: number, checked: boolean) => void;
 }) {
   const [subject, setSubject] = useState(draft.subject);
   const [body, setBody] = useState(draft.body);
@@ -117,7 +117,7 @@ export function DraftCard({
     <article className={`card card-lift p-4 sm:p-5 ${selected ? "ring-2 ring-brand-500" : ""}`}>
       <div className="flex flex-wrap items-center gap-2">
         {selectable && !unsure && (
-          <input type="checkbox" className="h-4 w-4 accent-[#5b42f3]" checked={selected} onChange={(e) => onSelect?.(e.target.checked)} aria-label="Select email" />
+          <input type="checkbox" className="h-4 w-4 accent-[#5b42f3]" checked={selected} onChange={(e) => onSelect?.(draft.id, e.target.checked)} aria-label="Select email" />
         )}
         <Avatar name={draft.company_name} size={28} />
         <Link href={`/startups/${draft.company_id}`} className="font-semibold tracking-tight hover:text-brand-700">
@@ -151,16 +151,17 @@ export function DraftCard({
       </div>
 
       <div className="mt-3 grid grid-cols-1 gap-2">
-        <div className="grid grid-cols-[3.5rem_1fr] items-center gap-2">
+        <label className="grid grid-cols-[3.5rem_1fr] items-center gap-2">
           <span className="text-xs font-semibold text-muted">To</span>
           <input className="input" value={to} onChange={(e) => setTo(e.target.value)} disabled={!editable} placeholder="founder@company.com" />
-        </div>
+        </label>
         {(senders.length > 0 || draft.sender_email) && (
           <div className="grid grid-cols-[3.5rem_1fr] items-center gap-2">
             <span className="inline-flex items-center gap-1 text-xs font-semibold text-muted">From{busy("sender") && <Spinner className="text-brand-600" />}</span>
             {editable && senders.length > 0 && !onlySender ? (
               <select
                 className="input"
+                aria-label="From"
                 value={senders.includes(from) ? from : ""}
                 disabled={pending}
                 onChange={(e) => run("sender", () => setDraftSenderAction(draft.id, e.target.value === defaultSender ? "" : e.target.value), "Sender changed")}
@@ -178,10 +179,10 @@ export function DraftCard({
             )}
           </div>
         )}
-        <div className="grid grid-cols-[3.5rem_1fr] items-center gap-2">
+        <label className="grid grid-cols-[3.5rem_1fr] items-center gap-2">
           <span className="text-xs font-semibold text-muted">Subject</span>
           <input className="input font-medium" value={subject} onChange={(e) => setSubject(e.target.value)} disabled={!editable} />
-        </div>
+        </label>
         <textarea
           className="input min-h-[16rem] leading-relaxed sm:min-h-[14rem]"
           value={body}
@@ -422,4 +423,4 @@ export function DraftCard({
       </div>
     </article>
   );
-}
+});

@@ -4,6 +4,7 @@ import { checkDeliveryAction, checkRepliesAction, lookForSentAction, rewriteTemp
 import { gmailReady } from "@/lib/gmail";
 import { gasReady, gasSyncDue, syncGoogle } from "@/lib/gas";
 import { ServerButton } from "@/components/Connections";
+import { FilterForm } from "@/components/FilterForm";
 import { AutopilotSwitch } from "@/components/AutopilotSwitch";
 import { chromeStatus } from "@/lib/secrets";
 import { deliveryDue, syncDeliveries } from "@/lib/delivery";
@@ -11,7 +12,7 @@ import { OutboxList } from "@/components/OutboxList";
 import { RunButton } from "@/components/RunButton";
 import { EmptyState, Icon, PageHeader, Pills } from "@/components/ui";
 import { approvalSender, dailyAllowance, sendBlockers, sendingProvider, senderOptions } from "@/lib/mailer";
-import { dueFollowups, HISTORY_PAGE, outbox, outboxCounts, settleScheduled, type OutboxTab } from "@/lib/queries";
+import { dueFollowups, HISTORY_PAGE, outbox, outboxCounts, outboxIds, settleScheduled, type OutboxTab } from "@/lib/queries";
 import { isRunning } from "@/lib/runner";
 import { settleDue, settleUnsure } from "@/lib/send-state";
 import { getSettings } from "@/lib/settings";
@@ -31,7 +32,7 @@ const TABS: { key: OutboxTab; label: string }[] = [
   { key: "skipped", label: "Skipped" },
 ];
 
-export default async function Outbox({ searchParams }: { searchParams: Promise<{ tab?: string; show?: string }> }) {
+export default async function Outbox({ searchParams }: { searchParams: Promise<{ tab?: string; show?: string; q?: string }> }) {
   await requireUser(); // this person's own data only
   const sp = await searchParams;
   const tab = (TABS.find((t) => t.key === sp.tab)?.key ?? "drafts") as OutboxTab;
@@ -43,8 +44,12 @@ export default async function Outbox({ searchParams }: { searchParams: Promise<{
     counts = outboxCounts(due.length);
   }
   const show = Math.max(HISTORY_PAGE, Math.round(Number(sp.show)) || 0);
-  const drafts = outbox(tab, due, show);
-  const older = (tab === "sent" || tab === "skipped") && drafts.length >= show ? Math.max(0, counts[tab] - drafts.length) : 0;
+  const q = String(sp.q ?? "").trim().slice(0, 100);
+  const drafts = outbox(tab, due, show, q);
+  const ticks = tab !== "sent" && tab !== "scheduled"; // what has gone, or is planned, isn't ticked
+  // more than the page shows: "Select all" reaches those further down too
+  const every = drafts.length >= show && (ticks || q) ? outboxIds(tab, due, q) : null;
+  const more = drafts.length >= show ? Math.max(0, (every?.total ?? counts[tab]) - drafts.length) : 0;
   const provider = sendingProvider();
   // what Brevo knows about sent emails (delivered, bounced…), at most every 10 minutes, after the page is sent
   if (provider === "brevo" && deliveryDue()) after(() => syncDeliveries().then(() => undefined, () => undefined));
@@ -73,7 +78,7 @@ export default async function Outbox({ searchParams }: { searchParams: Promise<{
       />
 
       <section className="card overflow-hidden">
-        <div className="grid grid-cols-1 gap-4 p-5 md:grid-cols-[1fr_auto] md:items-center">
+        <div className="grid grid-cols-1 gap-5 p-5 md:grid-cols-[1fr_19.5rem] md:items-start">
           <div className="min-w-0">
             <div className="flex flex-wrap items-center gap-2">
               <span
@@ -130,8 +135,8 @@ export default async function Outbox({ searchParams }: { searchParams: Promise<{
               </ul>
             )}
           </div>
-          <div className="flex flex-col gap-2 sm:flex-row md:flex-col md:items-stretch">
-            <div className="rounded-xl border border-line bg-canvas/60 p-3">
+          <div className="grid gap-2 sm:grid-cols-2 md:grid-cols-1">
+            <div className="rounded-xl border border-line bg-canvas/60 p-3 sm:col-span-2 md:col-span-1">
               <AutopilotSwitch state={chromeStatus().autopilot} />
             </div>
             <RunButton
@@ -139,7 +144,7 @@ export default async function Outbox({ searchParams }: { searchParams: Promise<{
               label={sendLabel}
               busyLabel={plans ? "Scheduling…" : "Sending…"}
               primary
-              stretch
+              block
               icon={<Icon name="send" />}
               disabled={!provider || blockers.length > 0 || counts.approved === 0 || sending}
               confirmText={
@@ -158,17 +163,17 @@ export default async function Outbox({ searchParams }: { searchParams: Promise<{
             {templates > 0 && (
               <RunButton
                 action={rewriteTemplateDraftsAction}
-                label={`Rewrite ${templates} template draft${templates === 1 ? "" : "s"} with Gemini`}
+                label={`Rewrite ${templates} template${templates === 1 ? "" : "s"} with Gemini`}
                 busyLabel="Rewriting with Gemini…"
                 icon={<Icon name="sparkles" />}
-                stretch
+                block
                 title="Writes each waiting template draft again with Gemini; the founder, sender and resume stay the same"
               />
             )}
-            <RunButton action={tailorAllAction} label="Tailor all resumes" busyLabel="Printing resumes…" icon={<Icon name="file" />} stretch />
-            {provider === "brevo" && <ServerButton action={checkDeliveryAction} label="Check delivery" busy="Asking Brevo…" className="btn btn-ghost" />}
-            {gmailReady() && <ServerButton action={checkRepliesAction} label="Check replies" busy="Reading Gmail…" className="btn btn-ghost" />}
-            <a className="btn btn-ghost" href="/api/export?type=drafts">
+            <RunButton action={tailorAllAction} label="Tailor all resumes" busyLabel="Printing resumes…" icon={<Icon name="file" />} block />
+            {provider === "brevo" && <ServerButton action={checkDeliveryAction} label="Check delivery" busy="Asking Brevo…" className="btn w-full" />}
+            {gmailReady() && <ServerButton action={checkRepliesAction} label="Check replies" busy="Reading Gmail…" className="btn w-full" />}
+            <a className="btn w-full" href="/api/export?type=drafts">
               Export CSV
             </a>
           </div>
@@ -176,6 +181,23 @@ export default async function Outbox({ searchParams }: { searchParams: Promise<{
       </section>
 
       <Pills items={TABS.map((t) => ({ key: t.key, label: t.label, href: `/outbox?tab=${t.key}`, count: counts[t.key] }))} active={tab} />
+
+      {(counts[tab] > 10 || q) && (
+        <FilterForm action="/outbox" now={{ q }} className="flex gap-2">
+          <input type="hidden" name="tab" value={tab} />
+          <label className="relative min-w-0 flex-1 sm:max-w-md">
+            <span className="sr-only">Find an email</span>
+            <Icon name="search" className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-faint" />
+            <input name="q" type="search" defaultValue={q} placeholder="Company, person, address or subject" className="input pl-9" maxLength={100} />
+          </label>
+          <button className="btn">Find</button>
+          {q && (
+            <Link href={`/outbox?tab=${tab}`} className="btn btn-ghost">
+              Clear
+            </Link>
+          )}
+        </FilterForm>
+      )}
 
       {counts.unsure > 0 && tab === "drafts" && (
         <section className="card border-amber-200 bg-amber-50 p-4 text-sm text-amber-900 sm:flex sm:items-center sm:justify-between sm:gap-4">
@@ -209,8 +231,10 @@ export default async function Outbox({ searchParams }: { searchParams: Promise<{
       )}
 
       {drafts.length === 0 ? (
-        <EmptyState icon="mail" title={tab === "drafts" ? "Nothing to review" : "Nothing here"}>
-          {tab === "drafts" ? (
+        <EmptyState icon="mail" title={q ? "Nothing like that here" : tab === "drafts" ? "Nothing to review" : "Nothing here"}>
+          {q ? (
+            `No email in this tab has "${q}" in its company, person, address or subject.`
+          ) : tab === "drafts" ? (
             <>
               <Link className="font-medium text-brand-600 hover:underline" href="/">
                 Write emails from your matches
@@ -222,12 +246,12 @@ export default async function Outbox({ searchParams }: { searchParams: Promise<{
           ) : null}
         </EmptyState>
       ) : (
-        <OutboxList drafts={drafts} senders={senders} defaultSender={sender} onlySender={provider === "gmail"} tab={tab} canCancel={plans} aiOn={aiOn} />
+        <OutboxList drafts={drafts} senders={senders} defaultSender={sender} onlySender={provider === "gmail"} tab={tab} canCancel={plans} aiOn={aiOn} everyId={ticks && more > 0 ? every!.ids : null} />
       )}
-      {older > 0 && (
+      {more > 0 && (
         <div className="text-center">
-          <Link href={`/outbox?tab=${tab}&show=${show + HISTORY_PAGE}`} scroll={false} className="btn">
-            Show {Math.min(HISTORY_PAGE, older)} more ({older} older)
+          <Link href={`/outbox?tab=${tab}${q ? `&q=${encodeURIComponent(q)}` : ""}&show=${show + HISTORY_PAGE}`} scroll={false} className="btn">
+            Show {Math.min(HISTORY_PAGE, more)} more ({more.toLocaleString("en")} {tab === "sent" || tab === "skipped" ? "older" : "further down"})
           </Link>
         </div>
       )}

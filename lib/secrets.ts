@@ -177,10 +177,15 @@ export function chromeStatus(): {
   unreadReplies: number;
 } {
   const rows = settingRows();
-  const n = db().prepare(`SELECT COALESCE(SUM(${draftSql().toReview}), 0) AS review, COALESCE(SUM(status = 'scheduled'), 0) AS scheduled FROM drafts`).get() as {
-    review: number;
-    scheduled: number;
-  };
+  // the job search's own counts; client work has none of these emails, and its menu counts its own answers
+  const n = currentTenant()?.workspace
+    ? { review: 0, scheduled: 0, unread: 0 }
+    : (db()
+        .prepare(
+          `SELECT COALESCE(SUM(${draftSql().toReview}), 0) AS review, COALESCE(SUM(status = 'scheduled'), 0) AS scheduled,
+             COALESCE(SUM(reply_at IS NOT NULL AND reply_seen_at IS NULL), 0) AS unread FROM drafts`,
+        )
+        .get() as { review: number; scheduled: number; unread: number });
   return {
     gemini: (envAllowed() && Boolean(process.env.GEMINI_API_KEY?.trim())) || rows.has("secret:gemini_api_key"),
     brevo: (envAllowed() && Boolean(process.env.BREVO_API_KEY?.trim())) || rows.has("secret:brevo_api_key"),
@@ -190,13 +195,7 @@ export function chromeStatus(): {
         : { via: "brevo", ok: (envAllowed() && Boolean(process.env.BREVO_API_KEY?.trim())) || rows.has("secret:brevo_api_key") },
     toReview: Number(n.review),
     aiProblem: aiProblem(rows),
-    unreadReplies: (() => {
-      try {
-        return Number((db().prepare("SELECT COUNT(*) AS n FROM drafts WHERE reply_at IS NOT NULL AND reply_seen_at IS NULL").get() as { n: number }).n);
-      } catch {
-        return 0; // before the reply columns exist
-      }
-    })(),
+    unreadReplies: Number(n.unread),
     autopilot: {
       auto: rows.get("send_mode") === "auto",
       paused: rows.get("automation_paused") === "true",

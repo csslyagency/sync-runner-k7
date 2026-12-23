@@ -80,7 +80,7 @@ export function ServerButton({
   const [pending, start] = useTransition();
   const [note, setNote] = useState<string | null>(null);
   return (
-    <span className="inline-flex flex-col items-start gap-1">
+    <span className={`${className.includes("w-full") ? "flex w-full" : "inline-flex"} flex-col items-start gap-1`}>
       <button
         type="button"
         className={className}

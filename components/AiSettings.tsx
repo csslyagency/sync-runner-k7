@@ -1,7 +1,7 @@
-import type { ReactNode } from "react";
+import { cache, type ReactNode } from "react";
 import { GEMINI_DAY_MAX, GEMINI_MONTH_MAX } from "@/lib/ai-budget";
 import { aiChanges, claudeView, geminiView } from "@/lib/ai-settings";
-import { aiFailing, type AiHealth } from "@/lib/ai-usage";
+import { aiFailing, aiSpendView, type AiHealth } from "@/lib/ai-usage";
 import { CLAUDE_LIMIT_MAX, CLAUDE_MONTHLY_MAX } from "@/lib/claude";
 import { ClaudeForm, ConnectClaudeForm, DisconnectAiButton, GeminiPlanForm, TestAiButton } from "./AiForms";
 import { ConnectKeyForm, LocalTime } from "./Connections";
@@ -13,6 +13,9 @@ import { Card, Dot, Icon, Meter } from "./ui";
  * plan, limits, models and what it has done) and Claude as its paid backup. It shows and changes the
  * account or workspace you're in, and no other.
  */
+
+/** Read once for both cards. */
+const spent = cache(aiSpendView);
 
 const tokens = (n: number) => (n >= 1e6 ? `${(n / 1e6).toFixed(1)}M tokens` : n >= 1e3 ? `${Math.round(n / 1e3)}k tokens` : `${n} tokens`);
 const usd = (n: number) => `$${n > 0 && n < 0.1 ? n.toFixed(3) : n.toFixed(2)}`;
@@ -102,12 +105,12 @@ function Steps({ steps }: { steps: ReactNode[] }) {
   );
 }
 
-function GeminiCard({ does }: { does: string }) {
-  const g = geminiView();
+function GeminiCard({ does, tall }: { does: string; tall: boolean }) {
+  const g = geminiView(spent().gemini);
   const paid = g.paid;
   const total = g.purposes.reduce((n, p) => n + p.calls, 0);
   return (
-    <Card className="p-5 sm:p-6">
+    <Card className={`p-5 sm:p-6 ${tall ? "lg:row-span-2" : ""}`}>
       <Head tone="from-sky-500 to-indigo-600 shadow-indigo-500/20" title="Google Gemini" ok={g.on} status={g.on ? `Connected, ${paid ? "paid" : "free"} plan` : "Not connected"}>
         {does}
       </Head>
@@ -226,7 +229,7 @@ function GeminiCard({ does }: { does: string }) {
 }
 
 function ClaudeCard() {
-  const c = claudeView();
+  const c = claudeView(spent().claude);
   return (
     <Card className="p-5 sm:p-6">
       <Head tone="from-amber-500 to-orange-600 shadow-orange-500/20" title="Claude (backup)" ok={c.on && c.backup} status={c.on ? (c.backup ? "Ready to step in" : "Connected, switched off") : "Not connected (optional)"}>
@@ -312,11 +315,13 @@ function Changes() {
 }
 
 /** Both cards and their history, for a two-column grid. `does`: what Gemini writes here. */
-export function AiSettings({ does }: { does: string }) {
+/** Two cards for a grid of two columns. A third one (children) goes under Claude's, beside Gemini's tall one. */
+export function AiSettings({ does, children }: { does: string; children?: ReactNode }) {
   return (
     <>
-      <GeminiCard does={does} />
+      <GeminiCard does={does} tall={Boolean(children)} />
       <ClaudeCard />
+      {children}
       <Changes />
     </>
   );

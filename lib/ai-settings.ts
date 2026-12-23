@@ -2,8 +2,8 @@ import { revalidatePath } from "next/cache";
 import { explainKeyError, FREE_MODELS, forgetQuotas, geminiTier, listModelsFor, quotaState, testClaude, testGemini } from "./ai";
 import { GEMINI_DAY_MAX, GEMINI_DAY_START, GEMINI_MONTH_MAX, geminiMoney, type GeminiMoney } from "./ai-budget";
 import { answersReused } from "./ai-cache";
-import { aiHealth, aiSpend, monthByPurpose, monthSpend, noteAiChange, recentAiChanges, type AiHealth, type AiSpend } from "./ai-usage";
-import { checkClaudeKey, CLAUDE_LIMIT_MAX, CLAUDE_MODELS, CLAUDE_MONTHLY_MAX, claudeKeyModels, claudeLimit, claudeMonthlyLimit, claudeSpend, recentClaudeUse, type ClaudeUse } from "./claude";
+import { aiHealth, aiSpendView, noteAiChange, recentAiChanges, type AiHealth, type AiSpend } from "./ai-usage";
+import { checkClaudeKey, CLAUDE_LIMIT_MAX, CLAUDE_MODELS, CLAUDE_MONTHLY_MAX, claudeKeyModels, claudeLimit, claudeMonthlyLimit, recentClaudeUse, type ClaudeUse } from "./claude";
 import { parseJson } from "./db";
 import { centsAnEmail, geminiChoices, geminiModel, isLite, type GeminiModel } from "./gemini-models";
 import { secretHint, secretSource, setSecret } from "./secrets";
@@ -199,7 +199,7 @@ export interface GeminiView {
   quota: { model: string; until: string }[];
 }
 
-export function geminiView(): GeminiView {
+export function geminiView(spent = aiSpendView().gemini): GeminiView {
   const s = getSettings();
   const source = secretSource("gemini_api_key");
   const on = usable(source);
@@ -215,11 +215,11 @@ export function geminiView(): GeminiView {
     models: models.map((m) => ({ ...m, cents: centsAnEmail(m.id) })),
     main: s.gemini_model,
     second: s.gemini_fallback_model,
-    money: geminiMoney(),
+    money: geminiMoney(spent),
     dayStart: paid || Number(s.gemini_daily_usd) > 0 ? Number(s.gemini_daily_usd) : GEMINI_DAY_START,
-    day: aiSpend("gemini", 1),
-    month: monthSpend("gemini"),
-    purposes: monthByPurpose("gemini"),
+    day: spent.day,
+    month: spent.month,
+    purposes: spent.purposes,
     reused: answersReused(),
     health: aiHealth("gemini"),
     quota: on ? quotaState().flatMap((q) => (q.until ? [{ model: geminiModel(q.model).name, until: q.until }] : [])) : [],
@@ -241,7 +241,7 @@ export interface ClaudeView {
   health: AiHealth;
 }
 
-export function claudeView(): ClaudeView {
+export function claudeView(spent = aiSpendView().claude): ClaudeView {
   const s = getSettings();
   const source = secretSource("anthropic_api_key");
   const on = usable(source);
@@ -255,8 +255,8 @@ export function claudeView(): ClaudeView {
     models: [...CLAUDE_MODELS.map((m) => ({ id: m.id, label: m.label })), ...extra.map((id) => ({ id, label: `${id} (another model your key can use; its cost is estimated high)` }))],
     dayLimit: claudeLimit(),
     monthLimit: claudeMonthlyLimit(),
-    day: on ? claudeSpend(1) : { usd: 0, calls: 0 },
-    month: monthSpend("claude"),
+    day: on ? spent.day : { usd: 0, calls: 0 },
+    month: spent.month,
     recent: on ? recentClaudeUse(5) : [],
     health: aiHealth("claude"),
   };

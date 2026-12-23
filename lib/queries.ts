@@ -304,11 +304,10 @@ export type OutboxDraft = DraftRow & {
 /** Google's script sends every 10 minutes and hands back what's 90 minutes late: longer without an answer, and something isn't running. */
 const LATE_MS = 2 * 3_600_000;
 
-/** Sent and skipped emails are shown this many at a time; the tabs you work through come whole. */
+/** Emails are shown this many at a time, on every tab. */
 export const HISTORY_PAGE = 40;
 
-export function outbox(tab: OutboxTab, dueIds: number[], show = HISTORY_PAGE): OutboxDraft[] {
-  const due = new Set(dueIds);
+const outboxCond = (tab: OutboxTab, due: Set<number>): string => {
   const cond: Record<OutboxTab, string> = {
     drafts: draftSql("d").toReview,
     approved: draftSql("d").approved,
@@ -317,6 +316,23 @@ export function outbox(tab: OutboxTab, dueIds: number[], show = HISTORY_PAGE): O
     followups: due.size ? `d.id IN (${[...due].map(Number).join(",")})` : "0",
     skipped: "d.status = 'skipped'",
   };
+  return cond[tab];
+};
+
+/** Words typed into the search: the company, the person, the address or the subject has them. */
+const FIND = "instr(lower(c.name || ' ' || COALESCE(d.to_name, '') || ' ' || COALESCE(d.to_email, '') || ' ' || d.subject), ?) > 0";
+const findArgs = (q: string): string[] => (q ? [q.toLowerCase()] : []);
+
+/** Every email of a tab (or of a search in it), also those further down than the page shows: how many, and which can be ticked. */
+export function outboxIds(tab: OutboxTab, dueIds: number[], q = ""): { total: number; ids: number[] } {
+  const rows = db()
+    .prepare(`SELECT d.id, d.status FROM drafts d JOIN companies c ON c.id = d.company_id WHERE ${outboxCond(tab, new Set(dueIds))} ${q ? `AND ${FIND}` : ""} LIMIT 5000`)
+    .all(...findArgs(q)) as { id: number; status: string }[];
+  return { total: rows.length, ids: rows.filter((r) => r.status !== "sending").map((r) => r.id) };
+}
+
+export function outbox(tab: OutboxTab, dueIds: number[], show = HISTORY_PAGE, q = ""): OutboxDraft[] {
+  const due = new Set(dueIds);
   const order: Record<OutboxTab, string> = {
     drafts: `${draftSql("d").unsure} DESC, score DESC, d.id`,
     approved: "score DESC, d.id",
@@ -332,11 +348,11 @@ export function outbox(tab: OutboxTab, dueIds: number[], show = HISTORY_PAGE): O
               (SELECT j.title FROM jobs j WHERE j.id = d.job_id) AS job_title,
               (SELECT substr(COALESCE(j.text, ''), 1, 1500) FROM jobs j WHERE j.id = d.job_id) AS job_text
        FROM drafts d JOIN companies c ON c.id = d.company_id
-       WHERE ${cond[tab]}
+       WHERE ${outboxCond(tab, due)} ${q ? `AND ${FIND}` : ""}
        ORDER BY ${order[tab]}
        LIMIT ?`,
     )
-    .all(tab === "sent" || tab === "skipped" ? Math.min(2000, Math.max(HISTORY_PAGE, show)) : 300) as Omit<OutboxDraft, "followup_due">[];
+    .all(...findArgs(q), Math.min(2000, Math.max(HISTORY_PAGE, show))) as Omit<OutboxDraft, "followup_due">[];
   return rows.map((r) => {
     const plan = r.kind === "first" ? attachmentPlan(r) : { label: "", href: null };
     return { ...r, followup_due: due.has(r.id), attach_label: plan.label, attach_href: plan.href, job_text: null };
