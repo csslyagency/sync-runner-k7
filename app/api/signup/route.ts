@@ -27,7 +27,7 @@ export async function POST(req: Request) {
     return res;
   } catch (err) {
     const code = err instanceof AccountError && err.code ? err.code : "failed";
-    if (code === "failed") console.error("signup failed", err);
+    if (code === "failed") console.error("signup failed:", err instanceof Error ? err.message.slice(0, 200) : err);
     return NextResponse.redirect(new URL(`/signup?error=${code}`, url), 303);
   }
 }

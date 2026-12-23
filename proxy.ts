@@ -1,5 +1,5 @@
 import { NextResponse, type NextRequest } from "next/server";
-import { AUTH_COOKIE, safeEqual, sessionToken, verifySession } from "@/lib/auth";
+import { AUTH_COOKIE, fromElsewhere, safeEqual, sessionToken, verifySession } from "@/lib/auth";
 
 /** lib/session.ts, PATH_HEADER (not imported from there: that file is the server's, not this gate's). */
 const PATH_HEADER = "x-cd-path";
@@ -17,6 +17,9 @@ const PATH_HEADER = "x-cd-path";
  */
 const PUBLIC = new Set(["/login", "/signup", "/forgot", "/reset", "/api/login", "/api/signup", "/api/forgot", "/api/reset", "/api/auth/google", "/api/auth/google/callback", "/privacy"]);
 
+/** Plain forms that change who is signed in. (Buttons are server actions, whose origin Next checks itself; the other addresses only read, or ask for a key.) */
+const FORMS = new Set(["/api/login", "/api/signup", "/api/forgot", "/api/reset", "/api/logout"]);
+
 function pass(req: NextRequest) {
   const headers = new Headers(req.headers);
   const query = new URLSearchParams(req.nextUrl.searchParams);
@@ -30,6 +33,12 @@ export async function proxy(req: NextRequest) {
   const accounts = process.env.FOUNDERLINE_MULTI_USER === "1";
   const password = process.env.APP_PASSWORD;
   const hosted = Boolean(process.env.VERCEL);
+  if (req.method === "POST" && FORMS.has(pathname) && fromElsewhere(req.headers)) {
+    return new NextResponse("That form was sent from another website, so nothing was done. Open ColdDoor and try again there.", {
+      status: 403,
+      headers: { "Content-Type": "text/plain; charset=utf-8" },
+    });
+  }
   if (!accounts && !password && !hosted) return pass(req);
   if (PUBLIC.has(pathname)) return pass(req);
   // Vercel's scheduler can't sign in; the cron route refuses anything without its secret

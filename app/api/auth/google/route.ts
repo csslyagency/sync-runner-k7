@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import { cookies } from "next/headers";
-import { AUTH_COOKIE, verifySession } from "@/lib/auth";
-import { GOOGLE_COOKIE_PATH, GOOGLE_STATE_COOKIE, googleStart, safePath, type GoogleFrom } from "@/lib/google-auth";
+import { AUTH_COOKIE, safePath, verifySession } from "@/lib/auth";
+import { GOOGLE_COOKIE_PATH, GOOGLE_STATE_COOKIE, googleStart, type GoogleFrom } from "@/lib/google-auth";
 import { multiUser } from "@/lib/tenant";
 
 /** "Continue with Google": off to Google's account chooser (?from=login|signup|account, ?next=/page). */

@@ -1,9 +1,8 @@
-import { NextResponse } from "next/server";
-import { RESET_EMAIL_COOKIE, requestReset, ResetMailError } from "@/lib/password-reset";
+import { after, NextResponse } from "next/server";
+import { RESET_EMAIL_COOKIE, sendResetCode } from "@/lib/password-reset";
 import { multiUser } from "@/lib/tenant";
 
-
-const slow = () => new Promise((r) => setTimeout(r, 700)); // same pace for known and unknown emails
+export const maxDuration = 60; // the code is emailed after the answer
 
 export async function POST(req: Request) {
   const url = new URL(req.url);
@@ -12,15 +11,9 @@ export async function POST(req: Request) {
   const email = String(form.get("email") ?? "").trim().toLowerCase().slice(0, 200);
   if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) return NextResponse.redirect(new URL("/forgot?error=email", url), 303);
 
-  let result: "sent" | "wait";
-  try {
-    [result] = await Promise.all([requestReset(email), slow()]);
-  } catch (e) {
-    if (e instanceof ResetMailError) return NextResponse.redirect(new URL("/forgot?error=mail", url), 303);
-    console.error("[reset] request failed:", (e as Error).message);
-    return NextResponse.redirect(new URL("/forgot?error=other", url), 303);
-  }
-  const res = NextResponse.redirect(new URL(`/reset?${result === "wait" ? "wait=1" : "sent=1"}`, url), 303);
+  // answered first: neither the words nor the time it takes say whether there's an account
+  after(() => sendResetCode(email));
+  const res = NextResponse.redirect(new URL("/reset?sent=1", url), 303);
   res.cookies.set(RESET_EMAIL_COOKIE, email, { httpOnly: true, secure: url.protocol === "https:", sameSite: "lax", path: "/", maxAge: 30 * 60 });
   return res;
 }

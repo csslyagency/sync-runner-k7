@@ -8,7 +8,6 @@ export const metadata = { title: "Forgot password" };
 
 const ERRORS: Record<string, string> = {
   email: "Enter a valid email address.",
-  mail: "The email with your code couldn't be sent right now. Try again in a few minutes, or ask the owner to reset your password.",
   other: "Something went wrong. Try again in a minute.",
 };
 

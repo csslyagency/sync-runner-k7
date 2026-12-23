@@ -36,6 +36,8 @@ export interface UserRow {
   /** "Sign in with Google": the Google account's id (its "sub"), and its email for display */
   google_sub: string | null;
   google_email: string | null;
+  /** when this person showed that the email is theirs (a code sent to it, or Google's word); empty: nobody has checked */
+  email_proved_at: string | null;
 }
 
 const HOME_SCHEMA = `
@@ -271,7 +273,7 @@ export function homeDb(): Conn {
     const conn = keepStatements(retrying(withPing(new Database(url, { authToken: token } as never))));
     conn.exec(HOME_SCHEMA);
     const have = columnsNow(conn);
-    addColumns(conn, "users", { failed_logins: "INTEGER NOT NULL DEFAULT 0", locked_until: "TEXT", google_sub: "TEXT", google_email: "TEXT" }, have("users"));
+    addColumns(conn, "users", { failed_logins: "INTEGER NOT NULL DEFAULT 0", locked_until: "TEXT", google_sub: "TEXT", google_email: "TEXT", email_proved_at: "TEXT" }, have("users"));
     addColumns(conn, "workspaces", { mode: "TEXT" }, have("workspaces"));
     // when a workspace has something to do by itself next (lib/freelance/automation.ts); empty: nothing
     addColumns(conn, "workspace_feeds", { next_work_at: "TEXT" }, have("workspace_feeds"));
@@ -587,8 +589,8 @@ export async function createAccount(input: {
   const db = useOwnerDb ? { name: dbNameFromUrl(ownerUrl!), url: ownerUrl! } : await createPersonalDatabase();
   const r = homeDb()
     .prepare(
-      `INSERT INTO users (email, name, password_hash, role, db_name, db_url, secret_material, created_at, last_login_at, google_sub, google_email)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING *`,
+      `INSERT INTO users (email, name, password_hash, role, db_name, db_url, secret_material, created_at, last_login_at, google_sub, google_email, email_proved_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING *`,
     )
     .get(
       email,
@@ -602,6 +604,7 @@ export async function createAccount(input: {
       now(),
       input.google?.sub ?? null,
       input.google?.email ?? null,
+      input.google?.email.trim().toLowerCase() === email ? now() : null, // Google checked it; a password proves nothing
     ) as UserRow;
   return r;
 }
@@ -621,6 +624,12 @@ export function linkGoogle(id: number, sub: string, googleEmail: string): boolea
   return true;
 }
 
+/** They've shown that the account's email is theirs. */
+export function proveEmail(id: number): void {
+  homeDb().prepare("UPDATE users SET email_proved_at = COALESCE(email_proved_at, ?) WHERE id = ?").run(now(), id);
+  forgetUser(id);
+}
+
 export function unlinkGoogle(id: number): void {
   homeDb().prepare("UPDATE users SET google_sub = NULL, google_email = NULL WHERE id = ?").run(id);
   forgetUser(id);
@@ -636,6 +645,13 @@ export function setUserStatus(id: number, status: "active" | "disabled"): void {
 export function setUserRole(id: number, role: "admin" | "member"): void {
   homeDb().prepare("UPDATE users SET role = ? WHERE id = ?").run(role, id);
   forgetUser(id);
+}
+
+/** Every sign-in of this person ends, on every device. The one asking gets a fresh one from the new number. */
+export function endSessions(id: number): number {
+  homeDb().prepare("UPDATE users SET session_version = session_version + 1 WHERE id = ?").run(id);
+  forgetUser(id);
+  return getUser(id)?.session_version ?? 0;
 }
 
 /** Every browser this person connected stops at once: their keys, and a code nobody used yet. */

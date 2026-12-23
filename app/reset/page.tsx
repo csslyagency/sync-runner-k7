@@ -11,7 +11,7 @@ export const metadata = { title: "Set a new password" };
 
 export const dynamic = "force-dynamic";
 
-export default async function ResetPage({ searchParams }: { searchParams: Promise<{ error?: string; sent?: string; wait?: string }> }) {
+export default async function ResetPage({ searchParams }: { searchParams: Promise<{ error?: string; sent?: string }> }) {
   if (!multiUser()) redirect("/forgot");
   const sp = await searchParams;
   const email = (await cookies()).get(RESET_EMAIL_COOKIE)?.value ?? "";
@@ -26,11 +26,9 @@ export default async function ResetPage({ searchParams }: { searchParams: Promis
       <form action="/api/reset" method="post" className={authCard}>
         {sp.sent && !error && (
           <p className="rounded-xl bg-white/[0.07] px-3.5 py-2.5 text-sm text-white/80">
-            If there&apos;s a ColdDoor account for {email ? <strong className="text-white">{email}</strong> : "that email"}, a code is on its way. Check Spam too.
+            If there&apos;s a ColdDoor account for {email ? <strong className="text-white">{email}</strong> : "that email"}, a code is on its way. Check Spam too. You can ask for another one a
+            minute later.
           </p>
-        )}
-        {sp.wait && !error && (
-          <p className="rounded-xl bg-white/[0.07] px-3.5 py-2.5 text-sm text-white/80">A code was sent a moment ago. Use that one, or wait a minute before asking again.</p>
         )}
         <label className="block">
           <span className="mb-1.5 block text-[14px] font-semibold text-white/70">Email</span>
@@ -65,6 +63,7 @@ export default async function ResetPage({ searchParams }: { searchParams: Promis
           <Link href="/forgot" className="font-semibold text-white underline decoration-white/30 underline-offset-4 hover:decoration-white">
             Send a new code
           </Link>
+          , or ask the owner for a one-time password.
         </p>
       </form>
     </AuthShell>

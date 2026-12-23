@@ -8,6 +8,7 @@ import { Card, PageHeader } from "@/components/ui";
 import { listUsers, seatLimit, signupsOpen, tursoUsage } from "@/lib/accounts";
 import { googleClient, redirectUri } from "@/lib/google-auth";
 import { requestOrigin } from "@/lib/origin";
+import { resetTrouble } from "@/lib/password-reset";
 import { requireAdmin } from "@/lib/session";
 import { stoppedForAll } from "@/lib/stop";
 
@@ -23,6 +24,7 @@ export default async function AdminPage() {
   const usage = await tursoUsage();
   const stopped = stoppedForAll();
   const google = googleClient();
+  const noCodes = resetTrouble();
   const redirect = redirectUri(await requestOrigin());
   return (
     <div className="space-y-6">
@@ -95,6 +97,12 @@ export default async function AdminPage() {
         <div className="p-5 sm:p-6">
           <h2 className="font-semibold">Accounts</h2>
           <p className="mt-1 text-sm text-muted">Each has a database of its own. A reset gives a one-time password to pass on; switching an account off signs it out everywhere.</p>
+          {noCodes && (
+            <p role="status" className="mt-3 rounded-xl bg-amber-50 px-3.5 py-2.5 text-sm text-amber-900">
+              Someone asked for a password code <LocalTime iso={noCodes} empty="recently" /> and it couldn&apos;t be emailed. Codes go out from a connected Gmail: theirs, or yours. Check Settings, Sending email, or give
+              them a one-time password here.
+            </p>
+          )}
         </div>
         <ul className="divide-y divide-line border-t border-line">
           {users.map((u) => (

@@ -1,5 +1,5 @@
 import crypto from "node:crypto";
-import { dropExtensionKeys, findUserByEmail, forgetUser, hashPassword, homeDb, listUsers, passwordProblem, tenantOf, type UserRow } from "./accounts";
+import { appSetting, dropExtensionKeys, findUserByEmail, forgetUser, hashPassword, homeDb, listUsers, passwordProblem, setAppSetting, tenantOf, type UserRow } from "./accounts";
 import { gmailAddress, gmailPassword } from "./gmail-account";
 import { runAs } from "./tenant";
 
@@ -9,8 +9,13 @@ import { runAs } from "./tenant";
  * You ask with your email; ColdDoor emails a 6-digit code that works for 15 minutes and for 5
  * tries. Only an HMAC of the code is kept (table password_resets in the accounts database), keyed
  * with FOUNDERLINE_SESSION_SECRET, so the database alone can't be used to try codes offline.
- * A new code can be sent once a minute, at most 5 times an hour. Unknown or switched-off emails
- * get the same answer and nothing is sent, so the page doesn't reveal who has an account.
+ * A new code can be sent once a minute, at most 5 times an hour. Whoever asks gets the same answer,
+ * just as fast, before anything is looked up or sent (app/api/forgot), so the page doesn't reveal
+ * who has an account. A code that couldn't be sent is noted for the owner (Admin).
+ *
+ * Typing the code also proves that the email is theirs (users.email_proved_at). The first time
+ * somebody proves it, a Google account under another address is disconnected as well: it was
+ * connected by whoever had the account before.
  *
  * ColdDoor has no mail service of its own: the code goes out through a connected Gmail
  * (Settings → Gmail): the person's own if they connected one, else the owner's.
@@ -145,6 +150,22 @@ export async function requestReset(email: string): Promise<"sent" | "wait"> {
   return "sent";
 }
 
+const TROUBLE = "reset_mail_trouble";
+
+/** What /api/forgot does once it has answered: the outcome is for the owner, never for whoever asked. */
+export async function sendResetCode(email: string): Promise<void> {
+  try {
+    const before = appSetting(TROUBLE, "");
+    if ((await requestReset(email)) === "sent" && before && findUserByEmail(email)) setAppSetting(TROUBLE, "");
+  } catch (e) {
+    console.error("[reset] request failed:", (e as Error).message.slice(0, 200));
+    setAppSetting(TROUBLE, new Date().toISOString());
+  }
+}
+
+/** Since when codes haven't been going out, or null (for the Admin page). */
+export const resetTrouble = (): string | null => appSetting(TROUBLE, "") || null;
+
 export const RESET_MESSAGES = {
   code: "That code isn't right. Check the email and try again.",
   expired: "That code has run out (or was tried too many times). Ask for a new one.",
@@ -171,9 +192,13 @@ export function completeReset(email: string, code: string, password: string): { 
   // one use: take the code away before changing anything
   const used = homeDb().prepare("UPDATE password_resets SET code_hash = NULL, expires_at = NULL WHERE user_id = ? AND code_hash = ?").run(user.id, row.code_hash);
   if (!used.changes) return { error: "expired" };
+  const strangers = !user.email_proved_at && user.google_sub && user.google_email?.toLowerCase() !== user.email.toLowerCase();
   homeDb()
-    .prepare("UPDATE users SET password_hash = ?, session_version = session_version + 1, failed_logins = 0, locked_until = NULL WHERE id = ?")
-    .run(hashPassword(password), user.id);
+    .prepare(
+      `UPDATE users SET password_hash = ?, session_version = session_version + 1, failed_logins = 0, locked_until = NULL,
+         email_proved_at = COALESCE(email_proved_at, ?)${strangers ? ", google_sub = NULL, google_email = NULL" : ""} WHERE id = ?`,
+    )
+    .run(hashPassword(password), new Date().toISOString(), user.id);
   dropExtensionKeys(user.id); // the browser extension connects again
   forgetUser(user.id);
   const fresh = findUserByEmail(email);
