@@ -238,6 +238,14 @@ CREATE TABLE IF NOT EXISTS work_days (
 `;
 
 /** After the columns exist. Chosen from the query plans of the pass (docs/freelance-pipeline.md). */
+/** What each source brought, day by day (UTC): counted as it arrives, because listings nobody used are deleted later. */
+const ARRIVALS = `CREATE TABLE IF NOT EXISTS arrivals (
+  day TEXT NOT NULL,
+  source TEXT NOT NULL,
+  n INTEGER NOT NULL,
+  PRIMARY KEY (day, source)
+)`;
+
 const INDEXES = `
 CREATE INDEX IF NOT EXISTS opportunities_link ON opportunities (link_key) WHERE link_key IS NOT NULL;
 CREATE INDEX IF NOT EXISTS opportunities_expires ON opportunities (expires_at) WHERE expires_at IS NOT NULL;
@@ -270,7 +278,7 @@ function fillSends(c: ReturnType<typeof db>): void {
 }
 
 /** Bump when SCHEMA, ADDED or INDEXES change: a workspace that has this version skips the checks. */
-const FREELANCE_SCHEMA_VERSION = "7";
+const FREELANCE_SCHEMA_VERSION = "8";
 
 type Bag = { __flFreelanceReady?: boolean };
 
@@ -303,6 +311,10 @@ export function freelanceDb() {
       const have = columnsNow(c);
       for (const [table, columns] of Object.entries(ADDED)) addColumns(c, table, columns, have(table));
       c.exec(INDEXES);
+      c.exec(ARRIVALS);
+      // from before anything was counted: the listings that are still here
+      c.exec("INSERT OR IGNORE INTO arrivals (day, source, n) SELECT substr(first_seen_at, 1, 10), source, COUNT(*) FROM opportunities GROUP BY 1, 2");
+      if (!setting("arrivals_since")) putSetting("arrivals_since", new Date().toISOString());
       fillSends(c);
       putSetting("freelance_schema", FREELANCE_SCHEMA_VERSION);
     }

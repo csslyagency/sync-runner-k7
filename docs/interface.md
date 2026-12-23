@@ -1,0 +1,144 @@
+# The interface: what each figure means, shortcuts, and how it's kept readable and fast
+
+Code: `components/AppChrome.tsx` (menu), `app/(app)/f/numbers/page.tsx` and `lib/freelance/numbers.ts`
+(Numbers), `components/Columns.tsx` and `components/Funnel.tsx` (charts), `components/Shortcuts.tsx`,
+`components/PageError.tsx` and `components/PageMissing.tsx`.
+
+## The Numbers page (contractor and freelance workspaces)
+
+`/c/numbers` and `/f/numbers` count what's in that workspace's own database. Nothing is estimated, and
+an empty workspace shows an empty page, not an example. The period is 30 days, 90 days or 12 months:
+whole days, today included.
+
+| Figure | What it counts |
+|---|---|
+| To look at now | Listings still new, without those that aren't open to you (only for people in another country, more hours a week than you can give, and so on: `lib/freelance/match.ts`) |
+| Sent | Letters handed over by the mail service, and applications you marked as sent by hand |
+| Answered | Those of them a person answered. Automatic replies and bounces don't count |
+| Won so far | Clients in the "won" stage, with the confirmed amounts per currency. Different currencies are never added up |
+| From listing to client | Of the listings that came in during the period: kept, written, sent, answered, won. Each step is part of the one before |
+| By source | The same per source, plus what you wrote without a listing |
+
+**What came in** is counted when it comes in, in a small table (`arrivals`: day, source, number). The
+listings themselves can't tell afterwards: unused ones are deleted after 30 days, and expired ones at
+the next look. A workspace that's older than this table starts with the listings still there, and the
+page says from which day on the number is complete. **Clients now** isn't about the period: it counts
+the clients in each stage today, and what is quoted and still open.
+
+The columns are in your own time zone: a day is your day, a week starts on Monday. Every chart can be
+read with the arrow keys and has the same numbers as a table under it.
+
+## The Dashboard (Regular Jobs)
+
+The funnel counts startups, not emails. "Written to" stands apart from the steps around it: a startup
+can be written to without being scored. **Sources** adds two columns for the last 30 days: how many
+companies were written to because of a job from that source, and how many of those replied.
+
+## The Outbox
+
+It shows 40 emails and brings the next 40 when you ask. "Select these 40" ticks what's on screen;
+"Select all" then takes the whole tab. The search looks at company, person, address and subject,
+letter for letter, in the tab that's open.
+
+## Keyboard shortcuts
+
+`?` lists them. `/` goes to the page's search. `g` and then a letter opens a page.
+
+| Regular Jobs | | Client work | |
+|---|---|---|---|
+| Dashboard | `d` | Overview | `v` |
+| Matches | `m` | Opportunities | `w` |
+| Jobs | `j` | Proposals or applications | `p` or `a` |
+| All startups | `t` | Outbox | `o` |
+| Outbox | `o` | Replies | `r` |
+| Replies | `r` | Clients | `c` |
+| Job alerts | `a` | Numbers | `n` |
+| Best fit | `b` | Automation | `m` |
+| Daily searches | `y` | What you look for | `l` |
+| Profile | `f` | Job sources | `j` |
+| Guides | `g` | Profile | `f` |
+| Settings | `s` | Settings | `s` |
+| Health | `h` | Health | `h` |
+
+They rest while you type, while a list or question is open, and with Ctrl, Cmd or Alt. The switch in
+the list turns them off on that device (some speech and switch software types single letters).
+
+## When a page can't be shown
+
+A page that couldn't be made says so inside the app, with **Try again** and a code that finds the
+error in the server's log. It never shows the error itself. If you had just pressed something, it asks
+you to look whether that was done before you press it again. An address that isn't there, or belongs to
+another workspace or account, gets one and the same answer: it doesn't tell which of the two it is.
+
+## Readable for everyone
+
+Checked on every page (57, before and after signing in, all three workspaces), in light and dark, on a
+desktop, a tablet and a phone, in a real browser:
+
+- text stands out from what's really behind it by 4.5 to 1 (large text 3 to 1), measured in a picture
+  of the page, so also on gradients;
+- every button, field, picture and link has a name, and references between them lead somewhere;
+- headings follow each other, with one main heading per page;
+- what you press is at least 24 × 24 pixels, or has that much room around it;
+- the keyboard reaches everything, and you can see where it is; a chart takes one stop, then arrows;
+- no cut words, nothing wider than the screen (tables scroll in their own box), no error in the
+  browser's console.
+
+The rules that keep it so: small grey text uses `text-muted` or `text-faint`, on dark surfaces
+`text-white/65` or stronger; a colour's dark twin goes into `app/theme-dark.css`
+(`tests/theme.test.ts` finds the missing ones); lists sent with a form use `components/Select.tsx`.
+
+## Fast
+
+Measured on 23 December 2026 on one laptop (8 cores, 8 GB, Node 22), both versions as finished builds
+on the same made-up data: 12,000 jobs, 2,500 companies, 1,800 emails, 4,000 listings. The databases
+answered over HTTP with 5 ms added to each question, about what Vercel's Mumbai region sees. Good for
+comparing the two versions with each other; not a promise about anybody's phone or network.
+
+**The server** (20 requests per page; middle and slowest-but-one, in milliseconds):
+
+| Page | Before | Now | Questions to the database | Size, KB |
+|---|---|---|---|---|
+| Matches | 76 / 79 | 63 / 69 | 7 → 5 | 450 → 462 |
+| Dashboard | 186 / 197 | 160 / 164 | 20 → 17 | 180 → 136 |
+| Jobs | 53 / 55 | 53 / 55 | 4 → 4 | 277 → 289 |
+| One job | 80 / 83 | 73 / 75 | 9 → 8 | 63 → 74 |
+| Outbox | 156 / 159 | 95 / 98 | 8 → 7 | 2,219 → 359 |
+| Replies | 72 / 76 | 79 / 86 | 7 → 8 | 50 → 62 |
+| Settings | 85 / 90 | 78 / 83 | 9 → 8 | 145 → 178 |
+| Client work: overview | 79 / 88 | 57 / 62 | 8 → 5 | 49 → 59 |
+| Client work: opportunities | 76 / 80 | 59 / 63 | 7 → 4 | 222 → 219 |
+| Client work: proposals | 34 / 37 | 27 / 28 | 3 → 2 | 44 → 49 |
+| Client work: settings | 43 / 47 | 83 / 85 | 4 → 9 | 66 → 106 |
+
+Two pages got slower because they do more: client-work Settings (mailboxes, AI plan, costs, the
+extension) and Profile (26 → 42 ms). The database questions are the cost; that's why the menu, the
+day's limit and what AI cost were each put into one.
+
+**Several people at once** (16 pages in turn, no pause): 10 people got 16.7 pages a second before and
+19.3 now, the middle page in 552 ms instead of 606; nothing failed. The server used up to 283 MB
+instead of 244.
+
+**A phone** (390 pixels wide, processor slowed 4 times, a 9 Mbit/s line; 3 cold loads: the middle
+one for the text, the slowest for the press):
+
+| Page | Main text there: before | Now | A press answers: before | Now |
+|---|---|---|---|---|
+| Matches | 0.46 s | 0.59 s | 48 ms | 72 ms |
+| Dashboard | 0.45 s | 0.58 s | 32 ms | 32 ms |
+| Jobs | 0.45 s | 0.58 s | 16 ms | 16 ms |
+| Outbox | 1.20 s | 0.64 s | 200 ms | 24 ms |
+| Settings | 0.48 s | 0.64 s | 24 ms | 24 ms |
+| Client work: opportunities | 0.48 s | 0.63 s | under 16 ms | 40 ms |
+
+Nothing moves while a page loads (layout shift 0 everywhere). All of it is well inside the usual
+limits (2.5 s, 200 ms, 0.1). Every page brings about 18 to 25 KB more script than before: the
+workspace switcher, the shortcuts, and the settings that came with them.
+
+What keeps it so:
+
+- A page is painted once, finished: the hint in `app/(app)/layout.tsx` stops a slow phone from
+  painting the outline first and then waiting for React's 0.3 s.
+- The Outbox draws 40 emails, not all, and a tick redraws one card.
+- What's rarely needed (the shortcuts list, the other pages of a long list) is made when it's asked for.
+- The Jobs list reads only the index `idx_jobs_list`; a new filter has to stay inside it.

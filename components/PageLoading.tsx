@@ -21,6 +21,7 @@ import Welcome from "@/app/(app)/welcome/outline";
 import WorkAutomation from "@/app/(app)/f/automation/outline";
 import WorkClient from "@/app/(app)/f/clients/[id]/outline";
 import WorkClients from "@/app/(app)/f/clients/outline";
+import WorkNumbers from "@/app/(app)/f/numbers/outline";
 import WorkOpportunities from "@/app/(app)/f/opportunities/outline";
 import WorkOutbox from "@/app/(app)/f/outbox/outline";
 import WorkOverview from "@/app/(app)/f/outline";
@@ -40,7 +41,7 @@ const PAGES: Record<string, ComponentType> = {
 
 /** Contractor and Freelance (/c and /f): the same pages, so the same outlines. */
 const WORK_PAGES: Record<string, ComponentType> = {
-  "": WorkOverview, "/automation": WorkAutomation, "/clients": WorkClients, "/health": Health, "/opportunities": WorkOpportunities, "/outbox": WorkOutbox, "/profile": WorkProfile, "/proposals": WorkProposals,
+  "": WorkOverview, "/automation": WorkAutomation, "/clients": WorkClients, "/health": Health, "/numbers": WorkNumbers, "/opportunities": WorkOpportunities, "/outbox": WorkOutbox, "/profile": WorkProfile, "/proposals": WorkProposals,
   "/replies": WorkReplies, "/review": WorkReview, "/searches": WorkSearches, "/settings": WorkSettings, "/sources": WorkSources,
 };
 

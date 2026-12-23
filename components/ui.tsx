@@ -6,6 +6,8 @@ import type { ReactNode } from "react";
 export type IconName =
   | "menu"
   | "chart"
+  | "trend"
+  | "keyboard"
   | "book"
   | "target"
   | "list"
@@ -41,6 +43,8 @@ const PATHS: Record<IconName, string> = {
   pulse: "M3 12h4l3-8 4 16 3-8h4",
   alert: "M12 3.5 2.5 20h19L12 3.5ZM12 10v4.5M12 17.3h.01",
   chart: "M4 20h16M7 16v-5M12 16V6M17 16v-8",
+  keyboard: "M3 6.5h18v11H3zM6.5 10h.01M10 10h.01M14 10h.01M17.5 10h.01M8 14h8",
+  trend: "M3 17l6-6 4 4 8-8M15 7h6v6",
   briefcase: "M4 8h16v11a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V8Zm5 0V6a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2M4 13h16",
   book: "M4 5.5A2.5 2.5 0 0 1 6.5 3H12v16H6.5A2.5 2.5 0 0 0 4 21.5v-16Zm16 0A2.5 2.5 0 0 0 17.5 3H12v16h5.5a2.5 2.5 0 0 1 2.5 2.5v-16Z",
   target: "M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18Zm0-4a5 5 0 1 0 0-10 5 5 0 0 0 0 10Zm0-4a1 1 0 1 0 0-2 1 1 0 0 0 0 2Z",
@@ -177,7 +181,7 @@ export function EmptyState({ icon = "sparkles", title, children, action }: { ico
       <span className="grid h-14 w-14 place-items-center rounded-2xl bg-gradient-to-br from-brand-500 to-brand-700 text-white shadow-lg shadow-brand-500/30">
         <Icon name={icon} className="h-6 w-6" />
       </span>
-      <h3 className="mt-5 text-base font-semibold text-ink">{title}</h3>
+      <h2 className="mt-5 text-base font-semibold text-ink">{title}</h2>
       {children && <div className="mt-1.5 max-w-md text-sm leading-relaxed text-muted">{children}</div>}
       {action && <div className="mt-6">{action}</div>}
     </div>

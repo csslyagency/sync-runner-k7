@@ -10,24 +10,26 @@ import { LocalWhen } from "./LocalWhen";
 import { Logo } from "./Logo";
 import { PageLoading } from "./PageLoading";
 import { PendingButton } from "./PendingButton";
+import { Shortcuts, ShortcutsButton } from "./Shortcuts";
 import { Avatar, Icon, Spinner, type IconName } from "./ui";
 import { WorkspaceList, WorkspaceMenu, type MenuWorkspace } from "./WorkspaceMenu";
 import { MenuContext, WhoContext } from "./workspace-here";
 
-const NAV: { href: string; label: string; short: string; icon: IconName }[] = [
-  { href: "/dashboard", label: "Dashboard", short: "Home", icon: "chart" as const },
-  { href: "/", label: "Matches", short: "Matches", icon: "target" as const },
-  { href: "/jobs", label: "Jobs", short: "Jobs", icon: "file" as const },
-  { href: "/startups", label: "All startups", short: "Startups", icon: "list" as const },
-  { href: "/outbox", label: "Outbox", short: "Outbox", icon: "send" as const },
-  { href: "/replies", label: "Replies", short: "Replies", icon: "mail" as const },
-  { href: "/alerts", label: "Job alerts", short: "Alerts", icon: "bell" as const },
-  { href: "/fit", label: "Best fit", short: "Best fit", icon: "sparkles" as const },
-  { href: "/daily", label: "Daily searches", short: "Daily", icon: "search" as const },
-  { href: "/profile", label: "Profile", short: "Profile", icon: "user" as const },
-  { href: "/guides", label: "Guides", short: "Guides", icon: "book" as const },
-  { href: "/settings", label: "Settings", short: "Settings", icon: "settings" as const },
-  { href: "/health", label: "Health", short: "Health", icon: "pulse" as const },
+/** letter: after "g" on the keyboard (components/Shortcuts.tsx), different for each page of a menu. */
+const NAV: { href: string; label: string; short: string; icon: IconName; letter: string }[] = [
+  { href: "/dashboard", label: "Dashboard", short: "Home", icon: "chart" as const, letter: "d" },
+  { href: "/", label: "Matches", short: "Matches", icon: "target" as const, letter: "m" },
+  { href: "/jobs", label: "Jobs", short: "Jobs", icon: "file" as const, letter: "j" },
+  { href: "/startups", label: "All startups", short: "Startups", icon: "list" as const, letter: "t" },
+  { href: "/outbox", label: "Outbox", short: "Outbox", icon: "send" as const, letter: "o" },
+  { href: "/replies", label: "Replies", short: "Replies", icon: "mail" as const, letter: "r" },
+  { href: "/alerts", label: "Job alerts", short: "Alerts", icon: "bell" as const, letter: "a" },
+  { href: "/fit", label: "Best fit", short: "Best fit", icon: "sparkles" as const, letter: "b" },
+  { href: "/daily", label: "Daily searches", short: "Daily", icon: "search" as const, letter: "y" },
+  { href: "/profile", label: "Profile", short: "Profile", icon: "user" as const, letter: "f" },
+  { href: "/guides", label: "Guides", short: "Guides", icon: "book" as const, letter: "g" },
+  { href: "/settings", label: "Settings", short: "Settings", icon: "settings" as const, letter: "s" },
+  { href: "/health", label: "Health", short: "Health", icon: "pulse" as const, letter: "h" },
 ];
 // sidebar section labels, shown above the first item of each group
 const SECTION_START: Record<string, string> = { "/dashboard": "Workspace", "/fit": "You", "/guides": "Help" };
@@ -51,18 +53,19 @@ function workMenu(mode: WorkspaceMode): Menu {
   const w = MODES[mode];
   return {
     nav: [
-      { href: at, label: "Overview", short: "Overview", icon: "chart" },
-      { href: `${at}/opportunities`, label: "Opportunities", short: "Work", icon: "briefcase" },
-      { href: `${at}/proposals`, label: w.Pieces, short: w.Pieces, icon: "file" },
-      { href: `${at}/outbox`, label: "Outbox", short: "Outbox", icon: "send" },
-      { href: `${at}/replies`, label: "Replies", short: "Replies", icon: "mail" },
-      { href: `${at}/clients`, label: "Clients", short: "Clients", icon: "list" },
-      { href: `${at}/automation`, label: "Automation", short: "Automation", icon: "bolt" },
-      { href: `${at}/searches`, label: "What you look for", short: "Searches", icon: "search" },
-      { href: `${at}/sources`, label: "Job sources", short: "Sources", icon: "globe" },
-      { href: `${at}/profile`, label: w.profile, short: "Profile", icon: "user" },
-      { href: `${at}/settings`, label: "Settings", short: "Settings", icon: "settings" },
-      { href: `${at}/health`, label: "Health", short: "Health", icon: "pulse" },
+      { href: at, label: "Overview", short: "Overview", icon: "chart", letter: "v" },
+      { href: `${at}/opportunities`, label: "Opportunities", short: "Work", icon: "briefcase", letter: "w" },
+      { href: `${at}/proposals`, label: w.Pieces, short: w.Pieces, icon: "file", letter: mode === "contractor" ? "a" : "p" },
+      { href: `${at}/outbox`, label: "Outbox", short: "Outbox", icon: "send", letter: "o" },
+      { href: `${at}/replies`, label: "Replies", short: "Replies", icon: "mail", letter: "r" },
+      { href: `${at}/clients`, label: "Clients", short: "Clients", icon: "list", letter: "c" },
+      { href: `${at}/numbers`, label: "Numbers", short: "Numbers", icon: "trend", letter: "n" },
+      { href: `${at}/automation`, label: "Automation", short: "Automation", icon: "bolt", letter: "m" },
+      { href: `${at}/searches`, label: "What you look for", short: "Searches", icon: "search", letter: "l" },
+      { href: `${at}/sources`, label: "Job sources", short: "Sources", icon: "globe", letter: "j" },
+      { href: `${at}/profile`, label: w.profile, short: "Profile", icon: "user", letter: "f" },
+      { href: `${at}/settings`, label: "Settings", short: "Settings", icon: "settings", letter: "s" },
+      { href: `${at}/health`, label: "Health", short: "Health", icon: "pulse", letter: "h" },
     ],
     sections: { [at]: w.title, [`${at}/profile`]: "You" },
     tabs: [at, `${at}/opportunities`, `${at}/proposals`, `${at}/clients`, `${at}/settings`],
@@ -261,6 +264,7 @@ export function AppChrome({
   return (
     <WhoContext.Provider value={who}>
     <MenuContext.Provider value={workspace?.id ?? null}>
+    <Shortcuts jumps={nav} />
     <div className="lg:flex">
       {going && <div className="nav-progress" role="status" aria-label="Loading the page" />}
       {/* desktop sidebar */}
@@ -275,14 +279,14 @@ export function AppChrome({
             const section = sections[n.href];
             return (
               <div key={n.href} className="contents">
-                {section && <p className={`mb-1.5 px-3 text-[11.5px] font-semibold uppercase tracking-[0.14em] text-white/35 ${n.href === home ? "" : "mt-5"}`}>{section}</p>}
+                {section && <p className={`mb-1.5 px-3 text-[11.5px] font-semibold uppercase tracking-[0.14em] text-white/65 ${n.href === home ? "" : "mt-5"}`}>{section}</p>}
               <Link
                 warm={warm.has(n.href)}
                 href={n.href}
                 className={`group relative flex h-10 items-center gap-3 rounded-xl px-3 text-[15.5px] font-medium transition-all duration-200 ${
                   on
                     ? "bg-gradient-to-r from-white/[0.14] to-white/[0.03] text-white shadow-[inset_0_1px_0_rgba(255,255,255,0.08)]"
-                    : "text-white/60 hover:translate-x-[3px] hover:bg-gradient-to-r hover:from-white/[0.09] hover:to-white/[0.02] hover:text-white"
+                    : "text-white/75 hover:translate-x-[3px] hover:bg-gradient-to-r hover:from-white/[0.09] hover:to-white/[0.02] hover:text-white"
                 }`}
               >
                 {on && <span className="absolute left-0 top-1/2 h-5 w-[3px] -translate-y-1/2 rounded-r-full bg-gradient-to-b from-[#a594ff] to-[#22d3ee]" />}
@@ -298,7 +302,7 @@ export function AppChrome({
                   </span>
                 )}
                 {n.href.endsWith("/replies") && unreadReplies > 0 && (
-                  <span className="rounded-full bg-gradient-to-r from-emerald-500 to-teal-500 px-2 py-0.5 text-[12px] font-semibold leading-4 text-white shadow-[0_0_14px_rgba(16,185,129,0.5)]">
+                  <span className="rounded-full bg-gradient-to-r from-emerald-700 to-teal-700 px-2 py-0.5 text-[12px] font-semibold leading-4 text-white shadow-[0_0_14px_rgba(16,185,129,0.5)]">
                     {unreadReplies}
                   </span>
                 )}
@@ -312,7 +316,7 @@ export function AppChrome({
           <Link
             href={`${settingsHref}#connections`}
             title="Connections in Settings"
-            className="group/conn mt-2 flex items-center gap-3 rounded-lg px-1.5 py-1 text-[12.5px] text-white/55 transition hover:bg-white/[0.07] hover:text-white/85"
+            className="group/conn mt-2 flex items-center gap-3 rounded-lg px-1.5 py-1 text-[12.5px] text-white/65 transition hover:bg-white/[0.07] hover:text-white/85"
           >
             {[
               [ai, free ? "AI" : "Gemini"],
@@ -332,16 +336,17 @@ export function AppChrome({
                   <Avatar name={account.name} size={30} />
                   <span className="min-w-0">
                     <span className="block truncate text-[13.5px] font-semibold text-white/90">{account.name}</span>
-                    <span className="block truncate text-[11.5px] text-white/40">{account.email}</span>
+                    <span className="block truncate text-[11.5px] text-white/65">{account.email}</span>
                   </span>
                 </Link>
               ) : (
                 <span className="flex-1" />
               )}
+              <ShortcutsButton />
               <PendingButton
                 title="Sign out"
                 aria-label="Sign out"
-                className="grid h-8 w-8 shrink-0 place-items-center rounded-lg text-white/45 transition hover:bg-white/10 hover:text-white"
+                className="grid h-8 w-8 shrink-0 place-items-center rounded-lg text-white/65 transition hover:bg-white/10 hover:text-white"
                 pendingText={<span className="sr-only">Signing out</span>}
               >
                 <Icon name="logout" className="h-4 w-4" />
@@ -462,7 +467,7 @@ export function AppChrome({
                 className={`relative flex flex-col items-center gap-1 rounded-xl py-2 text-[11.5px] font-semibold transition ${on ? "bg-brand-50 text-brand-700" : "text-faint"}`}
               >
                 <Icon name={n.icon} className="h-[21px] w-[21px]" />
-                {n.short}
+                {n.short.length > 10 ? <span className="text-[11px] tracking-tight">{n.short}</span> : n.short}
                 <NavPending className="absolute left-1.5 top-1.5 text-brand-600" />
                 {n.href === "/outbox" && toReview > 0 && (
                   <span className="absolute right-[18%] top-1 rounded-full bg-brand-600 px-1.5 text-[11px] font-semibold leading-4 text-white">{toReview}</span>

@@ -396,7 +396,7 @@ export function endReading(address: string, forget: boolean): number {
 // ---------------------------------------------------------------- the page
 
 const WENT: SendState[] = ["accepted", "confirmed", "manual", "submitted", "unknown"];
-const WENT_SQL = "('accepted', 'confirmed', 'manual', 'submitted')";
+export const WENT_SQL = "('accepted', 'confirmed', 'manual', 'submitted')";
 
 /** The last thing a person wrote about that letter. */
 const NEWEST = `r.id = (SELECT x.id FROM work_replies x WHERE x.send_id = r.send_id AND x.dropped_at IS NULL AND x.${HUMAN} ORDER BY x.at DESC, x.id DESC LIMIT 1)`;
@@ -603,6 +603,18 @@ export function replyNumbers(days: number): ReplyNumbers {
     .get(since) as Omit<ReplyNumbers, "sent">;
   const n = Object.fromEntries(Object.entries(r).filter(([k]) => k !== "_metadata").map(([k, v]) => [k, Number(v)])) as unknown as Omit<ReplyNumbers, "sent">;
   return { ...n, sent: n.accepted + n.confirmed + n.yours };
+}
+
+/** Everything that went out since `from`: when (minutes since 1970), whether a person answered, and which source it came from. */
+export function sentLog(from: string): { at: number; answered: boolean; source: string }[] {
+  const rows = freelanceDb()
+    .prepare(
+      `SELECT COALESCE(s.sent_at, s.claimed_at, s.created_at) AS at, s.replied_at IS NOT NULL AS answered, COALESCE(o.source, '') AS source
+       FROM proposal_sends s LEFT JOIN opportunities o ON o.id = s.opportunity_id
+       WHERE s.state IN ${WENT_SQL} AND COALESCE(s.sent_at, s.claimed_at, s.created_at) >= ? ORDER BY 1 DESC LIMIT 20000`,
+    )
+    .all(from) as { at: string; answered: number; source: string }[];
+  return rows.map((r) => ({ at: Math.floor(Date.parse(r.at) / 60_000), answered: Boolean(r.answered), source: r.source }));
 }
 
 /** The same two numbers for each source that brought something you sent. */

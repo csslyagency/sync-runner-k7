@@ -4,6 +4,7 @@ import Link from "@/components/Link";
 import { ActivityChart } from "@/components/ActivityChart";
 import { ApplyToday } from "@/components/ApplyToday";
 import { DidItArrive } from "@/components/DidItArrive";
+import { Funnel } from "@/components/Funnel";
 import { LocalTime } from "@/components/Connections";
 import { LocalWhen } from "@/components/LocalWhen";
 import { Card, Dot, Icon } from "@/components/ui";
@@ -39,6 +40,9 @@ const SOURCE_NAMES: Record<string, string> = {
   careers: "Careers pages",
 };
 
+/** Moments as minutes since 1970: a fifth of the size on the way to the browser. */
+const minutes = (times: string[]) => times.map((t) => Math.floor(Date.parse(t) / 60_000));
+
 const pct = (a: number, b: number) => (b > 0 ? `${Math.round((a / b) * 100)}%` : "–");
 
 function Panel({ title, action, children }: { title: string; action?: React.ReactNode; children: React.ReactNode }) {
@@ -57,7 +61,7 @@ export default async function DashboardPage() {
   const me = await requireUser(); // this person's own data only
   const d = dashboardData();
   const t = d.totals;
-  const ps = pipelineStats();
+  const ps = pipelineStats(d.lastRefresh);
   const MODE: Record<string, string> = { auto: "Automatic", review: "You review each email", draft: "Drafts only", dryrun: "Dry run (nothing sent)" };
   const chrome = chromeStatus();
   const gas = gasStatus();
@@ -86,7 +90,7 @@ export default async function DashboardPage() {
           </div>
           <h1 className="mt-4 max-w-2xl text-[28px] font-semibold leading-[1.1] tracking-tight sm:text-[40px]">
             {first ? `${first}'s ` : "Your "}
-            <span className="bg-gradient-to-r from-white via-[#d9d2ff] to-[#a5f3fc] bg-clip-text text-transparent">outreach at a glance</span>
+            <span className="bg-gradient-to-r from-[#fff] via-[#d9d2ff] to-[#a5f3fc] bg-clip-text text-transparent">outreach at a glance</span>
           </h1>
           <p className="mt-3 max-w-xl text-[16px] leading-relaxed text-white/70">What went out, what came back and what&apos;s planned next, from your own data.</p>
 
@@ -105,7 +109,7 @@ export default async function DashboardPage() {
               >
                 <p className="text-xs font-medium text-white/60">{k.label}</p>
                 <p className="mt-1.5 text-2xl font-semibold leading-none tracking-tight tabular-nums sm:text-[28px]">{k.value}</p>
-                <p className="mt-1.5 truncate text-[12px] text-white/45 group-hover:text-white/70">{k.hint} →</p>
+                <p className="mt-1.5 text-pretty text-[12px] leading-snug text-white/65 group-hover:text-white/80">{k.hint}&nbsp;→</p>
               </Link>
             ))}
           </div>
@@ -156,7 +160,7 @@ export default async function DashboardPage() {
           <CapacityPanel c={sendingCapacity()} compact />
         </div>
         <div className="mt-4">
-          <ActivityChart sent={d.sent} replies={d.replies} />
+          <ActivityChart first={minutes(d.sent.filter((x) => x.kind === "first").map((x) => x.at))} followup={minutes(d.sent.filter((x) => x.kind !== "first").map((x) => x.at))} replies={minutes(d.replies)} />
         </div>
       </Card>
 
@@ -178,26 +182,6 @@ export default async function DashboardPage() {
             </ul>
           ) : (
             <p className="text-sm text-muted">Nothing planned. Approved emails are planned into each founder&apos;s working hours by the autopilot.</p>
-          )}
-        </Panel>
-
-        <Panel title="Latest replies" action={<Link href="/outbox?tab=sent" className="text-xs font-medium text-brand-600 hover:underline">Sent emails</Link>}>
-          {d.recentReplies.length ? (
-            <ul className="divide-y divide-line">
-              {d.recentReplies.map((r) => (
-                <li key={r.id} className="-mx-2 flex items-center justify-between gap-3 rounded-lg px-2 py-2.5 text-sm transition-colors hover:bg-canvas">
-                  <span className="min-w-0">
-                    <span className="block truncate font-medium">{r.company}</span>
-                    <span className="block truncate text-xs text-muted">{r.auto ? "Automatic answer (out of office)" : r.subject || "Replied"}</span>
-                  </span>
-                  <span className="shrink-0 text-xs text-muted">
-                    <LocalTime iso={r.at} />
-                  </span>
-                </li>
-              ))}
-            </ul>
-          ) : (
-            <p className="text-sm text-muted">No replies yet. Connect Gmail in Settings and ColdDoor spots them for you.</p>
           )}
         </Panel>
 
@@ -223,25 +207,28 @@ export default async function DashboardPage() {
           </p>
         </Panel>
 
-        <Panel title="From match to interview">
-          <ul className="space-y-3">
-            {d.funnel.map((f, i) => {
-              const prev = i > 0 ? d.funnel[i - 1].value : 0;
-              const share = i === 0 ? 1 : prev > 0 ? Math.min(1, f.value / prev) : 0;
-              return (
-                <li key={f.label}>
-                  <div className="flex items-baseline justify-between gap-3 text-sm">
-                    <span>{f.label}</span>
-                    <span className="font-semibold tabular-nums">{f.value.toLocaleString()}</span>
-                  </div>
-                  <div className="mt-1.5 h-1.5 rounded-full bg-[#cce3fd]">
-                    <div className="h-1.5 rounded-full bg-[#257de0]" style={{ width: `${Math.round(share * 100)}%` }} />
-                  </div>
-                  {f.hint && <p className="mt-1 text-[11px] text-faint">{f.hint}</p>}
+        <Panel title="Latest replies" action={<Link href="/outbox?tab=sent" className="text-xs font-medium text-brand-600 hover:underline">Sent emails</Link>}>
+          {d.recentReplies.length ? (
+            <ul className="divide-y divide-line">
+              {d.recentReplies.map((r) => (
+                <li key={r.id} className="-mx-2 flex items-center justify-between gap-3 rounded-lg px-2 py-2.5 text-sm transition-colors hover:bg-canvas">
+                  <span className="min-w-0">
+                    <span className="block truncate font-medium">{r.company}</span>
+                    <span className="block truncate text-xs text-muted">{r.auto ? "Automatic answer (out of office)" : r.subject || "Replied"}</span>
+                  </span>
+                  <span className="shrink-0 text-xs text-muted">
+                    <LocalTime iso={r.at} />
+                  </span>
                 </li>
-              );
-            })}
-          </ul>
+              ))}
+            </ul>
+          ) : (
+            <p className="text-sm text-muted">No replies yet. Connect Gmail in Settings and ColdDoor spots them for you.</p>
+          )}
+        </Panel>
+
+        <Panel title="From match to interview">
+          <Funnel steps={d.funnel} />
         </Panel>
       </div>
 
@@ -281,7 +268,19 @@ export default async function DashboardPage() {
             ) : (
               <p className="text-muted">Waiting for the first refresh</p>
             )}
-            <p className="text-xs leading-relaxed text-muted">Every hour (a full read of every source at 6:00 India time), with your autopilot right after.</p>
+            <p className="text-xs leading-relaxed text-muted">
+              {me ? (
+                <>
+                  New roles are looked for all day, and every source is read in full at 6:00 India time. Your autopilot follows each time. When each check ran is on the{" "}
+                  <Link href="/health" className="font-medium text-brand-700 underline underline-offset-4">
+                    Health page
+                  </Link>
+                  .
+                </>
+              ) : (
+                "On your computer's own schedule (Settings), with your autopilot right after."
+              )}
+            </p>
           </div>
         </div>
       </Card>
@@ -321,18 +320,26 @@ export default async function DashboardPage() {
               <thead>
                 <tr className="text-left text-[11px] text-faint">
                   <th className="py-1 font-medium">Source</th>
-                  <th className="py-1 text-right font-medium">Open</th>
-                  <th className="py-1 text-right font-medium">New, 24 h</th>
-                  <th className="py-1 text-right font-medium">Newest post</th>
+                  <th className="py-1 pl-3 text-right font-medium">Open</th>
+                  <th className="py-1 pl-3 text-right font-medium">New, 24 h</th>
+                  <th className="hidden py-1 pl-3 text-right font-medium sm:table-cell">Newest post</th>
+                  <th className="py-1 pl-3 text-right font-medium" title="Companies emailed about a role from there, last 30 days">
+                    Written to
+                  </th>
+                  <th className="py-1 pl-3 text-right font-medium" title="Of those, the ones that answered">
+                    Replied
+                  </th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-line">
                 {ps.sources.map((r) => (
                   <tr key={r.source}>
                     <td className="py-1.5">{SOURCE_NAMES[r.source] ?? r.source.charAt(0).toUpperCase() + r.source.slice(1)}</td>
-                    <td className="py-1.5 text-right tabular-nums">{r.open.toLocaleString()}</td>
-                    <td className="py-1.5 text-right tabular-nums">{r.new24h.toLocaleString()}</td>
-                    <td className="py-1.5 text-right text-muted">{r.newest ? <LocalTime iso={r.newest} /> : "–"}</td>
+                    <td className="whitespace-nowrap py-1.5 pl-3 text-right tabular-nums">{r.open.toLocaleString()}</td>
+                    <td className="whitespace-nowrap py-1.5 pl-3 text-right tabular-nums">{r.new24h.toLocaleString()}</td>
+                    <td className="hidden whitespace-nowrap py-1.5 pl-3 text-right text-muted sm:table-cell">{r.newest ? <LocalTime iso={r.newest} /> : "–"}</td>
+                    <td className="whitespace-nowrap py-1.5 pl-3 text-right tabular-nums">{r.written ? r.written.toLocaleString() : "–"}</td>
+                    <td className="whitespace-nowrap py-1.5 pl-3 text-right tabular-nums">{r.written ? `${r.replied.toLocaleString()} (${pct(r.replied, r.written)})` : "–"}</td>
                   </tr>
                 ))}
               </tbody>

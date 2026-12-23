@@ -193,6 +193,10 @@ const ADD = `INSERT INTO opportunities (${FIELDS.join(", ")}, first_seen_at, upd
 SELECT ${FIELDS.map((f) => `v->>'${f}'`).join(", ")}, ?, ? FROM (SELECT value AS v FROM json_each(?)) WHERE true
 ON CONFLICT (source, external_id) DO NOTHING`;
 
+/** Adds to what a source brought that day (the arrivals table): [source, how many][] as JSON. */
+const TALLY = `INSERT INTO arrivals (day, source, n) SELECT ?, v->>0, v->>1 FROM (SELECT value AS v FROM json_each(?)) WHERE true
+ON CONFLICT (day, source) DO UPDATE SET n = n + excluded.n`;
+
 const CONTENT = FIELDS.filter((f) => f !== "source" && f !== "external_id" && f !== "also_on");
 const REWRITE = `UPDATE opportunities SET ${CONTENT.map((f) => `${f} = j.v->>'${f}'`).join(", ")}, closed_at = NULL, updated_at = ?
 FROM (SELECT value AS v FROM json_each(?)) AS j WHERE opportunities.id = j.v->>'id'`;
@@ -351,7 +355,13 @@ export function takePrepared(items: Prepared[], { at = Date.now(), closed = [] }
   }
 
   for (const part of jsonChunks(add.map(({ row, o }) => ({ ...row, also_on: JSON.stringify(o.also) })))) t.added += c.prepare(ADD).run(now, now, part).changes;
-  // one that arrived meanwhile from another run was already here
+  if (t.added) {
+    // one that arrived meanwhile from another run was already here, and that run has counted it
+    const sources = t.added === add.length ? add.map(({ row }) => String(row.source)) : (c.prepare("SELECT source FROM opportunities WHERE first_seen_at = ?").all(now) as { source: string }[]).map((r) => r.source);
+    const counts = new Map<string, number>();
+    for (const x of sources) counts.set(x, (counts.get(x) ?? 0) + 1);
+    c.prepare(TALLY).run(now.slice(0, 10), JSON.stringify([...counts]));
+  }
   t.unchanged += add.length - t.added;
   for (const part of jsonChunks(rewrite)) c.prepare(REWRITE).run(now, part);
   for (const part of jsonChunks(dates)) c.prepare(DATES).run(part);
@@ -382,7 +392,7 @@ export function addListing(found: Omit<Found, "source" | "externalId">, kind: Op
   }
   const said = kind ?? (FREELANCE_CLASSES.includes(p.cls) ? null : "uncertain");
   const row = { source: BY_HAND, external_id: p.f.externalId, posted_at: p.f.postedAt, expires_at: null, also_on: "[]", ...listed(p, whoIsLooking(), said) };
-  c.prepare(ADD).run(t, t, JSON.stringify([row]));
+  if (c.prepare(ADD).run(t, t, JSON.stringify([row])).changes) c.prepare(TALLY).run(t.slice(0, 10), JSON.stringify([[BY_HAND, 1]]));
   const { id } = c.prepare("SELECT id FROM opportunities WHERE source = ? AND external_id = ?").get(BY_HAND, p.f.externalId) as { id: number };
   c.prepare("UPDATE opportunities SET status = 'saved', kind_set = ?, kind_set_at = ?, updated_at = ? WHERE id = ?").run(said, said ? t : null, t, id);
   return { id, already: false };
@@ -523,6 +533,81 @@ export function setOpportunityKind(id: number, kind: OpportunityClass | null): v
   if (!o) return;
   const j = judged({ title: o.title, text: o.description, tags: o.tags }, o.cls, factsOf({ title: o.title, text: o.description, location: o.location, budget: o.budget, postedAt: o.postedAt }), whoIsLooking());
   c.prepare("UPDATE opportunities SET score = ?, score_why = ?, facts = ?, can = ?, can_why = ?, missing = ?, sure = ? WHERE id = ?").run(j.score, j.score_why, j.facts, j.can, j.can_why, j.missing, j.sure, id);
+}
+
+// ---------------------------------------------------------------- the Numbers page
+
+/** How long ago an open listing was posted. */
+export const AGES = [
+  { id: "1", days: 1, label: "24 h", name: "In the last 24 hours" },
+  { id: "3", days: 3, label: "2–3 d", name: "2 to 3 days ago" },
+  { id: "7", days: 7, label: "4–7 d", name: "4 to 7 days ago" },
+  { id: "14", days: 14, label: "8–14 d", name: "8 to 14 days ago" },
+  { id: "old", days: Infinity, label: "older", name: "More than 2 weeks ago" },
+  { id: "none", days: 0, label: "no date", name: "The source gives no date" },
+] as const;
+export type AgeId = (typeof AGES)[number]["id"];
+
+export interface ListingLine {
+  source: string;
+  /** open, of the kinds this workspace collects, not looked at yet: by how old they are */
+  look: Partial<Record<AgeId, number>>;
+  /** came in during the period */
+  found: number;
+  /** what became of those that came in during the period: each listing once, and a later step is always part of the one before (whoever said yes has answered) */
+  kept: number;
+  written: number;
+  sent: number;
+  answered: number;
+  won: number;
+}
+
+/**
+ * Listings by source: what's open now by age, how many came in since `day` (UTC, "2026-12-01"), and what
+ * became of exactly those. `went` are the states of something that went out (lib/freelance/replies.ts).
+ */
+export function listingNumbers(day: string, went: string, at = Date.now()): ListingLine[] {
+  const c = conn();
+  const ago = (days: number) => new Date(at - days * 86_400_000).toISOString();
+  const dated = AGES.filter((a) => a.days > 0 && a.days < Infinity);
+  const mine = oneOf(collectedKinds());
+  const rows = c
+    .prepare(
+      `SELECT source, status = 'new' AND ${mine} AND NOT ${NOT_OPEN} AS open_now,
+         CASE WHEN posted_at IS NULL THEN 'none' ${dated.map((a) => `WHEN posted_at >= ? THEN '${a.id}'`).join(" ")} ELSE 'old' END AS age, COUNT(*) AS n,
+         SUM(first_seen_at >= ? AND (status IN ('saved', 'applied') OR wrote.w_id IS NOT NULL OR gone.g_id IS NOT NULL)) AS kept,
+         SUM(first_seen_at >= ? AND (wrote.w_id IS NOT NULL OR gone.g_id IS NOT NULL)) AS written,
+         SUM(first_seen_at >= ? AND gone.g_id IS NOT NULL) AS sent,
+         SUM(first_seen_at >= ? AND gone.g_id IS NOT NULL AND (gone.answered OR won.c_id IS NOT NULL)) AS answered,
+         SUM(first_seen_at >= ? AND gone.g_id IS NOT NULL AND won.c_id IS NOT NULL) AS won
+       FROM opportunities
+         LEFT JOIN (SELECT DISTINCT opportunity_id AS w_id FROM proposals WHERE opportunity_id IS NOT NULL) wrote ON wrote.w_id = opportunities.id
+         LEFT JOIN (SELECT opportunity_id AS g_id, MAX(replied_at IS NOT NULL) AS answered FROM proposal_sends WHERE opportunity_id IS NOT NULL AND state IN ${went} GROUP BY 1) gone ON gone.g_id = opportunities.id
+         LEFT JOIN (SELECT opportunity_id AS c_id FROM clients WHERE stage = 'won' AND opportunity_id IS NOT NULL) won ON won.c_id = opportunities.id
+       GROUP BY 1, 2, 3`,
+    )
+    .all(...dated.map((a) => ago(a.days)), day, day, day, day, day) as ({ source: string; open_now: number; age: AgeId; n: number } & Record<"kept" | "written" | "sent" | "answered" | "won", number>)[];
+  const lines = new Map<string, ListingLine>();
+  const line = (source: string): ListingLine => {
+    const l = lines.get(source) ?? { source, look: {}, found: 0, kept: 0, written: 0, sent: 0, answered: 0, won: 0 };
+    lines.set(source, l);
+    return l;
+  };
+  for (const r of rows) {
+    const l = line(r.source);
+    if (Number(r.open_now)) l.look[r.age] = (l.look[r.age] ?? 0) + Number(r.n);
+    for (const k of ["kept", "written", "sent", "answered", "won"] as const) l[k] += Number(r[k]);
+  }
+  for (const r of c.prepare("SELECT source, SUM(n) AS n FROM arrivals WHERE day >= ? GROUP BY source").all(day) as { source: string; n: number }[]) line(r.source).found = Number(r.n);
+  return [...lines.values()];
+}
+
+/** The day new listings began to be counted as they arrive, when some came in before it (of those, only the ones still here are counted). */
+export function countedFrom(day: string): string | null {
+  const since = (setting("arrivals_since") ?? "").slice(0, 10);
+  if (since <= day) return null;
+  const r = conn().prepare("SELECT 1 AS yes FROM arrivals WHERE day >= ? AND day < ? LIMIT 1").get(day, since);
+  return r ? since : null;
 }
 
 /** How many of a status are contractor work, freelance work, or unclear. */
