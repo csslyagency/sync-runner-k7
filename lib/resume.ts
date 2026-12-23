@@ -1,5 +1,6 @@
 import fs from "node:fs";
 import path from "node:path";
+import { z } from "zod";
 import { putSetting, setting } from "./settings";
 import { putFile } from "./files";
 import { canPrintPdf, printPdf } from "./pdf";
@@ -38,17 +39,62 @@ export function loadResume(): Resume | null {
   const raw = row?.value ?? (!multiUser() && fs.existsSync(RESUME_JSON) ? fs.readFileSync(RESUME_JSON, "utf8") : null);
   if (!raw) return null;
   try {
-    return JSON.parse(raw) as Resume;
+    return complete(JSON.parse(raw) as Partial<Resume>);
   } catch {
     return null;
   }
 }
 
+const list = <T,>(v: T[] | undefined): T[] => (Array.isArray(v) ? v : []);
+/** What was saved before the check below existed may miss a part: an empty one then, never an error halfway through a letter. */
+const complete = (r: Partial<Resume>): Resume => ({
+  ...r,
+  name: r.name ?? "",
+  headlines: r.headlines ?? ({} as Resume["headlines"]),
+  summaries: r.summaries ?? ({} as Resume["summaries"]),
+  contact: list(r.contact),
+  links: list(r.links),
+  skills: list(r.skills).map((g) => ({ ...g, items: list(g.items) })),
+  experience: list(r.experience).map((e) => ({ ...e, bullets: list(e.bullets) })),
+  projects: list(r.projects),
+  education: list(r.education),
+});
+
+const text = z.string();
+const perKind = z.looseObject({ fullstack: text });
+const link = z.looseObject({ text, url: text });
+/** The résumé data as it has to be to make a page of it. Parts that may be left out are empty then. */
+const RESUME = z.looseObject({
+  name: text.min(1),
+  headlines: perKind,
+  summaries: perKind,
+  contact: z.array(z.looseObject({ text, url: text.nullish() })).default([]),
+  links: z.array(link).default([]),
+  skills: z.array(z.looseObject({ label: text, items: z.array(text) })).default([]),
+  experience: z.array(z.looseObject({ org: text, dates: text, title: text, where: text.default(""), bullets: z.array(text).default([]) })),
+  projects: z.array(z.looseObject({ title: text.nullish(), link: link.nullish(), text })).default([]),
+  education: z.array(z.looseObject({ school: text, dates: text.default(""), degree: text.default("") })).default([]),
+});
+const KINDS: Record<string, string> = { array: "a list, in [ ]", string: "text, in quotes", object: "a group, in { }" };
+
+/** The first thing wrong, and where: "experience, number 2, bullets: this has to be a list, in [ ]". */
+function whatIsWrong(e: z.ZodError): string {
+  const i = e.issues[0];
+  const where = i.path.map((p) => (typeof p === "number" ? `number ${p + 1}` : String(p))).join(", ");
+  return `${where || "the data"}: ${i.code === "invalid_type" ? `this has to be ${KINDS[i.expected] ?? i.expected}` : i.code === "too_small" ? "this can't be empty" : i.message}`;
+}
+
 export function saveResume(json: string): Resume {
-  const parsed = JSON.parse(json) as Resume;
-  if (!parsed.name || !Array.isArray(parsed.experience) || !parsed.summaries || !parsed.headlines) throw new Error("resume JSON needs name, headlines, summaries and experience");
-  putSetting("resume_json", JSON.stringify(parsed, null, 2));
-  return parsed;
+  let data: unknown;
+  try {
+    data = JSON.parse(json);
+  } catch (e) {
+    throw new Error(`that isn't valid JSON (${(e as Error).message}). A comma or a quote too many or too few is the usual reason.`);
+  }
+  const read = RESUME.safeParse(data);
+  if (!read.success) throw new Error(`${whatIsWrong(read.error)}.`);
+  putSetting("resume_json", JSON.stringify(read.data, null, 2));
+  return read.data as unknown as Resume;
 }
 
 export function resumeAvailable(): boolean {
@@ -194,7 +240,7 @@ ul { margin: 1.2pt 0 0; padding-left: 12pt; }
 li { margin: 0 0 1.1pt; }`;
 
 export function renderHtml(r: Resume, variant: Variant): string {
-  const link = (l: { text: string; url?: string }) => (l.url ? `<a href="${esc(l.url)}">${esc(l.text)}</a>` : esc(l.text));
+  const link = (l: { text: string; url?: string | null }) => (l.url ? `<a href="${esc(l.url)}">${esc(l.text)}</a>` : esc(l.text));
   return `<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><title>${esc(r.name)} - Resume</title>
 <meta name="author" content="${esc(r.name)}"><style>${CSS}</style></head><body>
 <header><h1>${esc(r.name)}</h1><div class="headline">${esc(r.headlines[variant] ?? r.headlines.fullstack)}</div>

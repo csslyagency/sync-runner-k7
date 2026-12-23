@@ -15,6 +15,7 @@ import { testAdzuna, testJooble } from "@/lib/ingest/apis";
 import { putFile } from "@/lib/files";
 import { keywordDemand } from "@/lib/fit";
 import { PDF_PAGES, pdfText } from "@/lib/pdftext";
+import { uploadMaxMb } from "@/lib/freelance/file-limit";
 import { buildTailoredPdf, loadResume, saveResume } from "@/lib/resume";
 import { enrichCompanies } from "@/lib/contacts";
 import { spawn } from "node:child_process";
@@ -638,32 +639,39 @@ export async function setDraftSenderAction(draftId: number, email: string): Prom
 
 // ---------------------------------------------------------------- profile kit
 
+/** The PDF someone chose and the words in it, or why it can't be used. */
+async function chosenPdf(form: FormData): Promise<{ file: File; bytes: Uint8Array; text: string; pages: number } | string> {
+  const file = form.get("file");
+  if (!(file instanceof File) || file.size === 0) return "Choose a PDF first.";
+  if (file.size > uploadMaxMb() * 1024 * 1024) return `That PDF is over ${uploadMaxMb()} MB. Choose a smaller one.`;
+  const bytes = new Uint8Array(await file.arrayBuffer());
+  if (String.fromCharCode(...bytes.slice(0, 4)) !== "%PDF") return "That file isn't a PDF.";
+  let read: Awaited<ReturnType<typeof pdfText>>;
+  try {
+    read = await pdfText(bytes);
+  } catch (e) {
+    return /password/i.test(`${(e as Error)?.name} ${(e as Error)?.message}`)
+      ? "That PDF is protected by a password. Save a copy without one and choose that."
+      : "That PDF couldn't be read; it seems to be damaged. Save it as a PDF again and choose the new one.";
+  }
+  if (read.pages > PDF_PAGES) return `That PDF has ${read.pages} pages. Choose your own one (up to ${PDF_PAGES}).`;
+  if (read.text.length < 200) return "Couldn't read text from that PDF (is it a scanned image?).";
+  return { file, bytes, ...read };
+}
+
 export async function uploadPdfAction(_prev: string | null, form: FormData): Promise<string> {
   const rawKind = String(form.get("kind") ?? "");
   // A resume version: "version-fullstack", "version-frontend", "version-ai" or "version-backend"
   const version = /^version-(fullstack|frontend|ai|backend)$/.exec(rawKind)?.[1] as Variant | undefined;
+  const chosen = await chosenPdf(form);
+  if (typeof chosen === "string") return chosen;
+  const { file, bytes, text, pages } = chosen;
   if (version) {
-    const file = form.get("file");
-    if (!(file instanceof File) || file.size === 0) return "Choose a PDF first.";
-    if (file.size > 10 * 1024 * 1024) return "That PDF is over 10 MB.";
-    const bytes = new Uint8Array(await file.arrayBuffer());
-    if (String.fromCharCode(...bytes.slice(0, 4)) !== "%PDF") return "That file isn't a PDF.";
-    const { text, pages } = await pdfText(bytes);
-    if (pages > PDF_PAGES) return `That PDF has ${pages} pages. Choose your own one (up to ${PDF_PAGES}).`;
-    if (text.length < 200) return "Couldn't read text from that PDF (is it a scanned image?).";
     saveResumeVersion(version, bytes, (file.name || `${version}.pdf`).replace(/[^A-Za-z0-9._-]+/g, "_"), pages);
     refreshAll();
     return `${VERSION_LABELS[version]} version saved (${pages} page${pages === 1 ? "" : "s"}). ${VERSION_LABELS[version]} roles now get this file.`;
   }
   const kind = rawKind === "linkedin" ? "linkedin" : "resume";
-  const file = form.get("file");
-  if (!(file instanceof File) || file.size === 0) return "Choose a PDF first.";
-  if (file.size > 10 * 1024 * 1024) return "That PDF is over 10 MB.";
-  const bytes = new Uint8Array(await file.arrayBuffer());
-  if (String.fromCharCode(...bytes.slice(0, 4)) !== "%PDF") return "That file isn't a PDF.";
-  const { text, pages } = await pdfText(bytes);
-  if (pages > PDF_PAGES) return `That PDF has ${pages} pages. Choose your own one (up to ${PDF_PAGES}).`;
-  if (text.length < 200) return "Couldn't read text from that PDF (is it a scanned image?).";
   // Keep the original filename: it's what a founder sees on the attachment.
   const original = (file.name || `${kind}.pdf`).replace(/[^A-Za-z0-9._-]+/g, "_").replace(/(\.pdf)?$/i, ".pdf");
   const ref = putFile(`${kind}/${original}`, bytes);

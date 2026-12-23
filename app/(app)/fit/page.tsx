@@ -6,6 +6,7 @@ import { ResumeVersions } from "@/components/ResumeVersions";
 import { TailorPreview } from "@/components/TailorPreview";
 import { UploadPdf } from "@/components/UploadPdf";
 import { PageHeader } from "@/components/ui";
+import { uploadMaxMb } from "@/lib/freelance/file-limit";
 import { aiReady } from "@/lib/ai";
 import { db } from "@/lib/db";
 import { fileExists } from "@/lib/files";
@@ -63,11 +64,13 @@ export default async function FitPage() {
 
       <section className="grid grid-cols-1 gap-4 md:grid-cols-2">
         <UploadPdf
+          maxMb={uploadMaxMb()}
           kind="linkedin"
           label={linkedinUploaded ? "LinkedIn PDF: uploaded (upload again after you edit it)" : "Upload your LinkedIn PDF"}
           hint="On LinkedIn: your profile → Resources (or More) → Save to PDF. The app compares it with your resume and shows what to fix."
         />
         <UploadPdf
+          maxMb={uploadMaxMb()}
           kind="resume"
           label={resumeFile ? `Resume PDF: ${resumeFile}` : "Upload your resume PDF"}
           hint="Becomes the default attachment and is checked against what your matches ask for."
@@ -166,7 +169,7 @@ export default async function FitPage() {
             Attachment settings
           </Link>
         </div>
-        <ResumeVersions cards={versionCards} />
+        <ResumeVersions maxMb={uploadMaxMb()} cards={versionCards} />
       </section>
 
       <section className="card space-y-4 p-5 sm:p-6">

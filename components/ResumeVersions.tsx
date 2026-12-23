@@ -1,10 +1,11 @@
 "use client";
 
-import { useActionState, useTransition } from "react";
+import { useTransition } from "react";
 import { removeResumeVersionAction, uploadPdfAction } from "@/app/actions";
 import type { Variant } from "@/lib/resume";
 import { Icon, Spinner } from "./ui";
 import { useInBrowser } from "./useInBrowser";
+import { useUpload } from "./useUpload";
 
 export interface VersionCard {
   variant: Variant;
@@ -15,8 +16,8 @@ export interface VersionCard {
   uploaded: string | null;
 }
 
-function Slot({ v }: { v: VersionCard }) {
-  const [message, action, pending] = useActionState(uploadPdfAction, null);
+function Slot({ v, maxMb }: { v: VersionCard; maxMb: number }) {
+  const { message, action, pending, onSubmit } = useUpload(uploadPdfAction, maxMb);
   const inBrowser = useInBrowser();
   const [removing, start] = useTransition();
   const has = Boolean(v.filename);
@@ -50,7 +51,7 @@ function Slot({ v }: { v: VersionCard }) {
           </a>
         </div>
       )}
-      <form action={action} className="mt-auto space-y-2 pt-3">
+      <form action={action} onSubmit={onSubmit} className="mt-auto space-y-2 pt-3">
         <input type="hidden" name="kind" value={`version-${v.variant}`} />
         <input
           type="file"
@@ -81,16 +82,20 @@ function Slot({ v }: { v: VersionCard }) {
         )}
         </div>
       </form>
-      {message && <p className={`mt-2 text-xs ${/saved/.test(message) ? "text-emerald-700" : "text-red-700"}`}>{message}</p>}
+      {message && (
+        <p className={`mt-2 text-xs ${/saved/.test(message) ? "text-emerald-700" : "text-red-700"}`} role="status">
+          {message}
+        </p>
+      )}
     </div>
   );
 }
 
-export function ResumeVersions({ cards }: { cards: VersionCard[] }) {
+export function ResumeVersions({ cards, maxMb }: { cards: VersionCard[]; maxMb: number }) {
   return (
     <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
       {cards.map((c) => (
-        <Slot key={c.variant} v={c} />
+        <Slot key={c.variant} v={c} maxMb={maxMb} />
       ))}
     </div>
   );
