@@ -1,6 +1,7 @@
 import { notFound } from "next/navigation";
 import { ClientForm, NoteForm } from "@/components/ClientDetails";
 import Link from "@/components/Link";
+import { LocalWhen } from "@/components/LocalWhen";
 import { WorkPicker } from "@/components/WorkPicker";
 import { WorkspacePage } from "@/components/WorkspacePage";
 import { Icon } from "@/components/ui";
@@ -12,8 +13,6 @@ import { requireFreelance } from "@/lib/session";
 import { areaOf, baseOf, MODES } from "@/lib/workspace-types";
 
 export const metadata = { title: "Client" };
-
-const when = (iso: string) => new Date(iso).toLocaleString("en-GB", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });
 
 export default async function ClientPage({ params }: { params: Promise<{ id: string }> }) {
   const w = (await requireFreelance()).workspace;
@@ -33,7 +32,7 @@ export default async function ClientPage({ params }: { params: Promise<{ id: str
       title={c.name}
       subtitle={
         <>
-          {c.project}{" "}
+          {c.project && `${c.project} · `}
           <Link href={`${at}/clients`} className="underline underline-offset-4">
             All clients
           </Link>
@@ -66,7 +65,7 @@ export default async function ClientPage({ params }: { params: Promise<{ id: str
                     <Link href={`${at}/proposals/${p.id}`} className="font-medium hover:underline">
                       {p.subject}
                     </Link>
-                    <span className="ml-2 text-xs text-faint">{p.status === "sent" ? `sent ${when(p.sentAt ?? p.updatedAt)}` : "draft"}</span>
+                    <span className="ml-2 text-xs text-faint">{p.status === "sent" ? <>sent <LocalWhen iso={p.sentAt ?? p.updatedAt} dateOnly /></> : "draft"}</span>
                   </li>
                 ))}
               </ul>
@@ -75,11 +74,11 @@ export default async function ClientPage({ params }: { params: Promise<{ id: str
           <section className="card space-y-3 p-5">
             <h2 className="font-semibold">Timeline</h2>
             <NoteForm id={c.id} />
-            <ol className="space-y-2.5 border-t border-line pt-3">
+            <ol className={events.length ? "space-y-2.5 border-t border-line pt-3" : ""}>
               {events.map((e) => (
                 <li key={e.key} className="text-sm">
                   <span className="block text-xs text-faint">
-                    {when(e.at)} · {name(e)}
+                    <LocalWhen iso={e.at} /> · {name(e)}
                   </span>
                   {e.what === "answer" ? (
                     <Link href={`${at}/replies?letter=${e.sendId}`} className="line-clamp-4 whitespace-pre-line break-words rounded-lg border-l-2 border-emerald-300 pl-2.5 hover:text-brand-700">

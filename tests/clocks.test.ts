@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import fs from "node:fs";
 import { mock, test } from "node:test";
 import { madeUpPerson, throwawayAccounts } from "./helpers";
 
@@ -75,4 +76,19 @@ test("the free AI plan starts again at midnight in California, whatever its cloc
     ["2026-07-01T00:00:00-07:00", "2026-07-02T00:00:00-07:00"],
   ])
     assert.equal(new Date(Math.floor(nextPacificMidnight(Date.parse(now)) / 1000) * 1000).toISOString(), new Date(midnight).toISOString(), now);
+});
+
+test("no page writes a time in the server's own time zone", () => {
+  // what the server writes is in ITS zone (UTC once deployed): a time is written in the browser (LocalWhen,
+  // LocalTime), or says which zone it means
+  const files = ["app", "components", "lib"].flatMap((dir) =>
+    (fs.readdirSync(new URL(`../${dir}`, import.meta.url), { recursive: true }) as string[]).filter((f) => /\.tsx?$/.test(f)).map((f) => `${dir}/${f}`),
+  );
+  const slips = files.flatMap((f) => {
+    const text = fs.readFileSync(new URL(`../${f}`, import.meta.url), "utf8");
+    if (/^\s*["']use client["']/.test(text)) return [];
+    return text.split("\n").flatMap((line, i) => (/new Date\(.*\.toLocale(Date|Time)?String\(/.test(line) && !line.includes("timeZone:") ? [`${f}:${i + 1}`] : []));
+  });
+  assert.ok(files.length > 200, "it looked at the app");
+  assert.deepEqual(slips, []);
 });

@@ -11,7 +11,6 @@ import { baseOf, MODES } from "@/lib/workspace-types";
 
 export const metadata = { title: "Proposals" };
 
-const when = (iso: string) => new Date(iso).toLocaleDateString("en-GB", { day: "numeric", month: "short" });
 
 /** Every proposal (or application) of this workspace: what's ready, planned or unsure, drafts to finish, and what went. */
 export default async function ProposalsPage() {
@@ -47,7 +46,7 @@ export default async function ProposalsPage() {
               </>
             ) : (
               <>
-                {p.channel === "email" ? "By email" : "On the project's page"} · {when(p.sentAt ?? p.updatedAt)}
+                {p.channel === "email" ? "By email" : "On the project's page"} · <LocalWhen iso={p.sentAt ?? p.updatedAt} dateOnly />
               </>
             )}
             {p.status === "draft" && !p.live && (p.unchecked.length > 0 || p.checks.length > 0) ? " · something to check" : ""}
