@@ -101,8 +101,8 @@ Without `FOUNDERLINE_CATALOG_DB_URL` on Vercel, points 3 and 4 above do nothing.
 | What | What happens by itself | What you see |
 |---|---|---|
 | No good check for 3 hours | Every page shows a notice; Telegram gets one message a day | Health: "No new jobs looked for in a while" |
-| A source fails | It rests 15 minutes, doubling up to 6 hours; the others go on | Health → Sources: "Resting", with the reason and the next try |
-| An account's or workspace's database doesn't answer | Its checkpoint stays; it's tried again after 10 minutes or more | Health → Your account |
+| A source fails | It rests 15 minutes, doubling up to 6 hours; one that says "too many requests" at least its usual interval. The others go on | Health → Sources: "Resting", with the reason and the next try |
+| An account's or workspace's database doesn't answer | It's asked once more after the others. If that fails too, its checkpoint stays and the next run after 10 minutes or more catches up | Health → Your account |
 | A run is stopped half-way | Its lease runs out after 5 minutes; the next run carries on | Health: "Cut off half-way" |
 | The month's database reads head past 300 million | The refresh slows to hourly by itself | Health (owner): the Turso meters |
 | An autopilot fails | The others go on; it's tried again next time | Health → Your account → Email autopilot |

@@ -74,7 +74,8 @@ const HIMALAYAS_QUERIES = ["full stack", "frontend", "backend", "software engine
 async function himalayas(look: Look): Promise<void> {
   const seen = new Set<string>();
   const oldest = Date.now() - look.maxAgeDays * DAY;
-  // a short look goes back to the last one, and a little further: their search is up to an hour old itself
+  // a short look needs no page beyond the last one, and a little further. But all of a page it read is
+  // kept: a role can turn up in their search hours after the date it carries
   const stop = look.since === null ? oldest : Math.max(oldest, look.since - 3 * HOUR);
   let reached = 0; // how far back every search got
   for (const mode of ["worldwide", "india"] as const) {
@@ -92,11 +93,8 @@ async function himalayas(look: Look): Promise<void> {
         for (const j of jobs) {
           const posted = j.pubDate * 1000;
           last = Math.min(last, posted);
-          if (posted < stop) {
-            done = true;
-            continue;
-          }
-          if (seen.has(j.guid)) continue;
+          if (posted < stop) done = true;
+          if (posted < oldest || seen.has(j.guid)) continue;
           seen.add(j.guid);
           const restr = j.locationRestrictions ?? [];
           if (restr.length && !restr.some((r) => /india/i.test(r))) continue;
@@ -318,7 +316,7 @@ async function workableJobs(look: Look): Promise<void> {
             website: j.company?.website ?? null,
           });
         }
-        await pause(400);
+        await pause(1100); // about ten quick requests and it refuses (seen from GitHub, 23 Dec 2026); at one a second it didn't
         token = d.nextPageToken;
         if (!token) break;
       }

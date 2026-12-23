@@ -11,7 +11,7 @@ import { searchTitles } from "./ingest/apis";
 import { ALL_SOURCES, BOARDS, BOARD_IDS, SOURCE_EVERY, SOURCE_NAMES, ycPagesAllowed, type BoardId, type Source } from "./ingest/names";
 import { mergeDuplicateCompanies } from "./ingest/store";
 import { replayCatalog } from "./replay";
-import { pool } from "./runner";
+import { pool, sleep } from "./runner";
 import { beginRun, dueNow, endRun, faultCode, LeaseLost, recordReads, sourceHealth, steady, takeLease, type Lease } from "./scheduler";
 import { rescoreAll } from "./score";
 import { getSecret } from "./secrets";
@@ -56,6 +56,8 @@ export interface RefreshOptions {
   /** tests bring their own jobs and look nothing up */
   collect?: typeof refreshStartups;
   lookUp?: { sites: typeof findDomains; emails: typeof enrichCompanies };
+  /** how long to wait before the second try at a database that didn't answer */
+  patienceMs?: number;
 }
 export interface RefreshResult {
   status: "done" | "partial" | "failed" | "skipped";
@@ -139,7 +141,7 @@ const byIds = (conn: Conn, table: "companies" | "jobs" | "people", ids: Iterable
 
 // ---------------------------------------------------------------- the refresh
 
-export async function refreshAll({ fast = false, sources: picked = [], emails: perPerson = 60, log = () => {}, collect = refreshStartups, lookUp = { sites: findDomains, emails: enrichCompanies } }: RefreshOptions = {}): Promise<RefreshResult> {
+export async function refreshAll({ fast = false, sources: picked = [], emails: perPerson = 60, log = () => {}, collect = refreshStartups, lookUp = { sites: findDomains, emails: enrichCompanies }, patienceMs = 5_000 }: RefreshOptions = {}): Promise<RefreshResult> {
   const GROUP = process.env.FOUNDERLINE_GROUP_TOKEN?.trim();
   const CATALOG_URL = process.env.FOUNDERLINE_CATALOG_DB_URL?.trim();
   if (!GROUP || !CATALOG_URL || !process.env.FOUNDERLINE_HOME_DB_URL) throw new Error("FOUNDERLINE_GROUP_TOKEN, FOUNDERLINE_CATALOG_DB_URL and FOUNDERLINE_HOME_DB_URL are needed");
@@ -316,7 +318,8 @@ export async function refreshAll({ fast = false, sources: picked = [], emails: p
     }));
     // whoever has waited longest goes first
     const inTurn = [...users].sort((a, b) => (checkpoints.get(a.id)?.checked_at ?? "").localeCompare(checkpoints.get(b.id)?.checked_at ?? ""));
-    await pool(inTurn, 3, async (u) => {
+    const away: UserRow[] = [];
+    const bring = async (u: UserRow, second: boolean): Promise<void> => {
       const label = `Account #${u.id}`;
       try {
         const remote = tenantOf(u);
@@ -346,11 +349,20 @@ export async function refreshAll({ fast = false, sources: picked = [], emails: p
         });
         works.push({ u, label, remote, local, client, wanted, noSite, jobs, filled: fill });
       } catch (err) {
+        if (!second && faultCode(err) === "connection") {
+          away.push(u);
+          log(`${label}: no connection; once more after the others`);
+          return;
+        }
         failed.add(u.id);
         noteFailure(u.id, err);
         log(`${label}: failed (${faultCode(err)}); it catches up next time`);
       }
-    });
+    };
+    await pool(inTurn, 3, (u) => bring(u, false));
+    // a database that was away for some seconds is mostly back by now
+    if (away.length) await sleep(patienceMs);
+    for (const u of away) await bring(u, true);
     lease.check();
 
     // ------------------------------------------------------------ 3. emails, once, for everyone's best matches
@@ -386,7 +398,9 @@ export async function refreshAll({ fast = false, sources: picked = [], emails: p
     log(`Emails: looked up ${ids.length} companies for ${works.length} accounts, ${counts.emails} found or guessed`);
 
     // ------------------------------------------------------------ 4. each person: emails in, pushed, autopilot
-    await pool(works, 3, async (w) => {
+    const lost: Work[] = [];
+    const inHistory = new Set<number>();
+    const handOver = async (w: Work, second: boolean): Promise<void> => {
       try {
         const conn = runAs(w.local, () => db());
         runAs(w.local, () => {
@@ -397,14 +411,21 @@ export async function refreshAll({ fast = false, sources: picked = [], emails: p
         saveFeed(w.u.id, { cursor: seq, filled: w.filled, jobs: w.jobs });
         await steady(() => w.client.execute(`DELETE FROM settings WHERE "key" = 'stats_cache'`));
         // the refresh shows up in this person's own history (Dashboard, Matches, Settings)
-        await w.client.execute({
-          sql: "INSERT INTO runs (kind, status, message, started_at, finished_at) VALUES ('ingest', 'done', ?, ?, ?)",
-          args: [`${summary.split(" · ").slice(0, 4).join(" · ")} · ${counts.emails} contact emails found for everyone`, since, new Date().toISOString()],
-        });
+        if (!inHistory.has(w.u.id))
+          await w.client.execute({
+            sql: "INSERT INTO runs (kind, status, message, started_at, finished_at) VALUES ('ingest', 'done', ?, ?, ?)",
+            args: [`${summary.split(" · ").slice(0, 4).join(" · ")} · ${counts.emails} contact emails found for everyone`, since, new Date().toISOString()],
+          });
+        inHistory.add(w.u.id);
         await w.client.execute("DELETE FROM runs WHERE kind = 'ingest' AND id NOT IN (SELECT id FROM runs WHERE kind = 'ingest' ORDER BY id DESC LIMIT 20)");
         ok++;
       } catch (err) {
         if (err instanceof LeaseLost) throw err;
+        if (!second && faultCode(err) === "connection") {
+          lost.push(w);
+          log(`${w.label}: no connection; once more after the others`);
+          return; // everything above is safe to do twice
+        }
         failed.add(w.u.id);
         noteFailure(w.u.id, err);
         log(`${w.label}: failed (${faultCode(err)}); it catches up next time`);
@@ -421,7 +442,10 @@ export async function refreshAll({ fast = false, sources: picked = [], emails: p
       } catch (err) {
         log(`${w.label} alerts: failed (${faultCode(err)})`);
       }
-    });
+    };
+    await pool(works, 3, (w) => handOver(w, false));
+    if (lost.length) await sleep(patienceMs);
+    for (const w of lost) await handOver(w, true);
     message = `${full ? "full" : fast ? "fast" : "quick"} · ${summary.split(" · ").slice(0, 3).join(" · ")} · ${counts.emails} emails · ${ok} of ${users.length} accounts updated`;
     status = failed.size && !ok ? "failed" : failed.size || counts.failedSources ? "partial" : "done";
     if (ok) {

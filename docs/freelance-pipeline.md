@@ -43,9 +43,9 @@ What stays true:
 
 | What | What happens |
 |---|---|
-| A source fails | One more try after a second or two; then it rests 15 minutes, doubling up to 6 hours. `Retry-After` is respected. The others go on. |
+| A source fails | One more try after a second or two; then it rests 15 minutes, doubling up to 6 hours. `Retry-After` is respected; without one, a source that refuses rests at least its usual interval. The others go on. |
 | A database connection drops | Reads are asked once more on a new connection; a delivery, which is safe to repeat, up to three times. |
-| A workspace can't be reached | It keeps its checkpoint, rests 10 minutes or more, and catches up later. The others go on. |
+| A workspace can't be reached | It's asked once more after the others. Then it keeps its checkpoint, rests 10 minutes or more, and catches up later. |
 | Two runs at once | The second leaves: `leases` allows one at a time. A killed run's lease runs out after five minutes. |
 | Out of time (10 minutes) | No new workspace is started; those left go first next time. |
 | Something was missed anyway | Once a day each workspace is offered everything that's open. |
@@ -75,8 +75,8 @@ new version's times were measured with the delay in place, on its final code (23
   each) filling all of them would take about five minutes, once.
 - The first run after the upgrade takes longer, once: each workspace's database gets its new tables and
   columns, and every open listing is written once more (it notes what each said, to compare with
-  later). For five workspaces 529 requests, about two and a half minutes. Were the ten minutes to run
-  out, the ones left over go first in the next run.
+  later). For five workspaces 529 requests, about two and a half minutes here; 3 min 11 s for the real
+  ones on 23 December 2026. Were the ten minutes to run out, the ones left over go first in the next run.
 
 ## Going back
 

@@ -128,8 +128,12 @@ test("Himalayas: a short look stops where the last one was and closes nothing; t
   await read(["himalayas"], { deep: false, last: Date.now() - HOUR });
   assert.ok(calls.filter((c) => /q=backend.*worldwide/.test(c.at)).length < all, "fewer pages");
   assert.ok(jobs().includes(id("h4")), "not seen is not gone in a short look");
+  // it turned up in their search only now, though its date is from before the last look
+  answers["himalayas.app/jobs/api/search"] = himalayas([["h1", HOUR], ["late", 9 * HOUR], ...list.slice(2)]);
+  await read(["himalayas"], { deep: false, last: Date.now() - HOUR });
+  assert.ok(jobs().includes(id("late")), "a page that was read is kept whole");
   await read(["himalayas"]);
-  assert.deepEqual(jobs("closed_at IS NOT NULL"), [id("h4")]);
+  assert.deepEqual(jobs("closed_at IS NOT NULL"), [id("h2")]);
   const apply = runAs(catalogue, () => db().prepare("SELECT apply_url FROM jobs WHERE source_id = ?").get(id("h1"))) as { apply_url: string };
   assert.equal(apply.apply_url, `${id("h1")}/apply`, "Apply uses their own link");
 });
