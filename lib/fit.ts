@@ -208,7 +208,7 @@ export function consistency(): Mismatch[] {
   const r = loadResume();
   const out: Mismatch[] = [];
   const li = p.linkedin_text?.trim() ?? "";
-  if (!r) return [{ severity: "check", text: "No structured resume yet (data/resume.json)." }];
+  if (!r) return [{ severity: "check", text: "ColdDoor has no resume data of yours yet, only the PDFs. Tailored resumes and this comparison are made from it: add it at the bottom of this page." }];
   if (!li) {
     out.push({ severity: "check", text: "Upload your LinkedIn PDF (LinkedIn → your profile → More → Save to PDF) to compare it with your resume." });
     for (const f of p.analysis?.found_online ?? []) if (/fix|missing|stale|still shows|gap/i.test(f)) out.push({ severity: "fix", text: f });

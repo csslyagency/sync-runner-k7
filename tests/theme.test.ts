@@ -29,6 +29,12 @@ test("so do the ones that only show on hover, or when something is ticked", () =
   assert.deepEqual([...missing], []);
 });
 
+test("the button in a file field has one look, and a dark one", () => {
+  assert.match(fs.readFileSync("app/theme-dark.css", "utf8"), /html\.dark ::file-selector-button \{[^}]*background:/);
+  const own = [...files("app"), ...files("components")].filter((f) => /(?<![\w-])file:(?:bg|text|border|rounded|px|py|h|mr)-?/.test(fs.readFileSync(f, "utf8")));
+  assert.deepEqual(own, [], "colours of its own there stay light in the dark (app/globals.css has the look)");
+});
+
 test("the main button keeps its colour in the dark, and a list keeps its arrow", () => {
   const css = fs.readFileSync("app/theme-dark.css", "utf8");
   // a plain "html.dark .btn { background }" is stronger than .btn-primary's own colour

@@ -368,6 +368,19 @@ h3 {
   .input::placeholder {
     color: var(--color-faint);
   }
+  /* the button inside a file field */
+  ::file-selector-button {
+    height: 2rem;
+    margin-right: 0.75rem;
+    border: 1px solid var(--color-line);
+    border-radius: 0.5rem;
+    padding: 0 0.75rem;
+    background: #fff;
+    color: var(--color-ink);
+    font-size: 0.8125rem;
+    font-weight: 600;
+    cursor: pointer;
+  }
   .input:focus {
     outline: none;
     border-color: var(--color-brand-400);

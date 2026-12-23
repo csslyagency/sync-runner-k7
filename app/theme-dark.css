@@ -39,6 +39,7 @@ html.dark .btn-danger { color: #f87171; }
 html.dark .btn-light { background: #ecebf5; color: #12111a; }
 html.dark .input { background-color: #12111a; color: var(--color-ink); box-shadow: none; } /* -color: a list keeps its arrow */
 html.dark .input:disabled { background-color: #1a1924; }
+html.dark ::file-selector-button { background: #232233; border-color: #3a3850; }
 html.dark .chip { background: #1f1d2b; color: #c9c6da; }
 html.dark .skeleton { background: linear-gradient(90deg, #1b1a26 25%, #23222f 37%, #1b1a26 63%); background-size: 400% 100%; }
 html.dark * { scrollbar-color: #3a3850 transparent; }

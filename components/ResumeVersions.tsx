@@ -59,7 +59,7 @@ function Slot({ v, maxMb }: { v: VersionCard; maxMb: number }) {
           accept="application/pdf"
           required
           aria-label={`${v.label} resume PDF`}
-          className="block w-full text-xs text-muted file:mr-3 file:h-8 file:rounded-lg file:border file:border-line file:bg-white file:px-3 file:text-xs file:font-semibold file:text-ink"
+          className="block w-full text-xs text-muted"
         />
         <div className="flex flex-wrap items-center gap-2">
         <button className="btn btn-sm btn-primary" disabled={pending} aria-busy={pending || undefined}>
