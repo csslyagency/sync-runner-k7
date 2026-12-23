@@ -3,10 +3,12 @@ import Link from "@/components/Link";
 import { markAllRepliesSeenAction } from "@/app/actions";
 import { LocalTime, ServerButton } from "@/components/Connections";
 import { RepliesList } from "@/components/RepliesList";
+import { Select } from "@/components/Select";
 import { Card, PageHeader, Pills } from "@/components/ui";
 import { replyStatus } from "@/lib/gmail";
-import { automaticAnswers, listReplies, outcomes, REPLY_KINDS, replyCounts, type ReplyFilter } from "@/lib/replies";
+import { automaticAnswers, listReplies, outcomes, REPLY_KINDS, replyCounts, replySources, unreadReplies, type ReplyFilter } from "@/lib/replies";
 import { requireUser } from "@/lib/session";
+import { sourceLabel } from "@/lib/sources";
 
 export const metadata = { title: "Replies" };
 
@@ -17,6 +19,8 @@ const FILTERS: { key: ReplyFilter; label: string }[] = [
   { key: "auto", label: "Automatic" },
   { key: "ooo", label: "Out of office" },
 ];
+
+const DAYS = [7, 30, 90];
 
 function Metric({ label, value, note, href }: { label: string; value: string; note?: string; href?: string }) {
   const body = (
@@ -35,18 +39,22 @@ function Metric({ label, value, note, href }: { label: string; value: string; no
   );
 }
 
-export default async function RepliesPage({ searchParams }: { searchParams: Promise<{ filter?: string; q?: string }> }) {
+export default async function RepliesPage({ searchParams }: { searchParams: Promise<{ filter?: string; q?: string; source?: string; days?: string }> }) {
   await requireUser(); // this person's own data only
   const sp = await searchParams;
   const filter = (FILTERS.find((f) => f.key === sp.filter)?.key ?? "all") as ReplyFilter;
   const q = (sp.q ?? "").slice(0, 80);
+  const sources = replySources();
+  const source = sources.includes(sp.source ?? "") ? sp.source! : "";
+  const days = DAYS.includes(Number(sp.days)) ? Number(sp.days) : 0;
   const o = outcomes();
-  const counts = replyCounts();
-  const rows = listReplies({ filter, q });
+  const counts = replyCounts({ q, source, days });
+  const rows = listReplies({ filter, q, source, days });
+  const unread = unreadReplies();
   const gmail = replyStatus();
   const auto = filter === "all" || filter === "auto" || filter === "ooo" ? automaticAnswers(20) : [];
   const pct = (x: number) => `${Math.round(x * 100)}%`;
-  const href = (f: ReplyFilter) => `/replies?filter=${f}${q ? `&q=${encodeURIComponent(q)}` : ""}`;
+  const href = (f: ReplyFilter) => `/replies?${new URLSearchParams([["filter", f], ["q", q], ["source", source], ["days", days ? String(days) : ""]].filter(([, v]) => v)).toString()}`;
 
   return (
     <div className="space-y-6">
@@ -66,7 +74,7 @@ export default async function RepliesPage({ searchParams }: { searchParams: Prom
             </>
           )
         }
-        actions={counts.unread > 0 ? <ServerButton action={markAllRepliesSeenAction} label="Mark all read" busy="Marking…" className="btn btn-sm" /> : undefined}
+        actions={unread > 0 ? <ServerButton action={markAllRepliesSeenAction} label="Mark all read" busy="Marking…" className="btn btn-sm" /> : undefined}
       />
 
       <section className="grid grid-cols-2 gap-2 sm:grid-cols-4 lg:grid-cols-6">
@@ -79,12 +87,35 @@ export default async function RepliesPage({ searchParams }: { searchParams: Prom
       </section>
       <p className="-mt-3 text-xs text-muted">&ldquo;Sent&rdquo; means Gmail (or Brevo) took the email; nobody can confirm it reached the inbox. Automatic answers don&apos;t count as replies.</p>
 
-      <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+      <div className="space-y-3">
         <Pills items={FILTERS.map((f) => ({ key: f.key, label: f.label, href: href(f.key), count: counts[f.key] }))} active={filter} />
-        <FilterForm action="/replies" className="flex gap-2">
+        <FilterForm action="/replies" now={{ q, source, days: days ? String(days) : "" }} className="flex flex-wrap gap-2">
           {filter !== "all" && <input type="hidden" name="filter" value={filter} />}
-          <input name="q" defaultValue={q} placeholder="Search company, person, words" className="input h-9 w-56" aria-label="Search replies" />
+          <input name="q" type="search" defaultValue={q} placeholder="Search company, person, words" className="input h-9 w-full sm:w-64" aria-label="Search replies" />
+          {sources.length > 0 && (
+            <Select name="source" defaultValue={source} className="input h-9 w-auto py-1" aria-label="Where the job was found">
+              <option value="">Every source</option>
+              {sources.map((s) => (
+                <option key={s} value={s}>
+                  {sourceLabel(s)}
+                </option>
+              ))}
+            </Select>
+          )}
+          <Select name="days" defaultValue={days ? String(days) : ""} className="input h-9 w-auto py-1" aria-label="When it came">
+            <option value="">Any time</option>
+            {DAYS.map((d) => (
+              <option key={d} value={d}>
+                Last {d} days
+              </option>
+            ))}
+          </Select>
           <button className="btn btn-sm">Search</button>
+          {(q || source || days > 0) && (
+            <Link href={filter === "all" ? "/replies" : `/replies?filter=${filter}`} className="btn btn-sm btn-ghost">
+              Clear
+            </Link>
+          )}
         </FilterForm>
       </div>
 

@@ -112,18 +112,33 @@ const BASE = `SELECT d.id, c.name AS company, d.company_id, d.job_id, j.title AS
   FROM drafts d JOIN companies c ON c.id = d.company_id LEFT JOIN jobs j ON j.id = d.job_id LEFT JOIN job_marks m ON m.job_id = d.job_id
   WHERE d.reply_at IS NOT NULL`;
 
-/** Replies newest first, filtered by kind, unread, or words in the company, person, subject or preview. */
-export function listReplies({ filter = "all", q = "" }: { filter?: ReplyFilter; q?: string } = {}): ReplyRow[] {
+export interface ReplySearch {
+  q?: string;
+  /** where the job you wrote about was listed */
+  source?: string;
+  /** came in the last so many days; 0: any time */
+  days?: number;
+}
+
+function matching({ q = "", source = "", days = 0 }: ReplySearch): { where: string[]; args: unknown[] } {
   const where: string[] = [];
   const args: unknown[] = [];
-  if (filter === "unread") where.push("d.reply_seen_at IS NULL");
-  else if (filter === "other") where.push("(d.reply_kind IS NULL OR d.reply_kind = 'other')");
-  else if (filter !== "all") (where.push("d.reply_kind = ?"), args.push(filter));
   const words = q.trim().toLowerCase().slice(0, 80);
   if (words) {
     where.push("(lower(c.name) LIKE ? OR lower(COALESCE(d.to_name, '')) LIKE ? OR lower(COALESCE(d.reply_from, '')) LIKE ? OR lower(COALESCE(d.reply_subject, '')) LIKE ? OR lower(COALESCE(d.reply_snippet, '')) LIKE ?)");
     for (let i = 0; i < 5; i++) args.push(`%${words.replace(/[%_]/g, "")}%`);
   }
+  if (source) (where.push("j.source = ?"), args.push(source));
+  if (days > 0) (where.push("d.reply_at >= ?"), args.push(new Date(Date.now() - days * 86_400_000).toISOString()));
+  return { where, args };
+}
+
+/** Replies newest first, filtered by kind, unread, words in the company, person, subject or preview, where the job was found, or when it came. */
+export function listReplies({ filter = "all", ...search }: { filter?: ReplyFilter } & ReplySearch = {}): ReplyRow[] {
+  const { where, args } = matching(search);
+  if (filter === "unread") where.push("d.reply_seen_at IS NULL");
+  else if (filter === "other") where.push("(d.reply_kind IS NULL OR d.reply_kind = 'other')");
+  else if (filter !== "all") (where.push("d.reply_kind = ?"), args.push(filter));
   const rows = db()
     .prepare(`${BASE}${where.length ? ` AND ${where.join(" AND ")}` : ""} ORDER BY d.reply_at DESC LIMIT 300`)
     .all(...args) as (Omit<ReplyRow, "automatic"> & { automatic: number })[];
@@ -140,12 +155,19 @@ export function automaticAnswers(limit = 50): { id: number; company: string; not
     .all(limit) as { id: number; company: string; note: string; sent_at: string | null }[];
 }
 
-export function replyCounts(): Record<ReplyFilter, number> {
-  const rows = db().prepare("SELECT COALESCE(reply_kind, 'other') AS k, COUNT(*) AS n, SUM(reply_seen_at IS NULL) AS unread FROM drafts WHERE reply_at IS NOT NULL GROUP BY k").all() as {
-    k: string;
-    n: number;
-    unread: number;
-  }[];
+/** The sources of the jobs somebody answered about. */
+export function replySources(): string[] {
+  return (db().prepare("SELECT DISTINCT j.source AS source FROM drafts d JOIN jobs j ON j.id = d.job_id WHERE d.reply_at IS NOT NULL ORDER BY j.source LIMIT 60").all() as { source: string }[]).map((r) => r.source);
+}
+
+export function replyCounts(search: ReplySearch = {}): Record<ReplyFilter, number> {
+  const { where, args } = matching(search);
+  const rows = db()
+    .prepare(
+      `SELECT COALESCE(d.reply_kind, 'other') AS k, COUNT(*) AS n, SUM(d.reply_seen_at IS NULL) AS unread FROM drafts d JOIN companies c ON c.id = d.company_id LEFT JOIN jobs j ON j.id = d.job_id
+       WHERE ${["d.reply_at IS NOT NULL", ...where].join(" AND ")} GROUP BY COALESCE(d.reply_kind, 'other')`,
+    )
+    .all(...args) as { k: string; n: number; unread: number }[];
   const out = Object.fromEntries([...REPLY_KINDS.map((k) => [k.key, 0]), ["all", 0], ["unread", 0]]) as Record<ReplyFilter, number>;
   for (const r of rows) {
     const k = (REPLY_KINDS.some((x) => x.key === r.k) ? r.k : "other") as ReplyKind;
