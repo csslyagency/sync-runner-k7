@@ -1,8 +1,9 @@
 # Release report: Regular Jobs, Contractor and Freelance
 
-**State on 23 December 2026: finished on the branch `feat/three-workflows`, not released.** Nothing was
-pushed or deployed, and nothing on the live site, in its databases or at an outside service was
-changed. No real email, application or message was sent, and nothing was paid.
+**Released on 23 December 2026** (merge `d5d65f5`), after the owner's yes. Everything below was built,
+measured and tested before that on the branch `feat/three-workflows`, without touching the live site, its
+databases or an outside service. No real email, application or message was sent for it, and nothing was
+paid.
 
 On this page: [in short](#in-short) · [how it's built](#how-its-built) ·
 [where each part stands](#where-each-part-stands) · [before and after](#before-and-after) ·
@@ -13,7 +14,7 @@ On this page: [in short](#in-short) · [how it's built](#how-its-built) ·
 
 ## In short
 
-| | Before (`main`, 22 December) | This branch |
+| | Before (`main`, 22 December) | This version |
 |---|---|---|
 | Products | Regular Jobs, and one kind of workspace for all client work | Regular Jobs, Contractor and Freelance, each with its own database, profile, keys, sender, limits and answers |
 | Looking for client work, five workspaces | 32 minutes; after a dropped connection a workspace waited up to 12 hours for the rest | 56 seconds with the same delay per question; one workspace's trouble stops no other |
@@ -345,7 +346,7 @@ two and a half minutes for five workspaces, once.
 **5. The way back.**
 
 1. Vercel: *Deployments* → the one from before → *Promote to Production*.
-2. `git revert -m 1 <the merge>` on `main`, and push it, so that GitHub's runs go back too.
+2. `git revert -m 1 d5d65f5` on `main`, and push it, so that GitHub's runs go back too.
 3. The databases stay as they are. The old version ignores what it doesn't know: a Contractor
    workspace shows as Freelance & Contractor again, letters planned in client work stay and aren't
    sent, and emails whose outcome isn't known aren't sent again.
