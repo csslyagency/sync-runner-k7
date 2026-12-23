@@ -6,6 +6,7 @@ import { applyKitAction, interviewPrepAction } from "@/app/actions";
 import type { ApplyKit, InterviewPrep } from "@/lib/ai";
 import { CopyBlock } from "./CopyBlock";
 import { Icon, Spinner } from "./ui";
+import { whyNot } from "./why-not";
 
 /** Written with what your profile said then: it may not be true any more. */
 function Before() {
@@ -37,7 +38,7 @@ export function ApplyKitPanel({ jobId, ready, initial }: { jobId: number; ready:
       try {
         setData(await applyKitAction(jobId, fresh));
       } catch (e) {
-        setErr(e instanceof Error ? e.message : String(e));
+        setErr(whyNot(e));
       }
     });
   if (!ready && !data) return <NeedsGemini />;
@@ -63,7 +64,7 @@ export function ApplyKitPanel({ jobId, ready, initial }: { jobId: number; ready:
           </div>
         </>
       )}
-      {err && <p className="text-sm text-red-700">{err}</p>}
+      {err && <p role="alert" className="text-sm text-red-700">{err}</p>}
     </div>
   );
 }
@@ -78,7 +79,7 @@ export function PrepPanel({ jobId, ready, initial }: { jobId: number; ready: boo
       try {
         setData(await interviewPrepAction(jobId, fresh));
       } catch (e) {
-        setErr(e instanceof Error ? e.message : String(e));
+        setErr(whyNot(e));
       }
     });
   if (!ready && !data) return <NeedsGemini />;
@@ -132,7 +133,7 @@ export function PrepPanel({ jobId, ready, initial }: { jobId: number; ready: boo
           </div>
         </>
       )}
-      {err && <p className="text-sm text-red-700">{err}</p>}
+      {err && <p role="alert" className="text-sm text-red-700">{err}</p>}
     </div>
   );
 }

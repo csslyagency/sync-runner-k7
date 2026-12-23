@@ -8,6 +8,7 @@ import { parseJson } from "./db";
 import { getSecret } from "./secrets";
 import { getSettings, setting } from "./settings";
 import { tenantBag } from "./tenant";
+import { Told } from "./told";
 
 /**
  * Claude (Anthropic) is ColdDoor's paid backup writer. Gemini stays the main, free writer; Claude
@@ -189,7 +190,7 @@ export async function checkClaudeKey(key: string): Promise<string[]> {
   try {
     for await (const m of c.models.list()) ids.push(m.id);
   } catch (err) {
-    throw new Error(await explainClaudeError(err));
+    throw new Told(await explainClaudeError(err));
   }
   return ids;
 }
@@ -234,7 +235,7 @@ function estimate(model: ClaudeModel, req: ClaudeRequest): number {
  */
 export async function claudeWrite(req: ClaudeRequest): Promise<{ text: string; parsed: unknown; model: string }> {
   const key = getSecret("anthropic_api_key");
-  if (!key) throw new Error("Claude isn't connected.");
+  if (!key) throw new Told("Claude isn't connected.");
   const model = claudeModel();
   const limit = claudeLimit();
   const spent = claudeSpend(1).usd;
@@ -278,23 +279,23 @@ async function ask(c: Anthropic, model: ClaudeModel, req: ClaudeRequest): Promis
   } catch (err) {
     const why = await explainClaudeError(err, model.id);
     markAiHealth("claude", false, why);
-    throw new Error(why);
+    throw new Told(why);
   }
   const served = res.model || model.id;
   record(served, res.usage, req.purpose, req.reason); // billed even when the answer is no use
   if (res.stop_reason === "refusal") {
     markAiHealth("claude", false, "Claude declined to write this one.");
-    throw new Error("Claude declined to write this one.");
+    throw new Told("Claude declined to write this one.");
   }
   if (res.stop_reason === "max_tokens") {
     markAiHealth("claude", false, "Claude's answer was cut off.");
-    throw new Error("Claude's answer was cut off.");
+    throw new Told("Claude's answer was cut off.");
   }
   const WRONG_SHAPE = "Claude's answer wasn't in the expected shape.";
   // the 5.6 models can end this way (a 200): what came back is of no use. The SDK's types don't name it yet
   if ((res.stop_reason as string) === "schema_enforcement_failed") {
     markAiHealth("claude", false, WRONG_SHAPE);
-    throw new Error(WRONG_SHAPE);
+    throw new Told(WRONG_SHAPE);
   }
   // House style: "resume", never the accented spelling.
   const text = res.content
@@ -309,9 +310,9 @@ async function ask(c: Anthropic, model: ClaudeModel, req: ClaudeRequest): Promis
       parsed = req.schema.parse(JSON.parse(text));
     } catch {
       markAiHealth("claude", false, WRONG_SHAPE);
-      throw new Error(WRONG_SHAPE);
+      throw new Told(WRONG_SHAPE);
     }
-  } else if (!text) throw new Error("Claude returned nothing.");
+  } else if (!text) throw new Told("Claude returned nothing.");
   markAiHealth("claude", true);
   return { text, parsed, model: served };
 }

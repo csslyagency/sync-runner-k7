@@ -11,6 +11,7 @@ import { resumeVersions, versionForRole, VERSION_LABELS, VERSIONS } from "./resu
 import { getSettings, setting } from "./settings";
 import { experienceInAll, isCurrent, profileVersion } from "./skill-facts";
 import { currentTenant } from "./tenant";
+import { Told } from "./told";
 
 /**
  * What the browser extension ("Apply helper") gets for a page in Regular Jobs: the values to fill, the
@@ -375,9 +376,9 @@ export async function kitForJob(jobId: number, fresh = false): Promise<ApplyKit 
   const version = profileVersion();
   const cached = fresh ? null : cachedAi(jobId, "kit");
   if (cached && isCurrent(cached, version)) return { ...(JSON.parse(cached.content) as ApplyKit), by: writerName(cached.model) };
-  if (!aiReady()) throw new Error("Connect Gemini (or Claude) in ColdDoor → Settings first.");
+  if (!aiReady()) throw new Told("Connect Gemini (or Claude) in ColdDoor → Settings first.");
   const j = jobDetail(jobId);
-  if (!j) throw new Error("Job not found");
+  if (!j) throw new Told("Job not found");
   return writing(`kit:${jobId}`, async () => {
     const { kit, model } = await applyKit(getProfile(), getSettings(), j, EXTENSION_WAIT_MS);
     saveAi(jobId, "kit", JSON.stringify(kit), model, version);

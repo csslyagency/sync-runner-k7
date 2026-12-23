@@ -1,4 +1,5 @@
 import { db, now } from "./db";
+import { Told } from "./told";
 
 /**
  * Replies to your emails, for the Replies page: what kind each one is, a short preview, whether
@@ -195,7 +196,7 @@ export function markAllRepliesSeen(): number {
 }
 
 export function setReplyKind(draftId: number, kind: ReplyKind): void {
-  if (!REPLY_KINDS.some((k) => k.key === kind)) throw new Error("Unknown reply kind");
+  if (!REPLY_KINDS.some((k) => k.key === kind)) throw new Told("Unknown reply kind");
   db().prepare("UPDATE drafts SET reply_kind = ? WHERE id = ? AND reply_at IS NOT NULL").run(kind, draftId);
 }
 

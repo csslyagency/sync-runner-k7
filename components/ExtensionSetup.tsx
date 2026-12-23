@@ -10,6 +10,7 @@ import { LocalTime } from "./Connections";
 import { PendingButton } from "./PendingButton";
 import { Icon, Spinner } from "./ui";
 import { since, useExtension, type Extension } from "./useExtension";
+import { whyNot } from "./why-not";
 
 type Room = { id: number; name: string };
 const ALL = Object.keys(PERMISSIONS) as Permission[];
@@ -190,7 +191,7 @@ export function ExtensionSetup({ browsers, workspaces, here = 0, latest, perDay 
     setNote(null);
     setShown(null);
     start(async () => {
-      const made = await connectExtensionAction({ permissions: grant.permissions, workspaces: rooms }).catch((e: Error) => ({ error: e.message }));
+      const made = await connectExtensionAction({ permissions: grant.permissions, workspaces: rooms }).catch((e: unknown) => ({ error: whyNot(e) }));
       if ("error" in made) return setNote({ ok: false, text: made.error });
       if (what === "show") return setShown(made.code);
       const res = await askExtension<{ ok?: boolean; error?: string }>({ type: "colddoor-connect", code: made.code }, 15_000);

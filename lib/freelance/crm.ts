@@ -5,6 +5,7 @@ import { belongs, belongsWith } from "./kinds";
 import { freelanceDb } from "./schema";
 import { isStage, OPEN_STAGES, STAGES, stageLabel, type Client, type Stage } from "./stages";
 import type { Opportunity } from "./store";
+import { Told } from "../told";
 
 /**
  * The client CRM of a contractor or freelance workspace: one card per client or project, from the
@@ -75,7 +76,7 @@ const fromRow = (r: Row): Client => ({
 
 const now = () => new Date().toISOString();
 
-export class CrmError extends Error {}
+export class CrmError extends Told {}
 
 function event(clientId: number, kind: "note" | "stage" | "proposal" | "value", body: string): void {
   freelanceDb().prepare("INSERT INTO client_events (client_id, kind, body, at) VALUES (?, ?, ?, ?)").run(clientId, kind, body.slice(0, 4000), now());

@@ -6,6 +6,7 @@ import { topUpAfterVisit } from "./freelance/wake";
 import { afterFrame, currentTenant, holdForRequest, multiUser, runAs, type Tenant } from "./tenant";
 import { areaOf, areaOfPath, homeOf, type Area } from "./workspace-types";
 import { tenantIn, workspaceFor, workspacesOf, type Remembered } from "./workspaces";
+import { Told } from "./told";
 
 /**
  * The signed-in person for this request (accounts mode). Pages and layouts call it first thing;
@@ -103,7 +104,7 @@ export async function requireFreelance(): Promise<Tenant & { workspace: NonNulla
   return t as Tenant & { workspace: NonNullable<Tenant["workspace"]> };
 }
 
-export class WrongWorkspaceError extends Error {
+export class WrongWorkspaceError extends Told {
   constructor(kind: "jobs" | "freelance") {
     super(kind === "jobs" ? "That belongs to Regular Jobs. Switch to it first (the workspace switch in the menu)." : "That belongs to a contractor or freelance workspace. Switch to it first.");
   }

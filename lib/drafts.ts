@@ -8,7 +8,7 @@ import { getProfile } from "./profile";
 import { pool, type RunLogger } from "./runner";
 import { getSettings } from "./settings";
 import { HOSTED_BUDGET_S, isHosted } from "./hosted";
-import { buildTailoredPdf, resumeAvailable } from "./resume";
+import { buildTailoredPdf, loadResume, resumeAvailable } from "./resume";
 import { firstName } from "./text";
 import { bouncedAddress } from "./delivery";
 import { postAsks } from "./post-asks";
@@ -18,6 +18,7 @@ import { checkEmail, NO_ANSWER, NO_ANSWER_COSTS } from "./email-check";
 import { approveDrafts } from "./mailer";
 import { noteDay } from "./send-days";
 import type { CompanyRow, DraftRow, JobRow, PersonRow, Profile, Settings } from "./types";
+import { Told } from "./told";
 
 const STATUS_RANK: Record<string, number> = { public: 4, verified: 3, site: 2, guess: 1, none: 0 };
 
@@ -123,7 +124,7 @@ function insertDraft(d: NewDraft): number {
 export async function tailorResumeForDraft(draftId: number): Promise<{ ref: string; variant: string; pages: number }> {
   const conn = db();
   const d = conn.prepare("SELECT * FROM drafts WHERE id = ?").get(draftId) as DraftRow | undefined;
-  if (!d) throw new Error("Draft not found");
+  if (!d) throw new Told("Draft not found");
   const company = conn.prepare("SELECT name, one_liner FROM companies WHERE id = ?").get(d.company_id) as { name: string; one_liner: string | null };
   const job = (d.job_id ? conn.prepare("SELECT * FROM jobs WHERE id = ?").get(d.job_id) : conn.prepare("SELECT * FROM jobs WHERE company_id = ? ORDER BY rule_score DESC LIMIT 1").get(d.company_id)) as JobRow | undefined;
   const slug = company.name.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0, 40);
@@ -133,7 +134,7 @@ export async function tailorResumeForDraft(draftId: number): Promise<{ ref: stri
 }
 
 export async function tailorDrafts(log: RunLogger, ids?: number[]): Promise<string> {
-  if (!resumeAvailable()) throw new Error("Resume data (data/resume.json) or Google Chrome is missing");
+  if (!resumeAvailable()) throw new Told(loadResume() ? "Google Chrome is needed to print the PDFs" : "No resume data yet (add it on Best fit)");
   const conn = db();
   const rows = (
     ids?.length
@@ -492,7 +493,7 @@ export async function autoApprove(newIds: number[], log: RunLogger, { dryRun = f
 
 /** Gemini re-scores the top companies by rule score and records why they fit. */
 export async function aiScoreTop(log: RunLogger, limit = 60): Promise<string> {
-  if (!aiReady()) throw new Error("Connect Gemini in Settings first.");
+  if (!aiReady()) throw new Told("Connect Gemini in Settings first.");
   const p = getProfile();
   const conn = db();
   const jobsOf = conn.prepare(`SELECT * FROM jobs j WHERE company_id = ? AND ${wantedSql("j")} ORDER BY rule_score DESC LIMIT 3`);
@@ -590,8 +591,8 @@ export async function createDueFollowups(
 export async function createFollowup(parentId: number, { requireAi = false }: { requireAi?: boolean } = {}): Promise<number> {
   const conn = db();
   const parent = conn.prepare("SELECT * FROM drafts WHERE id = ?").get(parentId) as DraftRow | undefined;
-  if (!parent) throw new Error("Original email not found");
-  if (requireAi && !aiReady()) throw new Error("Gemini isn't connected");
+  if (!parent) throw new Told("Original email not found");
+  if (requireAi && !aiReady()) throw new Told("Gemini isn't connected");
   const company = conn.prepare("SELECT * FROM companies WHERE id = ?").get(parent.company_id) as CompanyRow;
   const p = getProfile();
   const s = getSettings();
@@ -647,9 +648,9 @@ export function templateDraftIds(): number[] {
 export async function rewriteDraft(draftId: number): Promise<{ subject: string; body: string; generated_by: string; company: string }> {
   const conn = db();
   const d = conn.prepare("SELECT * FROM drafts WHERE id = ?").get(draftId) as DraftRow | undefined;
-  if (!d) throw new Error("Draft not found");
-  if (!["draft", "failed"].includes(d.status)) throw new Error("Only drafts waiting for review can be rewritten");
-  if (!aiReady()) throw new Error("Connect Gemini in Settings first");
+  if (!d) throw new Told("Draft not found");
+  if (!["draft", "failed"].includes(d.status)) throw new Told("Only drafts waiting for review can be rewritten");
+  if (!aiReady()) throw new Told("Connect Gemini in Settings first");
   const p = getProfile();
   const s = getSettings();
   const company = conn.prepare("SELECT * FROM companies WHERE id = ?").get(d.company_id) as CompanyRow;

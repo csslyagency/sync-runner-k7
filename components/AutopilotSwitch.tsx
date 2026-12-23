@@ -3,6 +3,7 @@
 import { useState, useTransition } from "react";
 import { enableAutopilotAction, setAutomationAction } from "@/app/actions";
 import { Spinner } from "./ui";
+import { whyNot } from "./why-not";
 
 export type AutopilotState = { auto: boolean; paused: boolean; stopped: boolean; note: string; scheduled: number };
 
@@ -24,7 +25,7 @@ export function AutopilotSwitch({ state, dark = false, compact = false }: { stat
       try {
         setNote(await fn());
       } catch (e) {
-        setNote(e instanceof Error ? e.message : String(e));
+        setNote(whyNot(e));
       }
     });
   };
@@ -95,7 +96,7 @@ export function AutopilotSwitch({ state, dark = false, compact = false }: { stat
             "You review each email"
           )}
         </p>
-        {note && <p className="mt-1.5 pl-4 text-[12px] text-white/65">{note}</p>}
+        {note && <p role="status" className="mt-1.5 pl-4 text-[12px] text-white/65">{note}</p>}
       </div>
     );
 
@@ -151,7 +152,7 @@ export function AutopilotSwitch({ state, dark = false, compact = false }: { stat
           </button>
         )}
       </div>
-      {note && <p className={`text-xs ${tone.muted}`}>{note}</p>}
+      {note && <p role="status" className={`text-xs ${tone.muted}`}>{note}</p>}
     </div>
   );
 }

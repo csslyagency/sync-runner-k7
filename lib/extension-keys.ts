@@ -6,6 +6,7 @@ import { PERMISSIONS, type Permission } from "./extension-permissions";
 import { putSetting, setting } from "./settings";
 import { currentTenant, multiUser, NoTenantError, runAs } from "./tenant";
 import { openableWorkspace, tenantIn, workspacesOf } from "./workspaces";
+import { Told } from "./told";
 
 /**
  * How a browser is connected to ColdDoor. A signed-in page makes a code that works once, for ten
@@ -157,7 +158,7 @@ export function newConnectCode(want: Partial<Grant> = {}): string {
   const mine = new Set(offeredWorkspaces().map((w) => w.id));
   const workspaces = [...new Set(want.workspaces ?? [0])].filter((id) => mine.has(id));
   const permissions = want.permissions ? ALL.filter((p) => want.permissions!.includes(p)) : ALL;
-  if (!workspaces.length) throw new Error("Pick at least one workspace for the extension.");
+  if (!workspaces.length) throw new Told("Pick at least one workspace for the extension.");
   const code = secret(CODE_PREFIX);
   const grant = JSON.stringify({ permissions: [...new Set<Permission>(["fill", ...permissions])], workspaces } satisfies Grant);
   if (multiUser()) {
@@ -237,7 +238,7 @@ export function setBrowserGrant(id: string, g: Grant): boolean {
   if (!row) return false;
   const mine = new Set(offeredWorkspaces().map((w) => w.id));
   const workspaces = [...new Set(g.workspaces)].filter((n) => mine.has(n));
-  if (!workspaces.length) throw new Error("Pick at least one workspace for the extension.");
+  if (!workspaces.length) throw new Told("Pick at least one workspace for the extension.");
   return changeKey(row, { scopes: JSON.stringify([...new Set<Permission>(["fill", ...ALL.filter((p) => g.permissions.includes(p))])]), workspaces: JSON.stringify(workspaces) });
 }
 

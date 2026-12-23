@@ -3,6 +3,7 @@ import { mailboxKey } from "../mailbox-key";
 import { noteMailboxSend } from "../mailbox-ledger";
 import { putSetting, setting } from "../settings";
 import { currentTenant, tenantBag } from "../tenant";
+import { Told } from "../told";
 
 /**
  * Columns that came after a table was first made. A new workspace's tables get them at once (more(),
@@ -283,7 +284,7 @@ const FREELANCE_SCHEMA_VERSION = "8";
 type Bag = { __flFreelanceReady?: boolean };
 
 /** Work for a contractor or freelance workspace was about to run on a job search's data. */
-export class NotClientWorkError extends Error {
+export class NotClientWorkError extends Told {
   constructor() {
     super("That belongs to a contractor or freelance workspace, not to Regular Jobs.");
   }

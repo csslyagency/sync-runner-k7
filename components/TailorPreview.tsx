@@ -3,6 +3,7 @@
 import { useState, useTransition } from "react";
 import { previewTailoredAction } from "@/app/actions";
 import { Spinner } from "./ui";
+import { whyNot } from "./why-not";
 
 export function TailorPreview({ jobId, label = "Preview tailored for your top match" }: { jobId?: number; label?: string }) {
   const [pending, start] = useTransition();
@@ -20,7 +21,7 @@ export function TailorPreview({ jobId, label = "Preview tailored for your top ma
             try {
               setRes(await previewTailoredAction(jobId));
             } catch (e) {
-              setErr(e instanceof Error ? e.message : String(e));
+              setErr(whyNot(e));
             }
           })
         }
@@ -33,7 +34,7 @@ export function TailorPreview({ jobId, label = "Preview tailored for your top ma
           {jobId ? `Open your resume for this role (${res.variant} version) ↗` : `Open: ${res.company}, ${res.title} (${res.variant} version) ↗`}
         </a>
       )}
-      {err && <span className="text-xs text-red-700">{err}</span>}
+      {err && <span role="alert" className="text-xs text-red-700">{err}</span>}
     </div>
   );
 }

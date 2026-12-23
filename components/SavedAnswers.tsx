@@ -4,6 +4,7 @@ import { useState, useTransition } from "react";
 import { confirmSavedAnswerAction, deleteSavedAnswerAction, updateSavedAnswerAction } from "@/app/actions";
 import { Spinner } from "./ui";
 import { useHere } from "./workspace-here";
+import { whyNot } from "./why-not";
 
 export interface SavedAnswerRow {
   id: number;
@@ -34,7 +35,7 @@ function Row({ item, onGone }: { item: SavedAnswerRow; onGone: () => void }) {
       try {
         await task();
       } catch (e) {
-        setProblem(e instanceof Error ? e.message : String(e));
+        setProblem(whyNot(e));
       }
     });
   };

@@ -6,6 +6,7 @@ import { putFile } from "./files";
 import { canPrintPdf, printPdf } from "./pdf";
 import { pdfText } from "./pdftext";
 import { multiUser } from "./tenant";
+import { Told } from "./told";
 
 /**
  * Tailored resumes. data/resume.json holds your resume as data; for each application
@@ -89,10 +90,10 @@ export function saveResume(json: string): Resume {
   try {
     data = JSON.parse(json);
   } catch (e) {
-    throw new Error(`that isn't valid JSON (${(e as Error).message}). A comma or a quote too many or too few is the usual reason.`);
+    throw new Told(`that isn't valid JSON (${(e as Error).message}). A comma or a quote too many or too few is the usual reason.`);
   }
   const read = RESUME.safeParse(data);
-  if (!read.success) throw new Error(`${whatIsWrong(read.error)}.`);
+  if (!read.success) throw new Told(`${whatIsWrong(read.error)}.`);
   putSetting("resume_json", JSON.stringify(read.data, null, 2));
   return read.data as unknown as Resume;
 }
@@ -268,8 +269,8 @@ export async function buildTailoredPdf(
   outName: string,
 ): Promise<{ ref: string; variant: Variant; pages: number; matched: string[] }> {
   const base = loadResume();
-  if (!base) throw new Error("No resume data yet (add it on Best fit)");
-  if (!canPrintPdf()) throw new Error("Google Chrome is needed to print the PDF");
+  if (!base) throw new Told("No resume data yet (add it on Best fit)");
+  if (!canPrintPdf()) throw new Told("Google Chrome is needed to print the PDF");
   const { resume, variant, matched } = tailor(base, job);
   let bytes: Uint8Array = new Uint8Array();
   let pages = 0;

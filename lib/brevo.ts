@@ -1,6 +1,7 @@
 import { now, parseJson } from "./db";
 import { deleteSetting, putSetting, setting } from "./settings";
 import { getSecret } from "./secrets";
+import { Told } from "./told";
 
 /**
  * Brevo (free plan: 300 emails a day) through its REST API, with the API key you connect
@@ -16,7 +17,7 @@ import { getSecret } from "./secrets";
 
 const BASE = process.env.BREVO_API_BASE?.trim() || "https://api.brevo.com/v3";
 
-export class BrevoError extends Error {
+export class BrevoError extends Told {
   constructor(
     message: string,
     public status: number,

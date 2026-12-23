@@ -9,6 +9,7 @@ import { getSecret, setSecret } from "./secrets";
 import { COMPANY_BOARDS } from "./freshness";
 import { deleteSetting, putSetting, setting } from "./settings";
 import { isLeftOut, wished } from "./wishes";
+import { Told } from "./told";
 
 /**
  * Job alerts on Telegram, for the companies you watch (and, if you like, every new role
@@ -24,7 +25,7 @@ import { isLeftOut, wished } from "./wishes";
  *   keys, the chat id as a setting.
  */
 
-export class AlertError extends Error {}
+export class AlertError extends Told {}
 
 // ---------------------------------------------------------------- your settings
 

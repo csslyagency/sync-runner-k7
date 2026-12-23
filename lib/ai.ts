@@ -21,6 +21,7 @@ import type { CompanyRow, JobRow, PersonRow, Profile, ProfileAnalysis, Settings 
 import { firstName, hideContacts, hideKeys, truncate } from "./text";
 import { tenantBag } from "./tenant";
 import { wishesOf, wishRoles } from "./wishes";
+import { sentenceOf, Told } from "./told";
 
 export { QuotaError, SpendLimitError } from "./ai-errors";
 export { geminiTier } from "./ai-budget";
@@ -87,7 +88,7 @@ export async function aiStatus(): Promise<{ ok: boolean; detail: string }> {
 
 async function client(): Promise<GoogleGenAI> {
   const key = getSecret("gemini_api_key");
-  if (!key) throw new Error("Gemini isn't connected. Add your free key in Settings → Connections.");
+  if (!key) throw new Told("Gemini isn't connected. Add your free key in Settings → Connections.");
   const b = bag();
   if (b.__flGemini?.key !== key) b.__flGemini = { key, client: await newClient(key) };
   return b.__flGemini!.client;
@@ -246,7 +247,7 @@ async function askGemini(m: string, { system, prompt, json, purpose }: CallOptio
   logAiUse({ provider: "gemini", model: m, purpose: purpose ?? "writing", input, output, usd: geminiTier() === "paid" ? geminiCost(m, input, output) : 0 });
   // House style: "resume", never the accented spelling.
   const text = (res.text ?? "").trim().replace(/Résumé/g, "Resume").replace(/résumé/g, "resume");
-  if (!text) throw new Error(`Gemini returned nothing (${res.candidates?.[0]?.finishReason ?? "no candidates"})`);
+  if (!text) throw new Told(`Gemini returned nothing (${res.candidates?.[0]?.finishReason ?? "no candidates"})`);
   return { text, model: m };
 }
 
@@ -283,7 +284,7 @@ async function geminiPatient(chain: string[], opts: CallOptions): Promise<{ text
       try {
         return await askGemini(m, opts, limit);
       } catch (e) {
-        const err = limit.aborted ? new Error("Gemini didn't answer within two minutes") : e;
+        const err = limit.aborted ? new Told("Gemini didn't answer within two minutes") : e;
         lastErr = err;
         const { status, message } = errInfo(err);
         if (status === 429) {
@@ -291,11 +292,11 @@ async function geminiPatient(chain: string[], opts: CallOptions): Promise<{ text
             markExhausted(m);
             break; // next model in the chain
           }
-          if (opts.urgent && claudeReady()) throw new Error(`Gemini is busy for a minute (${message.slice(0, 120)})`); // Claude answers now
+          if (opts.urgent && claudeReady()) throw new Told("Gemini is busy for a minute"); // Claude answers now
           await sleep(retryDelayMs(message));
           continue;
         }
-        if (status === 400 && BAD_KEY.test(message)) throw new Error(KEY_REJECTED);
+        if (status === 400 && BAD_KEY.test(message)) throw new Told(KEY_REJECTED);
         if (status === 404) break; // model not available to this key: try the fallback
         if ((status >= 500 || limit.aborted) && attempt < 2) {
           await sleep(3000 * (attempt + 1));
@@ -419,12 +420,27 @@ function parseGeminiJson<T>(schema: z.ZodType<T>, text: string): T {
     try {
       raw = JSON.parse(m?.[0] ?? "");
     } catch {
-      throw new Error(WRONG_SHAPE, { cause });
+      throw new Told(WRONG_SHAPE, { cause });
     }
   }
   const read = schema.safeParse(raw);
-  if (!read.success) throw new Error(WRONG_SHAPE, { cause: read.error });
+  if (!read.success) throw new Told(WRONG_SHAPE, { cause: read.error });
   return read.data;
+}
+
+/** For one button: an AI's failure as a sentence. (What asks many times in a row needs the error itself: its kind says whether to go on.) */
+export async function inPlainWords<T>(asked: Promise<T>): Promise<T> {
+  try {
+    return await asked;
+  } catch (e) {
+    if (sentenceOf(e)) throw e;
+    const { status, message } = errInfo(e);
+    if (status === 429) throw new Told("Gemini's limit per minute is used up. Try again in a minute.", { cause: e });
+    if (status >= 500) throw new Told("Gemini is overloaded just now. Try again in a minute.", { cause: e });
+    if (status) throw new Told(geminiWhy(e), { cause: e });
+    if (/fetch failed|network|ENOTFOUND|ECONN|ETIMEDOUT|EAI_AGAIN/i.test(message)) throw new Told("Gemini couldn't be reached. Try again in a minute.", { cause: e });
+    throw e;
+  }
 }
 
 const errText = (err: unknown) => hideKeys(err instanceof Error ? err.message : String(err)).replace(/\s+/g, " ").trim().slice(0, 240);
@@ -444,7 +460,7 @@ async function viaClaude(geminiErr: unknown, opts: CallOptions): Promise<{ text:
     return await claudeWrite({ system: opts.system, prompt: opts.prompt, schema: opts.json, purpose: opts.purpose ?? "writing", reason, urgent: opts.urgent });
   } catch (err) {
     if (err instanceof SpendLimitError) throw new SpendLimitError(`${reason}. ${err.message}`);
-    throw new Error(`${reason}. Claude couldn't write it either: ${errText(err)}`);
+    throw new Told(`${reason}. Claude couldn't write it either: ${errText(err)}`);
   }
 }
 

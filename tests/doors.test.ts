@@ -3,6 +3,7 @@ import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { before, test } from "node:test";
+import { sentenceOf } from "../lib/told";
 import { iso, madeUpPerson, request, standInForNext, throwawayAccounts, WentTo, whereTo } from "./helpers";
 
 /**
@@ -237,6 +238,7 @@ test("whatever a member presses, on whatever page and with whatever number, noth
   const reached = new Set<string>();
   const slow: string[] = [];
   const shown: string[] = [];
+  const broke = new Set<string>();
   for (const { page, w } of PAGES) {
     for (const id of [1, THEIRS]) {
       for (const [name, { page: hasPage, inputs: list }] of inputs) {
@@ -247,12 +249,13 @@ test("whatever a member presses, on whatever page and with whatever number, noth
         await signIn(member, w);
         const args = list.map((i) => given(i, id));
         const said = await Promise.race([
-          m.actions[name](...(hasPage ? [w, ...args] : args)).then((x) => JSON.stringify(x) ?? "", (e) => (e instanceof WentTo ? `went to ${e.to}` : `threw ${(e as Error).message}`)),
+          m.actions[name](...(hasPage ? [w, ...args] : args)).then((x) => JSON.stringify(x) ?? "", (e) => (e instanceof WentTo ? `went to ${e.to}` : `${sentenceOf(e) ? "threw" : "broke:"} ${(e as Error).message}`)),
           new Promise<string>((r) => setTimeout(() => r("slow"), 3000).unref()),
         ]);
         if (process.env.DOORS_LOG) fs.appendFileSync(process.env.DOORS_LOG, `${page}\t${id}\t${name}\t${said.slice(0, 160)}\n`);
         assert.ok(!said.startsWith("went to /login"), `${name}: the member isn't signed in any more, so from here on nothing is tried`);
         if (said === "slow") slow.push(name);
+        if (said.startsWith("broke:")) broke.add(`${name}: ${said.slice(7, 160)}`);
         if (said.includes(MARK)) shown.push(`${name} on ${page}: ${said.slice(0, 200)}`);
         if (!crude.test(said)) reached.add(name);
       }
@@ -264,6 +267,7 @@ test("whatever a member presses, on whatever page and with whatever number, noth
   for (const own of [jobsOf(member), workOf(member, bens)]) assert.ok(!own.includes(MARK), "something of the owner's was copied to the member");
   assert.deepEqual([...inputs.keys()].filter((n) => !reached.has(n)), [], "pressed, but never got past its inputs");
   assert.deepEqual(slow, []);
+  assert.deepEqual([...broke], [], "thrown without a sentence for the person who pressed (lib/told.ts)");
   // and with accounts, no button starts a program on the server or opens the files of a copy used by one person
   const refused = (globalThis as unknown as { __guardRefused: string[] }).__guardRefused;
   assert.deepEqual([...new Set(refused)].filter((r) => /^(start|use) /.test(r) && !/Google Chrome/.test(r)), []);

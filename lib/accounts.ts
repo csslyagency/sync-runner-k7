@@ -4,6 +4,7 @@ import path from "node:path";
 import type Database from "libsql";
 import { addColumns, columnsNow, connectionLost, isRead, keepStatements, openDatabase, stillOpen, withPing } from "./db";
 import type { Tenant } from "./tenant";
+import { Told } from "./told";
 
 /**
  * Accounts, when several people use one ColdDoor (FOUNDERLINE_MULTI_USER=1).
@@ -194,7 +195,7 @@ export const SIGNUP_MESSAGES = {
 } as const;
 export type SignupCode = keyof typeof SIGNUP_MESSAGES;
 
-export class AccountError extends Error {
+export class AccountError extends Told {
   constructor(
     message: string,
     readonly code?: SignupCode,

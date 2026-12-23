@@ -4,6 +4,7 @@ import { forJob, forWork, type FormFor } from "./form-answers";
 import { claimWork, markWorkApplied, matchWork, searchWork, settleWork, settleWorkByHand, workJob, workLetter, workResume, workValues } from "./freelance/extension";
 import { lastAttempt } from "./apply-attempts";
 import { currentTenant } from "./tenant";
+import { Told } from "./told";
 
 /**
  * What the extension's calls do in the workspace they run in. Regular Jobs and client work each have
@@ -66,7 +67,7 @@ const work: Desk = {
   // proposals are written and checked in ColdDoor, not from a form
   write: async (id) => {
     const l = letterOf(id);
-    if (!l.kit) throw new Error(l.note ?? "No proposal for this one yet.");
+    if (!l.kit) throw new Told(l.note ?? "No proposal for this one yet.");
     return l.kit;
   },
   form: forWork,

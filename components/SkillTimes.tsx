@@ -5,6 +5,7 @@ import { forgetSkillAction, saySkillAction, sayTotalAction } from "@/app/actions
 import type { TimeRow } from "@/lib/skill-facts";
 import { Icon, Spinner } from "./ui";
 import { useHere } from "./workspace-here";
+import { whyNot } from "./why-not";
 
 const FIRST = 12;
 type Basis = TimeRow["basis"];
@@ -30,7 +31,7 @@ function Editor({ row, total, onDone }: { /** null: a skill that isn't on the li
         if (wrong) setProblem(wrong);
         else onDone();
       } catch (e) {
-        setProblem(e instanceof Error ? e.message : String(e));
+        setProblem(whyNot(e));
       }
     });
   };

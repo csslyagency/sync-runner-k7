@@ -7,6 +7,7 @@ import { PasswordInput } from "./PasswordInput";
 import { Icon, Spinner } from "./ui";
 import { useInBrowser } from "./useInBrowser";
 import { useHere } from "./workspace-here";
+import { whyNot } from "./why-not";
 
 /** Gmail address + app password; checked by signing in once before anything is saved. */
 export function ConnectGmailForm({ defaultAddress, stacked = false }: { defaultAddress: string; /** one field under the other, for a narrow column */ stacked?: boolean }) {
@@ -93,8 +94,7 @@ export function ServerButton({
               const r = await action();
               setNote(typeof r === "string" ? r : null);
             } catch (e) {
-              unstable_rethrow(e); // the button leads to another page
-              setNote(e instanceof Error ? e.message : String(e));
+              setNote(whyNot(e));
             }
           });
         }}
@@ -102,7 +102,7 @@ export function ServerButton({
         {pending && <Spinner />}
         {pending ? busy : label}
       </button>
-      {note && <span className="max-w-xs text-xs text-muted">{note}</span>}
+      {note && <span role="status" className="max-w-xs text-xs text-muted">{note}</span>}
     </span>
   );
 }

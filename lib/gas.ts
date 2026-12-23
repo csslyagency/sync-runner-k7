@@ -14,6 +14,7 @@ import { gmailSentFor, repeatProblem, sentIn } from "./repeat-guard";
 import { GAS_SCRIPT_VERSION } from "./gas-script";
 import { messageIdFor, neverLeft, oneAtATime } from "./send-state";
 import { stoppedForAll } from "./stop";
+import { Told } from "./told";
 
 /**
  * Sending through Google (lib/gas-script.ts runs in your Google account): your emails go out
@@ -33,7 +34,7 @@ import { stoppedForAll } from "./stop";
  * what it has, instead of uploading it a second time.
  */
 
-export class GasError extends Error {
+export class GasError extends Told {
   /** `untouched`: certain that Google's side did nothing with the request (never reached, or refused at the door). */
   constructor(
     message: string,

@@ -21,6 +21,7 @@ import type { ResumeChoice } from "@/lib/resume-versions";
 import type { DraftRow, EmailStatus } from "@/lib/types";
 import { EmailBadge, StatusPill } from "./Badges";
 import { Avatar, Icon, Spinner } from "./ui";
+import { whyNot } from "./why-not";
 
 export type DraftView = DraftRow & {
   company_name: string;
@@ -108,7 +109,7 @@ export const DraftCard = memo(function DraftCard({
         await fn();
         if (done) setNote(done);
       } catch (e) {
-        setNote(e instanceof Error ? e.message : String(e));
+        setNote(whyNot(e));
       }
     });
   };
@@ -419,7 +420,7 @@ export const DraftCard = memo(function DraftCard({
           </>
         )}
         <span className={`ml-auto text-xs ${words > 170 ? "text-amber-700" : "text-faint"}`}>{words} words</span>
-        {note && <span className="w-full text-xs text-muted sm:w-auto">{note}</span>}
+        {note && <span role="status" className="w-full text-xs text-muted sm:w-auto">{note}</span>}
       </div>
     </article>
   );

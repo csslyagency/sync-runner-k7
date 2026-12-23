@@ -9,6 +9,7 @@ import { LocalWhen } from "./LocalWhen";
 import { useRefreshSoon } from "./refresh-soon";
 import { Icon, Spinner } from "./ui";
 import { useHere, useWho } from "./workspace-here";
+import { whyNot } from "./why-not";
 
 /** You looked, and say whether an application arrived: it counts as applied, or it can be sent again. */
 export function ArrivedButtons({ job, url, onSaid }: { job: number; url: string | null; onSaid?: (arrived: boolean) => void }) {
@@ -29,7 +30,7 @@ export function ArrivedButtons({ job, url, onSaid }: { job: number; url: string 
         onSaid?.(arrived);
         refreshSoon();
       } catch (e) {
-        setProblem(e instanceof Error ? e.message : String(e));
+        setProblem(whyNot(e));
       }
     });
   };

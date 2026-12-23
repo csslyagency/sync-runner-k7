@@ -22,6 +22,7 @@ import { noteDay } from "./send-days";
 import { claimDraft, markUnsure, neverLeft, notReached, oneAtATime, settleClaim, settleUnsure } from "./send-state";
 import { STOPPED_NOTE, stoppedForAll } from "./stop";
 import { CHECK_FIRST } from "./text-checks";
+import { Told } from "./told";
 
 /**
  * Sending rules (all enforced here, not just in the UI):
@@ -452,7 +453,7 @@ export const PLANNING = "Another run is planning emails right now";
 /** Gives approved emails a send time each (Brevo gets them at once; no waiting between emails). */
 export async function scheduleApproved(log: RunLogger, ids?: number[]): Promise<string> {
   const blockers = sendBlockers();
-  if (blockers.length) throw new Error(blockers.join(" "));
+  if (blockers.length) throw new Told(blockers.join(" "));
   return (await oneAtATime("plan", 10 * 60_000, () => planApproved(log, ids))) ?? PLANNING;
 }
 
@@ -602,8 +603,8 @@ async function planApproved(log: RunLogger, ids?: number[]): Promise<string> {
 /** Takes a scheduled email back before it goes out. */
 export async function cancelScheduled(draftId: number): Promise<void> {
   const d = db().prepare("SELECT * FROM drafts WHERE id = ?").get(draftId) as DraftRow | undefined;
-  if (!d || d.status !== "scheduled") throw new Error("That email isn't scheduled");
-  if (d.sent_at && Date.parse(d.sent_at) <= Date.now() + 60_000) throw new Error("It's already going out");
+  if (!d || d.status !== "scheduled") throw new Told("That email isn't scheduled");
+  if (d.sent_at && Date.parse(d.sent_at) <= Date.now() + 60_000) throw new Told("It's already going out");
   if (d.provider === "gmail") {
     // waiting at Google: removed there first (or on the next sync, if Google can't be reached now)
     if (d.provider_ref === "gas") await gasCancel([d.id]);
@@ -611,7 +612,7 @@ export async function cancelScheduled(draftId: number): Promise<void> {
     return;
   }
   const ref = d.provider_ref || d.message_id;
-  if (!ref) throw new Error("No Brevo id saved for this email");
+  if (!ref) throw new Told("No Brevo id saved for this email");
   await cancelBrevo(ref);
   db().prepare("UPDATE drafts SET status = 'approved', sent_at = NULL, message_id = NULL, provider_ref = NULL, updated_at = ? WHERE id = ? AND status = 'scheduled'").run(now(), draftId);
 }
@@ -654,7 +655,7 @@ async function sendSmtp(d: DraftRow, log: RunLogger): Promise<"sent" | "not sent
   const conn = db();
   const s = getSettings();
   const t = await transport();
-  if (!t) throw new Error("SMTP not configured");
+  if (!t) throw new Told("SMTP not configured");
   const repeat = repeatProblem(d, sentIn(await gmailSentFor([d], log), d.to_email));
   if (repeat) {
     skipRepeat(d, repeat, log);
@@ -751,7 +752,7 @@ async function smtpQueue(log: RunLogger): Promise<string> {
 /** Brevo: schedules every approved email into working hours. SMTP: sends them one by one with pauses. */
 export function startSendQueue(ids?: number[]): number {
   const blockers = sendBlockers();
-  if (blockers.length) throw new Error(blockers.join(" "));
+  if (blockers.length) throw new Told(blockers.join(" "));
   tenantBag<GlobalWithSend>().__founderlineStopSend = false;
   const provider = sendingProvider();
   return startRun("send", async (log) => {

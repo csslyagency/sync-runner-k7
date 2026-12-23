@@ -1,12 +1,13 @@
 import { ImapFlow } from "imapflow";
 import { gmailAddress, gmailPassword } from "./gmail-account";
+import { Told } from "./told";
 
 /**
  * Signing in to your Gmail over IMAP (with the app password from Settings), shared by the reply
  * reader (lib/gmail.ts) and the repeat check (lib/repeat-guard.ts). Everything here is read-only.
  */
 
-export class GmailError extends Error {}
+export class GmailError extends Told {}
 
 /** Google's answers, in words that say what to do. */
 export function explainGmailError(err: unknown): string {

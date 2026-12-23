@@ -4,7 +4,7 @@
  */
 
 import { revalidatePath } from "next/cache";
-import { aiReady, analyzeProfile, applyKit, interviewPrep, rewriteLinkedIn, type ApplyKit, type InterviewPrep, type LinkedInRewrite } from "@/lib/ai";
+import { aiReady, analyzeProfile, applyKit, type ApplyKit, inPlainWords, interviewPrep, type InterviewPrep, type LinkedInRewrite, rewriteLinkedIn } from "@/lib/ai";
 import { noteAiChange } from "@/lib/ai-usage";
 import { ANSWER_LABELS, cachedAi, jobDetail, saveAi, saveAnswers, setJobMark, type ApplyAnswers, type JobMark } from "@/lib/jobs";
 import { cachedSenders, checkKey, clearBrevoCache, createSender, refreshBrevo, validateSender } from "@/lib/brevo";
@@ -70,6 +70,7 @@ import { disconnectBrowser, newConnectCode, setBrowserGrant, type Grant } from "
 import { addToApplyToday, setApplyPerDay } from "@/lib/apply-list";
 import { confirmSavedAnswer, deleteSavedAnswer, updateSavedAnswer } from "@/lib/saved-answers";
 import { forgetSkill, profileVersion, saySkill, sayTotal } from "@/lib/skill-facts";
+import { sentenceOf, Told } from "./told";
 
 const refreshAll = () => {
   revalidatePath("/", "layout");
@@ -80,29 +81,28 @@ const refreshAll = () => {
 /** What a run button gets back: the run to watch, or why it couldn't start. */
 export type RunStart = number | { error: string };
 
-/**
- * In production Next.js hides a thrown error's message (the page only sees "Minified React error #441"),
- * so actions behind run buttons hand the reason back as data.
- */
+/** A run button watches its run, or shows why there is none. (Other buttons throw their sentence: lib/told.ts.) */
 async function asRun(start: () => number | Promise<number>): Promise<RunStart> {
   try {
     return await start();
   } catch (err) {
-    return { error: err instanceof Error ? err.message : String(err) };
+    const sentence = sentenceOf(err);
+    if (!sentence) console.error("A run couldn't be started:", err);
+    return { error: sentence ?? "It couldn't be started just now. Try again in a minute." };
   }
 }
 
 export async function refreshStartupsAction(sources: Source[] = ["hn", "yc", "boards", "ats", "apis"]): Promise<RunStart> {
   return asRun(async () => {
     if (multiUser())
-      throw new Error("Jobs are refreshed for every account through the day, and new matches arrive on their own.");
+      throw new Told("Jobs are refreshed for every account through the day, and new matches arrive on their own.");
     if (isHosted())
-      throw new Error("The full refresh takes about 20 minutes, longer than Vercel allows. It runs on GitHub by itself and fills this same database.");
+      throw new Told("The full refresh takes about 20 minutes, longer than Vercel allows. It runs on GitHub by itself and fills this same database.");
     if (usingTurso()) {
       // Shared database: run the batched refresh script in the background (same as the daily schedule).
       const conn = db();
       const busy = conn.prepare("SELECT id FROM runs WHERE kind = 'ingest' AND status = 'running' AND julianday(started_at) > julianday('now', '-3 hours')").get();
-      if (busy) throw new Error("A refresh is already running.");
+      if (busy) throw new Told("A refresh is already running.");
       const id = Number((conn.prepare("INSERT INTO runs (kind, status, message, started_at) VALUES ('ingest', 'running', 'Running on this Mac (about 20 min)', ?) RETURNING id").get(now()) as { id: number }).id);
       syncNow();
       const logDir = path.join(process.cwd(), "data", "logs");
@@ -138,7 +138,7 @@ export async function aiScoreAction(limit = 60): Promise<RunStart> {
 }
 
 function startDrafts(companyIds: number[], useAi = true): number {
-  if (!companyIds.length) throw new Error("Pick at least one company");
+  if (!companyIds.length) throw new Told("Pick at least one company");
   // On Vercel one run must finish within 5 minutes: about 12 emails with their resumes.
   const ids = isHosted() ? companyIds.slice(0, 12) : companyIds;
   return startRun("draft", async (log) => {
@@ -155,14 +155,14 @@ export async function draftTopAction(count = 20): Promise<RunStart> {
   return asRun(async () => {
     if (isHosted()) count = Math.min(count, 12);
     const ids = nextCompaniesToDraft(count);
-    if (!ids.length) throw new Error("Every startup with a known email already has a draft. New ones arrive with the morning refresh.");
+    if (!ids.length) throw new Told("Every startup with a known email already has a draft. New ones arrive with the morning refresh.");
     return startDrafts(ids);
   });
 }
 
 export async function analyzeProfileAction(): Promise<RunStart> {
   return asRun(async () => {
-    if (!aiReady()) throw new Error("Connect Gemini in Settings first.");
+    if (!aiReady()) throw new Told("Connect Gemini in Settings first.");
     return startRun("analyze", async (log) => {
       const p = getProfile();
       log("Researching your public work…");
@@ -341,15 +341,15 @@ export async function updateDraftAction(
 ): Promise<void> {
   const conn = db();
   const cur = conn.prepare("SELECT status FROM drafts WHERE id = ?").get(id) as { status: DraftStatus } | undefined;
-  if (!cur) throw new Error("Draft not found");
-  if (!["draft", "approved", "failed", "skipped"].includes(cur.status)) throw new Error("Sent emails can't be edited");
+  if (!cur) throw new Told("Draft not found");
+  if (!["draft", "approved", "failed", "skipped"].includes(cur.status)) throw new Told("Sent emails can't be edited");
   const changed = conn
     .prepare(
       `UPDATE drafts SET subject = COALESCE(?, subject), body = COALESCE(?, body), to_email = COALESCE(?, to_email),
        to_name = COALESCE(?, to_name), error = NULL, updated_at = ? WHERE id = ? AND status IN ('draft','approved','failed','skipped')`,
     )
     .run(patch.subject ?? null, patch.body ?? null, patch.to_email?.trim().toLowerCase() ?? null, patch.to_name ?? null, now(), id).changes;
-  if (!changed) throw new Error("It's just being planned or sent, so it wasn't changed. Cancel it first to edit it.");
+  if (!changed) throw new Told("It's just being planned or sent, so it wasn't changed. Cancel it first to edit it.");
   // checked again with your changes, so a waiting one still says what nothing backs up
   const note = cur.status === "draft" ? noteAfterEdit(id) : null;
   if (note) conn.prepare("UPDATE drafts SET error = ? WHERE id = ? AND status = 'draft'").run(note, id);
@@ -420,7 +420,7 @@ export async function tailorDraftAction(draftId: number): Promise<string> {
 
 /** One waiting draft, written again with Gemini; returns the new text for the card. */
 export async function rewriteDraftAction(draftId: number): Promise<{ subject: string; body: string; generated_by: string }> {
-  const { subject, body, generated_by } = await rewriteDraft(draftId);
+  const { subject, body, generated_by } = await inPlainWords(rewriteDraft(draftId));
   refreshAll();
   return { subject, body, generated_by };
 }
@@ -520,7 +520,7 @@ export async function saveSettingsAction(form: FormData): Promise<void> {
   if (patch.send_timing !== undefined && patch.send_timing !== "immediate") patch.send_timing = "smart";
   if (typeof patch.sender_email === "string") {
     patch.sender_email = (patch.sender_email as string).toLowerCase();
-    if (patch.sender_email && isWorkAddress(patch.sender_email as string)) throw new Error("That's a blocked (work) address. Use a personal one.");
+    if (patch.sender_email && isWorkAddress(patch.sender_email as string)) throw new Told("That's a blocked (work) address. Use a personal one.");
   }
   saveSettings(patch as Partial<Settings>);
   refreshAll();
@@ -622,14 +622,14 @@ export async function verifySenderAction(_prev: string | null, form: FormData): 
 }
 
 export async function setDefaultSenderAction(email: string): Promise<void> {
-  if (isWorkAddress(email)) throw new Error("That's a blocked (work) address.");
+  if (isWorkAddress(email)) throw new Told("That's a blocked (work) address.");
   const known = cachedSenders().find((x) => x.email === email.toLowerCase());
   saveSettings({ sender_email: email.toLowerCase(), ...(known?.name ? { sender_name: known.name } : {}) });
   refreshAll();
 }
 
 export async function setDraftSenderAction(draftId: number, email: string): Promise<void> {
-  if (email && isWorkAddress(email)) throw new Error("That's a blocked (work) address.");
+  if (email && isWorkAddress(email)) throw new Told("That's a blocked (work) address.");
   const known = cachedSenders().find((x) => x.email === email.toLowerCase());
   db()
     .prepare("UPDATE drafts SET sender_email = ?, sender_name = ?, updated_at = ? WHERE id = ? AND status IN ('draft','approved','failed','skipped')")
@@ -710,33 +710,33 @@ export async function previewTailoredAction(jobId?: number): Promise<{ name: str
           )
           .get()
   ) as { id: number; title: string; text: string; company: string; one_liner: string | null } | undefined;
-  if (!job) throw new Error("No live openings yet");
+  if (!job) throw new Told("No live openings yet");
   const name = `preview-job-${job.id}`;
   const out = await buildTailoredPdf({ title: job.title ?? "", text: job.text ?? "", about: job.one_liner ?? "" }, name);
   return { name, variant: out.variant, company: job.company, title: job.title ?? "" };
 }
 
 export async function rewriteLinkedInAction(): Promise<LinkedInRewrite> {
-  if (!aiReady()) throw new Error("Connect Gemini in Settings first.");
+  if (!aiReady()) throw new Told("Connect Gemini in Settings first.");
   const demand = keywordDemand().rows.filter((r) => r.onResume).slice(0, 15).map((r) => r.keyword);
-  return rewriteLinkedIn(getProfile(), loadResume(), demand);
+  return inPlainWords(rewriteLinkedIn(getProfile(), loadResume(), demand));
 }
 
 export async function setScheduleAction(form: FormData): Promise<void> {
-  if (isHosted()) throw new Error("The daily schedule lives on your Mac (Settings there).");
+  if (isHosted()) throw new Told("The daily schedule lives on your Mac (Settings there).");
   const on = form.get("on") === "1";
   await setSchedule(on, String(form.get("time") || "07:30"));
   refreshAll();
 }
 
 export async function setHourlyAction(form: FormData): Promise<void> {
-  if (isHosted()) throw new Error("The hourly refresh lives on your Mac (Settings there).");
+  if (isHosted()) throw new Told("The hourly refresh lives on your Mac (Settings there).");
   await setHourly(form.get("on") === "1");
   refreshAll();
 }
 
 export async function runScheduledNowAction(): Promise<void> {
-  if (isHosted()) throw new Error("Start the refresh from your Mac.");
+  if (isHosted()) throw new Told("Start the refresh from your Mac.");
   await runScheduledNow();
   refreshAll();
 }
@@ -752,11 +752,11 @@ export async function setJobMarkAction(jobId: number, status: JobMark | null): P
 export async function applyKitAction(jobId: number, fresh = false): Promise<{ kit: ApplyKit; model: string | null }> {
   const cached = fresh ? null : cachedAi(jobId, "kit");
   if (cached) return { kit: JSON.parse(cached.content) as ApplyKit, model: cached.model };
-  if (!aiReady()) throw new Error("Connect Gemini in Settings first (free key from Google AI Studio).");
+  if (!aiReady()) throw new Told("Connect Gemini in Settings first (free key from Google AI Studio).");
   const j = jobDetail(jobId);
-  if (!j) throw new Error("Job not found");
+  if (!j) throw new Told("Job not found");
   const version = profileVersion();
-  const { kit, model } = await applyKit(getProfile(), getSettings(), j);
+  const { kit, model } = await inPlainWords(applyKit(getProfile(), getSettings(), j));
   saveAi(jobId, "kit", JSON.stringify(kit), model, version);
   return { kit, model };
 }
@@ -764,11 +764,11 @@ export async function applyKitAction(jobId: number, fresh = false): Promise<{ ki
 export async function interviewPrepAction(jobId: number, fresh = false): Promise<{ prep: InterviewPrep; model: string | null }> {
   const cached = fresh ? null : cachedAi(jobId, "prep");
   if (cached) return { prep: JSON.parse(cached.content) as InterviewPrep, model: cached.model };
-  if (!aiReady()) throw new Error("Connect Gemini in Settings first (free key from Google AI Studio).");
+  if (!aiReady()) throw new Told("Connect Gemini in Settings first (free key from Google AI Studio).");
   const j = jobDetail(jobId);
-  if (!j) throw new Error("Job not found");
+  if (!j) throw new Told("Job not found");
   const version = profileVersion();
-  const { prep, model } = await interviewPrep(getProfile(), j);
+  const { prep, model } = await inPlainWords(interviewPrep(getProfile(), j));
   saveAi(jobId, "prep", JSON.stringify(prep), model, version);
   return { prep, model };
 }
@@ -825,7 +825,7 @@ export async function forgetSkillAction(skill: string): Promise<void> {
 /** You looked whether an application arrived: it counts as applied, or it can be sent again. */
 export async function settleAttemptAction(jobId: number, arrived: boolean): Promise<void> {
   const d = desk();
-  if (!d.job(Number(jobId))) throw new Error("That job isn't here any more.");
+  if (!d.job(Number(jobId))) throw new Told("That job isn't here any more.");
   d.byHand(Number(jobId), arrived === true);
   refreshAll();
 }
@@ -888,7 +888,7 @@ export async function removeSourceKeyAction(which: "adzuna" | "jooble"): Promise
 
 export async function setDraftResumeAction(draftId: number, choice: ResumeChoice): Promise<void> {
   const ok = ["auto", "fullstack", "frontend", "ai", "backend", "tailored", "default", "none"];
-  if (!ok.includes(choice)) throw new Error("Unknown resume choice");
+  if (!ok.includes(choice)) throw new Told("Unknown resume choice");
   db()
     .prepare("UPDATE drafts SET resume_variant = ?, updated_at = ? WHERE id = ? AND status IN ('draft','approved','failed','skipped')")
     .run(choice === "auto" ? null : choice, now(), draftId);
@@ -905,7 +905,7 @@ export async function removeResumeVersionAction(v: Variant): Promise<void> {
 
 function assertAdmin() {
   const t = currentTenant();
-  if (!t || t.role !== "admin") throw new Error("Only the owner can do that.");
+  if (!t || t.role !== "admin") throw new Told("Only the owner can do that.");
   return t;
 }
 

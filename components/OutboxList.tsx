@@ -4,6 +4,7 @@ import { useCallback, useState, useTransition } from "react";
 import { bulkDraftAction } from "@/app/actions";
 import { DraftCard, type DraftView } from "./DraftCard";
 import { Spinner } from "./ui";
+import { whyNot } from "./why-not";
 
 type BulkAction = "approve" | "unapprove" | "skip" | "restore" | "delete";
 
@@ -45,7 +46,7 @@ export function OutboxList({
         setNote(`${n} updated`);
         setSel(new Set());
       } catch (e) {
-        setNote(e instanceof Error ? e.message : "That didn't work. Try again.");
+        setNote(whyNot(e));
       }
     });
   };
@@ -113,7 +114,7 @@ export function OutboxList({
               Skip
             </button>
           )}
-          {note && <span className="text-xs text-muted">{note}</span>}
+          {note && <span role="status" className="text-xs text-muted">{note}</span>}
         </div>
       )}
       <div className="grid grid-cols-1 gap-3">

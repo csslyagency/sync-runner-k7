@@ -4,6 +4,7 @@ import os from "node:os";
 import path from "node:path";
 import { siteUrl } from "./hosted";
 import { PRINT_HEADER, PRINT_PATH, printKey } from "./print-key";
+import { Told } from "./told";
 
 /**
  * HTML → PDF. On your Mac: the installed Google Chrome, headless. On Vercel: /api/print, the only
@@ -63,8 +64,11 @@ async function printOnVercel(html: string): Promise<Uint8Array> {
     redirect: "error",
     signal: AbortSignal.timeout(90_000),
   });
-  if (!res.ok) throw new Error(`The PDF couldn't be made (${res.status}${res.status === 500 ? `: ${(await res.text()).slice(0, 200)}` : ""})`);
+  if (!res.ok) {
+    console.error("[pdf] printing failed:", res.status, (await res.text().catch(() => "")).slice(0, 200));
+    throw new Told(`The PDF couldn't be made (${res.status}). Try again in a minute.`);
+  }
   const bytes = new Uint8Array(await res.arrayBuffer());
-  if (Buffer.from(bytes.subarray(0, 5)).toString("latin1") !== "%PDF-") throw new Error("The PDF couldn't be made (the answer wasn't a PDF)");
+  if (Buffer.from(bytes.subarray(0, 5)).toString("latin1") !== "%PDF-") throw new Told("The PDF couldn't be made. Try again in a minute.");
   return bytes;
 }

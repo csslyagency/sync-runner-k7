@@ -1,6 +1,7 @@
 import { after } from "next/server";
 import { db, now } from "./db";
 import { currentTenant, runAs, tenantBag } from "./tenant";
+import { Told } from "./told";
 
 /**
  * Long jobs (pulling startups, scoring, drafting, sending) run inside the local
@@ -49,7 +50,7 @@ export function startRun(kind: string, task: (log: RunLogger) => Promise<string 
   if (elsewhere) {
     // minutes, not a clock time: the server's clock is UTC, not the reader's time zone
     const mins = Math.max(0, Math.round((Date.now() - Date.parse(elsewhere.started_at)) / 60_000));
-    throw new Error(`A ${label[kind] ?? kind} is already running (started ${mins < 1 ? "just now" : `${mins} min ago`}). Wait for it to finish.`);
+    throw new Told(`A ${label[kind] ?? kind} is already running (started ${mins < 1 ? "just now" : `${mins} min ago`}). Wait for it to finish.`);
   }
   // Rows left "running" by a crash or restart are closed.
   conn.prepare("UPDATE runs SET status = 'failed', message = 'Interrupted (server restarted)', finished_at = ? WHERE kind = ? AND status = 'running'").run(now(), kind);

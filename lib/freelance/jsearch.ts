@@ -7,6 +7,7 @@ import { address, budget, httpUrl, iso, plainText, type Found } from "./fetch";
 import { getBusinessProfile } from "./profile";
 import { putWorkSetting } from "./schema";
 import { getWorkSearch, rolesOf } from "./search";
+import { Told } from "../told";
 
 /**
  * JSearch (OpenWeb Ninja, sold on RapidAPI): Google for Jobs results, which include listings
@@ -27,7 +28,7 @@ export const FREE_PER_MONTH = 200;
 export const PER_DAY = 6;
 export const EVERY_MS = 12 * 3_600_000;
 
-export class JSearchError extends Error {
+export class JSearchError extends Told {
   constructor(
     message: string,
     readonly kind: "key" | "limit" | "other",

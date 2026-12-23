@@ -1,6 +1,7 @@
 import { AsyncLocalStorage } from "node:async_hooks";
 import { cache } from "react";
 import type { WorkspaceMode } from "./workspace-types";
+import { Told } from "./told";
 
 /**
  * Who the current work is for, when several people use one ColdDoor (FOUNDERLINE_MULTI_USER=1).
@@ -115,7 +116,7 @@ export function holdForRequest(t: Tenant): void {
   }
 }
 
-export class NoTenantError extends Error {
+export class NoTenantError extends Told {
   constructor() {
     super("No signed-in account for this request. Sign in again.");
   }

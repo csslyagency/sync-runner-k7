@@ -78,7 +78,13 @@ export function standInForNext(): void {
   };
   const stand: Record<string, object> = {
     "next/headers": { cookies: async () => jar, headers: async () => headers },
-    "next/navigation": { redirect: go, notFound: () => go("/404") },
+    "next/navigation": {
+      redirect: go,
+      notFound: () => go("/404"),
+      unstable_rethrow: (e: unknown) => {
+        if (e instanceof WentTo) throw e;
+      },
+    },
     "next/cache": { revalidatePath: () => undefined },
     "next/server": { NextResponse: (require("next/server") as { NextResponse: unknown }).NextResponse, after: () => undefined },
   };

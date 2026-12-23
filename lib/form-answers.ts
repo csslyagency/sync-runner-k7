@@ -14,6 +14,7 @@ import { savedForAi } from "./saved-answers";
 import { getSettings } from "./settings";
 import { aboutProfile, askSkill, isCurrent, known, profileVersion, timeFor } from "./skill-facts";
 import { currentTenant, tenantBag } from "./tenant";
+import { Told } from "./told";
 
 /**
  * The answers to a form's own questions. In this order: the sums ("how many years of Java?"), from your
@@ -188,7 +189,7 @@ export async function answerForm(f: FormFor, questions: FormQuestion[], { fresh 
       for (const q of todo) put(q, leave("Connect Gemini (or Claude) in ColdDoor's Settings to have this one answered."));
       return out;
     }
-    throw new Error("Connect Gemini (or Claude) in ColdDoor → Settings to have these answered.");
+    throw new Told("Connect Gemini (or Claude) in ColdDoor → Settings to have these answered.");
   }
   // 4. the rest in one call. By question, not by the page's field ids: those can differ when the form is filled again
   const written = await writing(`answers:${f.as}:${f.id}:${todo.map(answerKey).sort().join()}`, async () => {
