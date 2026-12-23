@@ -1,59 +1,112 @@
 "use client";
 
 import { useState, useTransition } from "react";
-import { deleteSavedAnswerAction, updateSavedAnswerAction } from "@/app/actions";
+import { confirmSavedAnswerAction, deleteSavedAnswerAction, updateSavedAnswerAction } from "@/app/actions";
 import { Spinner } from "./ui";
+import { useHere } from "./workspace-here";
 
 export interface SavedAnswerRow {
   id: number;
   question: string;
   value: string;
   personal: 0 | 1;
+  /** the only company it's used for */
+  company: string | null;
+  /** why it isn't filled in by itself any more */
+  stale: string | null;
+  /** your standard answer to the same thing, when it says something else */
+  standard: string | null;
 }
 
 function Row({ item, onGone }: { item: SavedAnswerRow; onGone: () => void }) {
+  const here = useHere();
   const [value, setValue] = useState(item.value);
   const [saved, setSaved] = useState(item.value);
+  const [fresh, setFresh] = useState(false); // confirmed or changed just now
+  const [doing, setDoing] = useState("");
+  const [problem, setProblem] = useState<string | null>(null);
   const [pending, start] = useTransition();
   const long = item.value.length > 80 || item.value.includes("\n");
-  const save = () =>
+  const run = (what: string, task: () => Promise<void>) => {
+    setDoing(what);
+    setProblem(null);
     start(async () => {
-      if (!value.trim()) {
-        onGone();
-        await deleteSavedAnswerAction(item.id);
-        return;
+      try {
+        await task();
+      } catch (e) {
+        setProblem(e instanceof Error ? e.message : String(e));
       }
-      await updateSavedAnswerAction(item.id, value);
-      setSaved(value);
     });
+  };
+  const wheel = (what: string) => pending && doing === what && <Spinner />;
+  const remove = () =>
+    run("remove", async () => {
+      await deleteSavedAnswerAction(here.id, item.id);
+      onGone();
+    });
+  const save = (v: string) =>
+    v.trim()
+      ? run("save", async () => {
+          await updateSavedAnswerAction(here.id, item.id, v);
+          setValue(v);
+          setSaved(v);
+          setFresh(true);
+        })
+      : remove();
+  const stale = item.stale && !fresh ? item.stale : null;
   return (
     <li className="grid gap-2 py-3 sm:grid-cols-[minmax(0,2fr)_minmax(0,3fr)_auto] sm:items-start">
-      <p className="text-sm leading-snug">
-        {item.question}
-        {item.personal === 1 && <span className="ml-1.5 text-[11px] text-faint">personal: filled only from this, never sent to the AI</span>}
-      </p>
-      {long ? (
-        <textarea className="input min-h-[4rem]" value={value} onChange={(e) => setValue(e.target.value)} aria-label={`Answer to: ${item.question}`} />
-      ) : (
-        <input className="input" value={value} onChange={(e) => setValue(e.target.value)} aria-label={`Answer to: ${item.question}`} />
-      )}
-      <div className="flex gap-2">
-        <button type="button" className="btn btn-sm" disabled={pending || value === saved} aria-busy={pending || undefined} onClick={save}>
-          {pending && <Spinner />}
-          {value === saved ? "Saved" : "Save"}
-        </button>
-        <button
-          type="button"
-          className="btn btn-sm btn-ghost text-muted"
-          disabled={pending}
-          onClick={() =>
-            start(async () => {
-              onGone();
-              await deleteSavedAnswerAction(item.id);
-            })
-          }
-        >
-          Remove
+      <div className="text-sm leading-snug">
+        <p>{item.question}</p>
+        {item.company && <p className="mt-0.5 text-xs text-muted">Only for {item.company}</p>}
+        {item.personal === 1 && <p className="mt-0.5 text-xs text-faint">Personal: filled only from this, never sent to the AI</p>}
+      </div>
+      <div className="min-w-0">
+        {long ? (
+          <textarea className="input min-h-[4rem]" value={value} onChange={(e) => setValue(e.target.value)} aria-label={`Answer to: ${item.question}`} />
+        ) : (
+          <input className="input" value={value} onChange={(e) => setValue(e.target.value)} aria-label={`Answer to: ${item.question}`} />
+        )}
+        {stale && <p className="mt-1 text-xs text-amber-800">{stale} Until you say so, it&apos;s only offered, not filled in.</p>}
+        {item.standard && !fresh && (
+          <p className="mt-1 text-xs text-amber-800">
+            Your standard answer says &ldquo;{item.standard}&rdquo;.{" "}
+            <button type="button" className="font-medium text-brand-700 hover:underline" disabled={pending} onClick={() => save(item.standard!)}>
+              Use that here too
+            </button>
+          </p>
+        )}
+        {problem && (
+          <p role="alert" className="mt-1 text-xs text-red-700">
+            {problem}
+          </p>
+        )}
+      </div>
+      <div className="flex flex-wrap gap-2">
+        {stale && value === saved && (
+          <button
+            type="button"
+            className="btn btn-sm btn-primary"
+            disabled={pending}
+            aria-busy={(pending && doing === "right") || undefined}
+            onClick={() =>
+              run("right", async () => {
+                await confirmSavedAnswerAction(here.id, item.id);
+                setFresh(true);
+              })
+            }
+          >
+            {wheel("right")}Still right
+          </button>
+        )}
+        {(!stale || value !== saved) && (
+          <button type="button" className="btn btn-sm" disabled={pending || value === saved} aria-busy={(pending && doing === "save") || undefined} onClick={() => save(value)}>
+            {wheel("save")}
+            {value === saved ? "Saved" : "Save"}
+          </button>
+        )}
+        <button type="button" className="btn btn-sm btn-ghost text-muted" disabled={pending} aria-busy={(pending && doing === "remove") || undefined} onClick={remove}>
+          {wheel("remove")}Remove
         </button>
       </div>
     </li>
@@ -63,14 +116,16 @@ function Row({ item, onGone }: { item: SavedAnswerRow; onGone: () => void }) {
 /** Answers typed once on application forms and reused on the next ones (lib/saved-answers.ts). */
 export function SavedAnswers({ items }: { items: SavedAnswerRow[] }) {
   const [gone, setGone] = useState<Set<number>>(new Set());
-  const shown = items.filter((i) => !gone.has(i.id));
+  // the ones to look at come first
+  const shown = items.filter((i) => !gone.has(i.id)).sort((a, b) => Number(Boolean(b.stale)) - Number(Boolean(a.stale)));
+  const look = shown.filter((i) => i.stale).length;
   return (
-    <div className="mt-6 border-t border-line pt-5">
-      <h3 className="text-sm font-semibold">Answers saved from application forms</h3>
-      <p className="mt-0.5 text-xs text-muted">
-        When a form asks something ColdDoor doesn&apos;t know, type it once in the extension&apos;s box: it&apos;s kept here and filled in on every form that asks the same
-        thing. The AI uses them for similar questions too.
+    <>
+      <p className="mt-1 max-w-3xl text-sm text-muted">
+        When a form asks something ColdDoor doesn&apos;t know, type it once: it&apos;s kept here and filled in on every form that asks the same thing. An answer about one company is used for that company only, and one that can go out of date (your notice
+        period, your pay) is offered for you to confirm once your profile has changed. Consent and legal statements are never kept.
       </p>
+      {look > 0 && <p className="mt-2 text-sm text-amber-800">{look === 1 ? "One of them needs a look." : `${look} of them need a look.`}</p>}
       {shown.length ? (
         <ul className="mt-2 divide-y divide-line">
           {shown.map((i) => (
@@ -80,6 +135,6 @@ export function SavedAnswers({ items }: { items: SavedAnswerRow[] }) {
       ) : (
         <p className="mt-3 text-sm text-faint">Nothing saved yet.</p>
       )}
-    </div>
+    </>
   );
 }

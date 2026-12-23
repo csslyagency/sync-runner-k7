@@ -213,28 +213,32 @@ function guides(accounts: boolean): Guide[] {
       id: "extension",
       title: "Apply on careers pages with the browser extension",
       icon: "bolt",
-      what: "Emails reach founders; many roles also want an application on their careers page. The ColdDoor extension for Brave or Chrome fills those forms for you: your details and standard answers from your Profile, a cover letter and “why us” from the job's apply kit, and the résumé version that fits the role. You check everything and press Submit yourself.",
+      what: "Emails reach founders; many roles also want an application on their careers page. The ColdDoor extension for Brave or Chrome fills those forms for you: your details and standard answers from your Profile, a cover letter and “why us” from the job's apply kit, and the résumé version that fits the role. Each answer says where it's from. You check it and press Submit.",
       facts: ["Free", "About 3 minutes to set up", "Brave or Chrome"],
       steps: [
         <>
           Fill in your standard answers once (phone, notice period, CTC, start date, work authorisation) on{" "}
-          <Link className="font-medium text-brand-600 hover:underline" href="/profile#answers">Profile</Link>, and upload your résumé on{" "}
-          <Link className="font-medium text-brand-600 hover:underline" href="/fit">Best fit</Link>.
+          <Link className="font-medium text-brand-600 hover:underline" href="/profile#answers">Profile</Link>, upload your résumé on{" "}
+          <Link className="font-medium text-brand-600 hover:underline" href="/fit">Best fit</Link>, and look through{" "}
+          <Link className="font-medium text-brand-600 hover:underline" href="/profile#skills">Skills and how long</Link>: forms that ask for years are answered from there.
         </>,
         <>
           In <Link className="font-medium text-brand-600 hover:underline" href="/settings#extension">Settings → Browser extension</Link>, download the extension and unzip it.
         </>,
         <>Open brave://extensions (or chrome://extensions), switch on Developer mode, click Load unpacked and choose the colddoor-extension folder. Pin it from the puzzle-piece menu.</>,
-        <>Back in Settings, click Connect the extension.</>,
+        <>Back in Settings, tick what it may do and press Connect.</>,
         <>
           Open a role from the Dashboard&apos;s <em>Apply today</em> list (or any careers page), click the ColdDoor icon or press Alt+Shift+F, then <em>Fill this form</em>. Check
-          it, answer what&apos;s marked amber, press Submit, then click <em>I submitted it</em>.
+          it, answer what&apos;s marked amber and press Submit. When the site says it got your application, the job is marked applied; when it doesn&apos;t say, the Dashboard asks you
+          whether it arrived.
         </>,
       ],
       tips: [
-        "It never submits a form, never touches CAPTCHAs, and never answers questions about gender, ethnicity, disability, age, eligibility or how you heard about the job.",
+        "Submit is yours unless you switch on “Submit by itself” on the Dashboard. Even then it only submits on sites whose terms leave room for it, when nothing is missing, and never past a CAPTCHA.",
+        "Gender, date of birth, disability and the like are filled only from what you typed yourself and never go to the AI. Visa, legal and consent questions always wait for you.",
         "It never overwrites what you typed, and skips hidden fields, which are often traps for bots.",
-        "Making a new key in Settings turns off the old one; changing your password turns it off too.",
+        "On sites whose terms rule tools out (LinkedIn, Indeed, Upwork and others) it fills nothing: its popup has your details there, to copy.",
+        "Each browser has its own key: see them all in Settings and disconnect any of them. Changing your password disconnects all of them.",
       ],
       open: { href: "/settings#extension", label: "Set it up" },
     },

@@ -1,3 +1,4 @@
+import { DidItArrive } from "@/components/DidItArrive";
 import Link from "@/components/Link";
 import { WorkspacePage } from "@/components/WorkspacePage";
 import { Icon } from "@/components/ui";
@@ -6,6 +7,7 @@ import { AUTO_MODES } from "@/lib/freelance/auto-modes";
 import { waitingCounts } from "@/lib/freelance/automation";
 import { getAutomation } from "@/lib/freelance/work-settings";
 import { pipelineSummary, stageLabel, type Stage } from "@/lib/freelance/crm";
+import { openWorkPresses } from "@/lib/freelance/extension";
 import { activeMailbox } from "@/lib/freelance/mailbox";
 import { getBusinessProfile, profileGaps } from "@/lib/freelance/profile";
 import { replyBadge } from "@/lib/freelance/replies";
@@ -97,6 +99,7 @@ export default async function WorkspaceOverview({ searchParams }: { searchParams
           ))}
         </section>
       )}
+      <DidItArrive items={openWorkPresses()} />
       {(waits.ready > 0 || waits.planned > 0 || waits.unsure > 0 || auto.mode !== "off" || auto.stoppedAt) && (
         <section className="card flex flex-wrap items-center gap-x-4 gap-y-3 p-5">
           <div className="min-w-0 flex-1 basis-72">

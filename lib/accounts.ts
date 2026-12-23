@@ -2,7 +2,7 @@ import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import Database from "libsql";
-import { addColumns, connectionLost, isRead, keepStatements, stillOpen, withPing } from "./db";
+import { addColumns, columnsNow, connectionLost, isRead, keepStatements, stillOpen, withPing } from "./db";
 import type { Tenant } from "./tenant";
 
 /**
@@ -56,7 +56,7 @@ CREATE TABLE IF NOT EXISTS users (
   locked_until TEXT
 );
 CREATE TABLE IF NOT EXISTS app_settings ("key" TEXT PRIMARY KEY, value TEXT NOT NULL);
--- the browser extension's key per person: only its SHA-256 hash (lib/extension.ts)
+-- the browser extension's keys, one for each browser: only their SHA-256 hash (lib/extension-keys.ts)
 CREATE TABLE IF NOT EXISTS extension_keys (
   key_hash TEXT PRIMARY KEY,
   user_id INTEGER NOT NULL,
@@ -64,6 +64,14 @@ CREATE TABLE IF NOT EXISTS extension_keys (
   last_used_at TEXT
 );
 CREATE INDEX IF NOT EXISTS extension_keys_user ON extension_keys (user_id);
+-- a code a signed-in page makes and the extension swaps for its key: once, within ten minutes (lib/extension-keys.ts)
+CREATE TABLE IF NOT EXISTS extension_codes (
+  code_hash TEXT PRIMARY KEY,
+  user_id INTEGER NOT NULL,
+  what TEXT NOT NULL,
+  created_at TEXT NOT NULL,
+  expires_at TEXT NOT NULL
+);
 -- workspaces (lib/workspaces.ts): a person's Regular Jobs workspace is their own database (users.db_url,
 -- no row here); every workspace of client work has a database of its own and a row here. Its mode column
 -- (contractor, freelance, or empty for one that holds both, as they all did at first) is added below
@@ -262,11 +270,14 @@ export function homeDb(): Conn {
   if (!g.__flHome) {
     const conn = keepStatements(retrying(withPing(new Database(url, { authToken: token } as never))));
     conn.exec(HOME_SCHEMA);
-    addColumns(conn, "users", { failed_logins: "INTEGER NOT NULL DEFAULT 0", locked_until: "TEXT", google_sub: "TEXT", google_email: "TEXT" });
-    addColumns(conn, "workspaces", { mode: "TEXT" });
+    const have = columnsNow(conn);
+    addColumns(conn, "users", { failed_logins: "INTEGER NOT NULL DEFAULT 0", locked_until: "TEXT", google_sub: "TEXT", google_email: "TEXT" }, have("users"));
+    addColumns(conn, "workspaces", { mode: "TEXT" }, have("workspaces"));
     // when a workspace has something to do by itself next (lib/freelance/automation.ts); empty: nothing
-    addColumns(conn, "workspace_feeds", { next_work_at: "TEXT" });
-    addColumns(conn, "mailbox_sends", { letter: "TEXT" });
+    addColumns(conn, "workspace_feeds", { next_work_at: "TEXT" }, have("workspace_feeds"));
+    addColumns(conn, "mailbox_sends", { letter: "TEXT" }, have("mailbox_sends"));
+    // what a connected browser may do and where, when its key ends, and the one before (lib/extension-keys.ts)
+    addColumns(conn, "extension_keys", { scopes: "TEXT", workspaces: "TEXT", expires_at: "TEXT", name: "TEXT", renewed_at: "TEXT", previous_hash: "TEXT", previous_until: "TEXT" }, have("extension_keys"));
     // one ColdDoor account per Google account (after the columns exist, so older databases work too)
     conn.exec("CREATE UNIQUE INDEX IF NOT EXISTS users_google_sub ON users (google_sub) WHERE google_sub IS NOT NULL");
     g.__flHome = { conn, at: Date.now() };
@@ -627,11 +638,17 @@ export function setUserRole(id: number, role: "admin" | "member"): void {
   forgetUser(id);
 }
 
+/** Every browser this person connected stops at once: their keys, and a code nobody used yet. */
+export function dropExtensionKeys(id: number): void {
+  homeDb().prepare("DELETE FROM extension_keys WHERE user_id = ?").run(id);
+  homeDb().prepare("DELETE FROM extension_codes WHERE user_id = ?").run(id);
+}
+
 /** A temporary password the owner passes on; every session of that account ends. */
 export function resetPassword(id: number): string {
   const temp = crypto.randomBytes(9).toString("base64url");
   homeDb().prepare("UPDATE users SET password_hash = ?, session_version = session_version + 1 WHERE id = ?").run(hashPassword(temp), id);
-  homeDb().prepare("DELETE FROM extension_keys WHERE user_id = ?").run(id); // and the browser extension's key
+  dropExtensionKeys(id); // and the browser extension's keys
   forgetUser(id);
   return temp;
 }
@@ -644,7 +661,7 @@ export function changePassword(id: number, current: string, next: string): void 
   const weak = passwordProblem(next);
   if (weak) throw new AccountError(weak);
   homeDb().prepare("UPDATE users SET password_hash = ?, session_version = session_version + 1 WHERE id = ?").run(hashPassword(next), id);
-  homeDb().prepare("DELETE FROM extension_keys WHERE user_id = ?").run(id); // and the browser extension's key
+  dropExtensionKeys(id); // and the browser extension's keys
   forgetUser(id);
 }
 
@@ -667,7 +684,7 @@ export async function deleteAccount(id: number): Promise<void> {
   if (/^fl-u-[a-f0-9]+$/.test(u.db_name)) await dropPersonalDatabase(u.db_name);
   homeDb().prepare("DELETE FROM account_feeds WHERE user_id = ?").run(id);
   homeDb().prepare("DELETE FROM workspace_members WHERE user_id = ?").run(id);
-  homeDb().prepare("DELETE FROM extension_keys WHERE user_id = ?").run(id);
+  dropExtensionKeys(id);
   homeDb().prepare("DELETE FROM password_resets WHERE user_id = ?").run(id);
   homeDb().prepare("DELETE FROM users WHERE id = ?").run(id);
   forgetUser(id);

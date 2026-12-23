@@ -408,16 +408,24 @@ function jsonSchema(schema: z.ZodType): unknown {
   return strip(z.toJSONSchema(schema));
 }
 
+/** Said on Settings and Health as it is: plain words there, and what exactly was wrong with it goes into the cause. */
+const WRONG_SHAPE = "Gemini's answer wasn't in the expected shape";
+
 function parseGeminiJson<T>(schema: z.ZodType<T>, text: string): T {
   let raw: unknown;
   try {
     raw = JSON.parse(text);
-  } catch {
+  } catch (cause) {
     const m = /\{[\s\S]*\}/.exec(text);
-    if (!m) throw new Error("Gemini's answer wasn't valid JSON");
-    raw = JSON.parse(m[0]);
+    try {
+      raw = JSON.parse(m?.[0] ?? "");
+    } catch {
+      throw new Error(WRONG_SHAPE, { cause });
+    }
   }
-  return schema.parse(raw);
+  const read = schema.safeParse(raw);
+  if (!read.success) throw new Error(WRONG_SHAPE, { cause: read.error });
+  return read.data;
 }
 
 const errText = (err: unknown) => hideKeys(err instanceof Error ? err.message : String(err)).replace(/\s+/g, " ").trim().slice(0, 240);
@@ -954,6 +962,10 @@ export interface FormQuestion {
   options?: string[];
   /** the box's character limit */
   max?: number;
+  /** a number box's own limits, and its step (null: any number) */
+  min?: number;
+  most?: number;
+  step?: number | null;
   required?: boolean;
 }
 
@@ -965,20 +977,15 @@ const FormAnswersSchema = z.object({
       id: z.string().describe("the question's id, exactly as given"),
       answer: z.string().describe("what to type, or the one option to pick (copied exactly); empty only when not even a likely answer can be given"),
       choices: z.array(z.string()).optional().describe("multi and tags questions: every option that applies, or each skill"),
-      basis: z.enum(["known", "chosen", "unsure"]).optional().describe("known: the candidate's documents say it; chosen: a preference or a sensible pick; unsure: a fact about the candidate nothing here settles"),
+      basis: z.enum(["known", "chosen", "unsure"]).optional().describe("known: the facts say it; chosen: a preference or a sensible pick; unsure: a fact about the person nothing here settles"),
+      from: z.array(z.string()).optional().describe("the ids of the facts it rests on (R1, S2…); empty when it rests on none"),
+      confidence: z.enum(["high", "medium", "low"]).optional(),
+      why: z.string().optional().describe("one short plain sentence: where the answer comes from, or what's missing"),
+      refused: z.string().optional().describe("only when it shouldn't be answered for them: why, in a few words"),
     }),
   ),
 });
-
-
-
-/** Cuts text to a box's limit, at the end of a sentence when one fits. */
-function fitLimit(text: string, max?: number): string {
-  if (!max || text.length <= max) return text;
-  const cut = text.slice(0, max);
-  const end = Math.max(cut.lastIndexOf(". "), cut.lastIndexOf("? "), cut.lastIndexOf(".\n"));
-  return (end > max * 0.5 ? cut.slice(0, end + 1) : cut.replace(/\s+\S*$/, "")).trim();
-}
+export type FormReply = z.infer<typeof FormAnswersSchema>["answers"][number];
 
 /** Where the job was found, in a form's words ("How did you hear about us?"). */
 function howFound(source?: string | null): string {
@@ -990,65 +997,43 @@ function howFound(source?: string | null): string {
   return "the company's careers page or website (pick Company website or Careers page; else Job board)";
 }
 
-export interface FormFacts {
-  name: string;
-  email: string;
-  phone: string;
-  location: string;
-  source?: string | null;
+export interface FormAsk {
+  /** what's true, each with the id an answer points at */
+  facts: Map<string, string>;
+  /** name, email…: given only when a question asks for it */
+  contact: string;
+  job: (JobForAi & { source?: string | null }) | null;
+  questions: FormQuestion[];
+  /** who's applying: a candidate for a job, or a contractor, freelancer or agency for work */
+  as: "candidate" | "business";
 }
 
 /**
- * Answers an application form's own questions in one call, using only the profile, resume, your
- * standard answers and the job post. Claude first when you chose that (Settings: your Claude
- * credits), else Gemini with Claude as the backup. Returns answers (and their basis) by question id;
- * an empty answer means "leave it for the candidate".
+ * Answers an application form's own questions in one call, from numbered facts only. Claude first when
+ * you chose that (Settings: your Claude credits), else Gemini with Claude as the backup. What comes back
+ * is a suggestion: lib/form-rules.ts checks each one before it goes anywhere near a form.
  */
-export async function formAnswers(
-  p: Profile,
-  standard: Record<string, string>,
-  j: (JobForAi & { source?: string | null }) | null,
-  questions: FormQuestion[],
-  facts?: FormFacts,
-): Promise<{ answers: Record<string, string | string[]>; basis: Record<string, AnswerBasis>; model: string }> {
-  if (!questions.length) return { answers: {}, basis: {}, model: "" };
-  const list = questions
+export async function askForm(ask: FormAsk): Promise<{ replies: FormReply[]; model: string }> {
+  const list = ask.questions
     .map(
       (q) =>
-        `<question id="${q.id}" type="${q.type}"${q.max ? ` max_chars="${q.max}"` : ""}${q.required ? ' required="yes"' : ""}>\n${asData(
+        `<question id="${q.id}" type="${q.type}"${q.max ? ` max_chars="${q.max}"` : ""}${q.min !== undefined ? ` min="${q.min}"` : ""}${q.most !== undefined ? ` max="${q.most}"` : ""}${q.required ? ' required="yes"' : ""}>\n${asData(
           `${q.label}${q.help ? `\n(${q.help})` : ""}${q.options?.length ? `\nOptions: ${q.options.map((o) => `"${o}"`).join(" | ")}` : ""}`,
         )}\n</question>`,
     )
     .join("\n");
-  const standardLines = Object.entries(standard)
-    .filter(([, v]) => v.trim())
-    .map(([k, v]) => `${k}: ${v.trim()}`)
-    .join("\n");
-  const contact = facts ? [`Name: ${facts.name}`, `Email: ${facts.email}`, facts.phone && `Phone: ${facts.phone}`, facts.location && `Lives in: ${facts.location}`].filter(Boolean).join("\n") : "";
-  const today = new Date().toISOString().slice(0, 10);
   const opts = {
     purpose: "form answers",
     urgent: true, // you're on the form, waiting
     within: EXTENSION_WAIT_MS,
-    system: formAnswersTemplate(howFound(j?.source ?? facts?.source)).system,
-    prompt: `<candidate>
-${profileBrief(p)}
-</candidate>
+    system: formAnswersTemplate(howFound(ask.job?.source), ask.as).system,
+    prompt: `<facts>
+${[...ask.facts].map(([id, line]) => `[${id}] ${line}`).join("\n")}
+</facts>
+${ask.contact ? `\n<contact>\n${ask.contact}\n</contact>\n` : ""}
+Today: ${new Date().toISOString().slice(0, 10)}
 
-<contact>
-${contact || "(not given)"}
-Today: ${today}
-</contact>
-
-<resume>
-${truncate(p.resume_text || p.raw_text || "(none)", 6000)}
-</resume>
-
-<standard_answers>
-${standardLines || "(none)"}
-</standard_answers>
-
-${j ? jobBlock(j) : "<job>Not known: answer from the profile alone.</job>"}
+${ask.job ? jobBlock(ask.job) : "<job>Not known: answer from the facts alone.</job>"}
 
 <questions>
 ${list}
@@ -1057,38 +1042,7 @@ ${list}
 Answer every question id above.`,
   };
   const { data, model } = getSettings().forms_by_claude && claudeConnected() ? await claudeFirst(FormAnswersSchema, opts) : await callJson(FormAnswersSchema, opts);
-  const asks = postAsks(j?.text);
-  const byId = new Map(questions.map((q) => [q.id, q]));
-  const answers: Record<string, string | string[]> = {};
-  const basis: Record<string, AnswerBasis> = {};
-  for (const a of data.answers) {
-    const q = byId.get(a.id);
-    if (!q) continue;
-    basis[q.id] = a.basis ?? "known";
-    const clean = (v: string) => (/\[(ADD|link|insert|your)\b/i.test(v) || /\{[a-z_ ]+\}/i.test(v) ? "" : v.trim());
-    if (q.type === "multi" || q.type === "tags") {
-      const picked = (a.choices?.length ? a.choices : a.answer.split(/\s*[,;\n]\s*/)).map(clean).filter(Boolean);
-      const known = q.options?.length ? picked.map((v) => q.options!.find((o) => o.trim().toLowerCase() === v.toLowerCase())).filter((o): o is string => Boolean(o)) : picked.slice(0, 12);
-      answers[q.id] = [...new Set(known)];
-      continue;
-    }
-    let v = clean(a.answer ?? "");
-    if (!v) {
-      answers[q.id] = "";
-      continue;
-    }
-    if (q.type === "select" || q.type === "radio") {
-      answers[q.id] = q.options?.find((o) => o.trim().toLowerCase() === v.toLowerCase()) ?? "";
-      continue;
-    }
-    if (q.type === "tick" || q.type === "number" || q.type === "date" || q.type === "combo") {
-      answers[q.id] = v;
-      continue;
-    }
-    v = humanize(scrubTraps(v, asks, { singleLine: q.type !== "long" }), { singleLine: q.type !== "long" });
-    answers[q.id] = fitLimit(v, q.max);
-  }
-  return { answers, basis, model };
+  return { replies: data.answers, model };
 }
 
 /** Claude first (you chose it for application forms); Gemini when Claude can't answer. */

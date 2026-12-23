@@ -1,3 +1,4 @@
+import { jobsInTheAir } from "./apply-attempts";
 import { db, parseJson } from "./db";
 import { isOut, maxJobAgeDays, wantedSql } from "./freshness";
 import type { JobMark } from "./jobs";
@@ -8,7 +9,7 @@ import { putSetting, setting } from "./settings";
 /**
  * Today's apply list (Dashboard): the best-fit open roles to apply to on their careers pages
  * today, one per company, your saved jobs first. Picked once a day (your own day, from the
- * location on your Profile) so it doesn't reshuffle with every hourly refresh; what you apply to
+ * location on your Profile) so it doesn't reshuffle with every refresh; what you apply to
  * stays on it with a tick. "Applied today" counts every job you mark applied, on the list or not.
  */
 
@@ -67,6 +68,8 @@ export interface ApplyItem {
   apply: string | null;
   place: string | null;
   mark: JobMark | null;
+  /** Submit was pressed for it, and nobody knows whether it arrived: not filled again until you've said */
+  open: boolean;
 }
 
 interface Stored {
@@ -121,7 +124,8 @@ function load(ids: number[]): ApplyItem[] {
        WHERE j.id IN (${placeholders})`,
     )
     .all(...ids) as (ApplyItem & { closed_at: string | null; age: number | null })[];
-  const byId = new Map(rows.map((r) => [r.id, r]));
+  const inTheAir = jobsInTheAir();
+  const byId = new Map(rows.map((r) => [r.id, { ...r, open: inTheAir.has(r.id) }]));
   const maxAge = maxJobAgeDays();
   // what you applied to stays with its tick; one that went past your age limit since it was picked goes, and so does one you now leave out
   const yours = (r: ApplyItem) => Boolean(r.mark && r.mark !== "saved" && r.mark !== "hidden");
@@ -145,7 +149,7 @@ export function applyToday(): ApplyToday {
   const day = dayKey(Date.now(), zone());
   let stored = parseJson<Stored | null>(setting("apply_list"), null);
   if (!stored || stored.day !== day) {
-    stored = { day, ids: pick(target, new Set()) };
+    stored = { day, ids: pick(target, jobsInTheAir()) };
     putSetting("apply_list", JSON.stringify(stored));
   }
   return { day, target, items: load(stored.ids), counts: appliedCounts() };
@@ -155,20 +159,22 @@ export function applyToday(): ApplyToday {
 export function addToApplyToday(n = 5): number {
   const t = applyToday();
   const current = parseJson<Stored | null>(setting("apply_list"), null) ?? { day: t.day, ids: [] };
-  const more = pick(Math.max(1, Math.min(20, n)), new Set(current.ids));
+  const more = pick(Math.max(1, Math.min(20, n)), new Set([...current.ids, ...jobsInTheAir()]));
   putSetting("apply_list", JSON.stringify({ day: t.day, ids: [...current.ids, ...more] } satisfies Stored));
   return more.length;
 }
 
 /**
- * The next role on today's list that you haven't applied to (the browser extension's "Next job"),
- * skipping the ones given. Adds a few more to the list when it runs out.
+ * Roles on today's list you can apply to now: not applied to, and none that may have gone out already.
+ */
+export const toApply = (): ApplyItem[] => applyToday().items.filter((i) => Boolean(i.apply && /^https?:\/\//i.test(i.apply)) && (!i.mark || i.mark === "saved") && !i.open);
+
+/**
+ * The next of them (the browser extension's "Next job"), skipping the ones given. Adds a few more to
+ * the list when it runs out.
  */
 export function nextOnApplyList(skip: number[]): ApplyItem | null {
   const seen = new Set(skip);
-  const find = () =>
-    applyToday().items.find(
-      (i) => !seen.has(i.id) && Boolean(i.apply && /^https?:\/\//i.test(i.apply)) && !(i.mark && i.mark !== "saved"),
-    ) ?? null;
+  const find = () => toApply().find((i) => !seen.has(i.id)) ?? null;
   return find() ?? (addToApplyToday(5) > 0 ? find() : null);
 }

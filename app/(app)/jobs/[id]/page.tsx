@@ -14,7 +14,9 @@ import { versionForRole, VERSION_LABELS } from "@/lib/resume-versions";
 import { daysAgo, truncate } from "@/lib/text";
 import { requireUser } from "@/lib/session";
 import { LocalWhen } from "@/components/LocalWhen";
-import { sentApplication } from "@/lib/extension";
+import { ArrivedButtons } from "@/components/DidItArrive";
+import { lastAttempt } from "@/lib/apply-attempts";
+import { isCurrent, profileVersion } from "@/lib/skill-facts";
 
 export const metadata = { title: "Job" };
 
@@ -27,7 +29,9 @@ export default async function JobPage({ params }: { params: Promise<{ id: string
   const ready = aiReady();
   const kit = cachedAi(j.id, "kit");
   const prep = cachedAi(j.id, "prep");
-  const sent = sentApplication(j.id);
+  const sent = lastAttempt(j.id);
+  const open = sent?.state === "unknown" || sent?.state === "pressed";
+  const version = kit || prep ? profileVersion() : "";
   const answers = getAnswers();
   const p = getProfile();
   const others = otherRoles(j.company_id, j.id);
@@ -37,6 +41,8 @@ export default async function JobPage({ params }: { params: Promise<{ id: string
     .get(j.company_id) as { full_name: string; email: string; email_status: string } | undefined;
   const apply = j.apply_url || j.url;
   const posted = daysAgo(j.posted_at ?? j.created_at);
+  const mode = workMode(j);
+  const place = j.remote && j.remote !== mode ? j.remote : j.location; // the listing's own words on where
   const linkedinPeople = `https://www.linkedin.com/search/results/people/?keywords=${encodeURIComponent(`${j.company} engineering`)}`;
 
   return (
@@ -64,8 +70,8 @@ export default async function JobPage({ params }: { params: Promise<{ id: string
           <MatchPill score={j.rule_score} />
         </div>
         <div className="mt-3 flex flex-wrap gap-1.5">
-          {(j.remote || j.location) && <span className="chip">{truncate(j.remote ?? j.location ?? "", 60)}</span>}
-          <span className="chip">{workMode(j)}</span>
+          {place && place !== mode && <span className="chip">{truncate(place, 60)}</span>}
+          <span className="chip">{mode}</span>
           {j.experience && <span className="chip">{j.experience}</span>}
           {j.salary && <span className="chip border-emerald-200 bg-emerald-50 text-emerald-700">{j.salary}</span>}
           {j.visa && <span className="chip">{j.visa}</span>}
@@ -146,17 +152,30 @@ export default async function JobPage({ params }: { params: Promise<{ id: string
         <Card className="p-5 sm:p-6">
           <h2 className="font-semibold">Cover letter and answers</h2>
           <p className="mt-1 mb-3 text-sm text-muted">Gemini writes them from your profile and this post. Nothing is invented.</p>
-          <ApplyKitPanel jobId={j.id} ready={ready} initial={kit ? { kit: JSON.parse(kit.content) as ApplyKit, model: kit.model } : null} />
+          <ApplyKitPanel jobId={j.id} ready={ready} initial={kit ? { kit: JSON.parse(kit.content) as ApplyKit, model: kit.model, before: !isCurrent(kit, version) } : null} />
         </Card>
       </div>
 
       {sent && (
-        <Card className="p-5 sm:p-6">
-          <h2 className="font-semibold">What was sent</h2>
+        <Card className={`p-5 sm:p-6 ${open ? "border-amber-200" : ""}`}>
+          <h2 className="font-semibold">{open ? "Did it arrive?" : sent.state === "failed" ? "What was tried" : "What was sent"}</h2>
           <p className="mt-1 text-sm text-muted">
-            {sent.state === "submitted" ? "Submitted" : "Submit was pressed, but the site didn't confirm it"} <LocalWhen iso={sent.at} />
-            {sent.auto ? ", by the extension on its own" : ", on your click"}.{sent.proof && <> The site said: &ldquo;{sent.proof}&rdquo;.</>}
+            {sent.state === "confirmed" ? "Submitted" : "Submit was pressed"} <LocalWhen iso={sent.started_at} />
+            {sent.auto ? ", by the extension on its own" : ""}
+            {sent.resume && `, with ${sent.resume}`}.{" "}
+            {sent.state === "confirmed" && (sent.settled_by === "you" ? "You said it arrived." : sent.proof && <>The site said: &ldquo;{sent.proof}&rdquo;{/[.!?…]$/.test(sent.proof) ? "" : "."}</>)}
+            {sent.evidence?.reference && ` Reference: ${sent.evidence.reference}.`}
+            {sent.state === "failed" && (sent.settled_by === "you" ? "You said it didn't arrive, so it can be sent again." : `Nothing went out${sent.evidence?.errors?.length ? `: the site asked to fix ${sent.evidence.errors.join("; ")}` : ""}.`)}
+            {open && "The site never said in words that it got it. Look for a confirmation email or open the page: until you say so here, it doesn't count as applied and isn't sent again."}
           </p>
+          {open && (
+            <>
+              {Boolean(sent.evidence?.signs?.length) && <p className="mt-1 text-xs text-muted">What the page showed: {sent.evidence!.signs!.join(". ")}.</p>}
+              <div className="mt-3">
+                <ArrivedButtons job={j.id} url={apply && /^https?:/i.test(apply) ? apply : null} />
+              </div>
+            </>
+          )}
           {sent.answers.length > 0 && (
             <dl className="mt-3 space-y-3 text-sm">
               {sent.answers.map((a, i) => (
@@ -167,14 +186,14 @@ export default async function JobPage({ params }: { params: Promise<{ id: string
               ))}
             </dl>
           )}
-          {sent.by && sent.answers.length > 0 && <p className="mt-3 text-xs text-faint">Answers written by {sent.by} from your profile and résumé.</p>}
+          {sent.written_by && sent.answers.length > 0 && <p className="mt-3 text-xs text-faint">Answers written by {sent.written_by} from your profile and résumé.</p>}
         </Card>
       )}
 
       <Card className="p-5 sm:p-6">
         <h2 className="font-semibold">Interview prep</h2>
         <p className="mt-1 mb-3 text-sm text-muted">Likely questions with answers from your real experience, questions to ask them, and honest gaps.</p>
-        <PrepPanel jobId={j.id} ready={ready} initial={prep ? { prep: JSON.parse(prep.content) as InterviewPrep, model: prep.model } : null} />
+        <PrepPanel jobId={j.id} ready={ready} initial={prep ? { prep: JSON.parse(prep.content) as InterviewPrep, model: prep.model, before: !isCurrent(prep, version) } : null} />
       </Card>
 
       <Card className="p-5 sm:p-6">

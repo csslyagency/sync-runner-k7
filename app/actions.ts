@@ -268,12 +268,34 @@ export async function setAutoApplyAction(...args: Parameters<typeof impl.setAuto
   return withUser(() => impl.setAutoApplyAction(...args));
 }
 
-export async function updateSavedAnswerAction(...args: Parameters<typeof impl.updateSavedAnswerAction>) {
-  return withUser(() => impl.updateSavedAnswerAction(...args));
+// Skills, answers and what became of an application: each workspace has its own, in its own database
+
+export async function updateSavedAnswerAction(page: number, ...args: Parameters<typeof impl.updateSavedAnswerAction>) {
+  return withUser(() => impl.updateSavedAnswerAction(...args), { workspace: "any", page: page ?? null });
 }
 
-export async function deleteSavedAnswerAction(...args: Parameters<typeof impl.deleteSavedAnswerAction>) {
-  return withUser(() => impl.deleteSavedAnswerAction(...args));
+export async function deleteSavedAnswerAction(page: number, ...args: Parameters<typeof impl.deleteSavedAnswerAction>) {
+  return withUser(() => impl.deleteSavedAnswerAction(...args), { workspace: "any", page: page ?? null });
+}
+
+export async function confirmSavedAnswerAction(page: number, ...args: Parameters<typeof impl.confirmSavedAnswerAction>) {
+  return withUser(() => impl.confirmSavedAnswerAction(...args), { workspace: "any", page: page ?? null });
+}
+
+export async function saySkillAction(page: number, ...args: Parameters<typeof impl.saySkillAction>) {
+  return withUser(() => impl.saySkillAction(...args), { workspace: "any", page: page ?? null });
+}
+
+export async function sayTotalAction(page: number, ...args: Parameters<typeof impl.sayTotalAction>) {
+  return withUser(() => impl.sayTotalAction(...args), { workspace: "any", page: page ?? null });
+}
+
+export async function forgetSkillAction(page: number, ...args: Parameters<typeof impl.forgetSkillAction>) {
+  return withUser(() => impl.forgetSkillAction(...args), { workspace: "any", page: page ?? null });
+}
+
+export async function settleAttemptAction(page: number, ...args: Parameters<typeof impl.settleAttemptAction>) {
+  return withUser(() => impl.settleAttemptAction(...args), { workspace: "any", page: page ?? null });
 }
 
 export async function saveAnswersAction(...args: Parameters<typeof impl.saveAnswersAction>) {
@@ -380,12 +402,17 @@ export async function checkAlertsNowAction(...args: Parameters<typeof impl.check
   return withUser(() => impl.checkAlertsNowAction(...args));
 }
 
-export async function createExtensionKeyAction(...args: Parameters<typeof impl.createExtensionKeyAction>) {
-  return withUser(() => impl.createExtensionKeyAction(...args));
+// the extension is connected to your account, not to one workspace: these work from any of them
+export async function connectExtensionAction(...args: Parameters<typeof impl.connectExtensionAction>) {
+  return withUser(() => impl.connectExtensionAction(...args), { workspace: "any" });
 }
 
-export async function removeExtensionKeyAction(...args: Parameters<typeof impl.removeExtensionKeyAction>) {
-  return withUser(() => impl.removeExtensionKeyAction(...args));
+export async function setBrowserGrantAction(...args: Parameters<typeof impl.setBrowserGrantAction>) {
+  return withUser(() => impl.setBrowserGrantAction(...args), { workspace: "any" });
+}
+
+export async function disconnectBrowserAction(...args: Parameters<typeof impl.disconnectBrowserAction>) {
+  return withUser(() => impl.disconnectBrowserAction(...args), { workspace: "any" });
 }
 
 export async function setApplyPerDayAction(...args: Parameters<typeof impl.setApplyPerDayAction>) {

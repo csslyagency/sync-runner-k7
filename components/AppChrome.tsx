@@ -12,7 +12,7 @@ import { PageLoading } from "./PageLoading";
 import { PendingButton } from "./PendingButton";
 import { Avatar, Icon, Spinner, type IconName } from "./ui";
 import { WorkspaceList, WorkspaceMenu, type MenuWorkspace } from "./WorkspaceMenu";
-import { MenuContext } from "./workspace-here";
+import { MenuContext, WhoContext } from "./workspace-here";
 
 const NAV: { href: string; label: string; short: string; icon: IconName }[] = [
   { href: "/dashboard", label: "Dashboard", short: "Home", icon: "chart" as const },
@@ -203,6 +203,7 @@ export function AppChrome({
   aiProblem = null,
   stale = null,
   unreadReplies = 0,
+  who = null,
   workspace,
   workspaces = [],
 }: {
@@ -221,6 +222,8 @@ export function AppChrome({
   stale?: string | null;
   /** replies you haven't read yet (Replies page) */
   unreadReplies?: number;
+  /** whose pages these are, as a code for the browser extension */
+  who?: string | null;
   /** accounts mode: the workspace this is (lib/workspaces.ts), and every one you may switch to */
   workspace?: MenuWorkspace;
   workspaces?: MenuWorkspace[];
@@ -256,6 +259,7 @@ export function AppChrome({
   ];
 
   return (
+    <WhoContext.Provider value={who}>
     <MenuContext.Provider value={workspace?.id ?? null}>
     <div className="lg:flex">
       {going && <div className="nav-progress" role="status" aria-label="Loading the page" />}
@@ -470,5 +474,6 @@ export function AppChrome({
       </nav>
     </div>
     </MenuContext.Provider>
+    </WhoContext.Provider>
   );
 }

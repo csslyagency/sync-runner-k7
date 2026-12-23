@@ -1,5 +1,5 @@
 import crypto from "node:crypto";
-import { findUserByEmail, forgetUser, hashPassword, homeDb, listUsers, passwordProblem, tenantOf, type UserRow } from "./accounts";
+import { dropExtensionKeys, findUserByEmail, forgetUser, hashPassword, homeDb, listUsers, passwordProblem, tenantOf, type UserRow } from "./accounts";
 import { gmailAddress, gmailPassword } from "./gmail-account";
 import { runAs } from "./tenant";
 
@@ -174,7 +174,7 @@ export function completeReset(email: string, code: string, password: string): { 
   homeDb()
     .prepare("UPDATE users SET password_hash = ?, session_version = session_version + 1, failed_logins = 0, locked_until = NULL WHERE id = ?")
     .run(hashPassword(password), user.id);
-  homeDb().prepare("DELETE FROM extension_keys WHERE user_id = ?").run(user.id); // the browser extension connects again
+  dropExtensionKeys(user.id); // the browser extension connects again
   forgetUser(user.id);
   const fresh = findUserByEmail(email);
   return fresh ? { user: fresh } : { error: "expired" };

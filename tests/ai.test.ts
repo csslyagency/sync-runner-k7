@@ -329,11 +329,12 @@ describe("answers that are used again", () => {
       assert.equal(gemini.asked.length, 5, "“Write it again”");
     }));
 
-  test("an answer in the wrong shape isn't kept", () =>
+  test("an answer in the wrong shape isn't kept, and Settings says so in plain words", () =>
     at(jobs, async () => {
       m.settings.saveSettings({ gemini_tier: "paid" });
       gemini.answer = () => ({ nothing: true });
       await assert.rejects(write());
+      assert.equal(m.use.aiHealth("gemini").error, "Gemini's answer wasn't in the expected shape");
       gemini.answer = () => HONEST;
       assert.equal((await write()).body, HONEST.body);
     }));

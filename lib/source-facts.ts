@@ -451,7 +451,7 @@ export const HIRING_SYSTEMS: { name: string; docs: string | null; says: string }
   { name: "Workable", docs: "https://help.workable.com/hc/en-us/articles/115012771647", says: "Published jobs readable without a key" },
   { name: "Recruitee", docs: "https://docs.recruitee.com/reference/offers", says: "Documented for reading without a key" },
   { name: "Gem", docs: "https://api.gem.com/job_board/v0/reference", says: "A public job-board API; its page needs a browser" },
-  { name: "Manatal", docs: "https://developers.manatal.com/reference/getting-started", says: "Has a career-page API; its terms of use weren't stated" },
+  { name: "Manatal", docs: "https://developers.manatal.com/reference/getting-started", says: "Has a documented career-page API, and that is what's read. The terms of the career pages themselves rule tools out, so the browser extension leaves their forms to you" },
   { name: "Comeet", docs: "https://developers.comeet.com/reference/careers-api-overview", says: "Its API needs the company's token, so the public careers page is read" },
   { name: "JOIN", docs: "https://docs.join.com/reference", says: "Its API needs the company's token, so the public careers page is read" },
   ...["Breezy HR", "Keka", "Zoho Recruit", "Workday", "Teamtailor", "BambooHR", "Rippling", "Jobvite", "Pinpoint", "JazzHR"].map((name) => ({

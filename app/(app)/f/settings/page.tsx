@@ -1,11 +1,15 @@
 import { AiSettings } from "@/components/AiSettings";
 import { ConnectGmailForm, LocalTime } from "@/components/Connections";
+import { ExtensionSetup } from "@/components/ExtensionSetup";
+import { ExtensionSites } from "@/components/ExtensionSites";
 import { JSearchForm } from "@/components/JSearchForm";
 import { LocalWhen } from "@/components/LocalWhen";
 import { JSEARCH_COUNTRIES, jsearchSettings, jsearchUsage } from "@/lib/freelance/jsearch";
 import { UseMailbox } from "@/components/MailboxChoice";
 import { AnswerSettings, ReadingWords, ReadMailbox } from "@/components/ReadingForms";
 import { IdentityForm, WorkFileForm } from "@/components/SenderForms";
+import manifest from "@/extension/manifest.json";
+import { connectedBrowsers, offeredWorkspaces } from "@/lib/extension-keys";
 import { getAutomation } from "@/lib/freelance/work-settings";
 import { identity, mailboxes, type Mailbox } from "@/lib/freelance/mailbox";
 import { hasPreviews } from "@/lib/freelance/replies";
@@ -236,6 +240,20 @@ export default async function WorkspaceSettingsPage({ searchParams }: { searchPa
         <p className="text-xs text-muted">Only Gmail and Google Workspace mailboxes can be read. Answers that arrive anywhere else can be added by hand under Replies.</p>
         <div className="border-t border-line pt-4">
           <AnswerSettings keep={reading.keep} choices={KEEP_CHOICES} ai={getSettings().ai_classify_replies} previews={hasPreviews()} />
+        </div>
+      </section>
+
+      <section id="extension" className="card scroll-mt-24 space-y-4 p-5 sm:p-6">
+        <div>
+          <h2 className="font-semibold">Browser extension</h2>
+          <p className="mt-1 text-sm text-muted">
+            Fills a listing&apos;s own form from this workspace&apos;s profile: your {words.piece} as the letter, this workspace&apos;s PDF, and answers with where each is from. Your job search&apos;s details and résumé are never used here. You check the form
+            and press Submit yourself, always. One extension serves all your workspaces: tick the ones it may work in.
+          </p>
+        </div>
+        <ExtensionSetup browsers={connectedBrowsers()} workspaces={offeredWorkspaces()} here={w.id} latest={manifest.version} />
+        <div className="border-t border-line pt-4">
+          <ExtensionSites />
         </div>
       </section>
 

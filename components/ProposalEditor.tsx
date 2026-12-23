@@ -4,6 +4,7 @@ import { useActionState, useRef, useState, useTransition } from "react";
 import { archiveProposalAction, lookInSentAction, markProposalSentAction, rewriteProposalAction, saveProposalAction, sendProposalAction, settleProposalAction, takeBackProposalAction } from "@/app/actions";
 import type { Proposal } from "@/lib/freelance/proposals";
 import { SEND_STATE, TONE, type SendState } from "@/lib/freelance/send-states";
+import { FillWithColdDoor } from "./FillWithColdDoor";
 import { KeepForm } from "./KeepForm";
 import Link from "./Link";
 import { LocalWhen } from "./LocalWhen";
@@ -210,6 +211,7 @@ export function ProposalEditor({ p, live, applyUrl, how, byEmail, clientId, mail
               Open the project&apos;s page <Icon name="external" className="h-3.5 w-3.5" />
             </a>
           )}
+          {!locked && !email && p.opportunityId && <FillWithColdDoor job={p.opportunityId} url={applyUrl} />}
         </div>
         {!locked && mailbox && email && plan && (
           <p className="text-xs text-muted">

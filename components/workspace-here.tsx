@@ -29,6 +29,13 @@ export function useHere(): Here & { base: "/c" | "/f"; words: ModeWords } {
 /** The workspace the menu was drawn for (null: no accounts, so no workspaces). */
 export const MenuContext = createContext<number | null>(null);
 
+/**
+ * Whose page this is, as a code (lib/extension-keys.ts, whoCode). Pages send it to the browser
+ * extension, which does nothing for a page signed in as somebody else than it's connected to.
+ */
+export const WhoContext = createContext<string | null>(null);
+export const useWho = (): string | null => useContext(WhoContext);
+
 /** Around every page of client work (components/WorkspacePage.tsx). */
 export function HereProvider({ here, children }: { here: Here; children: ReactNode }) {
   const menu = useContext(MenuContext);

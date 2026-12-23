@@ -63,9 +63,12 @@ import { pipelinePrefs, savePipelinePrefs, type PipelinePrefs } from "@/lib/pipe
 import { resetLinkedInPrefs, saveLinkedInPrefs, textToGroups, type LinkedInPrefs } from "@/lib/linkedin-searches";
 import { AUTH_COOKIE, SESSION_DAYS, signSession } from "@/lib/auth";
 import { currentTenant, multiUser, runAs } from "@/lib/tenant";
-import { newExtensionKey, removeExtensionKey } from "@/lib/extension";
+import { saidApplied } from "@/lib/apply-attempts";
+import { desk } from "@/lib/extension-desk";
+import { disconnectBrowser, newConnectCode, setBrowserGrant, type Grant } from "@/lib/extension-keys";
 import { addToApplyToday, setApplyPerDay } from "@/lib/apply-list";
-import { deleteSavedAnswer, updateSavedAnswer } from "@/lib/saved-answers";
+import { confirmSavedAnswer, deleteSavedAnswer, updateSavedAnswer } from "@/lib/saved-answers";
+import { forgetSkill, profileVersion, saySkill, sayTotal } from "@/lib/skill-facts";
 
 const refreshAll = () => {
   revalidatePath("/", "layout");
@@ -732,6 +735,7 @@ export async function runScheduledNowAction(): Promise<void> {
 
 export async function setJobMarkAction(jobId: number, status: JobMark | null): Promise<void> {
   setJobMark(jobId, status);
+  if (status && status !== "saved" && status !== "hidden") saidApplied(jobId);
   // the button already shows it; the page refreshes once after the last tap (components/refresh-soon.ts)
 }
 
@@ -741,8 +745,9 @@ export async function applyKitAction(jobId: number, fresh = false): Promise<{ ki
   if (!aiReady()) throw new Error("Connect Gemini in Settings first (free key from Google AI Studio).");
   const j = jobDetail(jobId);
   if (!j) throw new Error("Job not found");
+  const version = profileVersion();
   const { kit, model } = await applyKit(getProfile(), getSettings(), j);
-  saveAi(jobId, "kit", JSON.stringify(kit), model);
+  saveAi(jobId, "kit", JSON.stringify(kit), model, version);
   return { kit, model };
 }
 
@@ -752,8 +757,9 @@ export async function interviewPrepAction(jobId: number, fresh = false): Promise
   if (!aiReady()) throw new Error("Connect Gemini in Settings first (free key from Google AI Studio).");
   const j = jobDetail(jobId);
   if (!j) throw new Error("Job not found");
+  const version = profileVersion();
   const { prep, model } = await interviewPrep(getProfile(), j);
-  saveAi(jobId, "prep", JSON.stringify(prep), model);
+  saveAi(jobId, "prep", JSON.stringify(prep), model, version);
   return { prep, model };
 }
 
@@ -772,7 +778,45 @@ export async function setAutoApplyAction(submit: boolean, consent: boolean, more
 }
 
 export async function updateSavedAnswerAction(id: number, value: string): Promise<void> {
-  updateSavedAnswer(Number(id), String(value));
+  updateSavedAnswer(Number(id), String(value), profileVersion());
+  refreshAll();
+}
+
+/** "Still right": the answer is filled in again. */
+export async function confirmSavedAnswerAction(id: number): Promise<void> {
+  confirmSavedAnswer(Number(id), profileVersion());
+  refreshAll();
+}
+
+/** How long you've used a skill, in your own word: it goes before the résumé's dates. months null: you don't have it. Returns what's wrong, or null. */
+export async function saySkillAction(skill: string, months: number | null, basis: "work" | "own" | null = null): Promise<string | null> {
+  const n = months === null ? null : Number(months);
+  if (n !== null && !(Number.isFinite(n) && n > 0 && n <= 720)) return "Type the time as years and months, for example 2 and 6.";
+  if (!saySkill(String(skill), { months: n, basis: basis === "work" || basis === "own" ? basis : null, source: "profile" })) return "Type the name of a skill, for example Java.";
+  refreshAll();
+  return null;
+}
+
+/** Your experience in all, in months; null: back to what the dates say. Returns what's wrong, or null. */
+export async function sayTotalAction(months: number | null): Promise<string | null> {
+  const n = months === null ? null : Number(months);
+  if (n !== null && !(Number.isFinite(n) && n > 0 && n <= 720)) return "Type the time as years and months, for example 2 and 6.";
+  sayTotal(n);
+  refreshAll();
+  return null;
+}
+
+/** Back to what your résumé's dates say. */
+export async function forgetSkillAction(skill: string): Promise<void> {
+  forgetSkill(String(skill));
+  refreshAll();
+}
+
+/** You looked whether an application arrived: it counts as applied, or it can be sent again. */
+export async function settleAttemptAction(jobId: number, arrived: boolean): Promise<void> {
+  const d = desk();
+  if (!d.job(Number(jobId))) throw new Error("That job isn't here any more.");
+  d.byHand(Number(jobId), arrived === true);
   refreshAll();
 }
 
@@ -1150,15 +1194,29 @@ export async function checkAlertsNowAction(): Promise<string> {
 
 // ---------------------------------------------------------------- browser extension and today's apply list
 
-/** A new key for the browser extension, shown once (the old key stops working). */
-export async function createExtensionKeyAction(): Promise<string> {
-  const key = newExtensionKey();
-  refreshAll();
-  return key;
+/** A code the extension in this browser swaps for its own key: for what you ticked, once, within ten minutes. */
+export async function connectExtensionAction(grant: Grant): Promise<{ code: string } | { error: string }> {
+  try {
+    return { code: newConnectCode({ permissions: grant.permissions, workspaces: grant.workspaces.map(Number) }) };
+  } catch (e) {
+    return { error: (e as Error).message };
+  }
 }
 
-export async function removeExtensionKeyAction(): Promise<void> {
-  removeExtensionKey();
+/** What a connected browser may do from now on. Returns what's wrong, or null. */
+export async function setBrowserGrantAction(id: string, grant: Grant): Promise<string | null> {
+  try {
+    if (!setBrowserGrant(String(id), { permissions: grant.permissions, workspaces: grant.workspaces.map(Number) })) return "That browser isn't connected any more.";
+  } catch (e) {
+    return (e as Error).message;
+  }
+  refreshAll();
+  return null;
+}
+
+/** Disconnects one browser, or all of them: their keys stop working at once. */
+export async function disconnectBrowserAction(id?: string): Promise<void> {
+  disconnectBrowser(id === undefined ? undefined : String(id));
   refreshAll();
 }
 

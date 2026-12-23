@@ -3,13 +3,15 @@ import { sendingCapacity } from "@/lib/capacity";
 import Link from "@/components/Link";
 import { ActivityChart } from "@/components/ActivityChart";
 import { ApplyToday } from "@/components/ApplyToday";
+import { DidItArrive } from "@/components/DidItArrive";
 import { LocalTime } from "@/components/Connections";
 import { LocalWhen } from "@/components/LocalWhen";
 import { Card, Dot, Icon } from "@/components/ui";
 import { applyToday } from "@/lib/apply-list";
 import { dashboardData } from "@/lib/dashboard";
 import { pipelineStats } from "@/lib/pipeline-stats";
-import { extensionKeyInfo } from "@/lib/extension";
+import { openJobPresses } from "@/lib/extension";
+import { extensionKeyInfo } from "@/lib/extension-keys";
 import { gasStatus } from "@/lib/gas";
 import { dailyAllowance } from "@/lib/mailer";
 import { setupSteps } from "@/lib/onboarding";
@@ -139,6 +141,8 @@ export default async function DashboardPage() {
       )}
 
 
+      <DidItArrive items={openJobPresses()} />
+
       {apply.target > 0 && <ApplyToday items={apply.items} target={apply.target} appliedToday={apply.counts.today} appliedTotal={apply.counts.total} extension={extensionOn} autoSubmit={getSettings().auto_submit} autoConsent={getSettings().auto_consent} formsByClaude={getSettings().forms_by_claude} claudeReady={claudeConnected()} applyDaily={getSettings().apply_daily} applyHour={getSettings().apply_daily_hour} />}
 
       <Card className="p-5 sm:p-6">
@@ -249,7 +253,7 @@ export default async function DashboardPage() {
           </Link>
         </div>
         <div className="mt-4 grid grid-cols-1 gap-4 text-sm sm:grid-cols-3">
-          <div className="space-y-2">
+          <div className="flex flex-col items-start gap-2">
             <p className="text-xs font-medium uppercase tracking-wide text-faint">Connections</p>
             <Dot ok={chrome.gemini} label={chrome.gemini ? "Gemini connected" : "Gemini not connected"} />
             <Dot ok={chrome.sender.ok} label={chrome.sender.ok ? `${chrome.sender.via === "gmail" ? "Gmail" : "Brevo"} connected` : `${chrome.sender.via === "gmail" ? "Gmail" : "Brevo"} not connected`} />

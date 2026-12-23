@@ -18,7 +18,9 @@ import { Select } from "@/components/Select";
 import { SourceKeyForm } from "@/components/SourceKeys";
 import { GasSetup } from "@/components/GasSetup";
 import { ExtensionSetup } from "@/components/ExtensionSetup";
-import { extensionKeyInfo } from "@/lib/extension";
+import { ExtensionSites } from "@/components/ExtensionSites";
+import manifest from "@/extension/manifest.json";
+import { connectedBrowsers, offeredWorkspaces } from "@/lib/extension-keys";
 import { applyPerDay } from "@/lib/apply-list";
 import { gasStatus } from "@/lib/gas";
 import { SubmitButton } from "@/components/SubmitButton";
@@ -369,10 +371,11 @@ export default async function SettingsPage() {
             <h2 className="font-semibold">Browser extension: apply on careers pages faster</h2>
             <p className="mt-1 text-sm text-muted">
               Fills application forms (Greenhouse, Lever, Ashby, Keka, Workable and most careers sites) with your Profile details, attaches the résumé that fits the
-              role, writes the cover letter and answers the form&apos;s own questions in your voice. On the Dashboard, <strong>Fill these for me</strong> does your whole
-              list in background tabs: you read each one and submit it with one click. What it doesn&apos;t know, you type once and it&apos;s remembered (Profile →
-              Answers for application forms). You can let it submit complete forms by itself there; ones with a CAPTCHA always wait for you. It never solves
-              CAPTCHAs, never agrees to legal statements for you, and fills gender, date of birth and the like only from what you typed yourself.
+              role, writes the cover letter and answers the form&apos;s own questions, and says where each answer comes from. On the Dashboard, <strong>Fill these for
+              me</strong> does your whole list in background tabs: you read each one and submit it with one click. What it doesn&apos;t know, you type once and it&apos;s
+              remembered (Profile → Answers for application forms). Where a site&apos;s terms leave room for it, you can let it submit complete forms by itself; a
+              CAPTCHA, a legal statement or an answer nobody is sure of always waits for you. Gender, date of birth and the like are filled only from what you typed
+              yourself.
             </p>
           </div>
           <div className="flex flex-wrap gap-1.5">
@@ -382,7 +385,10 @@ export default async function SettingsPage() {
           </div>
         </div>
         <div className="mt-4">
-          <ExtensionSetup keyInfo={extensionKeyInfo()} perDay={applyPerDay()} />
+          <ExtensionSetup browsers={connectedBrowsers()} workspaces={offeredWorkspaces()} latest={manifest.version} perDay={applyPerDay()} />
+        </div>
+        <div className="mt-4 border-t border-line pt-4">
+          <ExtensionSites />
         </div>
         <form action={saveSettingsAction} className="mt-4 space-y-3 border-t border-line pt-4">
           {fields("ai_form_answers")}
@@ -390,7 +396,7 @@ export default async function SettingsPage() {
             name="ai_form_answers"
             checked={s.ai_form_answers}
             label="Answer the form's own questions with AI"
-            hint="Questions ColdDoor has no stored answer for (a project you're proud of, current company, yes/no skill questions). Gemini writes them, Claude if Gemini can't; each answer is saved per job, so filling again costs nothing."
+            hint="Questions ColdDoor has no stored answer for (a project you're proud of, current company, yes/no skill questions). Gemini writes them, Claude if Gemini can't, only from your profile; each answer is saved per job, so filling again costs nothing. “How many years” is always counted from your dates, never by the AI."
           />
           <SubmitButton label="Save" />
         </form>

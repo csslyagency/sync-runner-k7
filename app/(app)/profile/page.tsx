@@ -4,10 +4,9 @@ import { SubmitButton } from "@/components/SubmitButton";
 import { PageHeader } from "@/components/ui";
 import { AnswersForm } from "@/components/AnswersForm";
 import { JobWishesForm } from "@/components/JobWishesForm";
-import { SavedAnswers } from "@/components/SavedAnswers";
+import { SavedAnswersList, SkillsSection } from "@/components/FormFacts";
 import { aiReady } from "@/lib/ai";
 import { getAnswers } from "@/lib/jobs";
-import { listSavedAnswers } from "@/lib/saved-answers";
 import { DEFAULT_PREFERENCES, getProfile } from "@/lib/profile";
 import { placesSaid } from "@/lib/places";
 import { firstWishes, JOB_MODES, JOB_TYPES, WISH_PRESETS, wishesOf } from "@/lib/wishes";
@@ -43,8 +42,12 @@ export default async function ProfilePage() {
         <h2 className="font-semibold">Answers for application forms</h2>
         <p className="mt-1 mb-4 text-sm text-muted">Fill these in once: the browser extension uses them on every application form, and every job&apos;s apply kit shows them with a Copy button.</p>
         <AnswersForm answers={answers} />
-        <SavedAnswers items={listSavedAnswers().map(({ id, question, value, personal }) => ({ id, question, value, personal }))} />
+        <div id="saved" className="mt-6 scroll-mt-24 border-t border-line pt-5">
+          <h3 className="text-sm font-semibold">Answers saved from application forms</h3>
+          <SavedAnswersList />
+        </div>
       </section>
+      <SkillsSection papers="résumé" />
     <div className="grid grid-cols-1 gap-6 lg:grid-cols-[minmax(0,1fr)_360px]">
       <form action={saveProfileAction} className="card space-y-4 p-5 sm:p-6">
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">

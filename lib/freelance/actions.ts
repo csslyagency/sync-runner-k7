@@ -18,6 +18,7 @@ import { addListing, collectedKinds, getOpportunity, rescoreOpportunities, setCo
 import { httpUrl, plainText } from "./fetch";
 import { getWorkSearch, saveWorkSearch, searchFromForm } from "./search";
 import { JSearchError, jsearchUsage, readJSearch, saveJSearchSettings } from "./jsearch";
+import { saidApplied } from "../apply-attempts";
 import { getSecret, setSecret } from "../secrets";
 import { saveSettings } from "../settings";
 import { currentTenant } from "../tenant";
@@ -119,7 +120,10 @@ export async function setOpportunityStatusAction(oppId: number, status: string):
   const o = getOpportunity(id(oppId));
   if (!o || !STATUSES.includes(status as OpportunityStatus)) return;
   setOpportunityStatus(o.id, status as OpportunityStatus);
-  if (status === "applied") advanceTo(clientForOpportunity(o).id, "submitted", "you applied on the project's page");
+  if (status === "applied") {
+    saidApplied(o.id);
+    advanceTo(clientForOpportunity(o).id, "submitted", "you applied on the project's page");
+  }
   refresh();
 }
 

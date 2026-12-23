@@ -103,8 +103,12 @@ export default function PrivacyPage() {
               token is stored encrypted; the list of companies you watch and the filters you set stay in your database.
             </li>
             <li>
-              <strong>The browser extension:</strong> works on a page only when you click it. It fills that application form from your profile and saved answers,
-              attaches your résumé and, when you say you submitted, marks the job as applied. It never submits a form for you.
+              <strong>The browser extension:</strong> works on an application page when you press Fill, or when you open a job or start your list from ColdDoor. It
+              sends ColdDoor the page&apos;s address and title and the form&apos;s questions, fills the form from your profile and saved answers and attaches your résumé.
+              Submit is yours, unless you switch on submitting by itself. For each time Submit is pressed, ColdDoor keeps the answers that went out, the site&apos;s own
+              confirmation and the page&apos;s address; what you type about gender, health and the like is kept for the next forms only with &ldquo;Remember these&rdquo;
+              ticked, and never goes to the AI. In your browser it holds a key for ColdDoor, which you can end in Settings, the list of jobs it&apos;s filling and, until the
+              browser closes, what those forms were filled with. It never holds your password or your AI keys.
             </li>
           </List>
         </Section>

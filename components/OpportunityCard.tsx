@@ -7,6 +7,7 @@ import { WORK_CHIP, WORK_LABEL } from "@/lib/freelance/kinds";
 import { sayFacts, sayPay } from "@/lib/freelance/say";
 import { SOURCE_NAME } from "@/lib/freelance/source-names";
 import type { Opportunity } from "@/lib/freelance/store";
+import { FillWithColdDoor } from "./FillWithColdDoor";
 import { Icon, Spinner } from "./ui";
 import { useHere } from "./workspace-here";
 
@@ -137,6 +138,7 @@ export function OpportunityCard({ o }: { o: Opportunity }) {
             <Icon name="external" className="h-3.5 w-3.5" />
           </a>
         )}
+        {o.source !== "hn" && o.status !== "applied" && o.status !== "dismissed" && <FillWithColdDoor job={o.id} url={o.applyUrl ?? o.url} />}
         {o.status !== "applied" && o.status !== "dismissed" && (
           <button type="button" className="btn btn-sm" disabled={writing} aria-busy={writing || undefined} onClick={write}>
             {writing ? <Spinner /> : <Icon name="sparkles" className="h-3.5 w-3.5" />}
