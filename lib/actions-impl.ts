@@ -155,7 +155,7 @@ export async function draftTopAction(count = 20): Promise<RunStart> {
   return asRun(async () => {
     if (isHosted()) count = Math.min(count, 12);
     const ids = nextCompaniesToDraft(count);
-    if (!ids.length) throw new Told("Every startup with a known email already has a draft. New ones arrive with the morning refresh.");
+    if (!ids.length) throw new Told("Every startup with a known email already has a draft. New ones arrive with the next update.");
     return startDrafts(ids);
   });
 }
@@ -854,7 +854,7 @@ export async function saveSourceKeysAction(_prev: string | null, form: FormData)
     setSecret("adzuna_app_id", id);
     setSecret("adzuna_app_key", key);
     refreshAll();
-    return "Adzuna connected. New India roles arrive with the next morning refresh.";
+    return "Adzuna connected. New India roles arrive with the next update.";
   }
   if (which === "jooble") {
     const key = String(form.get("api_key") ?? "").trim();
@@ -862,7 +862,7 @@ export async function saveSourceKeysAction(_prev: string | null, form: FormData)
     if (!(await testJooble(key))) return "Jooble didn't accept that key.";
     setSecret("jooble_api_key", key);
     refreshAll();
-    return "Jooble connected. New India roles arrive with the next morning refresh.";
+    return "Jooble connected. New India roles arrive with the next update.";
   }
   return "Unknown source";
 }

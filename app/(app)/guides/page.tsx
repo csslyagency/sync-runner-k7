@@ -15,6 +15,8 @@ const A = ({ href, children }: { href: string; children: ReactNode }) => (
 interface Guide {
   id: string;
   title: string;
+  /** in the list beside the guides, where the title is too long for it */
+  short?: string;
   icon: IconName;
   what: ReactNode;
   facts: string[]; // cost, time, where
@@ -104,9 +106,9 @@ function guides(accounts: boolean): Guide[] {
         </>,
       ],
       tips: [
-        "ColdDoor sends at most 100 emails a day through Gmail (50 by default), starting lower while a new sender warms up, well inside Google's limits.",
+        "ColdDoor sends at most 100 emails a day through Gmail, well inside Google's limits. A new sender starts at 20 and gets 10 more each day; you can set a lower number.",
         "No “App passwords” page? 2-Step Verification is off, or (for a work account) your administrator turned app passwords off.",
-        "Reading is read-only: sender, subject, date and reply headers of messages from people you emailed, never the text. Revoke the app password on the same Google page at any time.",
+        "Reading is read-only: the sender, subject and date of messages from people you emailed, and a short preview of the ones that answer you. Revoke the app password on the same Google page at any time.",
       ],
       open: { href: "/settings#connections", label: "Connect Gmail" },
     },
@@ -212,6 +214,7 @@ function guides(accounts: boolean): Guide[] {
     {
       id: "extension",
       title: "Apply on careers pages with the browser extension",
+      short: "Browser extension",
       icon: "bolt",
       what: "Emails reach founders; many roles also want an application on their careers page. The ColdDoor extension for Brave or Chrome fills those forms for you: your details and standard answers from your Profile, a cover letter and “why us” from the job's apply kit, and the résumé version that fits the role. Each answer says where it's from. You check it and press Submit.",
       facts: ["Free", "About 3 minutes to set up", "Brave or Chrome"],
@@ -305,8 +308,8 @@ export default async function GuidesPage() {
             {list.map((g) => (
               <li key={g.id} className="shrink-0">
                 <a href={`#${g.id}`} className="flex items-center gap-2 rounded-xl px-3 py-2 text-sm font-medium text-muted transition hover:translate-x-0.5 hover:bg-white hover:text-ink hover:shadow-[0_4px_12px_-6px_rgba(46,31,140,0.25)]">
-                  <Icon name={g.icon} className="h-4 w-4" />
-                  <span className="whitespace-nowrap">{g.title.split(" (")[0]}</span>
+                  <Icon name={g.icon} className="h-4 w-4 shrink-0" />
+                  <span className="whitespace-nowrap lg:whitespace-normal">{g.short ?? g.title.split(" (")[0]}</span>
                 </a>
               </li>
             ))}

@@ -155,7 +155,10 @@ export default function PrivacyPage() {
         </Section>
 
         <Section title="Cookies">
-          <p>One cookie keeps you signed in (for up to 30 days), and short-lived ones are used during Google sign-in and password resets. None are for ads or tracking.</p>
+          <p>
+            One cookie keeps you signed in (for up to 30 days), others remember which workspace you were in, and short-lived ones are used during Google sign-in and password resets. Your browser also keeps the
+            look you chose (light or dark) and whether keyboard shortcuts are on. None are for ads or tracking.
+          </p>
         </Section>
 
         <Section title="Keeping and deleting your data">

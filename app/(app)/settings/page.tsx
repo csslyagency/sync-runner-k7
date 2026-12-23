@@ -274,9 +274,8 @@ export default async function SettingsPage() {
                 {accounts
                   ? "Replies are checked at every update, before any follow-up is written, and whenever you press the button."
                   : "Replies are checked every hour on your Mac before any follow-up is written, and whenever you press the button."}{" "}
-                Reading is read-only: ColdDoor looks
-                at the sender, subject, date and reply headers of messages from people you emailed (and Gmail&apos;s bounce notices), never the message text, and changes
-                nothing in your mailbox. Sending uses the same app password through Gmail&apos;s own servers. You can revoke it at any time in your Google account.
+                Reading is read-only: ColdDoor looks at the sender, subject, date and reply headers of messages from people you emailed (and Gmail&apos;s bounce notices), opens
+                only the ones that answer you, and keeps a short preview of those. It changes nothing in your mailbox. Sending uses the same app password through Gmail&apos;s own servers. You can revoke it at any time in your Google account.
               </p>
               <GasSetup connected={gas.connected} syncedAt={gas.syncedAt} waiting={gas.waiting} error={gas.error} outdated={gas.outdated} accounts={accounts} />
               {gas.connected && (
@@ -355,8 +354,8 @@ export default async function SettingsPage() {
               </ol>
               <ConnectGmailForm defaultAddress={gmail.address || gmailGuess} />
               <p className="text-xs leading-relaxed text-muted">
-                Reading is read-only (sender, subject, date and reply headers of messages from people you emailed; nothing in Gmail is changed). If you choose Gmail
-                under Sending, the same password sends your emails through Gmail. It&apos;s stored encrypted, like your other keys.
+                Reading is read-only: the sender, subject and date of messages from people you emailed, and a short preview of the ones that answer you. Nothing in Gmail is
+                changed. If you choose Gmail under Sending, the same password sends your emails through Gmail. It&apos;s stored encrypted, like your other keys.
               </p>
             </div>
           )}
