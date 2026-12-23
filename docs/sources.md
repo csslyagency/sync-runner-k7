@@ -796,7 +796,7 @@ The rules it follows: official feeds and APIs only, no more often than each asks
 | Workable | Published jobs readable without a key | <https://help.workable.com/hc/en-us/articles/115012771647> |
 | Recruitee | Documented for reading without a key | <https://docs.recruitee.com/reference/offers> |
 | Gem | A public job-board API; its page needs a browser | <https://api.gem.com/job_board/v0/reference> |
-| Manatal | Has a career-page API; its terms of use weren't stated | <https://developers.manatal.com/reference/getting-started> |
+| Manatal | Has a documented career-page API, and that is what's read. The terms of the career pages themselves rule tools out, so the browser extension leaves their forms to you | <https://developers.manatal.com/reference/getting-started> |
 | Comeet | Its API needs the company's token, so the public careers page is read | <https://developers.comeet.com/reference/careers-api-overview> |
 | JOIN | Its API needs the company's token, so the public careers page is read | <https://docs.join.com/reference> |
 | Breezy HR | Nothing found on reading its public careers pages by program; robots.txt allows the addresses read | – |
