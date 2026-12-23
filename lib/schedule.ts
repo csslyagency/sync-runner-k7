@@ -1,8 +1,10 @@
 import { execFile } from "node:child_process";
 import path from "node:path";
+import { multiUser } from "./tenant";
 
-/** Thin wrapper around scripts/schedule.sh (macOS launchd). */
+/** Thin wrapper around scripts/schedule.sh (macOS launchd). Never with accounts: there jobs arrive for everybody, and the Mac isn't one person's to schedule. */
 function run(args: string[]): Promise<string> {
+  if (multiUser()) return Promise.reject(new Error("Jobs are refreshed for every account through the day. This computer's own schedule isn't used."));
   const script = path.join(process.cwd(), "scripts", "schedule.sh");
   return new Promise((resolve, reject) =>
     execFile("/bin/sh", [script, ...args], { cwd: process.cwd(), timeout: 20_000 }, (err, stdout, stderr) =>

@@ -222,8 +222,8 @@ export async function refreshAll({ fast = false, sources: picked = [], emails: p
     for (const s of wanted) if (resting(s)) log(`${SOURCE_NAMES[s]}: resting after ${known.get(s)!.failures} failed reads`);
 
     // ------------------------------------------------------------ 1. jobs, once, into the catalogue
-    fs.mkdirSync(path.join(process.cwd(), "data"), { recursive: true });
     const work = process.env.FOUNDERLINE_CATALOG_WORK?.trim() || path.join(process.cwd(), "data", "catalog-work.db");
+    fs.mkdirSync(path.dirname(work), { recursive: true });
     const catalogTenant: Tenant = { userId: 0, email: "catalog", name: "Job catalogue", role: "admin", dbUrl: CATALOG_URL, secretMaterial: "catalog", localPath: work };
     const master = runAs(catalogTenant, () => db());
     pulled += await steady(() => pullToWorkCopy(catalog, master, log));

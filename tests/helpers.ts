@@ -80,7 +80,7 @@ export function standInForNext(): void {
     "next/headers": { cookies: async () => jar, headers: async () => headers },
     "next/navigation": { redirect: go, notFound: () => go("/404") },
     "next/cache": { revalidatePath: () => undefined },
-    "next/server": { after: () => undefined },
+    "next/server": { NextResponse: (require("next/server") as { NextResponse: unknown }).NextResponse, after: () => undefined },
   };
   for (const [name, exports] of Object.entries(stand)) {
     const file = require.resolve(name);

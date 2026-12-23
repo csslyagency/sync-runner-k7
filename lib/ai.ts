@@ -133,9 +133,8 @@ export async function listModelsFor(key: string): Promise<string[]> {
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
-/** Next midnight in Pacific time, when Google resets daily free quotas. */
-function nextPacificMidnight(): number {
-  const nowMs = Date.now();
+/** Next midnight in Pacific time, when Google resets daily free quotas. (Exported for tests.) */
+export function nextPacificMidnight(nowMs = Date.now()): number {
   for (let h = 1; h <= 26; h++) {
     const t = nowMs + h * 3_600_000;
     const hour = Number(new Intl.DateTimeFormat("en-US", { timeZone: "America/Los_Angeles", hour: "numeric", hourCycle: "h23" }).format(t));
