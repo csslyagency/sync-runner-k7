@@ -98,7 +98,8 @@ export default async function Outbox({ searchParams }: { searchParams: Promise<{
             </div>
             {provider ? (
               <p className="mt-2 text-sm text-muted">
-                From <strong className="text-ink">{s.sender_name || sender}</strong> {sender === "" ? "(choose the address in Settings)" : s.sender_name ? <>&lt;{sender}&gt;</> : null}
+                From <strong className="text-ink">{s.sender_name || sender}</strong>
+                {sender === "" ? " (choose the address in Settings)" : s.sender_name ? ` <${sender}>` : ""}
                 {senders.length > 1 ? ` · ${senders.length} senders to pick from` : ""}.
               </p>
             ) : (
@@ -135,16 +136,16 @@ export default async function Outbox({ searchParams }: { searchParams: Promise<{
               </ul>
             )}
           </div>
-          <div className="grid gap-2 sm:grid-cols-2 md:grid-cols-1">
-            <div className="rounded-xl border border-line bg-canvas/60 p-3 sm:col-span-2 md:col-span-1">
-              <AutopilotSwitch state={chromeStatus().autopilot} />
-            </div>
+          <div className="rounded-xl border border-line bg-canvas/60 p-3">
+            <AutopilotSwitch state={chromeStatus().autopilot} />
+          </div>
+          <div className="flex flex-col gap-2 sm:flex-row sm:flex-wrap sm:items-start md:col-span-2">
             <RunButton
               action={startSendingAction}
               label={sendLabel}
               busyLabel={plans ? "Scheduling…" : "Sending…"}
               primary
-              block
+              stretch
               icon={<Icon name="send" />}
               disabled={!provider || blockers.length > 0 || counts.approved === 0 || sending}
               confirmText={
@@ -157,7 +158,7 @@ export default async function Outbox({ searchParams }: { searchParams: Promise<{
             />
             {sending && provider === "smtp" && (
               <form action={stopSendingAction}>
-                <PendingButton className="btn btn-danger w-full" pendingText="Stopping…">Stop sending</PendingButton>
+                <PendingButton className="btn btn-danger w-full sm:w-auto" pendingText="Stopping…">Stop sending</PendingButton>
               </form>
             )}
             {templates > 0 && (
@@ -166,14 +167,14 @@ export default async function Outbox({ searchParams }: { searchParams: Promise<{
                 label={`Rewrite ${templates} template${templates === 1 ? "" : "s"} with Gemini`}
                 busyLabel="Rewriting with Gemini…"
                 icon={<Icon name="sparkles" />}
-                block
+                stretch
                 title="Writes each waiting template draft again with Gemini; the founder, sender and resume stay the same"
               />
             )}
-            <RunButton action={tailorAllAction} label="Tailor all resumes" busyLabel="Printing resumes…" icon={<Icon name="file" />} block />
-            {provider === "brevo" && <ServerButton action={checkDeliveryAction} label="Check delivery" busy="Asking Brevo…" className="btn w-full" />}
-            {gmailReady() && <ServerButton action={checkRepliesAction} label="Check replies" busy="Reading Gmail…" className="btn w-full" />}
-            <a className="btn w-full" href="/api/export?type=drafts">
+            <RunButton action={tailorAllAction} label="Tailor all resumes" busyLabel="Printing resumes…" icon={<Icon name="file" />} stretch />
+            {provider === "brevo" && <ServerButton action={checkDeliveryAction} label="Check delivery" busy="Asking Brevo…" className="btn w-full sm:w-auto" />}
+            {gmailReady() && <ServerButton action={checkRepliesAction} label="Check replies" busy="Reading Gmail…" className="btn w-full sm:w-auto" />}
+            <a className="btn w-full sm:w-auto" href="/api/export?type=drafts">
               Export CSV
             </a>
           </div>

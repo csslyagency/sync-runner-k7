@@ -64,7 +64,7 @@ function KindChip({ o }: { o: Opportunity }) {
         value={o.kindSet ?? o.cls}
         disabled={pending}
         onChange={(e) => start(() => setOpportunityKindAction(here.id, o.id, e.target.value))}
-        className="-my-1 cursor-pointer appearance-none bg-transparent py-1 text-inherit outline-none focus-visible:underline"
+        className="-my-1 cursor-pointer appearance-none bg-transparent py-1 text-inherit outline-none [field-sizing:content] focus-visible:underline"
       >
         {FREELANCE_CLASSES.map((c) => (
           <option key={c} value={c}>

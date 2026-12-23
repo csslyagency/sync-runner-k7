@@ -6,9 +6,20 @@ import type { JobMark } from "@/lib/jobs";
 import { useRefreshSoon } from "./refresh-soon";
 import { Icon, Spinner } from "./ui";
 
+/** What was said about a job: shown at once, and set again when the server says something else (so "Outcome" appears once a job was marked applied, without a reload). */
+function useMark(mark: JobMark | null) {
+  const [state, setState] = useState<JobMark | null>(mark);
+  const [said, setSaid] = useState(mark);
+  if (said !== mark) {
+    setSaid(mark);
+    setState(mark);
+  }
+  return [state, setState] as const;
+}
+
 /** Save / Applied / Hide for one job. Optimistic: the button flips at once, the server catches up. */
 export function JobActions({ jobId, mark, compact }: { jobId: number; mark: JobMark | null; compact?: boolean }) {
-  const [state, setState] = useState<JobMark | null>(mark);
+  const [state, setState] = useMark(mark);
   const [pending, start] = useTransition();
   const refreshSoon = useRefreshSoon();
   // the button that was pressed shows the wheel until the server has saved (the others stay disabled)
@@ -55,16 +66,16 @@ export function JobActions({ jobId, mark, compact }: { jobId: number; mark: JobM
   );
 }
 
-/** Outcome after applying: interview, offer, rejected. */
+/** Outcome after applying: interview, offer, rejected. Nothing is drawn before that. */
 export function OutcomeButtons({ jobId, mark }: { jobId: number; mark: JobMark | null }) {
-  const [state, setState] = useState<JobMark | null>(mark);
+  const [state, setState] = useMark(mark);
   const [pending, start] = useTransition();
   const refreshSoon = useRefreshSoon();
   const [busyKey, setBusyKey] = useState<string | null>(null); // the outcome that was pressed shows the wheel
   if (!pending && busyKey !== null) setBusyKey(null); // the transition has ended: forget it
   if (!state || !["applied", "interview", "offer", "rejected"].includes(state)) return null;
   return (
-    <div className="flex flex-wrap items-center gap-1.5">
+    <div className="mt-3 flex flex-wrap items-center gap-1.5">
       <span className="text-xs text-muted">Outcome:</span>
       {(["interview", "offer", "rejected"] as const).map((o) => (
         <button

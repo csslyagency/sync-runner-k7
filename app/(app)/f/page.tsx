@@ -23,16 +23,16 @@ export const metadata = { title: "Overview" };
 
 function Step({ done, title, body, href, action }: { done: boolean; title: string; body: string; href?: string; action?: string }) {
   return (
-    <li className="flex items-start gap-3 py-3.5">
+    <li className="flex flex-wrap items-start gap-x-3 gap-y-2 py-3.5">
       <span className={`mt-0.5 grid h-6 w-6 shrink-0 place-items-center rounded-full ${done ? "bg-emerald-100 text-emerald-700" : "border border-line bg-white text-faint"}`}>
         {done ? <Icon name="check" className="h-3.5 w-3.5" /> : <span className="h-1.5 w-1.5 rounded-full bg-stone-300" />}
       </span>
-      <span className="min-w-0 flex-1">
+      <span className="min-w-0 flex-1 basis-[calc(100%-2.25rem)] sm:basis-0">
         <span className="block text-[15px] font-semibold">{title}</span>
         <span className="block text-sm text-muted">{body}</span>
       </span>
       {href && action && (
-        <Link href={href} className="btn btn-sm shrink-0">
+        <Link href={href} className="btn btn-sm ml-9 shrink-0 sm:ml-0">
           {action}
         </Link>
       )}

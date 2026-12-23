@@ -23,8 +23,8 @@ export async function WorkspaceSwitch({ me }: { me: Tenant }) {
       <div className="flex flex-wrap gap-2">
         {all.map((w) =>
           w.id === current ? (
-            <span key={w.id} className="inline-flex h-8 items-center gap-2 rounded-[10px] border border-brand-200 bg-brand-50 px-3 text-sm font-medium text-brand-700">
-              <Icon name={WORKSPACE_ICON[areaOf(w)]} className="h-4 w-4" />
+            <span key={w.id} className="inline-flex min-h-8 items-center gap-2 rounded-[10px] border border-brand-200 bg-brand-50 px-3 py-1 text-sm font-medium leading-tight text-brand-700">
+              <Icon name={WORKSPACE_ICON[areaOf(w)]} className="h-4 w-4 shrink-0" />
               {name(w)}: you&apos;re here
             </span>
           ) : (

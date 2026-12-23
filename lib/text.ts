@@ -172,6 +172,9 @@ export function daysAgo(iso: string | null | undefined): number | null {
   return Number.isFinite(t) ? (Date.now() - t) / 86_400_000 : null;
 }
 
+/** "today", "yesterday", "12 days ago" */
+export const inDays = (days: number): string => (days < 1 ? "today" : days < 2 ? "yesterday" : `${Math.round(days)} days ago`);
+
 /** A letter without its writer's contact details, for asking an AI what kind of answer it is. A booking link still says it's one. */
 export const hideContacts = (text: string): string =>
   text

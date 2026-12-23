@@ -54,9 +54,9 @@ function Reply({ r, mailbox }: { r: ReplyRow; mailbox: string }) {
             {r.reply_from ?? r.to_email} replied <LocalTime iso={r.reply_at} /> · you wrote <LocalTime iso={r.sent_at} />
           </p>
         </div>
-        <label className={`chip cursor-pointer ${k.chip}`} title="Change the kind if it's wrong">
+        <span className={`chip relative pr-5 ${k.chip}`} title="Change the kind if it's wrong">
           <select
-            className="cursor-pointer appearance-none bg-transparent pr-1 text-[12px] font-medium outline-none"
+            className="-my-1 cursor-pointer appearance-none bg-transparent py-1 text-[12px] font-medium outline-none [field-sizing:content] focus-visible:underline"
             value={kind}
             onChange={(e) => {
               const next = e.target.value;
@@ -71,7 +71,8 @@ function Reply({ r, mailbox }: { r: ReplyRow; mailbox: string }) {
               </option>
             ))}
           </select>
-        </label>
+          <Icon name="chevron" className="pointer-events-none absolute right-1.5 h-3 w-3 rotate-90" />
+        </span>
       </div>
       <button type="button" className="mt-2 block w-full text-left" onClick={expand} aria-expanded={open}>
         <p className="text-sm font-medium">{r.reply_subject || "(no subject)"}</p>

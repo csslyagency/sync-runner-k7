@@ -11,7 +11,7 @@ import { db } from "@/lib/db";
 import { ANSWER_LABELS, cachedAi, getAnswers, jobDetail, otherRoles, whyAndSkills, workMode } from "@/lib/jobs";
 import { getProfile } from "@/lib/profile";
 import { versionForRole, VERSION_LABELS } from "@/lib/resume-versions";
-import { daysAgo, truncate } from "@/lib/text";
+import { daysAgo, inDays, truncate } from "@/lib/text";
 import { requireUser } from "@/lib/session";
 import { LocalWhen } from "@/components/LocalWhen";
 import { ArrivedButtons } from "@/components/DidItArrive";
@@ -43,6 +43,15 @@ export default async function JobPage({ params }: { params: Promise<{ id: string
   const posted = daysAgo(j.posted_at ?? j.created_at);
   const mode = workMode(j);
   const place = j.remote && j.remote !== mode ? j.remote : j.location; // the listing's own words on where
+  const lines: [string, string][] = [
+    ["Name", p.name],
+    ["Email", p.email],
+    ["LinkedIn", p.linkedin_url],
+    ["GitHub", p.github],
+    ["Portfolio", p.website],
+    ...(Object.keys(ANSWER_LABELS) as (keyof typeof ANSWER_LABELS)[]).map((k): [string, string] => [ANSWER_LABELS[k], answers[k]]),
+  ];
+  const empty = lines.filter(([, value]) => !value).map(([label]) => label);
   const linkedinPeople = `https://www.linkedin.com/search/results/people/?keywords=${encodeURIComponent(`${j.company} engineering`)}`;
 
   return (
@@ -53,7 +62,7 @@ export default async function JobPage({ params }: { params: Promise<{ id: string
 
       <Card className="p-5 sm:p-6">
         <div className="flex flex-wrap items-start justify-between gap-3">
-          <div className="flex min-w-0 flex-1 items-start gap-4">
+          <div className="flex min-w-0 flex-1 basis-60 items-start gap-4">
           <Avatar name={j.company} size={56} />
           <div className="min-w-0">
             <p className="text-sm font-medium text-muted">
@@ -61,7 +70,7 @@ export default async function JobPage({ params }: { params: Promise<{ id: string
                 {j.company}
               </Link>
               {j.batch && <span className="ml-1.5 text-xs text-orange-700">YC {j.batch}</span>}
-              {posted !== null && <span className="text-faint"> · posted {posted < 1 ? "today" : `${Math.round(posted)} days ago`}</span>}
+              {posted !== null && <span className="text-faint"> · posted {inDays(posted)}</span>}
             </p>
             <h1 className="mt-1 text-2xl font-semibold leading-tight tracking-tight">{j.title}</h1>
             {j.one_liner && <p className="mt-1 text-sm text-muted">{j.one_liner}</p>}
@@ -78,17 +87,15 @@ export default async function JobPage({ params }: { params: Promise<{ id: string
           <SourceCredit source={j.source} />
           {j.closed_at && <span className="chip border-red-200 bg-red-50 text-red-700">No longer listed</span>}
         </div>
-        <div className="mt-4 flex flex-wrap items-center gap-2">
+        <div className="mt-4 grid grid-cols-3 gap-2 sm:flex sm:flex-wrap sm:items-center">
           {apply && (
-            <a className="btn btn-primary" href={apply} target="_blank" rel="noreferrer">
+            <a className="btn btn-primary col-span-3" href={apply} target="_blank" rel="noreferrer">
               Apply on their site <Icon name="external" className="h-3.5 w-3.5" />
             </a>
           )}
           <JobActions jobId={j.id} mark={j.mark} />
         </div>
-        <div className="mt-3">
-          <OutcomeButtons jobId={j.id} mark={j.mark} />
-        </div>
+        <OutcomeButtons jobId={j.id} mark={j.mark} />
       </Card>
 
       {(why.length > 0 || skills.length > 0 || watch.length > 0) && (
@@ -126,15 +133,13 @@ export default async function JobPage({ params }: { params: Promise<{ id: string
           <h2 className="font-semibold">Apply kit</h2>
           <p className="mt-1 text-sm text-muted">Copy these into the application form. Fill in your standard answers once on the Profile page.</p>
           <div className="mt-3 divide-y divide-line">
-            <CopyLine label="Name" value={p.name} />
-            <CopyLine label="Email" value={p.email} />
-            <CopyLine label="LinkedIn" value={p.linkedin_url} />
-            <CopyLine label="GitHub" value={p.github} />
-            <CopyLine label="Portfolio" value={p.website} />
-            {(Object.keys(ANSWER_LABELS) as (keyof typeof ANSWER_LABELS)[]).map((k) => (
-              <CopyLine key={k} label={ANSWER_LABELS[k]} value={answers[k]} />
-            ))}
+            {lines.map(([label, value]) => value && <CopyLine key={label} label={label} value={value} />)}
           </div>
+          {empty.length > 0 && (
+            <p className="mt-3 text-sm text-muted">
+              Not filled in yet: {empty.join(", ")}.
+            </p>
+          )}
           <div className="mt-4 flex flex-wrap items-center gap-2">
             {fit ? (
               <a className="btn" href={`/api/resume-file?version=${fit.variant}`} target="_blank" rel="noreferrer">
@@ -149,11 +154,32 @@ export default async function JobPage({ params }: { params: Promise<{ id: string
           </div>
         </Card>
 
-        <Card className="p-5 sm:p-6">
-          <h2 className="font-semibold">Cover letter and answers</h2>
-          <p className="mt-1 mb-3 text-sm text-muted">Gemini writes them from your profile and this post. Nothing is invented.</p>
-          <ApplyKitPanel jobId={j.id} ready={ready} initial={kit ? { kit: JSON.parse(kit.content) as ApplyKit, model: kit.model, before: !isCurrent(kit, version) } : null} />
-        </Card>
+        <div className="space-y-5">
+          <Card className="p-5 sm:p-6">
+            <h2 className="font-semibold">Cover letter and answers</h2>
+            <p className="mt-1 mb-3 text-sm text-muted">Gemini writes them from your profile and this post. Nothing is invented.</p>
+            <ApplyKitPanel jobId={j.id} ready={ready} initial={kit ? { kit: JSON.parse(kit.content) as ApplyKit, model: kit.model, before: !isCurrent(kit, version) } : null} />
+          </Card>
+
+          <Card className="p-5 sm:p-6">
+            <h2 className="font-semibold">Get a referral or reach the founder</h2>
+            <div className="mt-3 flex flex-wrap gap-2">
+              {contact ? (
+                <Link className="btn btn-primary" href={`/startups/${j.company_id}#draft`}>
+                  <Icon name="mail" /> Email {contact.full_name.replace(/\s*\(HN\)$/, "")}
+                </Link>
+              ) : (
+                <Link className="btn" href={`/startups/${j.company_id}`}>
+                  Find someone to email
+                </Link>
+              )}
+              <a className="btn" href={linkedinPeople} target="_blank" rel="noreferrer">
+                People at {truncate(j.company, 24)} on LinkedIn <Icon name="external" className="h-3.5 w-3.5" />
+              </a>
+            </div>
+            <p className="mt-2 text-xs text-faint">LinkedIn opens in your browser; ColdDoor never signs in to it or reads it.</p>
+          </Card>
+        </div>
       </div>
 
       {sent && (
@@ -194,25 +220,6 @@ export default async function JobPage({ params }: { params: Promise<{ id: string
         <h2 className="font-semibold">Interview prep</h2>
         <p className="mt-1 mb-3 text-sm text-muted">Likely questions with answers from your real experience, questions to ask them, and honest gaps.</p>
         <PrepPanel jobId={j.id} ready={ready} initial={prep ? { prep: JSON.parse(prep.content) as InterviewPrep, model: prep.model, before: !isCurrent(prep, version) } : null} />
-      </Card>
-
-      <Card className="p-5 sm:p-6">
-        <h2 className="font-semibold">Get a referral or reach the founder</h2>
-        <div className="mt-3 flex flex-wrap gap-2">
-          {contact ? (
-            <Link className="btn btn-primary" href={`/startups/${j.company_id}#draft`}>
-              <Icon name="mail" /> Email {contact.full_name.replace(/\s*\(HN\)$/, "")}
-            </Link>
-          ) : (
-            <Link className="btn" href={`/startups/${j.company_id}`}>
-              Find someone to email
-            </Link>
-          )}
-          <a className="btn" href={linkedinPeople} target="_blank" rel="noreferrer">
-            People at {truncate(j.company, 24)} on LinkedIn <Icon name="external" className="h-3.5 w-3.5" />
-          </a>
-        </div>
-        <p className="mt-2 text-xs text-faint">LinkedIn opens in your browser; ColdDoor never signs in to it or reads it.</p>
       </Card>
 
       <Card className="p-5 sm:p-6">

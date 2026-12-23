@@ -149,7 +149,7 @@ export function AlertFilters({ prefs }: { prefs: AlertPrefs }) {
         <Check name="skipJunior" label="Skip intern, trainee and junior titles" defaultChecked={prefs.skipJunior} />
         <Check name="skipSenior" label="Skip senior, lead, staff, principal and manager titles" defaultChecked={prefs.skipSenior} />
         <label className="flex items-center gap-2.5 text-sm">
-          <span>At most</span>
+          <span className="whitespace-nowrap">At most</span>
           <input name="perRun" type="number" min={1} max={50} defaultValue={prefs.perRun} className="input w-20" aria-label="Alerts per check" />
           <span>alerts per check (the rest come next time)</span>
         </label>

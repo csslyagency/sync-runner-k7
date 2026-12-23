@@ -64,7 +64,7 @@ export default async function RepliesPage({ searchParams }: { searchParams: Prom
         subtitle={
           gmail.connected ? (
             <>
-              Found in your Gmail ({gmail.address}) by the scheduled run, read-only; last checked <LocalTime iso={gmail.okAt} empty="not yet" />. Only a short preview of each
+              Found in your Gmail ({gmail.address}) by the scheduled run, read-only; {gmail.okAt ? <>last checked <LocalTime iso={gmail.okAt} /></> : "not checked yet"}. Only a short preview of each
               reply is kept.
             </>
           ) : (
@@ -110,9 +110,9 @@ export default async function RepliesPage({ searchParams }: { searchParams: Prom
               </option>
             ))}
           </Select>
-          <button className="btn btn-sm">Search</button>
+          <button className="btn">Search</button>
           {(q || source || days > 0) && (
-            <Link href={filter === "all" ? "/replies" : `/replies?filter=${filter}`} className="btn btn-sm btn-ghost">
+            <Link href={filter === "all" ? "/replies" : `/replies?filter=${filter}`} className="btn btn-ghost">
               Clear
             </Link>
           )}

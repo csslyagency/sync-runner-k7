@@ -20,8 +20,8 @@ export default function Loading() {
           <Skeleton className="h-7 w-16 rounded-full" />
         </div>
         <SkeletonChips className="mt-3" widths={["w-40", "w-20", "w-24", "w-28"]} />
-        {/* Apply, then Save / Mark applied / Hide: full width on phones, in one row from sm up */}
-        <SkeletonButtons className="mt-4" widths={["w-44", "w-full sm:w-24", "w-full sm:w-32", "w-full sm:w-20"]} />
+        {/* Apply, then Save / Mark applied / Hide: on phones Apply is full width, with the others in one row under it */}
+        <SkeletonButtons className="mt-4" widths={["w-full sm:w-44", "w-[30%] sm:w-24", "w-[30%] sm:w-32", "w-[30%] sm:w-20"]} />
       </div>
 
       <SkeletonPanel title="w-36">
