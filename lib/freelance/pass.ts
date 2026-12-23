@@ -1,6 +1,5 @@
-import Database from "libsql";
 import { homeDb, setAppSettings, type UserRow } from "../accounts";
-import { forgetConnection, keepStatements } from "../db";
+import { forgetConnection, keepStatements, openDatabase } from "../db";
 import { pool, sleep } from "../runner";
 import { beginRun, endRun, faultCode, isDue, LeaseLost, recordReads, sourceHealth, steady, takeLease, type ReadResult } from "../scheduler";
 import { runAs } from "../tenant";
@@ -143,7 +142,7 @@ async function give(w: Space, d: Delivery, now: () => number): Promise<{ taken: 
 function openPool(): { conn: PoolConn; again: () => void } {
   const url = process.env.FOUNDERLINE_CATALOG_DB_URL?.trim();
   if (!url) throw new Error("FOUNDERLINE_CATALOG_DB_URL is needed: the shared listings are kept next to the job catalogue.");
-  const open = () => keepStatements(new Database(url, { authToken: process.env.FOUNDERLINE_GROUP_TOKEN?.trim() ?? "" } as never)) as unknown as PoolConn;
+  const open = () => keepStatements(openDatabase(url, { authToken: process.env.FOUNDERLINE_GROUP_TOKEN?.trim() ?? "" })) as unknown as PoolConn;
   let conn = open();
   return {
     conn: { exec: (sql) => conn.exec(sql), prepare: (sql) => conn.prepare(sql) },

@@ -1,8 +1,8 @@
 import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
-import Database from "libsql";
-import { addColumns, columnsNow, connectionLost, isRead, keepStatements, stillOpen, withPing } from "./db";
+import type Database from "libsql";
+import { addColumns, columnsNow, connectionLost, isRead, keepStatements, openDatabase, stillOpen, withPing } from "./db";
 import type { Tenant } from "./tenant";
 
 /**
@@ -268,9 +268,9 @@ export function homeDb(): Conn {
   if (!url || !token) throw new AccountError("Accounts aren't set up (FOUNDERLINE_HOME_DB_URL / FOUNDERLINE_GROUP_TOKEN).");
   // a remote session idle for a while may have been dropped by Turso: replace it only when it was
   if (g.__flHome && Date.now() - g.__flHome.at > 30_000 && !stillOpen(g.__flHome.conn)) g.__flHome = undefined;
-  if (!g.__flHome && g.__flHomeChecked === url) g.__flHome = { conn: keepStatements(retrying(withPing(new Database(url, { authToken: token } as never)))), at: Date.now() };
+  if (!g.__flHome && g.__flHomeChecked === url) g.__flHome = { conn: keepStatements(retrying(withPing(openDatabase(url, { authToken: token })))), at: Date.now() };
   if (!g.__flHome) {
-    const conn = keepStatements(retrying(withPing(new Database(url, { authToken: token } as never))));
+    const conn = keepStatements(retrying(withPing(openDatabase(url, { authToken: token }))));
     conn.exec(HOME_SCHEMA);
     const have = columnsNow(conn);
     addColumns(conn, "users", { failed_logins: "INTEGER NOT NULL DEFAULT 0", locked_until: "TEXT", google_sub: "TEXT", google_email: "TEXT", email_proved_at: "TEXT" }, have("users"));
@@ -471,7 +471,7 @@ export async function createPersonalDatabase({ workspace = false }: { workspace?
   const token = process.env.FOUNDERLINE_GROUP_TOKEN?.trim();
   for (let i = 0; i < 20; i++) {
     try {
-      const c = new Database(url, { authToken: token } as never);
+      const c = openDatabase(url, { authToken: token });
       c.prepare("SELECT 1").get();
       // the catalogue's own run history and crawl notes aren't this person's
       if (catalog) c.exec("DELETE FROM runs; DELETE FROM source_checks;");

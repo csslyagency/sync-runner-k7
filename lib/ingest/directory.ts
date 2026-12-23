@@ -1,7 +1,7 @@
-import Database from "libsql";
+import type Database from "libsql";
 import fs from "node:fs";
 import path from "node:path";
-import { db, now } from "../db";
+import { db, now, openDatabase } from "../db";
 import { isHosted } from "../hosted";
 import { getText } from "../http";
 import { pool, sleep, type RunLogger } from "../runner";
@@ -36,7 +36,7 @@ let conn: Conn | null = null;
 function state(): Conn {
   if (conn) return conn;
   fs.mkdirSync(path.dirname(STATE_PATH), { recursive: true });
-  conn = new Database(STATE_PATH);
+  conn = openDatabase(STATE_PATH);
   conn.exec(`
     CREATE TABLE IF NOT EXISTS boards (
       key TEXT PRIMARY KEY,

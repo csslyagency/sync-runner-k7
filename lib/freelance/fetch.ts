@@ -424,9 +424,9 @@ export async function fromCompanyBoards(): Promise<Found[]> {
   const file = catalogueCopy();
   const fs = await import("node:fs");
   if (!fs.existsSync(/*turbopackIgnore: true*/ file)) throw new SourceError("the job catalogue's copy isn't here this run (the refresh skipped)", "not_ready");
-  const { default: Database } = await import("libsql");
+  const { openDatabase } = await import("../db");
   const { ATS_SOURCE_LIST } = await import("../sources");
-  const conn = new Database(file, { readonly: true } as never);
+  const conn = openDatabase(file, { readonly: true });
   try {
     const since = new Date(Date.now() - BOARD_DAYS * 86_400_000).toISOString();
     const sources = ATS_SOURCE_LIST.map(() => "?").join(",");
@@ -482,9 +482,9 @@ export async function fromCompanyBoards(): Promise<Found[]> {
 
 /** Board roles taken down in the last month, by the same ids: the catalogue notes when a role leaves its board. */
 export async function closedOnCompanyBoards(): Promise<string[]> {
-  const { default: Database } = await import("libsql");
+  const { openDatabase } = await import("../db");
   const { ATS_SOURCE_LIST } = await import("../sources");
-  const conn = new Database(catalogueCopy(), { readonly: true } as never);
+  const conn = openDatabase(catalogueCopy(), { readonly: true });
   try {
     const rows = conn
       .prepare(`SELECT source || ':' || source_id AS id FROM jobs WHERE closed_at > ? AND source IN (${ATS_SOURCE_LIST.map(() => "?").join(",")})`)

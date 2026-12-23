@@ -440,6 +440,36 @@ function keeper<T>(on: boolean) {
   };
 }
 
+/**
+ * With a database file the driver gives a statement its new values before putting it back to the
+ * start. .all(), .run() and .iterate() cope with that; .get() after one of them answers for the
+ * values before, so for somebody else's row (tests/statements.test.ts). From then on .get() has a
+ * statement of its own. A database far away gets the values with every question: nothing to do there.
+ */
+function getApart(conn: Conn): Conn {
+  type Ways = Record<string, ((...values: unknown[]) => unknown) | undefined>;
+  const prepare = conn.prepare.bind(conn) as unknown as (sql: string) => Ways;
+  (conn as unknown as { prepare: (sql: string) => Ways }).prepare = (sql) => {
+    const stmt = prepare(sql);
+    let own: Ways | undefined;
+    let used = false;
+    for (const way of ["all", "run", "iterate"]) {
+      const ask = stmt[way]?.bind(stmt);
+      if (ask) stmt[way] = (...values) => ((used = true), ask(...values));
+    }
+    const get = stmt.get?.bind(stmt);
+    if (get) stmt.get = (...values) => (used ? (own ??= prepare(sql)).get!(...values) : get(...values));
+    return stmt;
+  };
+  return conn;
+}
+
+/** Every database the app opens is opened here: a file on this computer, or one far away (libsql://…). */
+export function openDatabase(where: string, options?: object): Conn {
+  const conn = new Database(where, options as never);
+  return /^(libsql|https?|wss?):/i.test(where) ? conn : getApart(conn);
+}
+
 const columnsOf = (conn: Pick<Conn, "prepare">, table: string) => new Set((conn.prepare(`PRAGMA table_info(${table})`).all() as { name: string }[]).map((c) => c.name));
 
 /** Every table's columns in one question: a database far away answers table by table slowly. */
@@ -557,7 +587,7 @@ export function wrapConnection(conn: Conn, remote: boolean = Boolean(TURSO_URL &
 
 function openLocal(file: string): Conn {
   fs.mkdirSync(path.dirname(file), { recursive: true });
-  const conn = new Database(file);
+  const conn = openDatabase(file);
   conn.pragma("journal_mode = WAL");
   conn.pragma("foreign_keys = ON");
   conn.pragma("busy_timeout = 5000");
@@ -585,7 +615,7 @@ function tenantDb(): Conn {
     let conn: Conn;
     if (t.localPath) conn = openLocal(t.localPath);
     else {
-      conn = withPing(new Database(t.dbUrl, { authToken: process.env.FOUNDERLINE_GROUP_TOKEN?.trim() ?? "" } as never));
+      conn = withPing(openDatabase(t.dbUrl, { authToken: process.env.FOUNDERLINE_GROUP_TOKEN?.trim() ?? "" }));
       const checked = (g.__flSchemaOk ??= new Set());
       if (!checked.has(key)) {
         if (!schemaCurrent(conn)) {
@@ -614,14 +644,14 @@ export function db(): Conn {
     if (TURSO_URL && REMOTE) {
       // Vercel: query Turso directly. A local copy would be re-downloaded on every cold start
       // (each new server starts empty), which eats Turso's monthly sync allowance.
-      conn = new Database(TURSO_URL, { authToken: TURSO_TOKEN } as never);
+      conn = openDatabase(TURSO_URL, { authToken: TURSO_TOKEN });
       if (!schemaCurrent(conn)) {
         conn.exec(SCHEMA);
         migrate(conn);
       }
     } else if (TURSO_URL) {
       fs.mkdirSync(path.dirname(REPLICA_PATH), { recursive: true });
-      conn = new Database(REPLICA_PATH, { syncUrl: TURSO_URL, authToken: TURSO_TOKEN } as never);
+      conn = openDatabase(REPLICA_PATH, { syncUrl: TURSO_URL, authToken: TURSO_TOKEN });
       (conn as unknown as { sync(): unknown }).sync();
       g.__founderlineSyncedAt = Date.now();
       // Schema changes are idempotent; skip the round trips once the remote has them.
@@ -632,7 +662,7 @@ export function db(): Conn {
       }
     } else {
       fs.mkdirSync(path.dirname(DB_PATH), { recursive: true });
-      conn = new Database(DB_PATH);
+      conn = openDatabase(DB_PATH);
       conn.pragma("journal_mode = WAL");
       conn.pragma("foreign_keys = ON");
       conn.pragma("busy_timeout = 5000");
