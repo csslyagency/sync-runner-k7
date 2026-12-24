@@ -207,6 +207,10 @@ One laptop (8 cores, 8 GB, Node 22). Good for comparing versions, not a promise 
 The client-work run is slower because each workspace is asked what it looks for and what it watches. It has
 ten minutes. [freelance-pipeline.md](freelance-pipeline.md#measured)
 
+The first run after a release sends what it worked out about every job. That goes in requests of about a
+megabyte, and jobs are read a thousand at a time, each page on from the last row, so the databases also count
+fewer rows read than before.
+
 **Pages**, answered whole by the server, 20 requests each, on made-up data (12,000 jobs, 4,000 listings, 1,800
 emails), middle value and 95th of 100:
 
@@ -261,7 +265,7 @@ real one.
 
 | | Result |
 |---|---|
-| Unit and integration tests in the repository | 646 of 646 |
+| Unit and integration tests in the repository | 647 of 647 |
 | Server-side suites (private, not in the public repository) | 26 suites, 633 checks, all pass |
 | A real browser: every page of all three products, laptop, phone, dark, keyboard, contrast | 19 suites, 590 checks, all pass. After the last two small corrections the six suites they touch ran again on the final build |
 | The extension fills forms on made-up career pages | 101 of 101 |
