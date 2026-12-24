@@ -83,7 +83,7 @@ export interface JobContext {
 }
 
 const BOARD = new Set(["himalayas", "remoteok", "remotive", "wwr"]);
-const STAFFING_NAME = /\b(careers|staffing|recruit(ing|ment|ers)?|talent|virtual|outsourc\w*|manpower|placements?|hr services|consultan(cy|ts?)|freelanc\w*|marketplace)\b/i;
+export const STAFFING_NAME = /\b(careers|staffing|recruit(ing|ment|ers)?|talent|virtual|outsourc\w*|manpower|placements?|hr services|consultan(cy|ts?)|freelanc\w*|marketplace)\b/i;
 /** Whose dollar "$" is, from where the job is. */
 const DOLLARS: Record<Country, string> = { CA: "CAD", AU: "AUD", NZ: "NZD", SG: "SGD", HK: "HKD" };
 

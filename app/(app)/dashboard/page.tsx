@@ -3,6 +3,7 @@ import { sendingCapacity } from "@/lib/capacity";
 import Link from "@/components/Link";
 import { ActivityChart } from "@/components/ActivityChart";
 import { ApplyToday } from "@/components/ApplyToday";
+import { CompanyNewsCard } from "@/components/CompanyNewsCard";
 import { DidItArrive } from "@/components/DidItArrive";
 import { Funnel } from "@/components/Funnel";
 import { LocalTime } from "@/components/Connections";
@@ -146,6 +147,7 @@ export default async function DashboardPage() {
 
 
       <DidItArrive items={openJobPresses()} />
+      <CompanyNewsCard href="/companies" />
 
       {apply.target > 0 && <ApplyToday items={apply.items} target={apply.target} appliedToday={apply.counts.today} appliedTotal={apply.counts.total} extension={extensionOn} autoSubmit={getSettings().auto_submit} autoConsent={getSettings().auto_consent} formsByClaude={getSettings().forms_by_claude} claudeReady={claudeConnected()} applyDaily={getSettings().apply_daily} applyHour={getSettings().apply_daily_hour} />}
 

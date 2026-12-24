@@ -3,6 +3,7 @@ import { AlertFilters, TelegramConnect, WatchAdd } from "@/components/AlertsForm
 import { LocalTime, ServerButton } from "@/components/Connections";
 import { Card, PageHeader } from "@/components/ui";
 import { alertPrefs, boardKey, listWatched, providerName, recentAlerts, telegramStatus, type WatchedBoard } from "@/lib/alerts";
+import { boardPage } from "@/lib/board-page";
 import { db } from "@/lib/db";
 import { requireUser } from "@/lib/session";
 
@@ -11,25 +12,7 @@ export const metadata = { title: "Job alerts" };
 export const dynamic = "force-dynamic";
 
 /** The board's own page, to check it's the right company. */
-function boardUrl(b: WatchedBoard): string | null {
-  const s = encodeURIComponent(b.slug);
-  switch (b.provider) {
-    case "greenhouse":
-      return `https://job-boards.greenhouse.io/${s}`;
-    case "lever":
-      return `https://jobs.lever.co/${s}`;
-    case "ashby":
-      return `https://jobs.ashbyhq.com/${s}`;
-    case "workable":
-      return `https://apply.workable.com/${s}`;
-    case "workday": {
-      const [tenant, shard, site] = b.slug.split("|");
-      return tenant && shard && site ? `https://${tenant}.${shard}.myworkdayjobs.com/${site}` : b.url;
-    }
-    default:
-      return b.url;
-  }
-}
+const boardUrl = (b: WatchedBoard): string | null => boardPage(b.provider, b.slug) ?? b.url;
 
 export default async function AlertsPage() {
   await requireUser();

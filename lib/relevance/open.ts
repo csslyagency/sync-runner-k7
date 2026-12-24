@@ -55,8 +55,8 @@ export interface OpenTo {
   zone: { from: number; to: number; overlap: number | null; name: string } | null;
   who: "individuals" | "companies" | "employees" | null;
   tags: Tag[];
-  /** the words behind each tag */
-  said: Partial<Record<Tag, string>>;
+  /** the words behind each tag, and the ones that rule out help with a visa */
+  said: Partial<Record<Tag | "novisa", string>>;
 }
 
 export interface OpenPost {
@@ -73,6 +73,16 @@ export interface OpenPost {
 }
 
 const words = (s: string, max = 150): string => s.replace(/\s+/g, " ").trim().slice(0, max);
+/** The words around a finding, whole ones only and within its sentence: "We employ people abroad through an employer of record". */
+export function around(text: string, at: number, length: number, room = 40): string {
+  const before = text.slice(Math.max(0, at - room), at);
+  const start = Math.max(before.lastIndexOf(". "), before.lastIndexOf("\n"), before.lastIndexOf("! "), before.lastIndexOf("? "));
+  const lead = start >= 0 ? before.slice(start + 1) : at > room ? before.slice(before.search(/\s/) + 1) : before;
+  const after = text.slice(at + length, at + length + room);
+  const end = after.search(/[.!?](?:\s|$)|\n/);
+  const tail = end >= 0 ? after.slice(0, end) : after.length < room ? after : after.slice(0, Math.max(0, after.lastIndexOf(" ")));
+  return words(lead + text.slice(at, at + length) + tail);
+}
 
 // ---------------------------------------------------------------- a place in a sentence
 
@@ -374,8 +384,9 @@ export function openOf(p: OpenPost): OpenTo {
   if (citizens) tag("citizens", permit!);
   else if (permit && permitAt.length) tag("permit", permit);
   if (v?.help === "yes") tag("visa", v.said);
+  else if (v) said.novisa = v.said;
   const e = EOR.exec(text);
-  if (e) tag("eor", text.slice(Math.max(0, e.index - 20), e.index + e[0].length + 20));
+  if (e) tag("eor", around(text, e.index, e[0].length));
   for (const [t, re] of ABROAD) {
     const m = re.exec(text);
     if (m && !(t === "agency" && who === "individuals")) tag(t, m[0]);

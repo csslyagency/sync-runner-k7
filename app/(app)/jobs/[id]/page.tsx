@@ -2,6 +2,7 @@ import Link from "@/components/Link";
 import { notFound } from "next/navigation";
 import { JobActions, OutcomeButtons } from "@/components/JobActions";
 import { ApplyKitPanel, CopyLine, PrepPanel } from "@/components/JobAi";
+import { AtThisCompany } from "@/components/AtThisCompany";
 import { Badges, FitFacts, Verdict, WhyFit } from "@/components/Fit";
 import { MatchPill } from "@/components/JobCard";
 import { viewOfJob } from "@/lib/relevance/fit-facts";
@@ -142,6 +143,8 @@ export default async function JobPage({ params }: { params: Promise<{ id: string
           )}
         </Card>
       )}
+
+      <AtThisCompany company={j.company_key} />
 
       <div className="grid grid-cols-1 gap-5 lg:grid-cols-2">
         <Card className="p-5 sm:p-6">

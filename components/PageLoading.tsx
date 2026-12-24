@@ -3,6 +3,7 @@ import Matches from "@/app/(app)/(home)/outline";
 import Account from "@/app/(app)/account/outline";
 import Admin from "@/app/(app)/admin/outline";
 import Alerts from "@/app/(app)/alerts/outline";
+import Companies from "@/app/(app)/companies/outline";
 import Daily from "@/app/(app)/daily/outline";
 import Dashboard from "@/app/(app)/dashboard/outline";
 import Fit from "@/app/(app)/fit/outline";
@@ -37,13 +38,13 @@ import WorkSettings from "@/app/(app)/f/settings/outline";
 import WorkSources from "@/app/(app)/f/sources/outline";
 
 const PAGES: Record<string, ComponentType> = {
-  "/": Matches, "/account": Account, "/admin": Admin, "/alerts": Alerts, "/daily": Daily, "/dashboard": Dashboard, "/fit": Fit, "/guides": Guides, "/health": Health, "/high-fit": HighFit,
+  "/": Matches, "/account": Account, "/admin": Admin, "/alerts": Alerts, "/companies": Companies, "/daily": Daily, "/dashboard": Dashboard, "/fit": Fit, "/guides": Guides, "/health": Health, "/high-fit": HighFit,
   "/jobs": Jobs, "/outbox": Outbox, "/preferences": Preferences, "/profile": Profile, "/replies": Replies, "/settings": Settings, "/sources": Sources, "/startups": Startups, "/welcome": Welcome,
 };
 
 /** Contractor and Freelance (/c and /f): the same pages, so the same outlines. */
 const WORK_PAGES: Record<string, ComponentType> = {
-  "": WorkOverview, "/automation": WorkAutomation, "/clients": WorkClients, "/health": Health, "/high-fit": HighFit, "/numbers": WorkNumbers, "/opportunities": WorkOpportunities, "/outbox": WorkOutbox, "/profile": WorkProfile, "/proposals": WorkProposals,
+  "": WorkOverview, "/automation": WorkAutomation, "/clients": WorkClients, "/companies": Companies, "/health": Health, "/high-fit": HighFit, "/numbers": WorkNumbers, "/opportunities": WorkOpportunities, "/outbox": WorkOutbox, "/profile": WorkProfile, "/proposals": WorkProposals,
   "/replies": WorkReplies, "/review": WorkReview, "/searches": WorkSearches, "/settings": WorkSettings, "/sources": WorkSources,
 };
 

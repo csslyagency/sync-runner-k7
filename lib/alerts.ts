@@ -9,6 +9,7 @@ import { discoveryStale } from "./scheduler";
 import { getSecret, setSecret } from "./secrets";
 import { COMPANY_BOARDS, whyOut } from "./freshness";
 import { deleteSetting, putSetting, setting } from "./settings";
+import { markNewsSent, newsToSend, watchedCompanies } from "./companies/watch";
 import { Told } from "./told";
 import type { JobRow } from "./types";
 
@@ -44,7 +45,7 @@ export interface AlertPrefs {
   exclude: string;
   skipJunior: boolean;
   skipSenior: boolean;
-  /** "India" means any Indian city; "Remote" any remote role; anything else is matched as written */
+  /** "India" means any Indian city; "Remote" any remote role that may be for you; anything else is matched as written */
   places: string;
   minYears: number;
   maxYears: number;
@@ -126,19 +127,6 @@ const SENIOR = /\b(senior|sr|lead|principal|staff|distinguished|director|head[\s
 const INDIA_PLACES =
   /\b(india|bengaluru|bangalore|hyderabad|pune|gurugram|gurgaon|chennai|noida|mumbai|delhi|ncr|kolkata|ahmedabad|jaipur|kochi|indore|chandigarh|coimbatore|thiruvananthapuram|trivandrum)\b/i;
 const REMOTE = /remote|anywhere|worldwide|work from home|\bwfh\b/i;
-/** a remote role tied to somewhere else ("Remote - CA", "Remote (US)", "Remote - Toronto") */
-const ELSEWHERE =
-  /\b(us|usa|u\.s\.|united states|america|canada|toronto|vancouver|ca|ny|tx|wa|ma|co|il|fl|ga|nc|va|chicago|seattle|new york|nyc|san francisco|bay area|boston|austin|denver|los angeles|latam|mexico|brazil|europe|emea|uk|united kingdom|london|berlin|germany|france|paris|spain|portugal|netherlands|amsterdam|poland|ireland|dublin|sweden|italy|australia|sydney|japan|tokyo)\b/i;
-
-/** "Remote" in your places means remote work you can do from India. */
-function remoteFromIndia(j: Pick<AlertJob, "location" | "remote">): boolean {
-  const where = `${j.location ?? ""} ${j.remote ?? ""}`;
-  if (!j.remote && !REMOTE.test(where)) return false;
-  if (/worldwide|anywhere|global|india|apac|asia/i.test(where)) return true;
-  if (/remote \((us|europe)\)/i.test(j.remote ?? "")) return false;
-  return !ELSEWHERE.test(where.replace(/remote/gi, " "));
-}
-
 const list = (s: string) =>
   s
     .split(/[,\n]/)
@@ -174,7 +162,7 @@ export function matchJob(j: AlertJob, p: AlertPrefs): { ok: boolean; why: string
     const inPlace = places.some((w) => {
       const t = w.toLowerCase();
       if (t === "india") return INDIA_PLACES.test(where);
-      if (t === "remote") return remoteFromIndia(j);
+      if (t === "remote") return Boolean(j.remote) || REMOTE.test(where); // whether it's open to you was decided before this
       return has(where, w);
     });
     if (!inPlace) return no("place");
@@ -442,6 +430,7 @@ interface Candidate extends AlertJob {
   posted_at: string | null;
   created_at: string;
   board: string | null;
+  company_key: string;
   source: string;
   verdict: JobRow["verdict"];
   verdict_why: string | null;
@@ -455,12 +444,12 @@ const normTitle = (t: string | null) =>
     .replace(/\s+/g, " ")
     .trim();
 
-function format(group: Candidate[], m: ReturnType<typeof matchJob>, watched: Set<string>): string {
+function format(group: Candidate[], m: ReturnType<typeof matchJob>, watched: boolean): string {
   const j = group[0];
   const places = [...new Set(group.flatMap((g) => (g.location || g.remote || "").split(/\s*[;|]\s*/)).map((s) => s.trim()).filter(Boolean))];
   const where = places.length ? (places.length > 4 ? `${places.slice(0, 4).join(", ")} +${places.length - 4} more` : places.join(", ")) : "Not stated";
   const posted = j.posted_at ? new Date(j.posted_at).toLocaleDateString("en-GB", { day: "numeric", month: "short", timeZone: "UTC" }) : "new";
-  const why = j.board && watched.has(j.board) ? "a company you watch" : m.matched ? `matched “${m.matched}”` : "matches your filters";
+  const why = watched ? "a company you watch" : m.matched ? `matched “${m.matched}”` : "matches your filters";
   const apply = j.apply_url || j.url;
   return [
     `<b>${esc(j.company)}</b>`,
@@ -493,12 +482,29 @@ export async function runJobAlerts(log: RunLogger = () => {}): Promise<{ sent: n
   } catch (err) {
     return { ...none, note: err instanceof Error ? err.message : String(err) };
   }
+  // what changed at the companies they watch: one message for all of it, once
+  const news = p.watched ? newsToSend() : [];
+  if (news.length) {
+    try {
+      await sendTelegram([`<b>Companies you watch</b>`, ...news.map((n) => `• <b>${esc(n.name)}</b> ${esc(n.say)}${n.quote ? `: “${esc(n.quote)}”` : ""}${n.url ? ` (<a href="${esc(n.url)}">listing</a>)` : ""}`), `<a href="${siteUrl()}/companies">Open in ColdDoor</a>`].join("\n"));
+      markNewsSent(news.map((n) => n.id));
+    } catch (err) {
+      return { ...none, note: err instanceof Error ? err.message : String(err) };
+    }
+  }
   const where: string[] = [];
   const args: string[] = [];
   const keys = new Set(watched.map(boardKey));
   if (p.watched && keys.size) {
     where.push(`j.board IN (${[...keys].map(() => "?").join(",")})`);
     args.push(...keys);
+  }
+  // …and the companies picked in the directory, whichever source their roles come from
+  const picked = p.watched ? watchedCompanies() : [];
+  const mine = new Set(picked.map((c) => c.key));
+  if (mine.size) {
+    where.push(`(c."key" IN (${[...mine].map(() => "?").join(",")}) AND j.created_at >= ?)`);
+    args.push(...mine, picked.reduce((a, c) => (c.added_at < a ? c.added_at : a), picked[0].added_at));
   }
   if (p.everywhere && p.since) {
     where.push("j.created_at >= ?");
@@ -507,7 +513,7 @@ export async function runJobAlerts(log: RunLogger = () => {}): Promise<{ sent: n
   if (!where.length) return none;
   const rows = conn
     .prepare(
-      `SELECT j.id, j.title, j.location, j.remote, j.text, j.experience, j.url, j.apply_url, j.posted_at, j.created_at, j.board, j.source, j.company_id, j.verdict, j.verdict_why, c.name AS company
+      `SELECT j.id, j.title, j.location, j.remote, j.text, j.experience, j.url, j.apply_url, j.posted_at, j.created_at, j.board, j.source, j.company_id, j.verdict, j.verdict_why, c.name AS company, c."key" AS company_key
        FROM jobs j JOIN companies c ON c.id = j.company_id
        WHERE j.closed_at IS NULL AND c.status != 'skipped' AND j.verdict IN ('fit', 'review') AND (${where.join(" OR ")})
          AND NOT EXISTS (SELECT 1 FROM job_alerts a WHERE a.job_id = j.id)
@@ -515,11 +521,12 @@ export async function runJobAlerts(log: RunLogger = () => {}): Promise<{ sent: n
        ORDER BY julianday(j.posted_at) IS NULL, julianday(j.posted_at) DESC, j.created_at DESC LIMIT 2000`,
     )
     .all(...args) as Candidate[];
+  const isWatched = (r: Candidate) => Boolean((r.board && keys.has(r.board)) || mine.has(r.company_key));
   // the same role in several cities is one alert
   const groups = new Map<string, { jobs: Candidate[]; m: ReturnType<typeof matchJob> }>();
   for (const r of rows) {
     // only about roles that are for you; one to check first, only from a company you watch, and it says so
-    if (r.verdict !== "fit" && !(r.verdict === "review" && r.board && keys.has(r.board))) continue;
+    if (r.verdict !== "fit" && !(r.verdict === "review" && isWatched(r))) continue;
     const m = matchJob(r, p);
     if (!m.ok) continue;
     const key = `${r.company_id}|${normTitle(r.title)}`;
@@ -531,7 +538,7 @@ export async function runJobAlerts(log: RunLogger = () => {}): Promise<{ sent: n
   let error = "";
   for (const g of due) {
     try {
-      await sendTelegram(format(g.jobs, g.m, keys));
+      await sendTelegram(format(g.jobs, g.m, isWatched(g.jobs[0])));
     } catch (err) {
       error = err instanceof Error ? err.message : String(err);
       break;

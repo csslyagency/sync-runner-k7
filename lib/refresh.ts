@@ -11,8 +11,8 @@ import { ALL_SOURCES, BOARDS, BOARD_IDS, SOURCE_EVERY, SOURCE_NAMES, ycPagesAllo
 import { mergeDuplicateCompanies } from "./ingest/store";
 import { replayCatalog } from "./replay";
 import { askOf, collectingFor, forJobSearch } from "./relevance/asking";
-import { workSeekers } from "./relevance/everybody";
-import { PREFS_KEY, readJobs, seekerFrom } from "./relevance/regular";
+import { boardsWatchedByWorkspaces, workSeekers } from "./relevance/everybody";
+import { PREFS_KEY, readJobs, seekerFrom, whoLooks } from "./relevance/regular";
 import type { Seeker } from "./relevance/seeker";
 import { allFreelanceWorkspaces } from "./workspaces";
 import { pool, sleep } from "./runner";
@@ -22,6 +22,8 @@ import { getSecret } from "./secrets";
 import { setting } from "./settings";
 import { changedRows, fingerprints, pullToWorkCopy, pushFromWorkCopy } from "./sync";
 import { runAs, type Tenant } from "./tenant";
+import { noteCompanies } from "./companies/build";
+import { gatherNews } from "./companies/watch";
 
 /**
  * The scheduled refresh of the job search (scripts/refresh-all.ts, on GitHub's servers):
@@ -239,6 +241,10 @@ export async function refreshAll({ fast = false, sources: picked = [], emails: p
     const watchedBoards = new Map<string, WatchedBoard>();
     // …and what everybody looks for and from where (lib/relevance/asking.ts): only that is asked of a source, and none of it is logged
     const people: Seeker[] = [];
+    const addBoard = (board: string, name: string) => {
+      const [provider, ...rest] = board.split(":");
+      if (rest.length && !watchedBoards.has(board)) watchedBoards.set(board, { provider, slug: rest.join(":"), name } as WatchedBoard);
+    };
     for (const u of users) {
       const theirs = createClient({ url: u.db_url, authToken: GROUP });
       try {
@@ -251,6 +257,12 @@ export async function refreshAll({ fast = false, sources: picked = [], emails: p
         // no watch list in this account yet
       }
       try {
+        // …and the companies they picked in the directory (lib/companies/watch.ts), read as often
+        for (const r of (await theirs.execute("SELECT board, name FROM watched_companies WHERE board IS NOT NULL")).rows) addBoard(String(r[0]), String(r[1]));
+      } catch {
+        // their database hasn't got that table yet
+      }
+      try {
         const p = (await theirs.execute("SELECT headline, location, analysis_json, preferences_json FROM profile WHERE id = 1")).rows[0];
         const own = (await theirs.execute({ sql: `SELECT value FROM settings WHERE "key" = ?`, args: [PREFS_KEY] })).rows[0];
         if (p) people.push(seekerFrom({ headline: p[0], location: p[1], analysis_json: p[2], preferences_json: p[3] }, own?.[0]));
@@ -259,7 +271,10 @@ export async function refreshAll({ fast = false, sources: picked = [], emails: p
       }
     }
     // …and in the workspaces of client work: contract roles on companies' boards reach them from this same catalogue
-    for (const p of allFreelanceWorkspaces().length ? await workSeekers() : []) if (p) people.push(p);
+    if (allFreelanceWorkspaces().length) {
+      for (const p of await workSeekers()) if (p) people.push(p);
+      for (const b of await boardsWatchedByWorkspaces()) addBoard(b.board, b.name);
+    }
     const sought = forJobSearch(askOf(people));
     const since = new Date().toISOString();
     const seq = Date.now(); // this run's place in the list of changes
@@ -301,6 +316,13 @@ export async function refreshAll({ fast = false, sources: picked = [], emails: p
       await ask("DELETE FROM catalog_changes WHERE seq < ?", [Date.now() - CHANGES_KEPT]);
       noteReads(outcomes); // only now: a source counts as read once its jobs are kept
       noted = true;
+      // what the changed listings say about how their companies hire (lib/companies): a help, never a reason for the jobs to wait
+      try {
+        const r = noteCompanies(master, [...new Set([...found1.jobs.map((j) => Number(j.company_id)), ...c])]);
+        if (r.added || r.changed) log(`Company directory: ${r.added} new, ${r.changed} changed${r.news ? `, ${r.news} changes worth telling` : ""}`);
+      } catch (err) {
+        log(`Company directory: not updated this time (${faultCode(err)})`);
+      }
     };
 
     const doAccounts = !fast || accountsDue || (found1.jobs.length > 0 && readsOk);
@@ -439,7 +461,12 @@ export async function refreshAll({ fast = false, sources: picked = [], emails: p
         log(`${w.label}: failed (${faultCode(err)}); it catches up next time`);
         return;
       }
-      // job alerts on Telegram (after the jobs above are in this person's database)
+      // what's new at the companies they watch, then job alerts on Telegram (after the jobs above are in this person's database)
+      try {
+        runAs(w.remote, () => gatherNews(whoLooks().where.home));
+      } catch (err) {
+        log(`${w.label} company news: failed (${faultCode(err)})`);
+      }
       try {
         const alerts = await runAs(w.remote, async () => {
           recordBoardChecks(watchResults);

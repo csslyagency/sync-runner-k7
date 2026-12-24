@@ -306,3 +306,13 @@ test("every country has the code in use today, whatever older codes share its na
     }
   assert.equal(see({ title: "Software Engineer", location: "Remote, Europe", text: "Only people in Europe. TypeScript code." }, { ...ENGINEER, location: "Lyon, France" }).verdict, "fit");
 });
+
+test("quotes are whole words from the listing's own sentence", async () => {
+  const { around, openOf } = await import("../lib/relevance/open");
+  const text = "Our team is small. We employ people abroad through an employer of record called Deel. TypeScript code.";
+  assert.equal(openOf({ title: "Engineer", location: "Remote", text }).said.eor, "We employ people abroad through an employer of record called Deel");
+  const long = `${"word ".repeat(30)}remote-first ${"after ".repeat(30)}`;
+  const q = around(long, long.indexOf("remote-first"), 12);
+  assert.match(q, /^word [\s\S]*remote-first after( after)*$/);
+  assert.equal(around("remote-first", 0, 12), "remote-first");
+});

@@ -157,3 +157,33 @@ test("what a listing says of itself is read once, in the catalogue; new rules se
 test("the public log names no company and no address", () => {
   assert.ok(!lines.some((l) => /Company j\d|example\.test|@/.test(l)), lines.join("\n"));
 });
+
+test("the company directory fills from the same run, the boards of watched companies are read every time, and it says so in counts only", async () => {
+  const { runAs } = await tenant;
+  const { listUsers, tenantOf } = await accounts;
+  const watch = await import("../lib/companies/watch");
+  const { findCompanies, NO_FILTER } = await import("../lib/companies/book");
+  const { upsertCompany, upsertJob } = await store;
+  const abroad: Collect = async () => {
+    const company_id = upsertCompany({ name: "Wide", website: "https://wide.example.test", domain: "wide.example.test", country: "United States" });
+    upsertJob({ source: "ashby", source_id: "w1", company_id, title: "Software Engineer", location: "Worldwide", url: "https://wide.example.test/job", text: "Work from anywhere in the world. TypeScript code.", posted_at: iso(Date.now() - HOUR), board: "ashby:wide" });
+    return "Made-up: 1 job";
+  };
+  await run({ collect: abroad });
+  const [c] = findCompanies({ ...NO_FILTER, takes: "", q: "wide" }, [], null).rows;
+  assert.deepEqual([c.name, c.hq, c.takes, c.board], ["Wide", "US", ["*"], "ashby:wide"]);
+  assert.ok(lines.some((l) => /^Company directory: \d+ new, \d+ changed/.test(l)), lines.join("\n"));
+  assert.ok(!lines.some((l) => /Wide/.test(l)), "never a company's name in the public log");
+
+  runAs(tenantOf({ ...listUsers()[0], db_url: urls[0] }), () => watch.watchCompany("wide.example.test"));
+  const asked: string[] = [];
+  const real = globalThis.fetch;
+  globalThis.fetch = (async (u: string | URL) => (asked.push(String(u)), new Response("{}", { status: 404 }))) as typeof fetch;
+  try {
+    await run({ collect: finds() });
+  } finally {
+    globalThis.fetch = real;
+  }
+  assert.ok(asked.some((u) => /ashby/.test(u) && /wide/.test(u)), asked.join());
+  assert.ok(lines.some((l) => /^Watched companies: 1 boards read/.test(l)), lines.join("\n"));
+});

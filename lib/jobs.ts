@@ -67,6 +67,7 @@ export interface JobListRow {
   reading: string | null;
   company_country: string | null;
   company_place: string | null;
+  company_key: string;
 }
 
 const CITY: Record<string, string> = {
@@ -189,7 +190,7 @@ export function listJobs(f: JobFilters): { rows: JobListRow[]; total: number } {
          SELECT j.id FROM jobs j JOIN companies c ON c.id = j.company_id LEFT JOIN job_marks m ON m.job_id = j.id
          WHERE ${w.sql} ORDER BY ${order} LIMIT ? OFFSET ?)
        SELECT j.id, j.title, j.location, j.remote, j.visa, j.salary, j.experience, j.url, j.apply_url, j.posted_at, j.created_at,
-              j.rule_score, j.rule_reasons, j.source, j.verdict, j.verdict_why, j.verdict_code, j.fit_parts, j.reading, c.country AS company_country, c.location AS company_place, c.id AS company_id, c.name AS company, c.one_liner, c.batch, c.website, m.status AS mark,
+              j.rule_score, j.rule_reasons, j.source, j.verdict, j.verdict_why, j.verdict_code, j.fit_parts, j.reading, c.country AS company_country, c.location AS company_place, c.id AS company_id, c."key" AS company_key, c.name AS company, c.one_liner, c.batch, c.website, m.status AS mark,
               EXISTS (SELECT 1 FROM people p WHERE p.company_id = c.id AND p.email IS NOT NULL) AS has_contact
        FROM page JOIN jobs j ON j.id = page.id JOIN companies c ON c.id = j.company_id LEFT JOIN job_marks m ON m.job_id = j.id
        ORDER BY ${order}`,
@@ -246,6 +247,7 @@ export interface JobDetail extends JobRow {
   batch: string | null;
   company_location: string | null;
   company_country: string | null;
+  company_key: string;
   mark: JobMark | null;
   note: string | null;
   applied_at: string | null;
@@ -255,7 +257,7 @@ export function jobDetail(id: number): JobDetail | null {
   return (
     (db()
       .prepare(
-        `SELECT j.*, c.name AS company, c.one_liner, c.website, c.batch, c.location AS company_location, c.country AS company_country,
+        `SELECT j.*, c.name AS company, c.one_liner, c.website, c.batch, c.location AS company_location, c.country AS company_country, c."key" AS company_key,
                 m.status AS mark, m.note, m.applied_at
          FROM jobs j JOIN companies c ON c.id = j.company_id LEFT JOIN job_marks m ON m.job_id = j.id WHERE j.id = ?`,
       )

@@ -7,6 +7,7 @@
  */
 import * as impl from "@/lib/actions-impl";
 import * as ai from "@/lib/ai-settings";
+import * as companies from "@/lib/companies/actions";
 import { withUser } from "@/lib/session";
 import * as ws from "@/lib/workspace-actions";
 import * as freelance from "@/lib/freelance/actions";
@@ -648,4 +649,26 @@ export async function saveAnswerSettingsAction(page: number, ...args: Parameters
 
 export async function forgetPreviewsAction(page: number) {
   return onPage(page, () => freelance.forgetPreviewsAction());
+}
+
+// the company directory's buttons: in whichever workspace the page was drawn for
+
+export async function watchCompanyAction(page: number, key: string) {
+  return withUser(() => companies.watchCompanyAction(key), { workspace: "any", page: page ?? null });
+}
+
+export async function unwatchCompanyAction(page: number, key: string) {
+  return withUser(() => companies.unwatchCompanyAction(key), { workspace: "any", page: page ?? null });
+}
+
+export async function addWatchListAction(page: number, ...args: Parameters<typeof companies.addWatchListAction>) {
+  return withUser(() => companies.addWatchListAction(...args), { workspace: "any", page: page ?? null });
+}
+
+export async function removeWatchListAction(page: number, id: number) {
+  return withUser(() => companies.removeWatchListAction(id), { workspace: "any", page: page ?? null });
+}
+
+export async function markCompanyNewsSeenAction(page: number) {
+  return withUser(() => companies.markCompanyNewsSeenAction(), { workspace: "any", page: page ?? null });
 }

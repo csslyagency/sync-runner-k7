@@ -10,8 +10,11 @@ import { drawSince, newestSeq, pourIn, preparePool, tidyPool, type Delivery, typ
 import { prepareFound, type Prepared } from "./prepare";
 import { askOf, collectingFor, forSomebody, type Asking } from "../relevance/asking";
 import { workSeekers } from "../relevance/everybody";
+import { noteClients } from "../companies/build";
+import { gatherNews } from "../companies/watch";
+import { seekerOf } from "./match";
 import { integratedSources, type SourceInfo } from "./sources";
-import { takePrepared, type Taken } from "./store";
+import { takePrepared, whoIsLooking, type Taken } from "./store";
 
 /**
  * The scheduled freelance pass (scripts/freelance-pass.ts), in two halves that don't wait for each
@@ -139,6 +142,8 @@ async function give(w: Space, d: Delivery, now: () => number): Promise<{ taken: 
     }
   }
   const taken = await steady(() => runAs(tenant, () => takePrepared([...d.items, ...own], { at: now(), closed: d.closed })), lost);
+  // what's new at the companies this workspace watches (lib/companies/watch.ts); its listings are in either way
+  await steady(() => runAs(tenant, () => gatherNews(seekerOf(whoIsLooking()).where.home)), lost).catch(() => 0);
   return { taken, note };
 }
 
@@ -237,6 +242,11 @@ export async function freelancePass({ log = () => {}, budgetMs = 10 * 60_000, tr
       const t = new Date(now()).toISOString();
       setAppSettings(reads.map((x) => [`freelance_read:${x.source}`, t])); // what the previous version goes by, should it come back
       log(`Freelance: pool: ${r.listings.added} new, ${r.listings.changed} changed, ${r.listings.closed} taken down, of ${r.listings.read} read`);
+      try {
+        noteClients(reads.flatMap((x) => x.found), now()); // who takes contractors, freelancers or agencies from abroad
+      } catch (err) {
+        log(`Freelance: company directory not updated this time (${faultCode(err)})`);
+      }
     }
 
     // -------------------------------------------------- 2. pool → workspaces

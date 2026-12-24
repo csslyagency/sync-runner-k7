@@ -1,6 +1,7 @@
 import Database from "libsql";
 import fs from "node:fs";
 import path from "node:path";
+import { WATCH_SCHEMA } from "./companies/watch-schema";
 import { currentTenant, multiUser, NoTenantError, readsThisRender, type Tenant } from "./tenant";
 
 // Turso rewrites unquoted keyword-like column names in CREATE TABLE to capitals (key → KEY),
@@ -122,7 +123,7 @@ CREATE INDEX IF NOT EXISTS idx_drafts_status ON drafts(status);
 type Conn = InstanceType<typeof Database>;
 
 // Bump when migrate() gains a step: hosted databases run it once, then skip the checks.
-const SCHEMA_VERSION = "20";
+const SCHEMA_VERSION = "21";
 type GlobalWithDb = typeof globalThis & {
   __founderlineDb?: Conn;
   __founderlineSyncedAt?: number;
@@ -320,6 +321,8 @@ function migrate(conn: Conn) {
   // came of comparing it with you: fits, to check, or left out, why, and the parts of its fit (lib/relevance)
   addColumns(conn, "jobs", { reading: "TEXT", reading_v: "INTEGER", verdict: "TEXT", verdict_why: "TEXT", verdict_code: "TEXT", fit_parts: "TEXT" }, cols("jobs"));
   conn.exec("CREATE INDEX IF NOT EXISTS idx_jobs_verdict ON jobs(closed_at, verdict, verdict_code, rule_score, posted_at, created_at, company_id, title)");
+  // companies and lists you watch in the company directory, and the news about them (lib/companies/watch.ts)
+  for (const sql of WATCH_SCHEMA) conn.exec(sql);
   // a running job stamps this every minute, so one whose server died is noticed in minutes (lib/runner.ts)
   if (!cols("runs").has("beat_at")) conn.exec("ALTER TABLE runs ADD COLUMN beat_at TEXT");
   conn.exec(`INSERT INTO settings ("key", value) VALUES ('schema_version', '${SCHEMA_VERSION}') ON CONFLICT("key") DO UPDATE SET value = excluded.value`);
