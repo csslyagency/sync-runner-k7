@@ -127,6 +127,10 @@ test("a permanent job that takes people abroad as contractors only isn't employm
   // employed abroad too, or at an office at home: nothing to ask
   assert.equal(see({ ...abroad, text: `Work from anywhere in the world. We employ people in 30 countries through an employer of record, a few international contractors too. Full-time employment.${BUILDS}` }).why.some((w) => /join as contractors/.test(w)), false);
   assert.equal(see({ title: "Software Engineer", location: "Bengaluru, India", text: `Permanent role in our office. We also work with international contractors.${BUILDS}` }).verdict, "fit");
+  for (const eor of ["an Employer of Record", "an employer of record", "an Employer-of-Record", "our EOR", "Deel"]) {
+    const both = see({ ...abroad, text: `Work from anywhere in the world. We hire contractors worldwide and employees through ${eor}.${BUILDS}` });
+    assert.deepEqual([both.verdict, readPost({ title: "Software Engineer", location: "Worldwide", text: `We hire contractors worldwide and employees through ${eor}.` }).open.tags.includes("eor")], ["fit", true], eor);
+  }
 });
 
 // kinds of titles the fresh sample of 24 December showed to be misread

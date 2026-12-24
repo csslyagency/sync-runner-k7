@@ -41,7 +41,7 @@ test("countries it can't take people from: out for them, and no yes for anybody 
   const refusals = [
     "Not open to candidates from India.", "We currently cannot hire in India.", "We are not able to hire in India at this time.", "We're unable to hire people in India.", "This role is not available in India.", "We can't hire contractors in India or Pakistan.",
     "Unfortunately, we do not accept applications from India.", "Applicants from India will not be considered.", "Candidates based in India are not eligible.", "Residents of India cannot apply.",
-    "We cannot hire contractors located in the following countries: India, Pakistan, Cuba.", "We hire anywhere in the world except India.", "Work from anywhere in the world (excluding India and China).",
+    "We cannot hire contractors located in the following countries: India, Pakistan, Cuba.", "We're not able to hire in countries such as India and Pakistan.", "We hire anywhere in the world except India.", "Work from anywhere in the world (excluding India and China).",
   ];
   for (const t of refusals) {
     const mine = can(t, IN);
@@ -71,6 +71,10 @@ test("a no about something else takes nothing away", () => {
     ["We don't care where you live, we hire globally.", IN, "yes"],
     ["No matter where you are, we hire worldwide.", IN, "yes"],
     ["This role is not eligible for sponsorship in the United States.", US, "check"],
+    ["We are not considering candidates in the United States who require sponsorship.", US, "check"],
+    ["Contractors in the United States are not eligible for benefits.", US, "check"],
+    ["Work from anywhere in the world. Private health insurance for everyone except US employees.", US, "yes"],
+    ["Contractors in India are not eligible for this role.", IN, "no"],
   ] as const) {
     const d = can(t, me);
     assert.equal(d.can, want, `${t} → ${JSON.stringify(d)}`);
@@ -117,7 +121,9 @@ test("“act on the ones that don't say”: only the silent ones, never one that
   const torn = see("We cannot hire in India right now.", me, "Remote, India");
   assert.equal(torn.verdict, "review");
   assert.equal(see("We cannot hire in India right now.", me).verdict, "out");
+  assert.equal(see("We cannot hire in Russia right now.", me).verdict, "fit", "nothing against somebody in India");
   const nowhere = someone({ wishes: { places: [] }, prefs: { unsure: true } });
+  assert.equal(see("We cannot hire in Russia right now.", nowhere).verdict, "review", "it may be against them");
   assert.deepEqual([see("", nowhere).verdict, see("Candidates must be based in Germany.", nowhere).verdict], ["fit", "review"]);
 });
 

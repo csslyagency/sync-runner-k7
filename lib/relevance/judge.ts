@@ -177,11 +177,11 @@ export function judge(c: Candidate, me: Seeker, extra: Extra = {}, at = Date.now
   else if (s.can === "check") ask(s.code, s.why);
   const o = openFor(r.open, me.where);
   /** nothing in it says who may take it, and nothing speaks against anybody */
-  const silent = r.open.mode === "remote" && !r.open.only.length && !r.open.except.length && !r.open.permit && !r.open.town && !r.open.doubt;
+  const silent = r.open.mode === "remote" && !r.open.only.length && !r.open.permit && !r.open.town && !r.open.doubt;
   if (o.can === "no") for (const w of o.why) out(o.code, w);
   else if (o.can === "check" && !(me.unsure && silent)) for (const w of o.why) ask(o.code, w);
   // a permanent job is taken from where somebody lives: until they've said where that is, only "anywhere" answers it
-  else if (o.can === "yes" && me.mode === null && !r.open.anywhere && !me.where.home.length && !me.where.allowed.length && !(me.unsure && silent)) ask("unsaid", "You haven't said where you live, so ColdDoor can't tell whether it's open to you. Say it in Preferences.");
+  else if (o.can === "yes" && me.mode === null && !r.open.anywhere && !me.where.home.length && !me.where.allowed.length && !(me.unsure && silent && !r.open.except.length)) ask("unsaid", "You haven't said where you live, so ColdDoor can't tell whether it's open to you. Say it in Preferences.");
 
   // ---- how they want to work
   // "Full-time. Outside the US you'd join as an independent contractor": employment for its own country only

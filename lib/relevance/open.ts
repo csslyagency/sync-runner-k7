@@ -155,11 +155,15 @@ const ONLY_PEOPLE = /\b[Oo]nly ((?:[A-Z][\w.]+(?:, | and | or | & |\/)?){1,4}) ?
 /** "We can't hire in India", "not open to candidates from Russia". */
 const REFUSED = new RegExp(`\\b${NO}\\b([^.;:,|\\n!?()]{0,40}?)\\b(?:hir(?:e|ing)|employ(?:ing)?|engag(?:e|ing)|contract with|accept(?:ing)?|consider(?:ing)?|open|available|eligible|support(?:ed)?|work with|looking|recruit(?:ing)?|onboard)\\b([^.;:|\\n!?()]{0,60}?)\\b(?:in|from|within|of)(?: (?:the following|these|certain|some)(?: \\w+){0,2}:?)? ${TAIL}`, "giu");
 /** "Applicants from India will not be considered". */
-const TURNED_AWAY = new RegExp(`\\b(?:candidates|applicants|applications|residents|people|those|contractors|freelancers)\\b([^.;:|\\n!?()]{0,30}?)\\b(?:in|from|of) ([^.;:|\\n!?()]{2,80}?) (?:will |are |is |can)?${NO}\\b(?: be)?(?: \\w+){0,2}? (?:considered|accepted|eligible|able|apply|supported|hired|possible)\\b`, "giu");
+const TURNED_AWAY = new RegExp(`\\b(?:candidates|applicants|applications|residents|people|those|contractors|freelancers)\\b([^.;:|\\n!?()]{0,30}?)\\b(?:in|from|of) ([^.;:|\\n!?()]{2,80}?) (?:will |are |is |can)?${NO}\\b(?: be)?(?: \\w+){0,2}? (?:considered|accepted|eligible(?! for (?!th(?:is|e) |hir|employ|consider))|able to (?:apply|join|work)|apply|supported|hired|possible)\\b`, "giu");
 /** "Anywhere in the world except Iran", "Europe (excluding Germany)". */
 const BUT_FOR = new RegExp(`\\b(?:excluding|except(?: for)?|with the exception of|other than)((?: (?:candidates|applicants|residents|people|those))?(?: (?:in|from|of|based in|located in))?) ${TAIL}`, "giu");
+/** …when that's said of where the work may be done or who may apply, and not of the insurance. */
+const OF_PLACES = /\b(?:world\w*|global\w*|anywhere|countr(?:y|ies)|remote\w*|hir(?:e|ing)|candidates|applicants|open|locations?|regions?|europe\w*|eu|eea|emea|latam|apac|asia|americas?|states|located|based|resid\w*|liv(?:e|ing))\b(?![^]*\b(?:benefits?|insurance|holidays?|customers?|clients?|users?|ship\w*|sell\w*|offices?)\b)/i;
 /** What isn't about where somebody may be from, or is a no to a no: "can't hire outside", "can't wait to hire", "not sponsor visas in". */
-const ABOUT_ELSE = /\b(?:outside|without|unless|only|just|wait|hesitate|sponsor\w*|visas?|relocat\w*|authori\w*|permits?|agenc\w*|recruiters?|third|c2c|customers?|clients?|users?)\b|n(?:'|’)t\b|\bnot\b/i;
+const ABOUT_ELSE = /\b(?:outside|without|unless|only|just|wait|hesitate|sponsor\w*|visas?|relocat\w*|authori\w*|permits?|agenc\w*|recruiters?|third|c2c|customers?|clients?|users?|benefits?|bonus\w*|equity|insurance|overtime|holidays?|pto|leave|pay\w*|tax\w*)\b|n(?:'|’)t\b|\bnot\b/i;
+/** "…candidates in the UK who require sponsorship": some of them, not the country. */
+const SOME_OF_THEM = /\b(?:who|that|without|requir\w*|need\w*|sponsor\w*|visas?|authori\w*)\b/i;
 const SO_FAR = /\s*(?:,\s*)?\b(?:but|however|though|although|while|whereas|unless|because|due|as|at|for|since|so|we|you|with|where)\b.*$/isu;
 /**
  * The countries a listing says it can't take people from. Only whole countries or regions it names right there:
@@ -169,9 +173,10 @@ function leftOutIn(text: string): { countries: Country[]; said: string } | null 
   const countries = new Set<Country>();
   let said = "";
   const take = (raw: string, quote: string) => {
-    const list = raw.replace(SO_FAR, "").replace(/^\s*(?:\w+ ){0,3}?(?:countries|locations|regions|places)(?: (?:such as|like|including))?:? /i, "");
+    const list = raw.replace(/^\s*(?:\w+ ){0,3}?(?:countries|locations|regions|places)(?: (?:such as|like|including))?:? /i, "").replace(SO_FAR, "");
     const { named } = placesSaid(list);
-    if (!named.length || !new RegExp(`^\\W*(?:the )?${named[0].replace(/^the /i, "").replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}`, "iu").test(list)) return;
+    const first = list.toLowerCase().replace(/^\W*(?:the )?/, "");
+    if (SOME_OF_THEM.test(list) || !named.some((n) => first.startsWith(n.toLowerCase().replace(/^the /, "")))) return;
     const whole = named.filter(isCountryOrRegion).flatMap((n) => placesIn(n).countries);
     if (!whole.length) return;
     for (const c of whole) countries.add(c);
@@ -179,7 +184,7 @@ function leftOutIn(text: string): { countries: Country[]; said: string } | null 
   };
   for (const m of text.matchAll(REFUSED)) if (!ABOUT_ELSE.test(m[1]) && !ABOUT_ELSE.test(m[2]) && !denied(text.slice(Math.max(0, m.index - 40), m.index))) take(m[3], m[0]);
   for (const m of text.matchAll(TURNED_AWAY)) if (!ABOUT_ELSE.test(m[1]) && !ABOUT_ELSE.test(m[2])) take(m[2], m[0]);
-  for (const m of text.matchAll(BUT_FOR)) take(m[2], m[0]);
+  for (const m of text.matchAll(BUT_FOR)) if (OF_PLACES.test(text.slice(Math.max(0, m.index - 100), m.index).split(/[.;!?\n]/).at(-1)!)) take(m[2], m[0]);
   return countries.size ? { countries: [...countries], said } : null;
 }
 
@@ -382,7 +387,7 @@ const EACH_COUNTRY = /\b(?:the country|their country|your country|country (?:whe
 // ---------------------------------------------------------------- how it takes people abroad
 
 const EOR_NAMES = "Deel|Remote\\.com|Oyster(?:HR| HR)?|Papaya Global|Multiplier|Velocity Global|Globali[sz]ation Partners|G-P|Omnipresent|Rippling|Atlas HXM|Skuad|Rivermate|Lano|Pebl";
-const EOR = new RegExp(`\\b(?:employer[- ]of[- ]record|EOR)\\b|\\b(?:employ\\w*|hir\\w+|engag\\w+|contract\\w*|payroll|paid|onboard\\w*)\\b[^.;\\n]{0,50}\\b(?:through|via|using|with|by|on) (?:our (?:partner|provider),? )?(?:${EOR_NAMES})\\b`, "u");
+const EOR = new RegExp(`\\b(?:[Ee]mployers?[- ][Oo]f[- ][Rr]ecord|EMPLOYER OF RECORD|EOR)\\b|\\b(?:employ\\w*|hir\\w+|engag\\w+|contract\\w*|payroll|paid|onboard\\w*)\\b[^.;\\n]{0,50}\\b(?:through|via|using|with|by|on) (?:our (?:partner|provider),? )?(?:${EOR_NAMES})\\b`, "u");
 const ABROAD: [Tag, RegExp][] = [
   ["agency", /\b(?:(?:looking for|seeking|need|want|hire|hiring|partner with|open to|welcome) (?:\w+ ){0,5}?(?:agenc(?:y|ies)|dev(?:elopment)? shops?|studios?|(?:offshore|overseas|external|outsourced) (?:\w+ ){0,2}(?:teams?|partners?|compan(?:y|ies))|development partners?)|agencies (?:welcome|ok|are welcome|may apply|considered)|white[- ]label|sub-?contract\w*)\b/i],
   ["contractor", /\b(?:(?:international|global|overseas|foreign|offshore|worldwide|non-?US) (?:\w+ )?contractors?|contractors? (?:\w+ ){0,3}?(?:worldwide|globally|outside (?:of )?the U\.?S\.?|abroad|from any(?:where| country)|in other countries)|(?:outside|non) (?:of )?(?:the )?U\.?S\.? [^.;\n]{0,70}\bcontractors?|independent contractor (?:agreement|arrangement|basis|engagement)|b2b (?:contract|basis|agreement|cooperation))\b/i],
