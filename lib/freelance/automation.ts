@@ -18,7 +18,7 @@ import { readDue } from "./replies";
 import { freelanceDb } from "./schema";
 import { insertSend, type Send } from "./sends";
 import { getWorkSearch } from "./search";
-import { byPresentRules, getOpportunity, type Opportunity } from "./store";
+import { byPresentRules, comparedByPresentRules, getOpportunity, type Opportunity } from "./store";
 import { leftNote } from "../text-checks";
 import { noteWorkDay, today } from "./work-days";
 import { workFile } from "./work-file";
@@ -173,9 +173,9 @@ function goingOn(t: number, trial: boolean): number {
   ).n;
 }
 
-/** Listings good enough to write to: yours to take, fresh, and nothing written for them yet. Best first, then newest. */
+/** Listings good enough to write to: yours to take, fresh, and nothing written for them yet. Best first, then newest. None while they're still sorted by an older version's rules. */
 export function candidates(a: Automation, limit = 60, at = Date.now()): Opportunity[] {
-  byPresentRules(at);
+  if (!comparedByPresentRules()) return [];
   // until you've said where you work from, only a listing open to people anywhere is known to be open to you
   const placed = getWorkSearch().places.length > 0;
   const rows = freelanceDb()
@@ -349,6 +349,7 @@ async function writeAndPlan(r: Worked, a: Automation, allowed: (Box & { password
   }
   // sending by itself, or trying that out: only ones that could go by themselves are worth its day
   const strict = a.mode === "auto" || a.mode === "dryrun";
+  byPresentRules();
   const all = candidates(a);
   const list = strict ? all.filter((o) => !againstListing(o, a).length) : all;
   noteWorkDay({ fits: list.length ? 1 : 0 });

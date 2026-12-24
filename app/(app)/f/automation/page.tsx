@@ -118,13 +118,15 @@ export default async function AutomationPage() {
               </details>
             )}
           </div>
+        ) : v.comparing ? (
+          <p className="text-sm text-muted">Your listings are being compared by newer rules. What fits is here after the next look for work, usually within the hour; nothing is written before that.</p>
         ) : (
           <p className="text-sm text-muted">
-            Nothing at the moment. New listings come in all day; a lower match or a longer age lets more in, and{" "}
+            Nothing at the moment. New listings come in all day; a lower match or a longer age lets more in, and your{" "}
             <Link href={`${at}/searches`} className="font-medium text-brand-700 underline underline-offset-4">
-              What you look for
+              preferences
             </Link>{" "}
-            decides what matches.
+            decide what matches.
           </p>
         )}
       </Section>

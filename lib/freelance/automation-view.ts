@@ -4,7 +4,7 @@ import { currentTenant } from "../tenant";
 import { againstListing, allowedBox, candidates, waitingCounts, writtenToday } from "./automation";
 import { boxOf, chosenBy, mailboxChoice } from "./mailbox";
 import { writingGaps } from "./proposals";
-import type { Opportunity } from "./store";
+import { comparedByPresentRules, type Opportunity } from "./store";
 import { workDays, type WorkDay } from "./work-days";
 import { getAutomation, resting, type Automation, type Rest } from "./work-settings";
 
@@ -26,6 +26,8 @@ export interface AutomationView {
   unsure: number;
   /** listings good enough to write to now; `could`: those that could go by themselves */
   fits: { total: number; could: Opportunity[]; others: { o: Opportunity; why: string }[] };
+  /** after an update, until the next look for work has compared the listings again */
+  comparing: boolean;
   days: WorkDay[];
 }
 
@@ -49,6 +51,7 @@ export function automationView(): AutomationView {
     resting: resting(),
     written: writtenToday(),
     ...waitingCounts(),
+    comparing: !comparedByPresentRules(),
     fits: { total: fits.length, could: judged.filter((x) => !x.why).map((x) => x.o), others: judged.filter((x) => x.why) },
     days: workDays(14),
   };

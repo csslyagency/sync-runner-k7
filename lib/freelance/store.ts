@@ -333,6 +333,11 @@ export function byPresentRules(at = Date.now()): void {
   }
   putWorkSetting("match_rules", RULES);
 }
+/** Are its listings compared by the present rules? Until the next look for work has done that, a page says so instead of comparing thousands itself. */
+export const comparedByPresentRules = (): boolean => {
+  const c = conn();
+  return setting("match_rules") === RULES || !c.prepare("SELECT 1 FROM opportunities LIMIT 1").get();
+};
 /** Which rules this version compares by: planned proposals from before them are looked at again (lib/freelance/outbox.ts). */
 export const RULES_NOW = RULES;
 

@@ -472,6 +472,25 @@ test("by itself: a listing nobody knows is open to you, or that stopped being fo
     assert.equal(smtp.got.length, 0);
   }));
 
+test("after an update, looking at the Automation page compares nothing again; the scheduled turn does", () =>
+  at(con, async () => {
+    use("personal");
+    m.search.saveWorkSearch({ ...m.search.EMPTY_SEARCH, places: ["India"] });
+    const { automationView } = await import("../lib/freelance/automation-view");
+    const every = () => JSON.stringify(m.schema.freelanceDb().prepare("SELECT * FROM opportunities ORDER BY id").all());
+    post();
+    m.schema.putWorkSetting("match_rules", "2"); // sorted by the version before
+    const before = every();
+    const page = automationView();
+    assert.deepEqual([page.comparing, page.fits.total], [true, 0], "it says so, and offers nothing sorted by old rules");
+    assert.equal(every(), before, "a look changes nothing");
+    await m.pass.workPass({ gapMs: () => 0, fresh: [con.workspace!.id] });
+    assert.equal(automationView().comparing, true, "automation is off: nothing needs comparing for it");
+    auto({ mode: "draft" });
+    await m.pass.workPass({ gapMs: () => 0, fresh: [con.workspace!.id] });
+    assert.equal(automationView().comparing, false, "the turn did it, before choosing anything");
+  }));
+
 test("by itself: anything that isn't plain is left for you, with the reason", () =>
   at(con, async () => {
     use("personal");
