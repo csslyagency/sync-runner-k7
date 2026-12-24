@@ -56,6 +56,8 @@ test("each point keeps the words it was read from; silence says nothing", () => 
   assert.deepEqual([f.open, f.remote, f.fields.software], [5, 3, 4]);
   assert.deepEqual(signals.factsOf([says("Platform Engineer", "Kubernetes and Go.", "Remote")]).says, {}, "remote alone isn't worldwide");
   assert.equal(signals.factsOf([says("Engineer", "We are not a remote-first company.", "Oslo, Norway")]).says.remotefirst, undefined);
+  const odd = signals.factsOf([says("Engineer", "Work from anywhere in the world. TypeScript.", "Worldwide", { url: "javascript:alert(1)" }), says("Engineer", "TypeScript.", "Pune, India", { url: "data:text/html,x" })]);
+  assert.deepEqual([odd.says, odd.offices], [{}, []], "a listing whose address isn't a web address backs nothing");
   // open to anyone, but only with a right to work somewhere: not worldwide
   assert.equal(signals.factsOf([says("Engineer", "Remote, worldwide. Must be a US citizen. TypeScript.", "Worldwide")]).says.worldwide, undefined);
 });

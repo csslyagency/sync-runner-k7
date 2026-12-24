@@ -41,11 +41,11 @@ export interface Fact {
 /** The facts that decide, side by side; what the listing doesn't say says so. */
 export function FitFacts({ facts }: { facts: Fact[] }) {
   return (
-    <dl className="mt-3 grid grid-cols-2 gap-x-4 gap-y-2 border-t border-line pt-3 text-sm sm:gap-x-6 lg:grid-cols-3">
+    <dl className="fit-facts mt-3 grid grid-cols-2 gap-x-4 gap-y-2 border-t border-line pt-3 text-sm sm:gap-x-6 lg:grid-cols-3">
       {facts.map((f) => (
-        <div key={f.label} className="min-w-0">
-          <dt className="text-xs text-muted">{f.label}</dt>
-          <dd className="break-words text-ink/90">{f.value}</dd>
+        <div key={f.label}>
+          <dt>{f.label}</dt>
+          <dd>{f.value}</dd>
         </div>
       ))}
     </dl>
@@ -61,24 +61,23 @@ export function WhyFit({ score, parts, badges = [] }: { score: number | null; pa
   return (
     <details className="mt-3 text-sm">
       <summary className="cursor-pointer text-[13px] font-medium text-brand-700">Why {score} of 100</summary>
-      <ul className="mt-2 space-y-1.5">
-        {parts.filter((p) => p !== learned).map((p) => {
-          const most = Math.round((p.of / all) * 1000) / 10;
-          return (
-            <li key={p.id} className="grid grid-cols-[4.5rem_1fr] gap-x-3 sm:grid-cols-[4.5rem_9rem_1fr]">
-              <span className="tabular-nums text-muted">
-                <span className="font-medium text-ink">{Math.round(pointsOf(p, parts))}</span> of {Math.round(most)}
-              </span>
-              <span className="font-medium">{PARTS[p.id as Part].label}</span>
-              <span className="col-start-2 text-muted sm:col-start-3">{p.say}</span>
-            </li>
-          );
-        })}
+      <ul className="fit-why mt-2 space-y-1.5">
+        {parts.filter((p) => p !== learned).map((p) => (
+          <li key={p.id}>
+            <span>
+              <b>{Math.round(pointsOf(p, parts))}</b> of {Math.round((p.of / all) * 100)}
+            </span>
+            <b>{PARTS[p.id as Part].label}</b>
+            <span>{p.say}</span>
+          </li>
+        ))}
         {learned && (
-          <li className="grid grid-cols-[4.5rem_1fr] gap-x-3 sm:grid-cols-[4.5rem_9rem_1fr]">
-            <span className="font-medium tabular-nums">{learned.part > 0 ? `+${learned.part}` : `−${Math.abs(learned.part)}`}</span>
-            <span className="font-medium">Your own results</span>
-            <span className="col-start-2 text-muted sm:col-start-3">{learned.say}</span>
+          <li>
+            <span>
+              <b>{learned.part > 0 ? `+${learned.part}` : `−${Math.abs(learned.part)}`}</b>
+            </span>
+            <b>Your own results</b>
+            <span>{learned.say}</span>
           </li>
         )}
       </ul>

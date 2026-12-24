@@ -75,7 +75,8 @@ const clip = (s: string, n = 150): string => s.replace(/\s+/g, " ").trim().slice
 
 /** Everything a company's listings say, the latest listing first for each point. */
 export function factsOf(listings: CompanyListing[]): CompanyFacts {
-  const list = [...listings].sort((a, b) => Number(b.open) - Number(a.open) || b.on.localeCompare(a.on) || (b.postedAt ?? "").localeCompare(a.postedAt ?? ""));
+  // the address becomes a link on a page: only a web address is one
+  const list = listings.map((l) => (/^https?:\/\//i.test(l.url) ? l : { ...l, url: "" })).sort((a, b) => Number(b.open) - Number(a.open) || b.on.localeCompare(a.on) || (b.postedAt ?? "").localeCompare(a.postedAt ?? ""));
   const says: CompanyFacts["says"] = {};
   const say = (k: Signal, l: CompanyListing, quote: string) => {
     const q = clip(quote);
