@@ -97,6 +97,11 @@ test("a country its own location names and its text refuses: two answers, so you
   const d = openFor(o, IN);
   assert.equal(d.can, "check");
   assert.match(d.why[0], /listed for India, but the text says it can't take people there/);
+  const elsewhere = (text: string) => openFor(openOf({ title: "Software engineer", text: `${text}${WORK}`, location: "Remote, Asia" }), IN);
+  assert.equal(elsewhere("").can, "yes");
+  assert.equal(elsewhere("You must be based in Canada.").can, "check");
+  assert.match(elsewhere("You must be based in Canada.").why[0], /listed for India, but the text says “must be based in Canada”: ask before you apply/);
+  assert.equal(elsewhere("If you live in California, state law gives you some rights.").can, "yes", "a notice for some isn't a place to be");
 });
 
 const someone = (o: { location?: string; prefs?: Partial<OpportunityPrefs>; wishes?: Partial<JobWishes> } = {}) =>

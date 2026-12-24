@@ -453,6 +453,8 @@ export function openOf(p: OpenPost): OpenTo {
     const named = general ? both.filter((c) => !places.countries.includes(c)) : [];
     if (named.length) doubt = { in: named, say: "the countries it says it hires in leave it out" };
     if (must && both.length && both.length < own.countries.length) limit({ ...places, countries: both }, quote, 3);
+    // "Remote, Asia" above and "you must be based in Canada" below
+    if (must && !general && !both.length && known(places)) doubt ??= { in: own.countries, say: `the text says “${words(quote, 90)}”` };
   };
   for (const [i, re] of LIMITS.entries()) {
     const m = holds(re, head);
