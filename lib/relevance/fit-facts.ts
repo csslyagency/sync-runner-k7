@@ -92,7 +92,6 @@ export function viewOfWork(o: Opportunity, me: Seeker): FitView {
     why: o.canWhy,
     verdict,
     facts: [
-      { label: "The client is from", value: "Not known" },
       { label: "Kind of work", value: CLASS_LABEL[o.cls] },
       { label: "Pay", value: sayPay(o.facts.pay) ?? NOT_SAID },
       { label: "Open to", value: openWords(r.open) },

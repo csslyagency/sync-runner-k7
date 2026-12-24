@@ -113,12 +113,12 @@ export function OpportunityCard({ o, view, detailed = false }: { o: Opportunity;
           </div>
           <h3 className="mt-2 text-[16px] font-semibold leading-snug">{o.title}</h3>
           <p className="mt-0.5 text-sm text-muted">{[o.client, o.location].filter(Boolean).join(" · ")}</p>
-          {deal.length > 0 && <p className="mt-1 text-sm font-medium text-ink/90">{deal.join(" · ")}</p>}
+          {!detailed && deal.length > 0 && <p className="mt-1 text-sm font-medium text-ink/90">{deal.join(" · ")}</p>}
           {o.description && <p className="mt-2 line-clamp-3 text-sm text-ink/80">{o.description}</p>}
           <Badges list={view.badges} />
           <Verdict verdict={view.verdict} why={view.why} />
           <p className="mt-2 text-xs text-faint">
-            {o.kindSet ? o.belongs.why : o.reason} {o.scoreWhy.length && view.verdict !== "out" ? `Fit: ${o.scoreWhy.join("; ")}.` : ""}
+            {o.kindSet ? o.belongs.why : o.reason} {!detailed && o.scoreWhy.length && view.verdict !== "out" ? `Fit: ${o.scoreWhy.join("; ")}.` : ""}
             {o.missing.length > 0 && ` Asks for, and not in your profile: ${o.missing.join(", ")}.`}
           </p>
           {detailed && <FitFacts facts={view.facts} />}

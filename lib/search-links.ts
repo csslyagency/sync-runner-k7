@@ -1,5 +1,5 @@
 import { countryName } from "./places";
-import { HIRING_PHRASES, onceEach, PROJECT_PRESETS, WORK_PHRASES } from "./roles";
+import { HIRING_PHRASES, onceEach, projectWords, WORK_PHRASES } from "./roles";
 import type { WorkspaceMode } from "./workspace-types";
 
 /**
@@ -74,13 +74,9 @@ export function roleLinks(role: string, o: LinkOptions): RoleLinks {
   return { role, links };
 }
 
-/** What a project preset is searched by: a client's words for it, not a job title. */
-const PROJECT_WORDS: Record<string, string> = { "paid-project": "paid project developer", mvp: "build an MVP", "website-saas": "website developer needed", chatbot: "AI chatbot developer", "ai-automation": "AI automation", dashboard: "dashboard developer", "app-development": "app developer needed", subcontracting: "agency subcontractor" };
-export const projectSearch = (id: string): string => PROJECT_WORDS[id] ?? PROJECT_PRESETS.find((p) => p.id === id)?.titles[0] ?? id;
-
 /** Every role and project looked for, with its links; near-same titles once ("SDE 1" and "Software engineer 1"). */
 export function allLinks(roles: string[], projects: string[], o: LinkOptions, most = 10): RoleLinks[] {
-  return onceEach([...roles, ...projects.map(projectSearch)])
+  return onceEach([...roles, ...projects.map(projectWords)])
     .slice(0, most)
     .map((r) => roleLinks(r, o));
 }

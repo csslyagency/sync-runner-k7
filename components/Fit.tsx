@@ -41,7 +41,7 @@ export interface Fact {
 /** The facts that decide, side by side; what the listing doesn't say says so. */
 export function FitFacts({ facts }: { facts: Fact[] }) {
   return (
-    <dl className="mt-3 grid grid-cols-1 gap-x-6 gap-y-2 border-t border-line pt-3 text-sm sm:grid-cols-2 lg:grid-cols-3">
+    <dl className="mt-3 grid grid-cols-2 gap-x-4 gap-y-2 border-t border-line pt-3 text-sm sm:gap-x-6 lg:grid-cols-3">
       {facts.map((f) => (
         <div key={f.label} className="min-w-0">
           <dt className="text-xs text-muted">{f.label}</dt>

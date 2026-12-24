@@ -53,6 +53,10 @@ export const PROJECT_PRESETS: (Preset & { re: RegExp })[] = [
   { id: "subcontracting", label: "Agency and subcontracting", titles: ["subcontractor", "development partner"], re: /\bsub-?contract(ors?|ing)?\b|\bwhite[- ]label\b|\boverflow (work|projects?)\b|\boutsourc\w+\b|\b(development|agency|delivery|tech(nology|nical)?) partners?\b/i },
 ];
 
+/** What a project is searched by: a client's words for it, not a job title. */
+const PROJECT_WORDS: Record<string, string> = { "paid-project": "paid project developer", mvp: "build an MVP", "website-saas": "website developer needed", chatbot: "AI chatbot developer", "ai-automation": "AI automation", dashboard: "dashboard developer", "app-development": "app developer needed", subcontracting: "agency subcontractor" };
+export const projectWords = (id: string): string => PROJECT_WORDS[id] ?? PROJECT_PRESETS.find((p) => p.id === id)?.titles[0] ?? id;
+
 export const ALL_PRESETS: Preset[] = [...ROLE_PRESETS, ...OTHER_ROLE_PRESETS, ...PROJECT_PRESETS];
 export const presetById = (id: string): Preset | undefined => ALL_PRESETS.find((p) => p.id === id);
 export const tidyPresets = (xs: unknown): string[] => (Array.isArray(xs) ? ALL_PRESETS.filter((p) => xs.includes(p.id)).map((p) => p.id) : []);
