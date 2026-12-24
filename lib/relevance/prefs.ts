@@ -20,6 +20,9 @@ export type Hq = keyof typeof HQ;
 export const RELOCATE = { no: "No, I stay where I am", sponsored: "Yes, when they help with the visa", ask: "Yes, show me also when a post doesn't mention a visa" } as const;
 export type Relocate = keyof typeof RELOCATE;
 
+/** Where they are kept, among an account's settings. */
+export const PREFS_KEY = "opportunity_prefs";
+
 export interface OpportunityPrefs {
   /** how close a listing's work must be to yours */
   mode: MatchMode;

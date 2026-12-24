@@ -1,6 +1,7 @@
 import { db, now, parseJson } from "./db";
 import { pipelinePrefs } from "./pipeline";
-import { getSettings, putSetting, setting } from "./settings";
+import { PREFS_KEY, prefsOf } from "./relevance/prefs";
+import { getSettings, setting } from "./settings";
 import type { RunLogger } from "./runner";
 import type { JobRow } from "./types";
 
@@ -128,58 +129,91 @@ export function staleReason(j: JobDates, kind: "first" | "followup" = "first"): 
   return null;
 }
 
+/** SQL: does the company hire for your kind of work, by the roles it lists? "yes" when one is for you, however old; "no" when none is; "unsaid" when it lists none. */
+export const hiresYouSql = (id: string): string =>
+  `CASE WHEN NOT EXISTS (SELECT 1 FROM jobs o WHERE o.company_id = ${id} AND o.closed_at IS NULL) THEN 'unsaid' WHEN EXISTS (SELECT 1 FROM jobs o WHERE o.company_id = ${id} AND o.closed_at IS NULL AND ${mayActSql("o")}) THEN 'yes' ELSE 'no' END`;
+
+type Unread = Pick<JobRow, "verdict" | "verdict_why"> & { job_id: number | null; hires_you: string; mark: string | null };
+/**
+ * Why a first email can't go out on ColdDoor's own yes, or null when it can: its role isn't for you, isn't sure to
+ * be, or wasn't compared yet; or it names no role, and what the company lists doesn't show that it hires you
+ * (`unsure`: you said you want those that don't say).
+ */
+export function whyNotUnread(r: Unread, unsure = prefsOf(parseJson<unknown>(setting(PREFS_KEY), {})).unsure): string | null {
+  if (r.job_id === null) return r.hires_you === "yes" || (r.hires_you === "unsaid" && unsure) ? null : r.hires_you === "no" ? "none of the roles it lists is for you by your preferences" : "it lists no role, so nothing says whom it hires or from where";
+  if (mayAct(r)) return null;
+  return r.verdict === "out" ? `the role isn't for you by your preferences (${whyOut(r)})` : whyOut(r) ? `check first: ${whyOut(r)}` : "the role hasn't been compared with your preferences yet";
+}
+
+/** SQL, for a drafts table called d: its role is compared, or you approved it, or it has none. One that isn't compared yet waits its turn. */
+export const comparedSql = `NOT (d.kind = 'first' AND COALESCE(d.approved_by, '') <> 'you' AND EXISTS (SELECT 1 FROM jobs v WHERE v.id = d.job_id AND v.verdict IS NULL AND v.closed_at IS NULL))`;
+
 export const HELD_PREFIX = "Held back before sending:";
-const CHECKED = "fit_checked";
+
+interface Waiting extends JobDates, Unread {
+  id: number;
+  kind: "first" | "followup";
+  status: string;
+  provider: string | null;
+  provider_ref: string | null;
+  message_id: string | null;
+  sent_at: string | null;
+  approved_by: string | null;
+  company: string;
+}
+/**
+ * The approved and planned emails that shouldn't go out as things stand, each with why. One you
+ * approved goes unless its role is closed, old or not for you, and when you approve it again after it was
+ * held back, it goes: you looked. One ColdDoor approved has to pass today what let it approve it then.
+ * `later`: only its role isn't compared yet, so it waits and isn't given back.
+ */
+function notNow(): { r: Waiting; why: string; later: boolean }[] {
+  const rows = db()
+    .prepare(
+      `SELECT d.id, d.kind, d.status, d.provider, d.provider_ref, d.message_id, d.sent_at, d.job_id, d.approved_by, j.source, j.posted_at, j.created_at, j.closed_at, j.rule_score, j.verdict, j.verdict_why, m.status AS mark,
+              CASE WHEN d.job_id IS NULL AND d.kind = 'first' THEN ${hiresYouSql("d.company_id")} ELSE '' END AS hires_you, c.name AS company
+       FROM drafts d JOIN companies c ON c.id = d.company_id LEFT JOIN jobs j ON j.id = d.job_id LEFT JOIN job_marks m ON m.job_id = d.job_id
+       WHERE d.status IN ('approved', 'scheduled') AND COALESCE(d.error, '') NOT LIKE ? AND NOT (COALESCE(d.approved_by, '') = 'you' AND d.held_at IS NOT NULL)`,
+    )
+    .all(`${HELD_PREFIX}%`) as Waiting[];
+  return rows.flatMap((r) => {
+    const stale = r.job_id === null ? null : staleReason(r, r.kind);
+    if (stale) return [{ r, why: stale, later: false }];
+    if (r.kind !== "first" || r.approved_by === "you") return [];
+    const why = whyNotUnread(r);
+    return why ? [{ r, why, later: r.job_id !== null && !r.verdict }] : [];
+  });
+}
+
+/** Planned emails waiting at Brevo that shouldn't go out: only Brevo can give them back (lib/mailer.ts asks). */
+export const staleAtBrevo = (): Pick<Waiting, "id" | "provider_ref" | "message_id" | "company">[] => notNow().filter(({ r }) => r.status === "scheduled" && r.provider === "brevo").map(({ r }) => r);
 
 /**
- * Just before sending: approved and planned emails whose role has gone old or closed don't go
- * out. A first email goes back to To review with the reason; a follow-up is skipped. Ones waiting
- * at Google are then cancelled there by the sync (lib/gas.ts), except any due within 15 minutes,
- * which may already be on their way. A first email you approve again after it was held back is
- * left alone: you checked the role.
+ * Just before sending: what shouldn't go out as things stand doesn't. A first email goes back to To review
+ * with the reason; a follow-up is skipped; one whose role isn't compared yet waits as approved. Ones waiting
+ * at Google are then cancelled there by the sync (lib/gas.ts), except any due within 15 minutes, which may
+ * already be on their way. `back`: what Brevo has given back.
  */
-export function holdStaleEmails(log: RunLogger = () => {}): number {
+export function holdStaleEmails(log: RunLogger = () => {}, back: ReadonlySet<number> = new Set()): number {
   const conn = db();
   const soon = new Date(Date.now() + 15 * 60_000).toISOString();
-  const rows = conn
-    .prepare(
-      `SELECT d.id, d.kind, d.status, d.provider, d.provider_ref, d.sent_at, j.source, j.posted_at, j.created_at, j.closed_at, j.rule_score, j.verdict, j.verdict_why, m.status AS mark, c.name AS company
-       FROM drafts d JOIN jobs j ON j.id = d.job_id JOIN companies c ON c.id = d.company_id LEFT JOIN job_marks m ON m.job_id = d.job_id
-       WHERE d.status IN ('approved', 'scheduled') AND COALESCE(d.error, '') NOT LIKE ?`,
-    )
-    .all(`${HELD_PREFIX}%`) as (JobDates & {
-    id: number;
-    kind: "first" | "followup";
-    status: string;
-    provider: string | null;
-    provider_ref: string | null;
-    sent_at: string | null;
-    mark: string | null;
-    company: string;
-  })[];
   let held = 0;
-  // once, when roles began to be checked for being yours and open to you: a first email from before then about one
-  // that's to be checked first comes back too (since then such ones aren't approved by themselves, lib/drafts.ts)
-  const once = setting(CHECKED) !== "1";
-  if (once && rows.every((r) => r.verdict)) putSetting(CHECKED, "1");
-  for (const r of rows) {
-    const why = staleReason(r, r.kind) ?? (once && r.kind === "first" && r.verdict === "review" && !mayAct(r) ? `check first: ${whyOut(r)}` : null);
-    if (!why) continue;
-    if (r.status === "scheduled" && r.provider === "brevo") continue; // waiting at Brevo: only Brevo can take it back
+  const set = (id: number, to: string, error: string | null, at: string | null = null) =>
+    conn
+      .prepare(
+        `UPDATE drafts SET status = ?, sent_at = NULL, provider_ref = NULL, message_id = NULL, error = COALESCE(?, error), held_at = COALESCE(?, held_at), updated_at = ? WHERE id = ? AND status IN ('approved','scheduled')`,
+      )
+      .run(to, error, at, now(), id).changes > 0;
+  for (const { r, why, later } of notNow()) {
+    if (r.status === "scheduled" && r.provider === "brevo" && !back.has(r.id)) continue;
     if (r.status === "scheduled" && r.provider_ref === "gas" && (r.sent_at ?? "") <= soon) continue; // Google may be sending it now
-    const changed =
-      r.kind === "followup"
-        ? conn
-            .prepare("UPDATE drafts SET status = 'skipped', sent_at = NULL, provider_ref = NULL, message_id = NULL, error = ?, updated_at = ? WHERE id = ? AND status IN ('approved','scheduled')")
-            .run(`Not sent: ${why}.`, now(), r.id).changes
-        : conn
-            .prepare("UPDATE drafts SET status = 'draft', sent_at = NULL, provider_ref = NULL, message_id = NULL, error = ?, updated_at = ? WHERE id = ? AND status IN ('approved','scheduled')")
-            .run(`${HELD_PREFIX} ${why}. Check it's still open, then approve it again, or rewrite it.`, now(), r.id).changes;
-    if (changed) {
+    if (later) {
+      if (r.status === "scheduled" && set(r.id, "approved", null)) log(`  ${r.company}: waits until its role is compared with your preferences`);
+    } else if (r.kind === "followup" ? set(r.id, "skipped", `Not sent: ${why}.`) : set(r.id, "draft", `${HELD_PREFIX} ${why}. ${r.job_id === null ? "Look at the company" : "Check it's still open"}, then approve it again, or rewrite it.`, now())) {
       held++;
       log(`  ${r.company}: ${r.kind === "followup" ? "follow-up skipped" : "held back"} (${why})`);
     }
   }
-  if (held) log(`${held} email${held === 1 ? "" : "s"} about old or closed roles held back`);
+  if (held) log(`${held} email${held === 1 ? "" : "s"} about roles that are old, closed or not sure to be yours held back`);
   return held;
 }

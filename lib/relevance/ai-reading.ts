@@ -2,9 +2,10 @@ import crypto from "node:crypto";
 import { z } from "zod";
 import { countryCode, countryName, placesIn, type Country } from "../places";
 import { JOB_TYPES, type JobType } from "../wishes";
-import { AREAS, FIELDS, isField, type Area, type Field } from "./fields";
+import { AREAS, FIELDS, isField, speaksOf, type Area, type Field } from "./fields";
 import type { OpenTo, Tag } from "./open";
 import type { Reading } from "./read";
+import { refuses } from "./refusal";
 
 /**
  * What the AI made of a listing the rules couldn't place, and only what holds up: every point it makes
@@ -95,18 +96,20 @@ export function holdsUp(a: ListingAnswer, p: Unclear, model: string, at = new Da
   const out: AiReading = { v: AI_READING, of: printOf(p), model, at: at.toISOString(), sure: Math.max(0, Math.min(1, a.confidence)) };
   if (out.sure < LEAST) return out; // it isn't sure itself: nothing of it counts
 
-  const work = inIt(a.work_quote) ?? a.does.map(inIt).find(Boolean) ?? null;
-  if (isField(a.field) && work) {
-    out.field = a.field;
-    out.areas = a.field === "software" ? a.areas.slice(0, 2) : [];
-    out.work = work;
+  // words that are there, and that speak of that profession's work: "we're growing fast" shows nothing
+  const { field } = a;
+  if (isField(field)) {
+    const work = [a.work_quote, ...a.does].map(inIt).find((q) => q !== null && speaksOf(q, field));
+    if (work) (out.field = field), (out.areas = field === "software" ? a.areas.slice(0, 2) : []), (out.work = work);
   }
   const kind = inIt(a.employment_quote);
   if (a.employment !== "unknown" && Object.hasOwn(JOB_TYPES, a.employment) && kind && KIND_WORDS[a.employment].test(kind)) out.kinds = [a.employment];
 
   const open = inIt(a.open_quote);
-  if (open && a.open_to === "anywhere" && FREE_WORDS.test(open) && !ABOUT_OTHERS.test(open)) (out.anywhere = true), (out.open = open);
-  else if (open && a.open_to === "some_places") {
+  // about the person and not the customers, and a yes: "we can't hire in India" names a place too
+  const theirs = open && !ABOUT_OTHERS.test(open) && !refuses(open);
+  if (theirs && a.open_to === "anywhere" && FREE_WORDS.test(open)) (out.anywhere = true), (out.open = open);
+  else if (theirs && a.open_to === "some_places") {
     // the places have to be in the quoted words, by the names the rules know or the ones the AI read there
     const named = [...new Set([...placesIn(open).countries, ...a.places.filter((n) => n.length > 2 && flat(open).includes(flat(n))).map((n) => countryCode(n)).filter((c): c is Country => c !== null)])];
     if (named.length && named.length <= 60) (out.only = named), (out.open = open);

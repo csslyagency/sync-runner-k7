@@ -348,7 +348,7 @@ export async function updateDraftAction(
   const changed = conn
     .prepare(
       `UPDATE drafts SET subject = COALESCE(?, subject), body = COALESCE(?, body), to_email = COALESCE(?, to_email),
-       to_name = COALESCE(?, to_name), error = NULL, updated_at = ? WHERE id = ? AND status IN ('draft','approved','failed','skipped')`,
+       to_name = COALESCE(?, to_name), error = NULL, approved_by = CASE WHEN status = 'approved' THEN 'you' ELSE approved_by END, updated_at = ? WHERE id = ? AND status IN ('draft','approved','failed','skipped')`,
     )
     .run(patch.subject ?? null, patch.body ?? null, patch.to_email?.trim().toLowerCase() ?? null, patch.to_name ?? null, now(), id).changes;
   if (!changed) throw new Told("It's just being planned or sent, so it wasn't changed. Cancel it first to edit it.");

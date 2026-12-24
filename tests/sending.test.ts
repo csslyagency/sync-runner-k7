@@ -347,24 +347,131 @@ test("a draft you asked for about a role to check first waits for your yes, with
     assert.equal(mailer.approveDrafts([id]), 1, "your own yes is enough");
   }));
 
-test("emails planned before roles were checked: ones that aren't for you come back, ones to check too, once, and nothing is deleted", () =>
+const about = (verdict: "fit" | "review" | "out" | null, o: Partial<DraftRow> = {}): number => {
+  const co = company({ verdict, ...(verdict === "out" ? { score: -1 } : {}) });
+  why(co.id, verdict === "out" ? ["Only open to people in US."] : verdict === "review" ? ["It's an internship."] : []);
+  return draft({ company_id: co.id, person_id: co.person, to_email: co.email, status: "approved", sent_at: null, provider: null, ...o });
+};
+const hold = async () => (await import("../lib/freshness")).holdStaleEmails();
+/** What became of comparing its role again: the listing changed, or what they look for did. */
+const becomes = (id: number, verdict: "fit" | "review" | "out" | null) => db().prepare("UPDATE jobs SET verdict = ?, rule_score = ?, verdict_why = ? WHERE id = ?").run(verdict, verdict === "out" ? -1 : 80, JSON.stringify(verdict === "review" ? ["It doesn't say who may apply."] : []), row(id).job_id);
+
+test("emails approved before roles were checked: ones that aren't for you come back, ones to check too, and nothing is deleted", () =>
   runAs(me, async () => {
-    const { holdStaleEmails } = await import("../lib/freshness");
-    settings.deleteSetting("fit_checked");
-    const make = (verdict: "fit" | "review" | "out") => { const co = company({ verdict, ...(verdict === "out" ? { score: -1 } : {}) }); why(co.id, verdict === "out" ? ["Only open to people in US."] : verdict === "review" ? ["It's an internship."] : []); return draft({ company_id: co.id, person_id: co.person, to_email: co.email, status: "approved", sent_at: null, provider: null }); };
-    const [fit, review, out] = [make("fit"), make("review"), make("out")];
-    assert.equal(holdStaleEmails(), 2);
+    const [fit, review, out] = [about("fit"), about("review"), about("out")];
+    assert.equal(await hold(), 2);
     assert.deepEqual([fit, review, out].map((id) => row(id).status), ["approved", "draft", "draft"]);
     assert.match(row(out).error ?? "", /isn't for you by your preferences \(Only open to people in US\)/);
     assert.match(row(review).error ?? "", /check first: It's an internship/);
     assert.equal(row(review).body, BODY);
     // you looked, and approve it: it isn't taken back again
     mailer.approveDrafts([review]);
-    assert.equal(holdStaleEmails(), 0);
-    // from then on a role to check isn't approved by itself, so one that is was your doing
-    const later = make("review");
-    assert.equal(holdStaleEmails(), 0);
-    assert.equal(row(later).status, "approved");
+    assert.equal(await hold(), 0);
+    // one to check that you approve yourself goes at once
+    const mine = about("review", { status: "draft" });
+    mailer.approveDrafts([mine]);
+    assert.equal(await hold(), 0);
+    assert.deepEqual([row(mine).status, row(mine).approved_by], ["approved", "you"]);
+  }));
+
+test("what ColdDoor approved itself has to pass again before it goes; what you approved again stays approved, however often it's planned", () =>
+  runAs(me, async () => {
+    const id = about("fit", { status: "draft", generated_by: "gemini:test" });
+    assert.deepEqual(await drafts.autoApprove([id], () => {}), [id]);
+    assert.equal(row(id).approved_by, "auto");
+    assert.equal(await hold(), 0);
+    becomes(id, "review");
+    assert.equal(await hold(), 1);
+    assert.match(row(id).error ?? "", /^Held back before sending: check first: It doesn't say who may apply/);
+    assert.ok(row(id).held_at);
+    assert.deepEqual(await drafts.autoApprove([id], () => {}), [], "it doesn't approve that one again");
+    // your yes, and planning wipes the note: it's still your yes
+    mailer.approveDrafts([id]);
+    await mailer.scheduleApproved(() => {});
+    assert.deepEqual([row(id).status, row(id).error], ["scheduled", null]);
+    assert.equal(await hold(), 0);
+    await mailer.scheduleApproved(() => {});
+    assert.equal(row(id).status, "scheduled");
+    // an old role you approved again after it was held back
+    const old = about("fit");
+    db().prepare("UPDATE jobs SET posted_at = ? WHERE id = ?").run(iso(Date.now() - 90 * DAY), row(old).job_id);
+    assert.equal(await hold(), 1);
+    mailer.approveDrafts([old]);
+    await mailer.scheduleApproved(() => {});
+    assert.equal(await hold(), 0);
+    assert.equal(row(old).status, "scheduled");
+  }));
+
+test("a role that isn't compared yet: ColdDoor's own approval waits for it, yours doesn't", () =>
+  runAs(me, async () => {
+    const [auto, mine] = [about(null, { approved_by: "auto" }), about(null, { approved_by: "you" })];
+    const planned = about(null, { approved_by: "auto", status: "scheduled", provider: "gmail", sent_at: soon() });
+    assert.equal(await hold(), 0, "nothing is given back for it");
+    assert.deepEqual([row(planned).status, row(planned).sent_at, row(planned).error], ["approved", null, null]);
+    await mailer.scheduleApproved(() => {});
+    assert.deepEqual([auto, mine, planned].map((id) => row(id).status), ["approved", "scheduled", "approved"]);
+    becomes(auto, "fit");
+    becomes(planned, "review");
+    await mailer.scheduleApproved(() => {});
+    assert.deepEqual([auto, mine, planned].map((id) => row(id).status), ["scheduled", "scheduled", "draft"]);
+  }));
+
+test("an email about no role goes by what the company lists, on the day it goes", () =>
+  runAs(me, async () => {
+    const co = company();
+    const id = draft({ company_id: co.id, person_id: co.person, to_email: co.email, status: "approved", sent_at: null, provider: null, approved_by: "auto" });
+    db().prepare("UPDATE drafts SET job_id = NULL WHERE id = ?").run(id);
+    assert.equal(await hold(), 0, "a role there is for you");
+    db().prepare("UPDATE jobs SET verdict = 'out', rule_score = -1 WHERE company_id = ?").run(co.id);
+    assert.equal(await hold(), 1);
+    assert.match(row(id).error ?? "", /none of the roles it lists is for you/);
+    mailer.approveDrafts([id]);
+    assert.equal(await hold(), 0, "your yes");
+  }));
+
+test("paused, or without a key for the AI: what was planned before is still looked at, and taken back from Google", () =>
+  runAs(me, async () => {
+    const { runAutopilot } = await import("../lib/autopilot");
+    const g = googleStandIn();
+    const planned = () => about("fit", { approved_by: "auto", status: "scheduled", provider: "gmail", provider_ref: "gas", sent_at: soon() });
+    for (const paused of [true, false]) {
+      use({ automation_paused: paused });
+      const [stays, goes] = [planned(), planned()];
+      for (const id of [stays, goes]) g.queue.set(String(id), { to: "x" });
+      becomes(goes, "out");
+      assert.match(await runAutopilot(() => {}), paused ? /^Paused/ : /Gemini isn't connected/);
+      assert.deepEqual([row(stays).status, row(goes).status], ["scheduled", "draft"]);
+      assert.deepEqual([g.queue.has(String(stays)), g.queue.has(String(goes))], [true, false]);
+      g.queue.clear();
+      db().exec("DELETE FROM drafts");
+    }
+  }));
+
+test("an email that waits at Brevo is asked back there first; one Brevo doesn't give back is left as it is", () =>
+  runAs(me, async () => {
+    secrets.setSecret("brevo_api_key", "xkeysib-test");
+    settings.putSetting("brevo_senders", JSON.stringify([{ id: 1, name: "Me", email: ME, active: true }]));
+    use({ send_via: "brevo", sender_email: ME });
+    const asked: string[] = [];
+    let gives = true;
+    globalThis.fetch = (async (url: string, init?: { method?: string }) => {
+      if (init?.method === "DELETE") {
+        asked.push(decodeURIComponent(String(url).split("/smtp/email/")[1]));
+        return gives ? new Response(null, { status: 204 }) : new Response(JSON.stringify({ message: "already sent", code: "bad_request" }), { status: 400 });
+      }
+      return new Response(JSON.stringify({ events: [] }));
+    }) as typeof fetch;
+    const planned = (ref: string) => about("fit", { approved_by: "auto", status: "scheduled", provider: "brevo", provider_ref: ref, sent_at: soon() });
+    const [stays, goes] = [planned("batch-stays"), planned("batch-goes")];
+    becomes(goes, "review");
+    assert.equal(await mailer.lastLook(), 1);
+    assert.deepEqual([asked, row(stays).status, row(goes).status], [["batch-goes"], "scheduled", "draft"]);
+    gives = false;
+    becomes(stays, "out");
+    const lines: string[] = [];
+    assert.equal(await mailer.lastLook((l) => lines.push(l)), 0);
+    assert.deepEqual([row(stays).status, row(stays).provider_ref], ["scheduled", "batch-stays"], "what really happens to it is what's written here");
+    assert.match(lines.join(), /couldn't be taken back/);
   }));
 
 test("a mail server that doesn't answer holds an email for the next run, not for good", () =>

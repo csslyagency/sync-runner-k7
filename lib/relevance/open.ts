@@ -1,5 +1,6 @@
 import { modeOf, permitIn, whoIn, type WorkMode } from "../freelance/facts";
 import { countryName, hoursApart, openTo, placesIn, zoneIn, type Country, type Places } from "../places";
+import { asked, denied, NO, plainly, refuses } from "./refusal";
 
 /**
  * Who may take a job, going by what the listing itself says: where they must be, what right to work
@@ -38,6 +39,8 @@ export interface OpenTo {
   only: Country[];
   /** those places, as it names them */
   onlySaid: string;
+  /** the countries it says it can't take people from */
+  except: Country[];
   /** a town it names beside "remote", which says where the office is and not where you may be */
   town: string;
   townIn: Country[];
@@ -57,8 +60,8 @@ export interface OpenTo {
   zone: { from: number; to: number; overlap: number | null; name: string } | null;
   who: "individuals" | "companies" | "employees" | null;
   tags: Tag[];
-  /** the words behind each tag, and the ones that rule out help with a visa */
-  said: Partial<Record<Tag | "novisa", string>>;
+  /** the words behind each tag, and the ones that rule out help with a visa, or people from some country */
+  said: Partial<Record<Tag | "novisa" | "except", string>>;
 }
 
 export interface OpenPost {
@@ -102,6 +105,7 @@ const LIMITS: RegExp[] = [
   new RegExp(`\\b(?:eligible|supported|approved|permitted)(?: remote| hiring)? (?:countries|locations|states|regions)(?: include)?:? ${TAIL}`, "iu"),
   new RegExp(`\\b(?:position|role|job|opportunity) (?:is|will be) (?:only )?(?:open|available|based|located) (?:only )?(?:to (?:\\w+ ){0,3})?(?:in|within|from) ${TAIL}`, "iu"),
   new RegExp(`\\b(?:candidates|applicants|contractors|freelancers) (?:must|should|need to|have to) (?:be )?(?:based|located|reside|live|residing|living) (?:in|within) ${TAIL}`, "iu"),
+  new RegExp(`\\b(?:candidates|applicants|applications|contractors|people|those|anyone|residents) (?:\\w+ ){0,3}?outside(?: of)? ([^.;:|\\n!?()]{2,60}?) (?:will |are |is |can)?${NO}\\b`, "iu"),
 ];
 /** "As a senior engineer based in Poland, you'll…": said of whoever gets the job. */
 LIMITS.splice(1, 0, new RegExp(`\\bAs (?:a|an|our|the) [^.;:\\n]{3,90}?,? based in ([^.;:|\\n!?()]{2,60})`, "u"));
@@ -131,7 +135,53 @@ const SHORT: RegExp[] = [
   new RegExp(`\\b(?:[Rr]emote|REMOTE) ?(?:[-–,(/|]|in the|within the|in|within) ?${P}(?![A-Za-z])(?! ?(?:or|and|/|,|&) ?(?:anywhere|worldwide|global))`, "u"),
 ];
 const DEMONYMS: Record<string, string> = { american: "US", canadian: "Canada", mexican: "Mexico", british: "UK", european: "Europe", indian: "India", australian: "Australia", german: "Germany", brazilian: "Brazil", irish: "Ireland", dutch: "Netherlands", french: "France", spanish: "Spain", polish: "Poland" };
+const global = new Map<RegExp, RegExp>();
+/** Everywhere a pattern is found, not only the first time. */
+function all(re: RegExp, text: string): IterableIterator<RegExpExecArray> {
+  let g = global.get(re);
+  if (!g) global.set(re, (g = new RegExp(re.source, `${re.flags}g`)));
+  return text.matchAll(g);
+}
+/** The first place where it holds and isn't denied: "Not open to candidates from India" says nothing of where you may be from. */
+function holds(re: RegExp, text: string): RegExpExecArray | null {
+  for (const m of all(re, text)) {
+    const lead = m[1] ? m[0].slice(0, Math.max(0, m[0].lastIndexOf(m[1]))) : m[0];
+    if (!denied(text.slice(Math.max(0, m.index - 80), m.index)) && (/\boutside\b/i.test(lead) || !refuses(lead))) return m;
+  }
+  return null;
+}
 const ONLY_PEOPLE = /\b[Oo]nly ((?:[A-Z][\w.]+(?:, | and | or | & |\/)?){1,4}) ?(?:applicants|candidates|residents|citizens|nationals)\b/u;
+
+/** "We can't hire in India", "not open to candidates from Russia". */
+const REFUSED = new RegExp(`\\b${NO}\\b([^.;:,|\\n!?()]{0,40}?)\\b(?:hir(?:e|ing)|employ(?:ing)?|engag(?:e|ing)|contract with|accept(?:ing)?|consider(?:ing)?|open|available|eligible|support(?:ed)?|work with|looking|recruit(?:ing)?|onboard)\\b([^.;:|\\n!?()]{0,60}?)\\b(?:in|from|within|of)(?: (?:the following|these|certain|some)(?: \\w+){0,2}:?)? ${TAIL}`, "giu");
+/** "Applicants from India will not be considered". */
+const TURNED_AWAY = new RegExp(`\\b(?:candidates|applicants|applications|residents|people|those|contractors|freelancers)\\b([^.;:|\\n!?()]{0,30}?)\\b(?:in|from|of) ([^.;:|\\n!?()]{2,80}?) (?:will |are |is |can)?${NO}\\b(?: be)?(?: \\w+){0,2}? (?:considered|accepted|eligible|able|apply|supported|hired|possible)\\b`, "giu");
+/** "Anywhere in the world except Iran", "Europe (excluding Germany)". */
+const BUT_FOR = new RegExp(`\\b(?:excluding|except(?: for)?|with the exception of|other than)((?: (?:candidates|applicants|residents|people|those))?(?: (?:in|from|of|based in|located in))?) ${TAIL}`, "giu");
+/** What isn't about where somebody may be from, or is a no to a no: "can't hire outside", "can't wait to hire", "not sponsor visas in". */
+const ABOUT_ELSE = /\b(?:outside|without|unless|only|just|wait|hesitate|sponsor\w*|visas?|relocat\w*|authori\w*|permits?|agenc\w*|recruiters?|third|c2c|customers?|clients?|users?)\b|n(?:'|’)t\b|\bnot\b/i;
+const SO_FAR = /\s*(?:,\s*)?\b(?:but|however|though|although|while|whereas|unless|because|due|as|at|for|since|so|we|you|with|where)\b.*$/isu;
+/**
+ * The countries a listing says it can't take people from. Only whole countries or regions it names right there:
+ * "not available in California" says nothing about the rest of the country.
+ */
+function leftOutIn(text: string): { countries: Country[]; said: string } | null {
+  const countries = new Set<Country>();
+  let said = "";
+  const take = (raw: string, quote: string) => {
+    const list = raw.replace(SO_FAR, "").replace(/^\s*(?:\w+ ){0,3}?(?:countries|locations|regions|places)(?: (?:such as|like|including))?:? /i, "");
+    const { named } = placesSaid(list);
+    if (!named.length || !new RegExp(`^\\W*(?:the )?${named[0].replace(/^the /i, "").replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}`, "iu").test(list)) return;
+    const whole = named.filter(isCountryOrRegion).flatMap((n) => placesIn(n).countries);
+    if (!whole.length) return;
+    for (const c of whole) countries.add(c);
+    said ||= words(quote);
+  };
+  for (const m of text.matchAll(REFUSED)) if (!ABOUT_ELSE.test(m[1]) && !ABOUT_ELSE.test(m[2]) && !denied(text.slice(Math.max(0, m.index - 40), m.index))) take(m[3], m[0]);
+  for (const m of text.matchAll(TURNED_AWAY)) if (!ABOUT_ELSE.test(m[1]) && !ABOUT_ELSE.test(m[2])) take(m[2], m[0]);
+  for (const m of text.matchAll(BUT_FOR)) take(m[2], m[0]);
+  return countries.size ? { countries: [...countries], said } : null;
+}
 
 /** The places a run of words names. Words in lower case that happen to be a city or a state are nothing. */
 function placesSaid(raw: string): Places {
@@ -170,7 +220,7 @@ function remoteList(text: string): { places: Places; said: string } | null {
 /** "We work with developers based in 75+ eligible countries across Europe, … selected countries in Asia (Japan, Singapore…)": of a region with a list in brackets, only the list. */
 function eligibleList(text: string): { places: Places; said: string } | null {
   const m = /\b(?:work with|hire|hiring|engage|contract(?: with)?|accept|open to|looking for)\b[^.;:\n]{0,40}\b(?:developers|engineers|contractors|freelancers|people|candidates|talent|specialists|professionals)\b[^.;:\n]{0,20}\b(?:based|located|living|residing) in (?:(?:over |more than )?\d+\+? )?(?:(?:eligible|selected|approved|supported|the following) )*(?:countries|locations|regions)(?: (?:across|in|from|including))?:? ([^\n]{10,800})/i.exec(text);
-  if (!m) return null;
+  if (!m || denied(text.slice(Math.max(0, m.index - 80), m.index))) return null;
   const said = m[1].split(/(?<=[a-z)])\.\s+(?=[A-Z])/)[0];
   const flat = said.replace(/(?:(?:selected|certain|some|specific|a few) (?:countries|locations|parts) (?:in|of|across) )?[^,();]{2,70}\(([^()]{4,400})\)/g, " $1 ");
   // a long list, a stretch at a time: one that's cut short would leave countries out
@@ -211,13 +261,13 @@ function locationLine(text: string): string | null {
 const WORLD =
   /\b(?:(?:work|working|join|apply|remote(?:ly)?|live|hired?|hiring|based|located|candidates|open|available|role|position|job|location|contractors?)\b[^.;\n]{0,40}\b(?:anywhere in the world|anywhere on earth|any country(?! (?:in|where)))|(?:hire|hiring|recruit\w*|candidates|applicants|applications|teachers|developers|engineers|freelancers|contractors) (?:\w+ ){0,3}?from all (?:over|around) the world|(?:hire|hiring|recruit\w*) (?:\w+ ){0,3}?(?:globally|worldwide|from anywhere|in any country)|(?:open|available) (?:to (?:\w+ ){1,3})?(?:worldwide|globally|world[- ]wide)|work(?:ing)? (?:remotely )?from anywhere(?! (?:in|within|inside|across|on|you|for|up to|program|polic|week|day|month|\d))|(?:fully |100% |completely )?remote ?[-–(,/|]{1,2} ?(?:open )?(?:worldwide|globally|global|anywhere|world ?wide)(?! (?:in|within|team|leader|compan|customers|brand)\b)|remote (?:worldwide|anywhere)(?! (?:in|within)\b)|(?:worldwide|global(?:ly)?|anywhere) ?[-–(,/|]{1,2} ?(?:fully |100% )?remote\b|location (?:does(?:n(?:'|’)t| not) matter|is not important)|(?:any|all) countr(?:y|ies) (?:is |are )?(?:welcome|accepted|fine|ok)|where you (?:live|are) does(?:n(?:'|’)t| not) matter|remote[- ]anywhere)\b/iu;
 /** A perk ("four weeks of work from anywhere") or a denial, not where the job may be done. */
-const NOT_WORLD = /\b(?:not|isn(?:'|’)t|no longer|including|includes|weeks?|days?|months?|perks?|option(?:al)? (?:to )?|arrangements,?)\b[^.;\n]{0,40}$/i;
+const NOT_WORLD = new RegExp(`\\b(?:${NO}|no longer|including|includes|weeks?|days?|months?|perks?|option(?:al)? (?:to )?|arrangements,?)\\b[^.;\\n]{0,40}$`, "i");
 /** "Our customers are located anywhere in the world": said of somebody else than who does the work. */
 const OTHERS = /\b(?:customers?|clients?|users?|offices?|partners?|brands?|stores?|shops?|merchants?|players?|students?|patients?|guests?|investors?|suppliers?|subscribers?|readers?|viewers?|audiences?|businesses|families|travell?ers?)\b[^.;!?\n]{0,60}$/i;
 function worldIn(text: string): string | null {
   for (const m of text.matchAll(new RegExp(WORLD, "giu"))) {
     const before = text.slice(Math.max(0, m.index - 80), m.index);
-    if (NOT_WORLD.test(before.slice(-45)) || /\bnot\b/i.test(m[0])) continue;
+    if (NOT_WORLD.test(plainly(before.slice(-45))) || refuses(m[0].replace(/\bdoes(?:n(?:'|’)t| not) matter\b|\bis not important\b/gi, " "))) continue;
     if (/^(?:based|located|live|available|open)\b/i.test(m[0]) && OTHERS.test(before)) continue;
     return m[0];
   }
@@ -282,24 +332,30 @@ const VISA_NO =
   /\b(?:no (?:visa|h-?1b|work permit)(?:\w| )* ?(?:sponsor\w*|support|assistance|transfer)?|no sponsorship|(?:do(?:es)? not|don(?:'|’)t|cannot|can(?:'|’)t|can not|unable to|not able to|won(?:'|’)t|will not|are not|is not|not currently|not in a position to)(?: \w+){0,5} (?:sponsor\w*|provide (?:any )?(?:visa|immigration|relocation)|offer (?:any )?(?:visa|sponsorship|relocation)|visa)|without (?:the need for )?(?:\w+ ){0,3}sponsorship|sponsorship (?:is |will )?(?:not|un)\s?(?:be )?(?:available|offered|provided|possible)|not eligible for (?:visa )?(?:sponsorship|relocation)|visa (?:sponsorship|support|assistance) (?:is |will be )?(?:not|un)\s?\w+|must (?:already )?(?:have|hold|possess) (?:a |an )?(?:valid |the |existing |legal )*(?:right to work|work (?:permit|authori[sz]ation|visa)|visa|settlement status))\b/iu;
 const VISA_YES =
   /\b(?:visa (?:and relocation )?(?:sponsorship|support|assistance|help|sponsoring)(?: is| are)?(?: \w+){0,2} (?:available|provided|offered|possible|included|considered)|(?:we|will|can|happy to|able to|do) (?:\w+ ){0,3}?sponsor\w*(?: \w+){0,4} (?:visas?|work permits?|h-?1b|permit)|(?:we|will|can|happy to|able to|do)(?: \w+){0,2} (?:offer|provide|support|cover|help with|assist with)(?: \w+){0,5} (?:visa|work permit)|visa ?(?:\+|&|and|\/) ?relocation|relocation ?(?:\+|&|and|\/) ?visa|sponsor your (?:\w+ )?visa|visa, ?flights?|visa (?:provided|included|sponsored)|h-?1b (?:transfers? )?(?:ok|welcome|considered|sponsorship available)|will sponsor|visa sponsorship(?=\s*(?:[,.;|)\n]|$)))\b/iu;
-const MOVING = /\b(?:relocation (?:assistance|support|package|help|bonus|allowance|budget|provided|included|offered|available)(?! (?:is )?(?:not|un))|we(?:'|’)ll relocate|help (?:you )?(?:with )?(?:relocat\w+|moving to)|paid relocation|(?:visa|relocation) ?(?:\+|&|and|\/) ?(?:relocation|visa))\b/iu;
-const NEGATED = /\b(?:no|not|without|isn(?:'|’)t|don(?:'|’)t|cannot|unable|unfortunately)\b[^.;\n]*$/i;
+const MOVING = /\b(?:relocation (?:assistance|support|package|help|bonus|allowance|budget|provided|included|offered|available)(?! (?:is |are |will )?(?:not|un|cannot|(?:ca|wo|is|are)n(?:'|’)t))|we(?:'|’)ll relocate|help (?:you )?(?:with )?(?:relocat\w+|moving to)|paid relocation|(?:visa|relocation) ?(?:\+|&|and|\/) ?(?:relocation|visa))\b/iu;
+const NEGATED = new RegExp(`\\b(?:no|without|unfortunately|${NO})\\b[^.;\\n]*$`, "i");
+/** "Visa sponsorship cannot be provided", "applicants who need sponsorship won't be considered", "Visa sponsorship: no". */
+const VISA_REFUSED = new RegExp(`\\b(?:visas?|sponsorship|work permits?)(?: sponsorship| support| assistance| help)?\\s*[:–-]\\s*(?:no|none|n/a|not \\w+)\\s*(?:$|[\\n.;,|)])|\\b(?:visas?|sponsorship|work permits?)\\b(?:(?!\\b(?:but|and|while|though)\\b)[^.;,\\n]){0,50}?\\b${NO} (?:be )?(?:\\w+ )?(?:considered|accepted|provided|offered|available|possible|supported|sponsored|given|eligible)\\b`, "i");
+/** "Is visa support available? No." */
+const SAYS_NO_AFTER = new RegExp(`^\\s*(?:[:?]\\s*(?:no|none|n/a|not)\\b|(?:is |are |will )?${NO}\\b|unavailable\\b)`, "i");
 /** A posting's first line says it in one word: "| VISA |". */
 const VISA_HEAD = /(?:^|[|·•(])\s*(?:VISA|Visa)(?:\s*(?:\+|&|and|\/)\s*\w+)?\s*(?=[|·•)]|$)/u;
 
 /** Does it help with a visa? The words that say so, or that it doesn't. A card network called Visa says nothing. */
 export function visaIn(text: string, location = ""): { help: "yes" | "no"; said: string } | null {
   const t = text.slice(0, 7000);
-  const no = VISA_NO.exec(t);
+  const no = VISA_NO.exec(t) ?? VISA_REFUSED.exec(t);
   const head = VISA_HEAD.exec(`${location}\n${t.slice(0, 300).split("\n")[0]}`);
   if (head && !/\bno\b/i.test(head[0])) return { help: "yes", said: words(head[0].replace(/[|·•()]/g, " ")) };
-  const yes = VISA_YES.exec(t);
-  // "Relocation: not eligible for relocation assistance": the words that say no hold the ones that say yes
-  if (yes && !(no && no.index <= yes.index + yes[0].length && yes.index <= no.index + no[0].length + 40)) {
-    const before = t.slice(Math.max(0, yes.index - 45), yes.index);
-    if (!NEGATED.test(before)) return { help: "yes", said: words(yes[0]) };
+  let refused = no ? words(no[0]) : "";
+  for (const yes of all(VISA_YES, t)) {
+    const end = yes.index + yes[0].length;
+    // "Relocation: not eligible for relocation assistance": the words that say no hold the ones that say yes
+    if (no && no.index <= end && yes.index <= no.index + no[0].length + 40) continue;
+    if (!refuses(yes[0]) && !NEGATED.test(plainly(t.slice(Math.max(0, yes.index - 45), yes.index))) && !SAYS_NO_AFTER.test(t.slice(end, end + 30))) return { help: "yes", said: words(yes[0]) };
+    refused ||= around(t, yes.index, yes[0].length);
   }
-  return no ? { help: "no", said: words(no[0]) } : null;
+  return refused ? { help: "no", said: refused } : null;
 }
 
 /** Does it help with moving? */
@@ -392,8 +448,8 @@ export function openOf(p: OpenPost): OpenTo {
     if (must && both.length && both.length < own.countries.length) limit({ ...places, countries: both }, quote, 3);
   };
   for (const [i, re] of LIMITS.entries()) {
-    const m = re.exec(head);
-    if (m) sentence(placesSaid(m[1]), quoted(head, m), i === 0 || i === LIMITS.length - 1);
+    const m = holds(re, head);
+    if (m) sentence(placesSaid(m[1]), quoted(head, m), i === 0 || i === LIMITS.length - 2);
   }
   const oneOf = BASED_IN_ONE.exec(text.slice(0, 9000));
   if (oneOf) sentence(placesSaid(oneOf[1]), quoted(text, oneOf), true);
@@ -410,10 +466,10 @@ export function openOf(p: OpenPost): OpenTo {
   if (seatIn && known(seatIn) && !seatIn.countries.some((c) => own.countries.includes(c))) doubt = { in: own.countries, say: `the text says the role is in ${seatIn.named[0]}` };
   const said1 = `${p.title}\n${hq ? text.replace(/^\s*Headquarters?:[^\n]*/, (l) => l.slice(l.indexOf(hq.said.slice(0, 12)) + hq.said.length)) : text}`.slice(0, 9000);
   for (const re of SHORT) {
-    const m = re.exec(said1);
+    const m = holds(re, said1);
     if (m) sentence(placesIn(m[1]), m[0], true);
   }
-  const people = ONLY_PEOPLE.exec(head);
+  const people = holds(ONLY_PEOPLE, head);
   if (people) sentence(placesSaid(people[1]), people[0], true);
   if (given) limit(own, listed.length > 6 ? `Open to ${listed.length} countries: ${listed.slice(0, 5).join(", ")}…` : p.location || listed.join(", "), 2);
   // "Remote (US)" in the job search's own column, and no place anywhere else in the listing
@@ -437,7 +493,13 @@ export function openOf(p: OpenPost): OpenTo {
   const anywhere = both ? false : (Boolean(world) || (lineAnywhere && !given)) && strongest < 3 ? true : label && !limits.length;
   const picked = anywhere || both ? [] : limits.filter((l) => l.sure === strongest);
   // two sentences that name places: a role in several countries is open to all of them
-  const only = [...new Set(picked.flatMap((l) => l.places.countries))];
+  const left = leftOutIn(head);
+  // the country its own location names: two answers, so it's asked and not guessed
+  const torn = left ? left.countries.filter((c) => byName.has(c)) : [];
+  if (torn.length) doubt = { in: torn, say: "the text says it can't take people there" };
+  const except = left ? left.countries.filter((c) => !byName.has(c)) : [];
+  if (except.length) said.except = left!.said;
+  const only = [...new Set(picked.flatMap((l) => l.places.countries))].filter((c) => !except.includes(c));
   const names = [...new Set(picked.flatMap((l) => l.places.named).map((n) => (/^[A-Z]{2}$/.test(n) && !/^(?:US|UK|EU|NL)$/.test(n) ? countryName(placesIn(`Town, ${n}`).countries[0] ?? n) : n)))];
   const onlySaid = names.length > 8 ? `${names.length} countries` : words(names.join(", "), 90);
   const why = picked[0]?.said ?? "";
@@ -446,8 +508,9 @@ export function openOf(p: OpenPost): OpenTo {
 
   // ---- a right to work, a passport, a clearance
   const c = CITIZENS.exec(head);
-  const citizens = Boolean(c && !NOT_NEEDED.test(head.slice(Math.max(0, c.index - 40), c.index)) && !/^\s*:\s*no\b/i.test(head.slice(c.index + c[0].length, c.index + c[0].length + 6)));
-  const a = AUTHORIZED.exec(head);
+  const citizens = Boolean(c && !NOT_NEEDED.test(head.slice(Math.max(0, c.index - 40), c.index)) && asked(head, c.index, c[0].length));
+  const right = AUTHORIZED.exec(head);
+  const a = right && asked(head, right.index, right[0].length) ? right : null;
   const askedIn = a && !EACH_COUNTRY.test(a[1] ?? "") ? (a[2] ? placesIn(a[2]) : placesSaid(a[1] ?? "")) : null;
   const other = permitIn(`${p.title}\n${text}`);
   const permit = citizens ? words(c![0]) : askedIn && known(askedIn) ? words(a![0]) : (other?.said ?? null);
@@ -479,7 +542,7 @@ export function openOf(p: OpenPost): OpenTo {
   if (!anywhere && !only.length && !(permit && permitAt.length)) tag("unknown", mode === "remote" ? "Remote" : "");
   if (!said.unknown) delete said.unknown;
 
-  return { mode, anywhere, only, onlySaid, town: anywhere || only.length ? "" : words(at.town, 60), townIn: anywhere || only.length ? [] : at.townIn, doubt: anywhere ? null : doubt, homeToo, permit, permitIn: permitAt, citizens, visa: v?.help ?? null, moving: Boolean(moving), zone: zone && { from: zone.from, to: zone.to, overlap: zone.overlap, name: zone.name }, who, tags: [...tags], said };
+  return { mode, anywhere, only, onlySaid, except, town: anywhere || only.length ? "" : words(at.town, 60), townIn: anywhere || only.length ? [] : at.townIn, doubt: anywhere ? null : doubt, homeToo, permit, permitIn: permitAt, citizens, visa: v?.help ?? null, moving: Boolean(moving), zone: zone && { from: zone.from, to: zone.to, overlap: zone.overlap, name: zone.name }, who, tags: [...tags], said };
 }
 
 // ---------------------------------------------------------------- …and for one person
@@ -536,6 +599,11 @@ export function openFor(o: OpenTo, me: Where): Openness {
   const got = byPlace(o, me);
   const r: Openness = { ...got, code: got.code ?? (got.can === "check" ? "unsaid" : "place") };
   const mine = [...me.home, ...me.allowed];
+  // it says it can't take people from where you live
+  if (r.can !== "no" && me.home.length && me.home.every((c) => o.except.includes(c))) {
+    const why = `It says it can't take people in ${list(me.home)} (“${o.said.except}”).`;
+    return me.allowed.some((c) => !o.except.includes(c)) ? { can: "check", why: [why], good: [], part: 0.2, code: "place" } : { can: "no", why: [why], good: [], part: 0, code: "place" };
+  }
   if (r.can === "yes" && o.doubt?.in.some((c) => mine.includes(c)) && !o.only.some((c) => mine.includes(c) && !o.doubt!.in.includes(c)))
     return { can: "check", why: [`It's listed for ${countryName(o.doubt.in.find((c) => mine.includes(c))!)}, but ${o.doubt.say}: ask before you apply.`], good: [], part: 0.3, code: "unsaid" };
   // open where you are, and it asks for a clearance without saying whose

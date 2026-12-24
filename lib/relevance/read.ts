@@ -99,7 +99,7 @@ function lean(x: unknown): unknown {
 export const packReading = (r: Reading): string => JSON.stringify(lean({ ...r, work: { ...r.work, roles: r.work.roles.length > 1 ? r.work.roles : [] } }));
 
 const NO_WORK: Work = { field: "operations", areas: [], roles: [], sure: 0, said: "", by: "nothing", training: false, builds: 0, thin: false };
-const NO_OPEN: OpenTo = { mode: null, anywhere: false, only: [], onlySaid: "", town: "", townIn: [], doubt: null, homeToo: "", permit: null, permitIn: [], citizens: false, visa: null, moving: false, zone: null, who: null, tags: [], said: {} };
+const NO_OPEN: OpenTo = { mode: null, anywhere: false, only: [], onlySaid: "", except: [], town: "", townIn: [], doubt: null, homeToo: "", permit: null, permitIn: [], citizens: false, visa: null, moving: false, zone: null, who: null, tags: [], said: {} };
 
 export function unpackReading(json: string | null | undefined): Reading | null {
   if (!json) return null;

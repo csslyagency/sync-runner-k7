@@ -53,7 +53,7 @@ interface Waiting extends Unclear {
   had: string | null;
 }
 
-async function askAbout(rows: Waiting[], me: Seeker, keep: (id: number, r: AiReading) => void, { until, most, ask, at }: Required<Options>): Promise<number[]> {
+async function askAbout(rows: Waiting[], me: Seeker, keep: (asked: Waiting, r: AiReading) => boolean, { until, most, ask, at }: Required<Options>): Promise<number[]> {
   const news: number[] = [];
   let n = askedToday(at);
   const todo = rows.filter((r) => (r.code === "unclear" || SPEAKS_OF_PLACES.test(r.text)) && !aiReadingOf(r.had, r)).slice(0, Math.max(0, Math.min(most, A_DAY - n)));
@@ -67,8 +67,8 @@ async function askAbout(rows: Waiting[], me: Seeker, keep: (id: number, r: AiRea
     }
     putSetting(COUNT, `${today(at)}|${++n}`);
     const x = holdsUp(answer.data, r, answer.model);
-    keep(r.id, x); // also one that found nothing: it isn't asked about again
-    if (saysMore(x)) news.push(r.id);
+    // also one that found nothing: it isn't asked about again. An answer about words that changed while it was asked is dropped
+    if (keep(r, x) && saysMore(x)) news.push(r.id);
   }
   return news;
 }
@@ -97,8 +97,8 @@ async function inRegularJobs(o: Required<Options>): Promise<number> {
        ORDER BY j.rule_score DESC, j.id DESC LIMIT 80`,
     )
     .all() as Waiting[];
-  const put = db().prepare("UPDATE jobs SET ai_reading = ? WHERE id = ?");
-  const news = await askAbout(rows, whoLooks(), (id, r) => void put.run(JSON.stringify(r), id), o);
+  const put = db().prepare("UPDATE jobs SET ai_reading = ? WHERE id = ? AND COALESCE(title, '') = ? AND COALESCE(location, '') = ? AND text = ?");
+  const news = await askAbout(rows, whoLooks(), (p, r) => put.run(JSON.stringify(r), p.id, p.title, p.location, p.text).changes > 0, o);
   if (news.length) rescoreAll(Date.now(), news);
   return news.length;
 }
@@ -112,8 +112,8 @@ async function inClientWork(o: Required<Options>): Promise<number> {
        WHERE status IN ('new', 'saved') AND can = 'check' AND why_code IN ${CODES} AND length(description) > 80 AND (expires_at IS NULL OR expires_at > ?) ORDER BY score DESC, id DESC LIMIT 80`,
     )
     .all(new Date(o.at).toISOString()) as Waiting[];
-  const put = c.prepare("UPDATE opportunities SET ai_reading = ? WHERE id = ?");
-  const news = await askAbout(rows, seekerOf(whoIsLooking()), (id, r) => void put.run(JSON.stringify(r), id), o);
+  const put = c.prepare("UPDATE opportunities SET ai_reading = ? WHERE id = ? AND title = ? AND location = ? AND description = ?");
+  const news = await askAbout(rows, seekerOf(whoIsLooking()), (p, r) => put.run(JSON.stringify(r), p.id, p.title, p.location, p.text).changes > 0, o);
   if (news.length) rescoreOpportunities({ only: news });
   return news.length;
 }

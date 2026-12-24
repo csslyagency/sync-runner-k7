@@ -1,6 +1,7 @@
 import { withAi, type AiReading } from "../relevance/ai-reading";
 import { placesIn, type Country } from "../places";
 import { readPost, type Reading } from "../relevance/read";
+import { asked } from "../relevance/refusal";
 import { ASKS_AGENCY, NO_CONTRACTORS, withoutRefusals } from "./classify";
 import type { Budget, Found } from "./fetch";
 
@@ -377,7 +378,7 @@ export function permitIn(text: string): { said: string; in: Country[] } | null {
   const t = text.slice(0, 6000);
   for (const re of PERMITS) {
     const m = re.exec(t);
-    if (!m) continue;
+    if (!m || !asked(t, m.index, m[0].length)) continue;
     const p = placesIn(ADJECTIVES[m[1].toLowerCase()] ?? m[1]);
     if (p.countries.length) return { said: m[0].trim().replace(/\s+/g, " ").slice(0, 90), in: p.countries };
   }

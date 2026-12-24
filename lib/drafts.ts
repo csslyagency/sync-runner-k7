@@ -12,7 +12,7 @@ import { buildTailoredPdf, loadResume, resumeAvailable } from "./resume";
 import { firstName } from "./text";
 import { bouncedAddress } from "./delivery";
 import { postAsks } from "./post-asks";
-import { freshJobSql, isFreshJob, mayAct, mayActSql, wantedSql, whyOut } from "./freshness";
+import { freshJobSql, hiresYouSql, isFreshJob, mayAct, mayActSql, wantedSql, whyNotUnread } from "./freshness";
 import { getPrefs } from "./relevance/regular";
 import { pipelinePrefs, priorityLabel, priorityRank, priorityRankSql } from "./pipeline";
 import { checkEmail, NO_ANSWER, NO_ANSWER_COSTS } from "./email-check";
@@ -33,10 +33,6 @@ export function pickRecipient(people: PersonRow[]): PersonRow | null {
     return b.is_founder - a.is_founder;
   })[0];
 }
-
-/** SQL: does the company hire for your kind of work, by the roles it lists? "yes" when one is for you, however old; "no" when none is; "unsaid" when it lists none. */
-const hiresYouSql = (id: string): string =>
-  `CASE WHEN NOT EXISTS (SELECT 1 FROM jobs o WHERE o.company_id = ${id} AND o.closed_at IS NULL) THEN 'unsaid' WHEN EXISTS (SELECT 1 FROM jobs o WHERE o.company_id = ${id} AND o.closed_at IS NULL AND ${mayActSql("o")}) THEN 'yes' ELSE 'no' END`;
 
 /**
  * The role to write about, among roles still listed and recent (lib/freshness.ts): the most
@@ -462,8 +458,7 @@ export async function autoApprove(newIds: number[], log: RunLogger, { dryRun = f
     )
     .all(...ids) as { id: number; body: string; error: string | null; to_email: string | null; created_at: string; job_id: number | null; email_status: string | null; company: string; posted_at: string | null; verdict: JobRow["verdict"]; verdict_why: string | null; mark: string | null; hires_you: "yes" | "no" | "unsaid" }[];
   // nothing goes out unread about a role ColdDoor isn't sure is for you, or to a company that says nothing of whom it hires
-  const unsure = getPrefs().unsure;
-  const mayGo = (r: (typeof rows)[number]) => (r.job_id === null ? r.hires_you === "yes" || (r.hires_you === "unsaid" && unsure) : mayAct(r));
+  const { unsure } = getPrefs();
   for (const r of rows) if (needsCheck(r.error)) log(`  ${r.company}: waits for you. ${r.error}`);
   const basic = rows.filter(
     (r) => r.to_email && !needsCheck(r.error) && !/\[ADD:/.test(r.body) && (["public", "site", "verified"].includes(r.email_status ?? "") || (r.email_status === "guess" && s.allow_guessed)),
@@ -474,9 +469,10 @@ export async function autoApprove(newIds: number[], log: RunLogger, { dryRun = f
   let held = rows.filter((r) => needsCheck(r.error)).length;
   let later = 0;
   for (const r of basic) {
-    if (!mayGo(r)) {
+    const not = whyNotUnread(r, unsure);
+    if (not) {
       held++;
-      const why = `Held for your review: ${r.job_id === null ? (r.hires_you === "no" ? "none of the roles it lists is for you by your preferences" : "it lists no role, so nothing says whom it hires or from where") : r.verdict === "out" ? `the role isn't for you by your preferences (${whyOut(r)})` : whyOut(r) ? `check first: ${whyOut(r)}` : "the role hasn't been compared with your preferences yet"}`;
+      const why = `Held for your review: ${not}`;
       if (!dryRun) db().prepare("UPDATE drafts SET error = ?, updated_at = ? WHERE id = ? AND status = 'draft'").run(why, now(), r.id);
       log(`  ${r.company}: ${why}`);
       continue;
@@ -501,7 +497,7 @@ export async function autoApprove(newIds: number[], log: RunLogger, { dryRun = f
     for (const r of ok) log(`  Dry run, would send: ${r.company} → ${r.to_email} (${priorityLabel(priorityRank(r.posted_at, p), p)})`);
     return ok.map((r) => r.id);
   }
-  approveDrafts(ok.map((r) => r.id));
+  approveDrafts(ok.map((r) => r.id), ["draft"], "auto");
   if (held) noteDay({ held });
   if (later) log(`  ${later} wait for their mail server to answer; the next run asks again`);
   const leftOver = ok.filter((r) => !newIds.includes(r.id)).length;
@@ -601,7 +597,7 @@ export async function createDueFollowups(
     const f = db().prepare("SELECT body, to_email, error FROM drafts WHERE id = ?").get(id) as { body: string; to_email: string | null; error: string | null };
     if (needsCheck(f.error)) log(`  ${d.company_name}: the follow-up waits for you. ${f.error}`);
     else if (approve && f.to_email && !/\[ADD:/.test(f.body) && !bouncedAddress(f.to_email)) {
-      approved += approveDrafts([id]);
+      approved += approveDrafts([id], ["draft"], "auto");
     }
   }
   return { written, approved };

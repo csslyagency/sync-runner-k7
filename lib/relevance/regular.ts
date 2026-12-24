@@ -9,13 +9,13 @@ import { currentTenant, multiUser } from "../tenant";
 import type { JobRow, Preferences } from "../types";
 import { judge, type Judged, type Said } from "./judge";
 import { LEARNED_KEY, learnedFrom } from "./learning";
-import { prefsOf, type OpportunityPrefs } from "./prefs";
+import { PREFS_KEY, prefsOf, type OpportunityPrefs } from "./prefs";
 import { packReading, READING, readPost, unpackReading, type Reading } from "./read";
 import { regularSeeker, type Seeker } from "./seeker";
 
 /** Permanent jobs against the person whose account it is: lib/relevance's rules with this database's rows. */
 
-export const PREFS_KEY = "opportunity_prefs";
+export { PREFS_KEY };
 export const getPrefs = (): OpportunityPrefs => prefsOf(parseJson<unknown>(setting(PREFS_KEY), {}));
 export const savePrefs = (p: OpportunityPrefs): void => putSetting(PREFS_KEY, JSON.stringify(p));
 
@@ -28,6 +28,9 @@ function contractsApart(): boolean {
 
 /** Who is looking, from their preferences and profile. */
 export const whoLooks = (at = new Date()): Seeker => regularSeeker({ profile: getProfile(), prefs: getPrefs(), contractsApart: contractsApart(), learned: learnedFrom(setting(LEARNED_KEY)), at });
+
+/** What comparing goes by that's the person's own, as one text: has it changed since it was last looked at? */
+export const ASKED = `SELECT json_array((SELECT json_array(headline, location, analysis_json, preferences_json) FROM profile WHERE id = 1), (SELECT value FROM settings WHERE "key" = '${PREFS_KEY}')) AS asked`;
 
 /** The same from another account's own rows, for the refresh that looks for everybody at once. */
 export function seekerFrom(p: { headline: unknown; location: unknown; analysis_json: unknown; preferences_json: unknown }, prefs: unknown): Seeker {
@@ -45,6 +48,12 @@ const ycVisa = (j: Post): string => (j.source === "yc" && YC_VISA[(j.visa ?? "")
 export const readJob = (j: Post): Reading => readPost({ title: j.title ?? "", text: [ycVisa(j), j.text].filter(Boolean).join("\n\n"), location: j.location ?? "", remote: j.remote, client: j.company_name ?? "", experience: j.experience });
 
 /**
+ * How long the words are that a reading is made from. It's kept with the reading, so one never outlives its
+ * words: a version of ColdDoor from before readings changes a listing without knowing of them.
+ */
+export const wordsIn = (t: string): string => ["title", "location", "remote", "experience", "text"].map((c) => `length(COALESCE(${t}.${c}, ''))`).join(" + ");
+
+/**
  * Reads every listing that hasn't been, or that changed since (each once: in the shared catalogue for
  * everybody, or here for the few that didn't come from it). A thousand at a time, so their texts never
  * fill the memory together. `max`: the website leaves a long queue to the next refresh.
@@ -53,9 +62,9 @@ export function readJobs(max = Infinity): number {
   const conn = db();
   const next = conn.prepare(
     `SELECT j.id, j.source, j.title, j.location, j.remote, j.visa, j.text, j.experience, c.name AS company_name FROM jobs j JOIN companies c ON c.id = j.company_id
-     WHERE j.id > ? AND (j.reading_v IS NULL OR j.reading_v <> ?) ORDER BY j.id LIMIT 1000`,
+     WHERE j.id > ? AND (j.reading_v IS NOT ? OR j.reading_of IS NOT ${wordsIn("j")}) ORDER BY j.id LIMIT 1000`,
   );
-  const put = conn.prepare("UPDATE jobs SET reading = ?, reading_v = ? WHERE id = ?");
+  const put = conn.prepare(`UPDATE jobs SET reading = ?, reading_v = ?, reading_of = ${wordsIn("jobs")} WHERE id = ?`);
   let done = 0;
   for (let after = 0; ; ) {
     const rows = next.all(after, READING) as (Post & { id: number })[];

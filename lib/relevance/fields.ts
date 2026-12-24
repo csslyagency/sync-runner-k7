@@ -447,6 +447,14 @@ const TEACHES_TITLE = /\b(?:ai (?:trainers?|training|tutors?|raters?|evaluators?
 
 const count = (text: string, re: RegExp): number => new Set([...text.matchAll(re)].map((m) => m[0].toLowerCase())).size;
 
+/** Are these words about that profession's work, going by the words the rules know it by? */
+export const speaksOf = (words: string, field: Field): boolean =>
+  (field === "software" && count(words, BUILDS) > 0) ||
+  (field === "ai_training" && (count(words, TEACHES_AI) > 0 || TEACHES_OUTRIGHT.test(words))) ||
+  DOES.some(([f, re]) => f === field && count(words, re) > 0) ||
+  OTHER_TASKS.some(([f, re]) => f === field && re.test(words)) ||
+  readTitle(words).roles.some((r) => r.role.field === field);
+
 export interface Post {
   title: string;
   text?: string;

@@ -12,7 +12,7 @@ import { gmailAddress, gmailPassword, gmailReady } from "./gmail-account";
 import { mailboxTimes } from "./mailbox-ledger";
 import { gasCancel, gasReady, syncGoogle } from "./gas";
 import { cleanControl } from "./text";
-import { holdStaleEmails } from "./freshness";
+import { comparedSql, HELD_PREFIX, holdStaleEmails, staleAtBrevo } from "./freshness";
 import { checkEmail } from "./email-check";
 import { pipelinePrefs, priorityRankSql } from "./pipeline";
 import type { DraftRow, PersonRow, Settings } from "./types";
@@ -202,15 +202,19 @@ export function approvalSender(): string | null {
   return (getSettings().sender_email || (provider === "smtp" ? smtpConfig()?.user : "") || "").toLowerCase() || null;
 }
 
-/** Approves emails and writes down where each goes from: your Gmail when that sends, else the sender picked for it (or your usual one). */
-export function approveDrafts(ids: number[], from: string[] = ["draft"]): number {
+/**
+ * Approves emails and writes down where each goes from (your Gmail when that sends, else the sender picked for
+ * it, or your usual one) and whose yes it is: yours, or ColdDoor's own, which is looked at again before it goes.
+ */
+export function approveDrafts(ids: number[], from: string[] = ["draft"], by: "you" | "auto" = "you"): number {
   if (!ids.length) return 0;
   const sender = approvalSender();
   const keep = sendingProvider() === "gmail" ? "COALESCE(?, sender_email)" : "COALESCE(NULLIF(sender_email, ''), ?)";
   return db()
     // a note about what to check first has done its work: you looked, and it goes
-    .prepare(`UPDATE drafts SET status = 'approved', sender_email = ${keep}, delivery = NULL, delivery_at = NULL, delivery_note = NULL, error = CASE WHEN error LIKE '${CHECK_FIRST}%' THEN NULL ELSE error END, updated_at = ? WHERE id IN (${ids.map(() => "?").join(",")}) AND status IN (${from.map(() => "?").join(",")})`)
-    .run(sender, now(), ...ids, ...from).changes;
+    .prepare(`UPDATE drafts SET status = 'approved', sender_email = ${keep}, delivery = NULL, delivery_at = NULL, delivery_note = NULL, error = CASE WHEN error LIKE '${CHECK_FIRST}%' THEN NULL ELSE error END,
+      approved_by = ?, held_at = CASE WHEN error LIKE '${HELD_PREFIX}%' THEN COALESCE(held_at, updated_at) ELSE held_at END, updated_at = ? WHERE id IN (${ids.map(() => "?").join(",")}) AND status IN (${from.map(() => "?").join(",")})`)
+    .run(sender, by, now(), ...ids, ...from).changes;
 }
 
 /** What stops sending as a whole (empty = ready). */
@@ -451,6 +455,31 @@ const SILENT_IN_A_ROW = 2;
 export const PLANNING = "Another run is planning emails right now";
 
 /** Gives approved emails a send time each (Brevo gets them at once; no waiting between emails). */
+/**
+ * The last look before anything goes out (lib/freshness.ts), and where it already waits: Brevo gives back what
+ * shouldn't go, and Google is told at once. For every run that plans, and for one that doesn't because the
+ * autopilot is paused: what was planned before goes on waiting there either way.
+ */
+export async function lastLook(log: RunLogger = () => {}): Promise<number> {
+  const back = new Set<number>();
+  for (const d of staleAtBrevo()) {
+    try {
+      const ref = d.provider_ref || d.message_id;
+      if (!ref) continue;
+      await cancelBrevo(ref);
+      back.add(d.id);
+    } catch (err) {
+      log(`  ${d.company}: it waits at Brevo and couldn't be taken back: ${err instanceof Error ? err.message : err}`);
+    }
+  }
+  const atGoogle = db().prepare("SELECT id FROM drafts WHERE status = 'scheduled' AND provider_ref = 'gas'").all() as { id: number }[];
+  const held = holdStaleEmails(log, back);
+  const still = db().prepare("SELECT 1 FROM drafts WHERE id = ? AND status = 'scheduled' AND provider_ref = 'gas'");
+  const off = atGoogle.filter((d) => !still.get(d.id)).map((d) => d.id);
+  if (off.length && !(await gasCancel(off))) log("Google couldn't be reached to take them back; it's asked again with the next run");
+  return held;
+}
+
 export async function scheduleApproved(log: RunLogger, ids?: number[]): Promise<string> {
   const blockers = sendBlockers();
   if (blockers.length) throw new Told(blockers.join(" "));
@@ -458,8 +487,10 @@ export async function scheduleApproved(log: RunLogger, ids?: number[]): Promise<
 }
 
 async function planApproved(log: RunLogger, ids?: number[]): Promise<string> {
-  holdStaleEmails(log); // nothing goes out about a role that has gone old or closed
   const conn = db();
+  // picked one by one: that's your word for them, whoever approved them
+  if (ids?.length) conn.prepare("UPDATE drafts SET approved_by = 'you' WHERE status = 'approved' AND id IN (SELECT value FROM json_each(?))").run(JSON.stringify(ids));
+  await lastLook(log); // nothing goes out about a role that has gone old or closed, or isn't sure to be yours
   const s = getSettings();
   const p = pipelinePrefs();
   // Re-checked every time: planned emails not yet handed to Google go back in the queue, so a role
@@ -482,7 +513,7 @@ async function planApproved(log: RunLogger, ids?: number[]): Promise<string> {
           )
           .all(...ids)
       : conn
-          .prepare(`SELECT d.* FROM drafts d JOIN companies c ON c.id = d.company_id LEFT JOIN jobs j ON j.id = d.job_id WHERE d.status = 'approved' ORDER BY ${order}`)
+          .prepare(`SELECT d.* FROM drafts d JOIN companies c ON c.id = d.company_id LEFT JOIN jobs j ON j.id = d.job_id WHERE d.status = 'approved' AND ${comparedSql} ORDER BY ${order}`)
           .all()
   ) as DraftRow[];
   const statusOf = conn.prepare("SELECT email_status FROM people WHERE id = ?");
@@ -727,7 +758,7 @@ async function smtpQueue(log: RunLogger): Promise<string> {
       log("Today's limit is reached. Approved emails stay queued for tomorrow.");
       break;
     }
-    const next = conn.prepare("SELECT * FROM drafts WHERE status = 'approved' ORDER BY kind = 'followup' DESC, id LIMIT 1").get() as DraftRow | undefined;
+    const next = conn.prepare(`SELECT d.* FROM drafts d WHERE d.status = 'approved' AND ${comparedSql} ORDER BY d.kind = 'followup' DESC, d.id LIMIT 1`).get() as DraftRow | undefined;
     if (!next) break;
     const r = await sendSmtp(next, log);
     const ok = r === "sent";
@@ -737,7 +768,7 @@ async function smtpQueue(log: RunLogger): Promise<string> {
       if (r !== "stop") log("  Stopped: the mail server isn't answering. The rest stay approved.");
       break;
     }
-    const more = conn.prepare("SELECT 1 FROM drafts WHERE status = 'approved' LIMIT 1").get();
+    const more = conn.prepare(`SELECT 1 FROM drafts d WHERE d.status = 'approved' AND ${comparedSql} LIMIT 1`).get();
     if (ok && more) {
       // Vercel can't wait minutes between emails inside one run, so hosted runs pause 20–45 s.
       const [lo, hi] = isHosted() ? [20, 45] : [s.delay_min_s, s.delay_max_s];

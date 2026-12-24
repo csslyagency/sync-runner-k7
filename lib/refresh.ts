@@ -12,7 +12,7 @@ import { mergeDuplicateCompanies } from "./ingest/store";
 import { replayCatalog } from "./replay";
 import { askOf, collectingFor, forJobSearch } from "./relevance/asking";
 import { boardsWatchedByWorkspaces, workSeekers } from "./relevance/everybody";
-import { PREFS_KEY, readJobs, seekerFrom, whoLooks } from "./relevance/regular";
+import { ASKED, PREFS_KEY, readJobs, seekerFrom, whoLooks } from "./relevance/regular";
 import { learnJobs } from "./relevance/results";
 import type { Seeker } from "./relevance/seeker";
 import { allFreelanceWorkspaces } from "./workspaces";
@@ -20,7 +20,7 @@ import { pool, sleep } from "./runner";
 import { beginRun, dueNow, endRun, faultCode, LeaseLost, recordReads, sourceHealth, steady, takeLease, type Lease } from "./scheduler";
 import { rescoreAll } from "./score";
 import { getSecret } from "./secrets";
-import { setting } from "./settings";
+import { invalidateSettings, setting } from "./settings";
 import { changedRows, fingerprints, pullToWorkCopy, pushFromWorkCopy } from "./sync";
 import { runAs, type Tenant } from "./tenant";
 import { noteCompanies } from "./companies/build";
@@ -235,7 +235,7 @@ export async function refreshAll({ fast = false, sources: picked = [], emails: p
     fs.mkdirSync(path.dirname(work), { recursive: true });
     const catalogTenant: Tenant = { userId: 0, email: "catalog", name: "Job catalogue", role: "admin", dbUrl: CATALOG_URL, secretMaterial: "catalog", localPath: work };
     const master = runAs(catalogTenant, () => db());
-    pulled += await steady(() => pullToWorkCopy(catalog, master, log));
+    pulled += await steady(() => pullToWorkCopy(catalog, master, log, undefined, () => runAs({ ...catalogTenant, localPath: undefined }, () => void db())));
     users = listUsers().filter((u) => u.status === "active");
     const lent = lendKeys(users.find((u) => u.role === "admin"));
     // Job alerts: everyone's watched companies (one read per board, quick runs too), into the catalogue
@@ -358,7 +358,7 @@ export async function refreshAll({ fast = false, sources: picked = [], emails: p
         const local: Tenant = { ...remote, localPath: path.join(path.dirname(work), `work-${u.db_name}.db`) };
         const client = createClient({ url: u.db_url, authToken: GROUP });
         const conn = runAs(local, () => db());
-        pulled += await steady(() => pullToWorkCopy(client, conn, () => {}, PERSONAL_TABLES));
+        pulled += await steady(() => pullToWorkCopy(client, conn, () => {}, PERSONAL_TABLES, () => runAs(remote, () => void db())));
         const behind = earlier.filter((c) => c.seq > from(u));
         const since24h = Date.parse(checkpoints.get(u.id)?.filled_at ?? "");
         const fill = !(Date.now() - since24h < DAY + (u.id % 12) * 0.25 * HOUR); // once a day, not everyone in the same run
@@ -435,11 +435,18 @@ export async function refreshAll({ fast = false, sources: picked = [], emails: p
     const handOver = async (w: Work, second: boolean): Promise<void> => {
       try {
         const conn = runAs(w.local, () => db());
+        const askedHere = () => (conn.prepare(ASKED).get() as { asked: string } | undefined)?.asked;
+        const askedThere = () => steady(async () => (await w.client.execute(ASKED)).rows[0]?.[0]);
+        // they may have changed what they look for since it was brought here: what goes back is compared by that
+        if ((await askedThere()) !== askedHere()) pulled += await steady(() => pullToWorkCopy(w.client, conn, () => {}, ["settings", "profile"]));
         runAs(w.local, () => {
+          invalidateSettings(); // read again, not remembered from a moment ago
           db().transaction(() => replayCatalog(found2, masterCompanies))();
           rescoreAll();
         });
         await steady(() => pushFromWorkCopy(w.client, conn, since, () => {}));
+        // …or while it went back: then it's all compared once more, over there
+        if ((await askedThere()) !== askedHere()) await steady(() => runAs(w.remote, () => (invalidateSettings(), void rescoreAll())));
         saveFeed(w.u.id, { cursor: seq, filled: w.filled, jobs: w.jobs });
         await steady(() => w.client.execute(`DELETE FROM settings WHERE "key" = 'stats_cache'`));
         // the refresh shows up in this person's own history (Dashboard, Matches, Settings)
