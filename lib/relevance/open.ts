@@ -343,6 +343,8 @@ export function openOf(p: OpenPost): OpenTo {
   const onlySaid = names.length > 8 ? `${names.length} countries` : words(names.join(", "), 90);
   const why = picked[0]?.said ?? "";
 
+  if (anywhere && mode === null) mode = "remote"; // open to people anywhere: it isn't at an office
+
   // ---- a right to work, a passport, a clearance
   const c = CITIZENS.exec(head);
   const citizens = Boolean(c && !NOT_NEEDED.test(head.slice(Math.max(0, c.index - 40), c.index)) && !/^\s*:\s*no\b/i.test(head.slice(c.index + c[0].length, c.index + c[0].length + 6)));

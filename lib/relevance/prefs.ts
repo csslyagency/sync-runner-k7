@@ -108,6 +108,14 @@ export function prefsOf(raw: unknown): OpportunityPrefs {
   };
 }
 
+/** 0 to 100 as it's typed (0 is an answer here, not "no limit"); null: nothing typed, undefined: something else. */
+function percent(v: FormDataEntryValue | null): number | null | undefined {
+  const s = String(v ?? "").trim().replace(/%$/, "").trim();
+  if (!s) return null;
+  const n = Number(s);
+  return Number.isFinite(n) && n >= 0 && n <= 100 ? Math.round(n) : undefined;
+}
+
 /** The preferences form, checked. A field it doesn't have keeps what was there. */
 export function prefsFromForm(form: FormData, was: OpportunityPrefs): { prefs: OpportunityPrefs; notes: string[] } | { error: string } {
   const has = (k: string) => form.has(k);
@@ -116,8 +124,6 @@ export function prefsFromForm(form: FormData, was: OpportunityPrefs): { prefs: O
   for (const [k, max, what] of [
     ["minYears", 60, "The fewest years"],
     ["maxYears", 60, "The most years"],
-    ["leastFit", 100, "The lowest fit to show"],
-    ["highFit", 100, "The fit for the High-fit page"],
     ["zoneApart", 12, "Hours apart"],
   ] as const) {
     if (!has(k)) continue;
@@ -126,6 +132,9 @@ export function prefsFromForm(form: FormData, was: OpportunityPrefs): { prefs: O
     nums[k] = n;
   }
   const num = (k: string, old: number | null) => (k in nums ? nums[k] : old);
+  const least = has("leastFit") ? percent(form.get("leastFit")) : was.least;
+  const highFit = has("highFit") ? percent(form.get("highFit")) : was.highFit;
+  if (least === undefined || highFit === undefined) return { error: "A fit is a number from 0 to 100. Leave it empty for the usual." };
   const minYears = num("minYears", was.minYears);
   const maxYears = num("maxYears", was.maxYears);
   if (minYears !== null && maxYears !== null && minYears > maxYears) return { error: "The fewest years you want asked for is more than the most." };
@@ -135,11 +144,10 @@ export function prefsFromForm(form: FormData, was: OpportunityPrefs): { prefs: O
   const weights: Partial<Weights> = has("weightsShown") ? {} : was.weights;
   if (has("weightsShown"))
     for (const k of Object.keys(PARTS) as Part[]) {
-      const raw = form.get(`weight_${k}`);
-      if (raw === null || String(raw).trim() === "") continue;
-      const n = number(raw, 100);
-      if (n === undefined || n === null) return { error: `“${PARTS[k].label}” weighs a number from 0 to 100.` };
-      if (n !== number(form.get(`usual_${k}`), 100)) weights[k] = Math.round(n);
+      const n = percent(form.get(`weight_${k}`));
+      if (n === null) continue;
+      if (n === undefined) return { error: `“${PARTS[k].label}” weighs a number from 0 to 100.` };
+      if (n !== percent(form.get(`usual_${k}`))) weights[k] = n;
     }
   const shown = has("prefsShown"); // checkboxes that aren't ticked aren't sent
   const mode = String(form.get("mode_match") ?? was.mode);
@@ -159,8 +167,8 @@ export function prefsFromForm(form: FormData, was: OpportunityPrefs): { prefs: O
     minYears,
     maxYears,
     levels: shown ? all("level").filter(isLevel) : was.levels,
-    least: num("leastFit", was.least) || null,
-    highFit: num("highFit", was.highFit) ?? HIGH_FIT,
+    least: least || null,
+    highFit: highFit ?? HIGH_FIT,
     home,
     countries: has("countries") ? lines(form.get("countries"), 20) : was.countries,
     hq: Object.hasOwn(HQ, hq) ? (hq as Hq) : was.hq,

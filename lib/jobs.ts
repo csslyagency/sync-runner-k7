@@ -1,6 +1,7 @@
 import type { Sorted } from "@/components/SortedOut";
 import { recentJobSql, wantedSql } from "./freshness";
 import { isReason } from "./relevance/judge";
+import { unpackReading } from "./relevance/read";
 import { sortedFrom } from "./relevance/sorted";
 import { db, now, parseJson } from "./db";
 import { putSetting, setting } from "./settings";
@@ -300,7 +301,10 @@ export function whyAndSkills(reasons: string | null): { why: string[]; watch: st
   };
 }
 
-export function workMode(j: Pick<JobRow, "remote" | "location" | "title">): "Remote" | "Hybrid" | "On-site" {
+export function workMode(j: Pick<JobRow, "remote" | "location" | "title"> & { reading?: string | null }): "Remote" | "Hybrid" | "On-site" {
+  // what the listing says, where it was read (lib/relevance/read.ts)
+  const said = unpackReading(j.reading)?.open.mode;
+  if (said) return { remote: "Remote", hybrid: "Hybrid", onsite: "On-site" }[said] as "Remote" | "Hybrid" | "On-site";
   if (j.remote) return "Remote";
   if (/hybrid/i.test(`${j.location ?? ""} ${j.title ?? ""}`)) return "Hybrid";
   return "On-site";

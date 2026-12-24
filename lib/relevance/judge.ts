@@ -112,7 +112,7 @@ const ABROAD_SAYS: Partial<Record<Tag, string>> = { employee: "has people in sev
 /** What the listing shows of hiring across borders. A company with customers abroad shows nothing. */
 function abroad(c: Candidate, me: Seeker): { part: number; say: string } {
   const o = c.reading.open;
-  const mine = [...me.where.home, ...me.where.allowed];
+  const mine = [...new Set([...me.where.home, ...me.where.allowed])];
   const from = c.hq ?? [];
   const home = from.length > 0 && from.every((x) => mine.includes(x));
   let r: { part: number; say: string };

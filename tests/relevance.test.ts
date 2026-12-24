@@ -285,5 +285,10 @@ test("preferences: what's saved is checked again when it's read, and a form keep
   const all = prefsFromForm(form({ prefsShown: "1", also: ["data", "software"], field: "software", leaveIndustry: "gambling", industry: ["gambling", "fintech"] }), was);
   assert.ok("prefs" in all);
   assert.deepEqual([all.prefs.also, all.prefs.industries, all.prefs.leaveIndustries, all.prefs.unsure], [["data"], ["fintech"], ["gambling"], false]);
+  // the whole form as the page sends it, with every weight as it usually is: 0 is an answer, and nothing counts as changed
+  const usual = weightsOf(null, {});
+  const whole = prefsFromForm(form({ weightsShown: "1", highFit: "0", leastFit: "", ...Object.fromEntries(Object.entries(usual).flatMap(([k, v]) => [[`usual_${k}`, String(v)], [`weight_${k}`, k === "fresh" ? "0" : String(v)]])) }), NO_PREFS);
+  assert.ok("prefs" in whole, JSON.stringify(whole));
+  assert.deepEqual([whole.prefs.weights, whole.prefs.highFit, whole.prefs.least], [{ fresh: 0 }, 0, null]);
   for (const bad of [{ minYears: "9", maxYears: "3" }, { highFit: "lots" }, { homeZone: "Mars/Olympus" }, { weightsShown: "1", weight_place: "-4" }] as Record<string, string>[]) assert.ok("error" in prefsFromForm(form(bad), NO_PREFS), JSON.stringify(bad));
 });

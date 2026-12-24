@@ -56,7 +56,7 @@ export const wishedRole = (job: Pick<JobRow, "title" | "text">, w: Wished): Role
 export function typesSaid(title: string, text: string): Set<JobType> {
   const out = new Set<JobType>();
   const look = (t: string) => {
-    if (/\bfull[- ]?time\b|\bpermanent (?:role|position|job|employee|contract)\b|\bFTE\b/i.test(t)) out.add("full_time");
+    if (/\bfull[- ]?time\b|\bpermanent (?:role|position|job|employee|contract)\b|\bFTE\b|\b(?:hire|employ|as|both|and|or) (?:\w+ ){0,2}?employees\b|\bemployees (?:through|via) (?:an? )?(?:EOR|employer)/i.test(t)) out.add("full_time");
     if (/\bpart[- ]?time\b/i.test(t)) out.add("part_time");
     if (/\bcontract(?:or|ors)?\b(?! (?:law|negotiat|manage|review))|\bfixed[- ]term\b|\bfreelanc\w+|\btemporary\b|\bb2b contract\b|\bcontract[- ]to[- ]hire\b/i.test(t)) out.add("contract");
     if (/\bintern(?:ship|s)?\b|\bworking student\b|\bwerkstudent\w*/i.test(t)) out.add("internship");
