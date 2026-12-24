@@ -472,6 +472,11 @@ test("an email that waits at Brevo is asked back there first; one Brevo doesn't 
     assert.equal(await mailer.lastLook((l) => lines.push(l)), 0);
     assert.deepEqual([row(stays).status, row(stays).provider_ref], ["scheduled", "batch-stays"], "what really happens to it is what's written here");
     assert.match(lines.join(), /couldn't be taken back/);
+    // one that has just gone out isn't asked back
+    asked.length = 0;
+    db().prepare("UPDATE drafts SET sent_at = ? WHERE id = ?").run(iso(Date.now() - 60_000), stays);
+    assert.equal(await mailer.lastLook(), 0);
+    assert.deepEqual([asked, row(stays).status], [[], "scheduled"]);
   }));
 
 test("a mail server that doesn't answer holds an email for the next run, not for good", () =>

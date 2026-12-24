@@ -185,8 +185,9 @@ function notNow(): { r: Waiting; why: string; later: boolean }[] {
   });
 }
 
-/** Planned emails waiting at Brevo that shouldn't go out: only Brevo can give them back (lib/mailer.ts asks). */
-export const staleAtBrevo = (): Pick<Waiting, "id" | "provider_ref" | "message_id" | "company">[] => notNow().filter(({ r }) => r.status === "scheduled" && r.provider === "brevo").map(({ r }) => r);
+/** Planned emails waiting at Brevo that shouldn't go out: only Brevo can give them back (lib/mailer.ts asks). Not one whose minute has come: that one is going. */
+export const staleAtBrevo = (): Pick<Waiting, "id" | "provider_ref" | "message_id" | "company">[] =>
+  notNow().filter(({ r }) => r.status === "scheduled" && r.provider === "brevo" && Date.parse(r.sent_at ?? "") > Date.now() + 60_000).map(({ r }) => r);
 
 /**
  * Just before sending: what shouldn't go out as things stand doesn't. A first email goes back to To review
