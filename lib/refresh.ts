@@ -1,10 +1,10 @@
-import { createClient, type Client } from "@libsql/client";
+import { createClient, type Client, type InStatement, type Row as Answer } from "@libsql/client";
 import fs from "node:fs";
 import path from "node:path";
 import { homeDb, listUsers, tenantOf, type UserRow } from "./accounts";
 import { boardKey, readWatched, recordBoardChecks, runJobAlerts, type WatchedBoard } from "./alerts";
 import { enrichCompanies, enrichmentCandidates } from "./contacts";
-import { db } from "./db";
+import { connectionLost, db } from "./db";
 import { domainCandidates, findDomains } from "./domains";
 import { refreshStartups, type SourceOutcome } from "./ingest";
 import { ALL_SOURCES, BOARDS, BOARD_IDS, SOURCE_EVERY, SOURCE_NAMES, ycPagesAllowed, type BoardId, type Source } from "./ingest/names";
@@ -246,30 +246,31 @@ export async function refreshAll({ fast = false, sources: picked = [], emails: p
       const [provider, ...rest] = board.split(":");
       if (rest.length && !watchedBoards.has(board)) watchedBoards.set(board, { provider, slug: rest.join(":"), name } as WatchedBoard);
     };
-    for (const u of users) {
+    // three small questions to each account, several accounts side by side; one that doesn't answer isn't asked the rest
+    const answers = await pool(users, 6, async (u) => {
       const theirs = createClient({ url: u.db_url, authToken: GROUP });
-      try {
-        const rs = await theirs.execute("SELECT * FROM watched_boards");
-        for (const r of rs.rows) {
-          const b = r as unknown as WatchedBoard;
-          watchedBoards.set(boardKey(b), b);
+      let away = false;
+      const ask = async (q: InStatement): Promise<Answer[]> => {
+        if (away) return [];
+        try {
+          return (await theirs.execute(q)).rows;
+        } catch (err) {
+          away = connectionLost(err);
+          return []; // or their database hasn't got that table yet
         }
-      } catch {
-        // no watch list in this account yet
-      }
-      try {
-        // …and the companies they picked in the directory (lib/companies/watch.ts), read as often
-        for (const r of (await theirs.execute("SELECT board, name FROM watched_companies WHERE board IS NOT NULL")).rows) addBoard(String(r[0]), String(r[1]));
-      } catch {
-        // their database hasn't got that table yet
-      }
-      try {
-        const p = (await theirs.execute("SELECT headline, location, analysis_json, preferences_json FROM profile WHERE id = 1")).rows[0];
-        const own = (await theirs.execute({ sql: `SELECT value FROM settings WHERE "key" = ?`, args: [PREFS_KEY] })).rows[0];
-        if (p) people.push(seekerFrom({ headline: p[0], location: p[1], analysis_json: p[2], preferences_json: p[3] }, own?.[0]));
-      } catch {
-        // no profile yet, or it didn't answer: what the others look for is still asked
-      }
+      };
+      return {
+        boards: await ask("SELECT * FROM watched_boards"),
+        // the companies they picked in the directory (lib/companies/watch.ts), read as often
+        picked: await ask("SELECT board, name FROM watched_companies WHERE board IS NOT NULL"),
+        profile: (await ask({ sql: `SELECT headline, location, analysis_json, preferences_json, (SELECT value FROM settings WHERE "key" = ?) AS prefs FROM profile WHERE id = 1`, args: [PREFS_KEY] }))[0],
+      };
+    });
+    for (const t of answers) {
+      for (const r of t.boards) watchedBoards.set(boardKey(r as unknown as WatchedBoard), r as unknown as WatchedBoard);
+      for (const r of t.picked) addBoard(String(r[0]), String(r[1]));
+      const p = t.profile;
+      if (p) people.push(seekerFrom({ headline: p[0], location: p[1], analysis_json: p[2], preferences_json: p[3] }, p[4]));
     }
     // …and in the workspaces of client work: contract roles on companies' boards reach them from this same catalogue
     if (allFreelanceWorkspaces().length) {

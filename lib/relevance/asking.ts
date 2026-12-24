@@ -77,6 +77,13 @@ export function askOf(people: Seeker[]): Asking {
   };
 }
 
+const both = <T>(a: T[], b: T[]): T[] => [...new Set([...a, ...b])];
+/** What either of two groups looks for. */
+export const together = (a: Asking, b: Asking): Asking => ({
+  fields: both(a.fields, b.fields), unsaid: a.unsaid || b.unsaid, unplaced: a.unplaced || b.unplaced, roles: onceEach([...a.roles, ...b.roles]), homes: both(a.homes, b.homes),
+  moves: a.moves || b.moves, training: a.training || b.training, near: a.near || b.near, top: Math.max(a.top, b.top), abroad: both(a.abroad, b.abroad),
+});
+
 /** What the job search goes by when nobody has said anything: software roles, as ColdDoor always looked for, wherever they're open to. */
 export const USUAL: Asking = { fields: ["software"], unsaid: false, unplaced: false, roles: FIELD_ROLES.software!, homes: [], moves: true, training: false, near: false, top: 3, abroad: [] };
 

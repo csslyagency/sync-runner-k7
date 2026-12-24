@@ -34,6 +34,10 @@ export function pickRecipient(people: PersonRow[]): PersonRow | null {
   })[0];
 }
 
+/** SQL: does the company hire for your kind of work, by the roles it lists? "yes" when one is for you, however old; "no" when none is; "unsaid" when it lists none. */
+const hiresYouSql = (id: string): string =>
+  `CASE WHEN NOT EXISTS (SELECT 1 FROM jobs o WHERE o.company_id = ${id} AND o.closed_at IS NULL) THEN 'unsaid' WHEN EXISTS (SELECT 1 FROM jobs o WHERE o.company_id = ${id} AND o.closed_at IS NULL AND ${mayActSql("o")}) THEN 'yes' ELSE 'no' END`;
+
 /**
  * The role to write about, among roles still listed and recent (lib/freshness.ts): the most
  * recently posted one that matches well enough (your minimum match score), the better match
@@ -344,8 +348,8 @@ export function nextCompanies(count: number, { sendableOnly = false }: { sendabl
          AND (
            (c.best_score IS NOT NULL AND EXISTS (SELECT 1 FROM jobs j WHERE j.company_id = c.id AND ${freshJobSql("j")}
               AND ${mayActSql("j")} AND (j.rule_score >= ? OR c.ai_score >= ?)))
-           -- just raised money and lists no role, so nothing says it isn't for you; one whose roles aren't isn't written to
-           OR (c.funded_at IS NOT NULL AND julianday(c.funded_at) > julianday('now', '-60 days') AND NOT EXISTS (SELECT 1 FROM jobs o WHERE o.company_id = c.id AND o.closed_at IS NULL))
+           -- just raised money: also with nothing recent for you, but not when every role it lists isn't for you
+           OR (c.funded_at IS NOT NULL AND julianday(c.funded_at) > julianday('now', '-60 days') AND ${hiresYouSql("c.id")} <> 'no')
          )
        -- latest jobs first: the freshest eligible role's band, then the better match (lib/pipeline.ts)
        ORDER BY COALESCE((SELECT MIN(${priorityRankSql("j")}) FROM jobs j WHERE j.company_id = c.id AND ${freshJobSql("j")}
@@ -451,15 +455,15 @@ export async function autoApprove(newIds: number[], log: RunLogger, { dryRun = f
   if (!ids.length) return [];
   const rows = db()
     .prepare(
-      `SELECT d.id, d.body, d.error, d.to_email, d.created_at, d.job_id, p.email_status, c.name AS company, j.posted_at, j.verdict, j.verdict_why, m.status AS mark
+      `SELECT d.id, d.body, d.error, d.to_email, d.created_at, d.job_id, p.email_status, c.name AS company, j.posted_at, j.verdict, j.verdict_why, m.status AS mark, ${hiresYouSql("d.company_id")} AS hires_you
        FROM drafts d LEFT JOIN people p ON p.id = d.person_id JOIN companies c ON c.id = d.company_id LEFT JOIN jobs j ON j.id = d.job_id LEFT JOIN job_marks m ON m.job_id = d.job_id
        WHERE d.status = 'draft' AND d.id IN (${ids.map(() => "?").join(",")})
        ORDER BY ${priorityRankSql("j")}, d.id`,
     )
-    .all(...ids) as { id: number; body: string; error: string | null; to_email: string | null; created_at: string; job_id: number | null; email_status: string | null; company: string; posted_at: string | null; verdict: JobRow["verdict"]; verdict_why: string | null; mark: string | null }[];
+    .all(...ids) as { id: number; body: string; error: string | null; to_email: string | null; created_at: string; job_id: number | null; email_status: string | null; company: string; posted_at: string | null; verdict: JobRow["verdict"]; verdict_why: string | null; mark: string | null; hires_you: "yes" | "no" | "unsaid" }[];
   // nothing goes out unread about a role ColdDoor isn't sure is for you, or to a company that says nothing of whom it hires
   const unsure = getPrefs().unsure;
-  const mayGo = (r: (typeof rows)[number]) => (r.job_id === null ? unsure : mayAct(r));
+  const mayGo = (r: (typeof rows)[number]) => (r.job_id === null ? r.hires_you === "yes" || (r.hires_you === "unsaid" && unsure) : mayAct(r));
   for (const r of rows) if (needsCheck(r.error)) log(`  ${r.company}: waits for you. ${r.error}`);
   const basic = rows.filter(
     (r) => r.to_email && !needsCheck(r.error) && !/\[ADD:/.test(r.body) && (["public", "site", "verified"].includes(r.email_status ?? "") || (r.email_status === "guess" && s.allow_guessed)),
@@ -472,7 +476,7 @@ export async function autoApprove(newIds: number[], log: RunLogger, { dryRun = f
   for (const r of basic) {
     if (!mayGo(r)) {
       held++;
-      const why = `Held for your review: ${r.job_id === null ? "it lists no role, so nothing says whom it hires or from where" : r.verdict === "out" ? `the role isn't for you by your preferences (${whyOut(r)})` : whyOut(r) ? `check first: ${whyOut(r)}` : "the role hasn't been compared with your preferences yet"}`;
+      const why = `Held for your review: ${r.job_id === null ? (r.hires_you === "no" ? "none of the roles it lists is for you by your preferences" : "it lists no role, so nothing says whom it hires or from where") : r.verdict === "out" ? `the role isn't for you by your preferences (${whyOut(r)})` : whyOut(r) ? `check first: ${whyOut(r)}` : "the role hasn't been compared with your preferences yet"}`;
       if (!dryRun) db().prepare("UPDATE drafts SET error = ?, updated_at = ? WHERE id = ? AND status = 'draft'").run(why, now(), r.id);
       log(`  ${r.company}: ${why}`);
       continue;

@@ -9,7 +9,7 @@ import { JSearchError, jsearchDue, readJSearch } from "./jsearch";
 import { drawSince, newestSeq, pourIn, preparePool, tidyPool, type Delivery, type PoolConn, type Poured, type SourceRead } from "./pool";
 import { prepareFound, type Prepared } from "./prepare";
 import { askOf, collectingFor, forSomebody, type Asking } from "../relevance/asking";
-import { workSeekers } from "../relevance/everybody";
+import { soughtByWorkspaces } from "../relevance/everybody";
 import { noteClients } from "../companies/build";
 import { gatherNews } from "../companies/watch";
 import { seekerOf } from "./match";
@@ -195,10 +195,8 @@ export async function freelancePass({ log = () => {}, budgetMs = 10 * 60_000, tr
     const health = sourceHealth("freelance");
     const ready = integratedSources().filter((s) => isDue(health.get(s.id), now()));
     // what everybody looks for and from where (lib/relevance/asking.ts): the sources are asked for that, and what's
-    // nobody's here isn't kept. A workspace that didn't answer counts as "hasn't said", so nothing of its is dropped.
-    const people = ready.length ? await workSeekers(spaces) : [];
-    const told = people.filter((p) => p !== null);
-    const sought: Asking = { ...askOf(told), ...(told.length < people.length ? { unsaid: true, unplaced: true } : {}) };
+    // nobody's here isn't kept
+    const sought: Asking = ready.length ? await soughtByWorkspaces(spaces) : askOf([]);
     const needed = (s: SourceInfo) => !s.only || sought.unsaid || sought.training || sought.fields.includes(s.only);
     const due = ready.filter(needed);
     if (ready.length) setAppSettings([["freelance_unneeded", JSON.stringify(integratedSources().filter((s) => !needed(s)).map((s) => s.id))]]);

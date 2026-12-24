@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { before, beforeEach, test } from "node:test";
 import type { Tenant } from "../lib/tenant";
 import type { JobRow } from "../lib/types";
+import { packReading } from "../lib/relevance/read";
 import { DAY, HOUR, iso, madeUpPerson, standInForNext, throwawayAccounts } from "./helpers";
 
 /** What ColdDoor does by itself with a job, whichever way it got in: only with one that's for the person. */
@@ -129,6 +130,36 @@ test("Telegram: only roles that are for you; one to check only from a company yo
     globalThis.fetch = real;
   }
 });
+
+test("a town elsewhere beside “remote” is one to ask about, not to be called for", () => {
+  const at = (location: string) => {
+    const r = regular.readJob({ title: "Software Engineer", location, remote: "Remote", text: "", experience: null });
+    return { verdict: "review" as const, reading: packReading(r) };
+  };
+  assert.deepEqual(["Remote - Toronto", "Remote - CA; Remote - Chicago", "Remote"].map((l) => alerts.worthTelling(at(l), true)), [false, false, true]);
+  assert.equal(alerts.worthTelling(at("Remote"), false), false, "one to check only from a company you watch");
+  assert.equal(alerts.worthTelling({ verdict: "fit", reading: null }, false), true);
+  assert.equal(alerts.worthTelling({ verdict: "out", reading: null }, true), false);
+});
+
+test("a company that just raised money: written to unless every role it lists isn't for you", () =>
+  runAs(me, async () => {
+    const { nextCompaniesToDraft } = await import("../lib/drafts");
+    const c = db();
+    const at = iso(Date.now());
+    const company = (name: string, roles: ["fit" | "review" | "out", number][]) => {
+      const id = Number(c.prepare("INSERT INTO companies (key, name, status, funded_at, created_at, updated_at) VALUES (?, ?, 'new', ?, ?, ?)").run(`raised-${name}`, name, iso(Date.now() - 5 * DAY), at, at).lastInsertRowid);
+      c.prepare("INSERT INTO people (company_id, full_name, email, email_status, is_founder) VALUES (?, 'Test Founder', ?, 'site', 1)").run(id, `${name}@example.test`);
+      roles.forEach(([verdict, days], i) => c.prepare("INSERT INTO jobs (source, source_id, company_id, title, verdict, rule_score, posted_at, created_at) VALUES ('hn', ?, ?, 'Role', ?, 40, ?, ?)").run(`${name}-${i}`, id, verdict, iso(Date.now() - days * DAY), at));
+      return id;
+    };
+    const silent = company("silent", []);
+    const oldFit = company("old-fit", [["fit", 60], ["out", 2]]);
+    const notYours = company("not-yours", [["out", 2], ["out", 40]]);
+    const unsure = company("unsure", [["review", 2]]);
+    const next = new Set(nextCompaniesToDraft(50));
+    assert.deepEqual([silent, oldFit, notYours, unsure].map((id) => next.has(id)), [true, true, false, false]);
+  }));
 
 test("jobs from LinkedIn's alert emails are compared too, by the little an alert says", async () => {
   const { inboxJobs, saveAlertJobs } = await import("../lib/linkedin-alerts");

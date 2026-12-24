@@ -131,6 +131,9 @@ test("somebody who hasn't said what they look for, or whose database is away, lo
   await passes.freelancePass({ patienceMs: 1 });
   assert.ok((await pooled()).some((t) => /Illustrator/.test(t)), "they might want it");
   spaces.archiveWorkspace(owner.id, quiet.id);
+  dueAgain();
+  sources({});
+  await passes.freelancePass({ patienceMs: 1 }); // everybody that's left answers once
 
   const [first] = spaces.allFreelanceWorkspaces();
   const url = first.db_url;
@@ -138,11 +141,22 @@ test("somebody who hasn't said what they look for, or whose database is away, lo
   spaces.forgetWorkspaces(owner.id);
   try {
     assert.ok((await everybody.workSeekers()).some((p) => p === null));
-    dueAgain();
-    sources({ jobicy: [listing({ externalId: "6", title: "Translator, German to English", text: "Translate a book.", location: "Worldwide" })] });
     const lines: string[] = [];
-    await passes.freelancePass({ log: (l) => void lines.push(l), patienceMs: 1 });
-    assert.ok((await pooled()).some((t) => /Translator/.test(t)), lines.join("\n"));
+    const reads = async (...found: ReturnType<typeof listing>[]) => {
+      dueAgain();
+      sources({ jobicy: found });
+      lines.length = 0;
+      await passes.freelancePass({ log: (l) => void lines.push(l), patienceMs: 1 });
+      return (await pooled()).join(" | ");
+    };
+    // it goes by what was looked for when everybody last answered: its kind of work waits for it, the rest isn't sent to anybody
+    const translator = listing({ externalId: "6", title: "Translator, German to English", text: "Translate a book.", location: "Worldwide" });
+    const pool = await reads(translator, listing({ externalId: "7", title: "React developer while you were away", text: "Build it with React.", location: "India" }));
+    assert.match(pool, /while you were away/, lines.join("\n"));
+    assert.doesNotMatch(pool, /Translator/);
+    // one nobody ever heard from may want anything
+    accounts.setAppSettings([["freelance_sought", ""]]);
+    assert.match(await reads(translator), /Translator/, lines.join("\n"));
   } finally {
     accounts.homeDb().prepare("UPDATE workspaces SET db_url = ? WHERE id = ?").run(url, first.id);
     spaces.forgetWorkspaces(owner.id);

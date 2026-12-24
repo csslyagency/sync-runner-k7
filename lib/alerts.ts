@@ -2,7 +2,7 @@ import { db, now, parseJson } from "./db";
 import { siteUrl } from "./hosted";
 import { getText } from "./http";
 import { askOf, forJobSearch, wantsPlace, wantsTitle } from "./relevance/asking";
-import { whoLooks } from "./relevance/regular";
+import { unpackReading, whoLooks } from "./relevance/regular";
 import { boardsIn, fetchBoard, readBoard, type Provider } from "./ingest/ats";
 import type { RunLogger } from "./runner";
 import { discoveryStale } from "./scheduler";
@@ -434,7 +434,15 @@ interface Candidate extends AlertJob {
   source: string;
   verdict: JobRow["verdict"];
   verdict_why: string | null;
+  reading: string | null;
 }
+
+/**
+ * Is this role one to call somebody for? One that's for them; or, from a company they watch, one to check
+ * first, unless it's remote with only a town elsewhere named ("Remote - Toronto"), which is hardly ever
+ * open to them. That one is on the lists, with what to ask.
+ */
+export const worthTelling = (r: Pick<Candidate, "verdict" | "reading">, watched: boolean): boolean => r.verdict === "fit" || (r.verdict === "review" && watched && !unpackReading(r.reading)?.open.town);
 
 const normTitle = (t: string | null) =>
   (t ?? "")
@@ -513,7 +521,7 @@ export async function runJobAlerts(log: RunLogger = () => {}): Promise<{ sent: n
   if (!where.length) return none;
   const rows = conn
     .prepare(
-      `SELECT j.id, j.title, j.location, j.remote, j.text, j.experience, j.url, j.apply_url, j.posted_at, j.created_at, j.board, j.source, j.company_id, j.verdict, j.verdict_why, c.name AS company, c."key" AS company_key
+      `SELECT j.id, j.title, j.location, j.remote, j.text, j.experience, j.url, j.apply_url, j.posted_at, j.created_at, j.board, j.source, j.company_id, j.verdict, j.verdict_why, j.reading, c.name AS company, c."key" AS company_key
        FROM jobs j JOIN companies c ON c.id = j.company_id
        WHERE j.closed_at IS NULL AND c.status != 'skipped' AND j.verdict IN ('fit', 'review') AND (${where.join(" OR ")})
          AND NOT EXISTS (SELECT 1 FROM job_alerts a WHERE a.job_id = j.id)
@@ -525,8 +533,7 @@ export async function runJobAlerts(log: RunLogger = () => {}): Promise<{ sent: n
   // the same role in several cities is one alert
   const groups = new Map<string, { jobs: Candidate[]; m: ReturnType<typeof matchJob> }>();
   for (const r of rows) {
-    // only about roles that are for you; one to check first, only from a company you watch, and it says so
-    if (r.verdict !== "fit" && !(r.verdict === "review" && isWatched(r))) continue;
+    if (!worthTelling(r, isWatched(r))) continue; // one to check first says so in the message
     const m = matchJob(r, p);
     if (!m.ok) continue;
     const key = `${r.company_id}|${normTitle(r.title)}`;
