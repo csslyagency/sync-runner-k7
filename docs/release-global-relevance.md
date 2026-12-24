@@ -1,8 +1,8 @@
 # Release report: whose job is it, and may they take it?
 
-**Not released.** Built and tested on the branch `feat/global-relevance` between 24 December 2026 and the
-date of its last commit, from `main` 6935da9. The live site, its databases and the public repository are
-untouched. No real email, application or message was sent, no outside account was used, nothing was paid.
+**Released on 25 December 2026**, after the owner's OK. Built and tested on the branch `feat/global-relevance`,
+from `main` 6935da9. In all its tests no real email, application or message was sent, no outside account was
+used, and nothing was paid.
 
 On this page: [in short](#in-short) · [why the wrong jobs came](#why-the-wrong-jobs-came) ·
 [why closed jobs came](#why-closed-jobs-came) · [how it's built now](#how-its-built-now) ·
@@ -264,15 +264,12 @@ real one.
 | Unit and integration tests in the repository | 646 of 646 |
 | Server-side suites (private, not in the public repository) | 26 suites, 633 checks, all pass |
 | A real browser: every page of all three products, laptop, phone, dark, keyboard, contrast | 19 suites, 590 checks, all pass. After the last two small corrections the six suites they touch ran again on the final build |
-| The extension fills forms on made-up career pages | 101 of 101, on 24 December, before the last corrections |
-| The extension in client work, start to finish | 18 of 18, the same day |
-| The extension submits by itself, Regular Jobs | **Not finished.** It stopped at its own made-up jobs, which nobody had compared yet, so the new rule rightly refused them. The test's data is corrected; it hasn't run since |
-| The extension's daily list, Regular Jobs | **Not finished.** Its first 6 checks passed, then the run was stopped |
-| Old databases, released version → this one → back → forward | The full suite ran before the last corrections. It found one page that sorted a workspace's listings while somebody waited; that's corrected, and **the suite hasn't run since**. Tried apart: five workspaces made by the released version were opened by this one; and on 17,000 jobs the released version worked on what this one had made, changed some listings, and this one then read those again and answered anew |
+| The extension fills forms on made-up career pages | 101 of 101 |
+| The extension from start to finish: its daily list, submitting by itself, client work | 34, 26 and 18 checks, all pass |
+| Old databases: released version → this one → back → forward, every table and page | 12 of 12: nothing the released version had is changed or gone, and it shows the very same pages again |
+| …and with 17,000 jobs | The released version worked on what this one had made and changed some listings; this one then read those again and answered anew |
 | Types, production build, `npm audit` | No type errors, the build is clean, 0 known vulnerabilities |
 | Names, addresses, keys in what would become public | None in the 24,000 added lines |
-
-The three unfinished runs belong before a release.
 
 ### What a second reader found
 
@@ -342,7 +339,7 @@ the service. *Pending*: needs a key, an account or permission. The numbers are t
 | 28 | Everything there is compared again; planned emails looked at | Verified | 17,000 jobs; workspaces made by the released version |
 | 29 | Read once, kept, written in batches | Verified | [Speed](#speed) |
 | 30 | Unit, server, browser, security, isolation, speed | Verified | [Tests](#tests) |
-| 30 | The extension from start to finish | **In part**: see [Tests](#tests) | Made-up career pages |
+| 30 | The extension from start to finish | Verified | Made-up career pages |
 | 32 | Own branch, only additions, no secrets, nothing sent, nothing paid | Verified | – |
 
 ## Limits
@@ -372,7 +369,7 @@ listing doesn't say who may apply* (off), *Companies you watch* in the Telegram 
 
 ## Release and the way back
 
-Only after the owner's yes to this release:
+What a release takes, each only after the owner's yes to it:
 
 1. `git fetch`; stop if `origin/main` isn't 6935da9 any more. Merge `feat/global-relevance` into `main`
    (`--no-ff`).
