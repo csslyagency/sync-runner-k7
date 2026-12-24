@@ -333,9 +333,10 @@ const VISA_NO =
 const VISA_YES =
   /\b(?:visa (?:and relocation )?(?:sponsorship|support|assistance|help|sponsoring)(?: is| are)?(?: \w+){0,2} (?:available|provided|offered|possible|included|considered)|(?:we|will|can|happy to|able to|do) (?:\w+ ){0,3}?sponsor\w*(?: \w+){0,4} (?:visas?|work permits?|h-?1b|permit)|(?:we|will|can|happy to|able to|do)(?: \w+){0,2} (?:offer|provide|support|cover|help with|assist with)(?: \w+){0,5} (?:visa|work permit)|visa ?(?:\+|&|and|\/) ?relocation|relocation ?(?:\+|&|and|\/) ?visa|sponsor your (?:\w+ )?visa|visa, ?flights?|visa (?:provided|included|sponsored)|h-?1b (?:transfers? )?(?:ok|welcome|considered|sponsorship available)|will sponsor|visa sponsorship(?=\s*(?:[,.;|)\n]|$)))\b/iu;
 const MOVING = /\b(?:relocation (?:assistance|support|package|help|bonus|allowance|budget|provided|included|offered|available)(?! (?:is |are |will )?(?:not|un|cannot|(?:ca|wo|is|are)n(?:'|’)t))|we(?:'|’)ll relocate|help (?:you )?(?:with )?(?:relocat\w+|moving to)|paid relocation|(?:visa|relocation) ?(?:\+|&|and|\/) ?(?:relocation|visa))\b/iu;
-const NEGATED = new RegExp(`\\b(?:no|without|unfortunately|${NO})\\b[^.;\\n]*$`, "i");
+/** Said in the same breath; a new sentence or the next point of a list is another matter. */
+const NEGATED = new RegExp(`\\b(?:no|without|unfortunately|${NO})\\b(?:(?!\\s[-–•*]\\s)[^.;!?\\n])*$`, "i");
 /** "Visa sponsorship cannot be provided", "applicants who need sponsorship won't be considered", "Visa sponsorship: no". */
-const VISA_REFUSED = new RegExp(`\\b(?:visas?|sponsorship|work permits?)(?: sponsorship| support| assistance| help)?\\s*[:–-]\\s*(?:no|none|n/a|not \\w+)\\s*(?:$|[\\n.;,|)])|\\b(?:visas?|sponsorship|work permits?)\\b(?:(?!\\b(?:but|and|while|though)\\b)[^.;,\\n]){0,50}?\\b${NO} (?:be )?(?:\\w+ )?(?:considered|accepted|provided|offered|available|possible|supported|sponsored|given|eligible)\\b`, "i");
+const VISA_REFUSED = new RegExp(`\\b(?:visas?|sponsorship|work permits?)(?: sponsorship| support| assistance| help)?\\s*[:–-]\\s*(?:no|none|n/a|not \\w+)\\s*(?:$|[\\n.;,|)])|\\b(?:visas?|sponsorship|work permits?)\\b(?:(?!\\b(?:but|and|while|though|details?|info(?:rmation)?)\\b)[^.;,\\n]){0,50}?\\b${NO} (?:be )?(?:\\w+ )?(?:considered|accepted|provided|offered|available|possible|supported|sponsored|given|eligible)\\b`, "i");
 /** "Is visa support available? No." */
 const SAYS_NO_AFTER = new RegExp(`^\\s*(?:[:?]\\s*(?:no|none|n/a|not)\\b|(?:is |are |will )?${NO}\\b|unavailable\\b)`, "i");
 /** A posting's first line says it in one word: "| VISA |". */
@@ -352,8 +353,9 @@ export function visaIn(text: string, location = ""): { help: "yes" | "no"; said:
     const end = yes.index + yes[0].length;
     // "Relocation: not eligible for relocation assistance": the words that say no hold the ones that say yes
     if (no && no.index <= end && yes.index <= no.index + no[0].length + 40) continue;
-    if (!refuses(yes[0]) && !NEGATED.test(plainly(t.slice(Math.max(0, yes.index - 45), yes.index))) && !SAYS_NO_AFTER.test(t.slice(end, end + 30))) return { help: "yes", said: words(yes[0]) };
-    refused ||= around(t, yes.index, yes[0].length);
+    const before = t.slice(Math.max(0, yes.index - 45), yes.index);
+    if (refuses(yes[0]) || denied(before) || SAYS_NO_AFTER.test(t.slice(end, end + 30))) refused ||= around(t, yes.index, yes[0].length);
+    else if (!NEGATED.test(plainly(before))) return { help: "yes", said: words(yes[0]) };
   }
   return refused ? { help: "no", said: refused } : null;
 }

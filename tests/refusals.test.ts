@@ -21,16 +21,16 @@ const US = lives(["US"]);
 test("help with a visa: an offer is an offer, and a refusal in any words is none", () => {
   const offers = [
     "Visa sponsorship available.", "We offer visa sponsorship and relocation.", "We are able to sponsor visas.", "We will sponsor your work visa.", "Benefits: health, visa sponsorship, equity.", "Visa support is provided.",
-    "No matter where you live, we can sponsor your visa.", "We not only sponsor visas, we pay for the flight too.",
+    "Plan your work around your life, and not your life around work! - We offer full visa and relocation support for international candidates", "No matter where you live, we can sponsor your visa.", "We not only sponsor visas, we pay for the flight too.",
   ];
   for (const t of offers) assert.equal(visaIn(t)?.help, "yes", t);
   const refusals = [
     "Visa sponsorship cannot be provided.", "Visa sponsorship cannot be offered for this role.", "Applicants requiring visa sponsorship cannot be considered.", "We aren't able to sponsor visas.", "We are not able to sponsor visas at this time.",
     "Unfortunately we can’t sponsor visas.", "Visa sponsorship is not available.", "Visa sponsorship isn't available for this position.", "Visa sponsorship: no", "Is visa sponsorship offered? No.", "We won't sponsor visas.",
-    "Candidates who need sponsorship will not be considered.", "We do not provide visa support.", "This role does not offer visa sponsorship.", "No visa sponsorship.", "We never sponsor work visas.", "Work permits cannot be sponsored.",
+    "Candidates who need sponsorship will not be considered.", "We do not provide visa support.", "This role does not offer visa sponsorship.", "No visa sponsorship.", "We never sponsor work visas.", "Candidates must not require visa sponsorship.", "Work permits cannot be sponsored.",
   ];
   for (const t of refusals) assert.equal(visaIn(t)?.help, "no", t);
-  assert.equal(visaIn("You'll work on Visa and Mastercard payments."), null);
+  for (const t of ["You'll work on Visa and Mastercard payments.", "Visa sponsorship details were not provided.", "We're a small team."]) assert.equal(visaIn(t), null, t);
   // and so for somebody who would move
   const mover = lives(["IN"], { relocate: "sponsored" });
   assert.equal(can("Visa sponsorship is available.", mover, "Berlin, Germany (on-site)").can, "yes");

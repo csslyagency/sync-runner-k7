@@ -2,6 +2,7 @@ import type { Client, InStatement } from "@libsql/client";
 import crypto from "node:crypto";
 import Database from "libsql";
 import { jsonChunks } from "./batch";
+import { connectionLost } from "./db";
 import { wordsIn } from "./relevance/regular";
 
 /**
@@ -52,10 +53,16 @@ async function batched(client: Client, stmts: InStatement[]): Promise<void> {
 
 type Columns = Map<string, Set<string>>;
 /** What columns the shared database has, table by table. Asked before anything is read from it or sent to it. */
-async function columnsThere(client: Client): Promise<Columns> {
+async function columnsThere(client: Client, tables: string[]): Promise<Columns> {
   const out: Columns = new Map();
-  const { rows } = await client.execute("SELECT m.name AS t, p.name AS c FROM sqlite_master m JOIN pragma_table_info(m.name) p WHERE m.type = 'table'");
-  for (const r of rows) (out.get(String(r[0])) ?? out.set(String(r[0]), new Set()).get(String(r[0]))!).add(String(r[1]));
+  try {
+    const { rows } = await client.execute("SELECT m.name AS t, p.name AS c FROM sqlite_master m JOIN pragma_table_info(m.name) p WHERE m.type = 'table'");
+    for (const r of rows) (out.get(String(r[0])) ?? out.set(String(r[0]), new Set()).get(String(r[0]))!).add(String(r[1]));
+  } catch (err) {
+    if (connectionLost(err)) throw err;
+  }
+  // it can't say it like that: table by table
+  for (const t of tables) if (!out.get(t)?.size) out.set(t, new Set((await client.execute(`PRAGMA table_info(${t})`)).rows.map((r) => String(r.name ?? r[1]))));
   return out;
 }
 const ownColumns = (conn: Conn, table: string): string[] => (conn.prepare(`PRAGMA table_info(${table})`).all() as { name: string }[]).map((c) => c.name);
@@ -71,10 +78,10 @@ const q = (c: string) => `"${c}"`;
  */
 export async function pullToWorkCopy(client: Client, work: Conn, log: (s: string) => void = () => {}, tables: string[] = PULL_TABLES, bringUp?: () => void): Promise<number> {
   let total = 0;
-  let there = await columnsThere(client);
+  let there = await columnsThere(client, tables);
   if (bringUp && tables.some((t) => columns(work, t, there).length < ownColumns(work, t).length)) {
     bringUp();
-    there = await columnsThere(client);
+    there = await columnsThere(client, tables);
   }
   for (const table of tables) {
     const cols = columns(work, table, there);
@@ -120,7 +127,7 @@ function upsert(table: string, cols: string[], update: string, row: Row): InStat
 /** Sends the refresh's results to Turso. `since` = when this refresh started. */
 export async function pushFromWorkCopy(client: Client, work: Conn, since: string, log: (s: string) => void = () => {}): Promise<number> {
   const started = Date.now();
-  const there = await columnsThere(client);
+  const there = await columnsThere(client, [...FINGERPRINTED, "source_checks"]);
   const stmts: InStatement[] = [];
   const hasPulled = (work.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = '_pulled2'").get() as unknown) !== undefined;
   const pulled = new Map<string, { h: string; own: string }>();
