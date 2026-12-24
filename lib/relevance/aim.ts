@@ -164,9 +164,9 @@ export function suits(post: { title: string; text?: string }, work: Work, aim: A
   const wants = new Set(aim.areas);
   const quote = work.said ? ` (“${work.said}”)` : "";
 
-  // paid to teach an AI: for whoever asked for it; for people who code, theirs to decide on
+  // paid to teach an AI: for whoever asked for it (a tick in Preferences); in a wider look, for people who code to decide on
   if (work.field === "ai_training" && !aim.fields.includes("ai_training")) {
-    if (software && work.areas.length && work.areas.some((x) => wants.has(x))) return { can: "check", part: 0.4, name: null, how: "near", why: "It's paid work on training data for AI, for people who code: nothing is built.", code: "training" };
+    if (aim.mode !== "strict" && software && work.areas.length && work.areas.some((x) => wants.has(x))) return { can: "check", part: 0.4, name: null, how: "near", why: "It's paid work on training data for AI, for people who code: nothing is built.", code: "training" };
     return { can: "no", part: 0, name: null, how: "other", why: `It's AI training or data labelling work${quote}, and you look for ${looksFor(aim)}.`, code: "training" };
   }
 

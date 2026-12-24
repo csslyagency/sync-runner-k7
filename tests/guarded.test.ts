@@ -3,6 +3,7 @@ import { before, beforeEach, test } from "node:test";
 import type { Tenant } from "../lib/tenant";
 import type { JobRow } from "../lib/types";
 import { packReading } from "../lib/relevance/read";
+import { NO_WISHES } from "../lib/wishes";
 import { DAY, HOUR, iso, madeUpPerson, standInForNext, throwawayAccounts } from "./helpers";
 
 /** What ColdDoor does by itself with a job, whichever way it got in: only with one that's for the person. */
@@ -140,6 +141,19 @@ test("a town elsewhere beside “remote” is one to ask about, not to be called
   assert.equal(alerts.worthTelling(at("Remote"), false), false, "one to check only from a company you watch");
   assert.equal(alerts.worthTelling({ verdict: "fit", reading: null }, false), true);
   assert.equal(alerts.worthTelling({ verdict: "out", reading: null }, true), false);
+});
+
+test("the switch for listings that don't say who may apply covers those, never one that names another place", () => {
+  const who = (unsure: boolean) =>
+    regular.seekerFrom({ headline: "", location: "Pune, India", analysis_json: null, preferences_json: JSON.stringify({ wishes: { ...NO_WISHES, titles: ["Software engineer"], places: ["India"] } }) }, JSON.stringify({ unsure }));
+  const verdict = (location: string, unsure: boolean) => {
+    const j = { source: "greenhouse", title: "Software Engineer", location, remote: "Remote", text: "Build our product.", experience: null, salary: null, posted_at: iso(Date.now()), contact_emails: null, apply_url: "https://example.test/a", url: null } as unknown as JobRow;
+    return regular.judgeJob(j, regular.readJob(j), who(unsure)).verdict;
+  };
+  assert.deepEqual(
+    ["Remote", "Remote - Toronto", "Remote - US", "Remote, worldwide"].map((l) => [l, verdict(l, false), verdict(l, true)]),
+    [["Remote", "review", "fit"], ["Remote - Toronto", "review", "review"], ["Remote - US", "out", "out"], ["Remote, worldwide", "fit", "fit"]],
+  );
 });
 
 test("a company that just raised money: written to unless every role it lists isn't for you", () =>

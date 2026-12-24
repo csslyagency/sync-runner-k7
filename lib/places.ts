@@ -42,7 +42,7 @@ const ALIASES: Record<string, Country> = {
 
 /** Cities that turn up alone on job posts, with the country they're in. */
 const CITIES: Record<Country, string> = {
-  US: "washington|new york|nyc|san francisco|sf|bay area|los angeles|seattle|austin|boston|chicago|denver|atlanta|miami|dallas|houston|san diego|san jose|palo alto|mountain view|menlo park|sunnyvale|philadelphia|portland|washington dc|washington, d.c.|brooklyn|raleigh|phoenix|nashville|salt lake city|minneapolis|detroit|pittsburgh|silicon valley|santa monica|irvine|charlotte|tampa|orlando|las vegas",
+  US: "washington|new york|nyc|san francisco|sf|bay area|los angeles|seattle|austin|boston|chicago|denver|atlanta|miami|dallas|houston|san diego|san jose|palo alto|mountain view|menlo park|sunnyvale|philadelphia|portland|washington dc|washington, d.c.|brooklyn|raleigh|phoenix|nashville|salt lake city|minneapolis|detroit|pittsburgh|silicon valley|santa monica|irvine|bellevue|redmond|kirkland|santa clara|san mateo|redwood city|cupertino|foster city|burlingame|oakland|berkeley|charlotte|tampa|orlando|las vegas",
   CA: "toronto|vancouver|montreal|montréal|ottawa|calgary|waterloo|edmonton|halifax|winnipeg|quebec city|mississauga|ontario|british columbia|quebec|québec|alberta|manitoba|saskatchewan|nova scotia|new brunswick|newfoundland|prince edward island", GB: "london|manchester|edinburgh|bristol|cambridge|oxford|leeds|birmingham|glasgow|belfast|liverpool|sheffield|nottingham|newcastle upon tyne|cardiff|leicester|brighton|yorkshire|west midlands", IE: "dublin|cork|galway",
   DE: "berlin|munich|münchen|hamburg|cologne|köln|frankfurt|stuttgart|düsseldorf|leipzig|dresden|hannover|hanover|nuremberg|nürnberg|bremen|dortmund|essen|münster|bavaria|bayern", FR: "paris|lyon|toulouse|marseille|bordeaux|lille|nantes", NL: "amsterdam|rotterdam|utrecht|eindhoven|the hague|den haag", BE: "brussels|bruxelles|antwerp|antwerpen|ghent|gent|leuven", LU: "luxembourg city",
   ES: "madrid|barcelona|valencia|málaga|malaga|seville|sevilla|bilbao|zaragoza", PT: "lisbon|lisboa|porto", IT: "milan|milano|rome|roma|turin|torino|bologna|florence|firenze|naples|napoli", CH: "zurich|zürich|geneva|lausanne|basel|bern", AT: "vienna|wien|graz", SE: "stockholm|gothenburg|malmö", NO: "oslo", DK: "copenhagen", FI: "helsinki",
@@ -50,13 +50,15 @@ const CITIES: Record<Country, string> = {
   IN: "bengaluru|bangalore|hyderabad|pune|mumbai|navi mumbai|delhi|new delhi|delhi ncr|gurgaon|gurugram|noida|chennai|kolkata|ahmedabad|jaipur|kochi|indore|chandigarh|coimbatore|thiruvananthapuram|trivandrum|lucknow|bhubaneswar|nagpur|surat|vadodara|mohali|visakhapatnam|mysore|mysuru|karnataka|maharashtra|telangana|tamil nadu|kerala|gujarat|west bengal|uttar pradesh|haryana|rajasthan|andhra pradesh", PK: "karachi|lahore|islamabad", BD: "dhaka", LK: "colombo", NP: "kathmandu",
   AE: "dubai|abu dhabi|sharjah", SA: "riyadh|jeddah|dammam|khobar", QA: "doha", KW: "kuwait city", BH: "manama", OM: "muscat", IL: "tel aviv|jerusalem|haifa", EG: "cairo", JO: "amman", LB: "beirut",
   ZA: "cape town|johannesburg|durban|pretoria", NG: "lagos|abuja|ibadan|port harcourt", KE: "nairobi|mombasa", RW: "kigali", UG: "kampala", TZ: "dar es salaam", ET: "addis ababa", SN: "dakar", TN: "tunis", GH: "accra", MA: "casablanca|rabat",
-  SG: "", MY: "kuala lumpur|penang", ID: "jakarta|bali", TH: "bangkok|chiang mai", VN: "ho chi minh city|hanoi|saigon|da nang", PH: "manila|cebu|makati|taguig", HK: "", CN: "shanghai|beijing|shenzhen|guangzhou|hangzhou", JP: "tokyo|osaka|kyoto", KR: "seoul", TW: "taipei",
+  SG: "", MY: "kuala lumpur|penang", ID: "jakarta|bali", TH: "bangkok|chiang mai", VN: "ho chi minh city|hanoi|saigon|da nang", PH: "manila|cebu|makati|taguig", HK: "", CN: "shanghai|beijing|shenzhen|guangzhou|hangzhou|dalian|chengdu|nanjing", JP: "tokyo|osaka|kyoto", KR: "seoul", TW: "taipei",
   AU: "sydney|melbourne|brisbane|perth|adelaide|canberra|gold coast|hobart|new south wales|queensland|western australia|south australia|tasmania", NZ: "auckland|wellington|christchurch", BR: "são paulo|sao paulo|rio de janeiro|belo horizonte|florianópolis|curitiba", AR: "buenos aires|córdoba", CL: "santiago", CO: "bogotá|bogota|medellín|medellin", PE: "lima", UY: "montevideo", MX: "mexico city|guadalajara|monterrey|cdmx", CR: "san josé, costa rica",
 };
 const US_STATES =
   "alabama|alaska|arizona|arkansas|california|colorado|connecticut|delaware|florida|hawaii|idaho|illinois|indiana|iowa|kansas|kentucky|louisiana|maine|maryland|massachusetts|michigan|minnesota|mississippi|missouri|montana|nebraska|nevada|new hampshire|new jersey|new mexico|north carolina|north dakota|ohio|oklahoma|oregon|pennsylvania|rhode island|south carolina|south dakota|tennessee|texas|utah|vermont|virginia|washington state|west virginia|wisconsin|wyoming";
 const US_CODES = /^(AL|AK|AZ|AR|CA|CO|CT|DE|DC|FL|GA|HI|ID|IL|IN|IA|KS|KY|LA|ME|MD|MA|MI|MN|MS|MO|MT|NE|NV|NH|NJ|NM|NY|NC|ND|OH|OK|OR|PA|RI|SC|SD|TN|TX|UT|VT|VA|WA|WV|WI|WY)$/;
 const CA_CODES = /^(ON|BC|QC|AB|MB|SK|NS|NB)$/;
+/** After a town these are a state, though each is some country's code too: "Carlsbad, CA" isn't in Canada, nor "Crystal City, VA" in the Vatican. */
+const STATE_AFTER_TOWN = /^(AL|AZ|CA|CO|GA|IL|KY|LA|ME|MD|MA|MN|MS|MO|MT|NE|NC|PA|SC|SD|TN|VA)$/;
 
 let names: Map<string, Country> | null = null;
 let codes: Set<Country> | null = null;
@@ -153,11 +155,14 @@ export function placesIn(location: string): Places {
     // "Austin, TX" and "Paris, France": the parts of one place, told apart by commas
     const parts = chunk.split(/,|\/|&|\+|\bor\b|\band\b/i).map((p) => p.trim()).filter(Boolean);
     let last: Country | null = null;
+    let town = false; // the part before was a name we don't know
     for (const raw of parts) {
-      const bare = raw.replace(NOISE, " ").replace(/[^\p{L}\p{N}. '-]/gu, " ").replace(/\s+/g, " ").trim();
+      const bare = raw.replace(NOISE, " ").replace(/[^\p{L}\p{N}. '-]/gu, " ").replace(/(?:^|\s)-+|-+(?=\s|$)/g, " ").replace(/\s+/g, " ").trim(); // "-REMOTE, USA- For…"
       const word = lookup().has(bare.toLowerCase()) ? bare : bare.replace(/[.' -]+$/, ""); // "Canada." ends a sentence, "U.S." doesn't
       if (!word) continue;
       const v = word.toLowerCase();
+      const afterTown = town;
+      town = false;
       if (REGIONS[v]) {
         add(REGIONS[v], word);
         last = null;
@@ -165,7 +170,7 @@ export function placesIn(location: string): Places {
       }
       // a state or a province right after a city isn't a country of its own (IN is Indiana there, CA California)
       if (last && ((last === "US" && US_CODES.test(word)) || (last === "CA" && CA_CODES.test(word)))) continue;
-      const code: Country | null = lookup().get(v) ?? (/^[A-Z]{2}$/.test(word) ? (countryCode(word) ?? null) : null);
+      const code: Country | null = afterTown && STATE_AFTER_TOWN.test(word) ? "US" : lookup().get(v) ?? (/^[A-Z]{2}$/.test(word) ? (countryCode(word) ?? null) : null);
       if (code) {
         // "Atlanta, Georgia" and "Berlin, Germany" name one place
         if (!(last === "US" && code === "GE")) add([code], word);
@@ -177,6 +182,7 @@ export function placesIn(location: string): Places {
         const inside = insideOf(word);
         if (inside) add(inside.codes, inside.word);
         last = inside?.codes.length === 1 ? inside.codes[0] : null;
+        town = !inside && word.length > 2 && /^\p{Lu}/u.test(word);
       }
     }
   }

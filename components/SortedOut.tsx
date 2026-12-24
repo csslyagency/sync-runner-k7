@@ -1,16 +1,6 @@
 import Link from "@/components/Link";
-import { REASONS, type Reason } from "@/lib/relevance/judge";
-
-/** How the open listings came out: for you, to check first, not for you and why. */
-export interface Sorted {
-  fit: number;
-  review: number;
-  out: number;
-  /** not compared yet: the next update does */
-  waiting: number;
-  /** why the ones left out were, most first */
-  why: { code: Reason; n: number }[];
-}
+import { REASONS } from "@/lib/relevance/judge";
+import type { Sorted } from "@/lib/relevance/sorted";
 
 /** `what`: one of them ("listing"); `here`: said after it ("here"). */
 export function SortedOut({ s, fit, review, out, what, here = "" }: { s: Sorted; fit: string; review: string; out: string; what: string; here?: string }) {

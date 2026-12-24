@@ -108,15 +108,79 @@ test("strict, balanced, broad: how far from your own work; what you leave out st
   assert.equal(see({ title: "Backend Engineer", location: "Worldwide", text: `We run online casinos and sports betting. Work from anywhere in the world.${BUILDS}` }, { ...ENGINEER, prefs: { mode: "broad", leaveIndustries: ["gambling"] } }).verdict, "out");
 });
 
-test("AI-training gigs for people who code aren't jobs building software: they're shown to decide on, never acted on", () => {
+test("AI-training gigs for people who code aren't jobs building software: left out, unless you look wider or asked for them", () => {
   const gig = { title: "Senior Software Engineer, contract", location: "Worldwide", text: "Help train AI models. You will review AI-generated code, write rubrics and rate model responses. Paid per approved task. Work from anywhere in the world. Python or JavaScript." };
   const d = see(gig);
-  assert.equal(d.verdict, "review");
-  assert.match(d.why[0], /training data for AI/);
-  assert.equal(see(gig, { ...ENGINEER, prefs: { also: ["ai_training"] } }).why.some((w) => /training data/.test(w)), false, "unless you said you want them");
+  assert.deepEqual([d.verdict, d.code], ["out", "training"]);
+  assert.match(d.why[0], /AI training/);
+  const wider = see(gig, { ...ENGINEER, prefs: { mode: "balanced" } });
+  assert.deepEqual([wider.verdict, wider.code], ["review", "training"], "in a wider look it's theirs to decide on");
+  assert.match(wider.why[0], /training data for AI/);
+  assert.equal(see(gig, { ...ENGINEER, prefs: { also: ["ai_training"] } }).why.some((w) => /training/.test(w)), false, "unless you said you want them");
+});
+
+// kinds of titles the fresh sample of 24 December showed to be misread
+test("a role's own name decides its corner, not what it works on, who teaches it or whose it is", () => {
+  const corner = (title: string, text = "") => { const w = workOf({ title, text }); return w.field === "software" ? w.areas.join("+") : w.field; };
+  const cases: [string, string][] = [
+    ["Android Developer - AI Finance Agent", "mobile"],
+    ["iOS Engineer, AI Platform", "mobile"],
+    ["Agentic QA Engineer", "qa"],
+    ["AI Security Engineer", "security"],
+    ["Security AI Engineer", "security+ai"],
+    ["Platform Security Engineer", "security"],
+    ["Distributed Systems Testing Software Engineer, Python / Go", "qa"],
+    ["Technical Lead - Data Engineer (Data&AI)", "data_eng"],
+    ["Senior DevOp's Engineer", "devops"],
+    ["Cloud Computing Engineer", "devops"],
+    ["Junior Boomi Developer", "enterprise"],
+    ["Software Engineer (LifeAsia)", "enterprise"],
+    ["Senior Software Developer - RPA & Power Platform", "enterprise"],
+    ["Pr Statistical Programmer (SDTM, ADAM, TLF)", "data"],
+    ["Interview Engineer (India)", "people"],
+    ["Cloud Computing Engineer (Trainer)", "teaching"],
+    ["On-Call Maintenance Specialist, School Of Programming - Contract Role", "trades"],
+    // …and these stay what they were
+    ["Senior Full Stack Engineer - Android + Go/Java", "fullstack+mobile"],
+    ["Software Development Engineer-III Backend (Data Platform)", "backend+data_eng"],
+    ["Software Engineer - AI/ML", "ai"],
+    ["Senior Software Engineer - AI Experiences", "ai"],
+    ["Fullstack Engineer (Typescript), AI Engineering", "fullstack+ai"],
+    ["AI Engineer", "ai"],
+    ["Machine Learning Engineer", "ai"],
+    ["Technical Lead", "general"],
+  ];
+  assert.deepEqual(cases.map(([t]) => [t, corner(t)]), cases);
+  assert.equal(corner("System/Cloud Engineer", "Run our servers."), "devops");
+  assert.equal(corner("Engineering Lead", "This is a hands-on role: you will design systems, write code and lead three people."), "general");
+  assert.equal(corner("Engineering Lead", "You run the team: hiring, reviews, budgets."), "lead");
 });
 
 // ---------------------------------------------------------------- who may take it
+
+// ways of saying it that the fresh sample of 24 December showed to be missed
+test("the text says where, however its board files it", () => {
+  const says = (location: string, text: string, remote: string | null = null) => { const o = openOf({ title: "Software Engineer", location, text: `${text}${BUILDS}`, remote }); return [o.mode, o.anywhere ? "anywhere" : o.only.join("+") || o.town || "?"]; };
+  assert.deepEqual(says("", "Availability to work on-site 2 days a week in Madrid (city centre)."), ["hybrid", "ES"]);
+  assert.deepEqual(says("", "Relocation isn't offered. Must work onsite in South San Francisco."), ["onsite", "US"]);
+  assert.deepEqual(says("", "It is a hybrid role with expectations that you are working from our downtown Boston office at least 3 days per week."), ["hybrid", "US"]);
+  assert.deepEqual(says("New York City", "This opportunity is Hybrid working from our NYC Office (Soho).", "Remote"), ["hybrid", "US"], "ticked as remote, and it isn't");
+  assert.deepEqual(says("New York City", "This role is hybrid or fully remote.", "Remote"), ["remote", "New York"]);
+  assert.deepEqual(says("", "As a Senior Software Engineer based in Poland, you'll build our secrets manager.", "Remote"), ["remote", "PL"]);
+  assert.deepEqual(says("Austria", "This is a remote role. We hire globally and work across many time zones.", "Remote"), ["remote", "anywhere"], "filed under a country, open to all");
+  assert.deepEqual(says("Anywhere in the World", "Headquarters: Remote, Canada\nAbout us. We work asynchronously.\nRemote-Global"), ["remote", "Canada"], "two answers: one to ask about");
+  assert.deepEqual(says("Anywhere in the World", "Headquarters: -REMOTE, USA- For over 20 years, Acme has built tools."), ["remote", "US"]);
+  assert.deepEqual(says("Anywhere in the World", "Headquarters: Remote, Canada\nAbout us. We work asynchronously."), ["remote", "CA"]);
+  assert.equal(openOf({ title: "Engineer", location: "Anywhere in the World", text: "Remote | Americas, Europe, or Israel\nMost engineers can find work." }).only.includes("IN"), false);
+  assert.equal(openOf({ title: "Engineer", location: "APAC", remote: "Remote (APAC)", text: "Logistics\nBased in Singapore, Southeast Asia, South Korea, or Japan, with working hours that overlap ours." }).only.includes("IN"), false, "narrower than its region");
+  const list = "We work with developers based in 75+ eligible countries across Europe, the U.S. and Canada, selected countries in Asia and the Middle East (Japan, Singapore, the Philippines, and Israel), Oceania (Australia, New Zealand).";
+  const o = openOf({ title: "Engineer", location: "Europe, Asia-Pacific, the U.S., Canada", remote: "Remote (4 countries)", text: list });
+  assert.deepEqual(["IN", "JP", "DE", "US", "FJ"].map((c) => o.only.includes(c)), [false, true, true, true, false], "of a region with a list, only the list");
+  assert.equal(openOf({ title: "Engineer", location: "EU, India, Singapore, US, Canada", remote: "Remote (5 countries)", text: list }).only.includes("IN"), true, "a country the listing itself names stays");
+  assert.equal(openOf({ title: "Engineer", location: "", text: "We're proud of working together, and supporting each other, all over the world. Location: China (Shanghai/Dalian)" }).only.join(), "CN", "a company's own praise isn't an offer");
+  assert.equal(openOf({ title: "Teacher", location: "Remote", text: "Hiring teachers from all around the world." }).anywhere, true);
+  assert.match(openOf({ title: "Engineer", location: "", remote: "Remote", text: "As a Senior Software Engineer based in Poland, you'll build and run the important side of our product across everything." }).said.countries!, /\w$/);
+});
 
 const open = (p: Partial<ReadPost>) => openOf({ title: "Software Engineer", text: "", location: "", ...p });
 

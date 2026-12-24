@@ -1,20 +1,38 @@
 # The interface: what each figure means, shortcuts, and how it's kept readable and fast
 
-Code: `components/AppChrome.tsx` (menu), `app/(app)/f/numbers/page.tsx` and `lib/freelance/numbers.ts`
-(Numbers), `components/Columns.tsx` and `components/Funnel.tsx` (charts), `components/Shortcuts.tsx`,
+Code: `components/AppChrome.tsx` (menu), `app/(app)/numbers/page.tsx`, `app/(app)/f/numbers/page.tsx`,
+`components/NumbersParts.tsx`, `lib/relevance/numbers.ts` and `lib/freelance/numbers.ts` (Numbers), `components/Columns.tsx` and `components/Funnel.tsx` (charts), `components/Shortcuts.tsx`,
 `components/PageError.tsx` and `components/PageMissing.tsx`, `components/press.tsx`,
 `components/SaveForm.tsx` and `components/Problem.tsx` (what a button says when it didn't work),
 `lib/draft-sql.ts` (what counts as sent, answered, an interview).
 
-## The Numbers page (contractor and freelance workspaces)
+## The Numbers page
 
-`/c/numbers` and `/f/numbers` count what's in that workspace's own database. Nothing is estimated, and
-an empty workspace shows an empty page, not an example. The period is 30 days, 90 days or 12 months:
-whole days, today included.
+`/numbers`, `/c/numbers` and `/f/numbers` count what's in that account's or workspace's own database.
+Nothing is estimated, and an empty one shows an empty page, not an example. The period is 30 days, 90
+days or 12 months: whole days, today included. A country can be picked too; then only listings that
+belong to it are counted.
+
+**In all three:**
+
+| Part | What it counts |
+|---|---|
+| Whom they were for | Of the listings that came in: your kind of work; of those, open to you or not saying; of those, for you; of those, a high fit |
+| Why the rest was left out | By the first reason each was left out for ([matching.md](matching.md)) |
+| How they're open to you | To people anywhere, to your country by name, at an office in your country, abroad with a move, doesn't say, not open to you |
+| By country | The country a listing belongs to: its company's, by the company's own details; without those, the only country the listing names; "not said" when neither is known |
+| What each source brings | Listings, your kind of work, for you, high fit |
+| What came of what you sent | Sent, answered by a person, good answers, interviews or calls, won; and the same month by month |
+| What brought good answers | What your own results show, also what isn't clear yet ([your own results](matching.md#your-own-results)) |
+
+Listings that came before the update that began this count are included as far as they were still there;
+the page says from which day the numbers are complete.
+
+**Contractor and freelance workspaces also have:**
 
 | Figure | What it counts |
 |---|---|
-| To look at now | Listings still new, without those that aren't open to you (only for people in another country, more hours a week than you can give, and so on: `lib/freelance/match.ts`) |
+| To look at now | Listings still new, without those that aren't for you (another kind of work, only for people in another country, more hours a week than you can give, and so on: [matching.md](matching.md)) |
 | Sent | Letters handed over by the mail service, and applications you marked as sent by hand |
 | Answered | Those of them a person answered. Automatic replies and bounces don't count |
 | Won so far | Clients in the "won" stage, with the confirmed amounts per currency. Different currencies are never added up |
@@ -62,18 +80,22 @@ letter for letter, in the tab that's open.
 | Regular Jobs | | Client work | |
 |---|---|---|---|
 | Dashboard | `d` | Overview | `v` |
+| High-fit jobs | `i` | High-fit work | `i` |
 | Matches | `m` | Opportunities | `w` |
-| Jobs | `j` | Proposals or applications | `p` or `a` |
-| All startups | `t` | Outbox | `o` |
+| Jobs | `j` | Companies abroad | `b` |
+| All startups | `t` | Proposals or applications | `p` or `a` |
+| Companies abroad | `c` | Outbox | `o` |
 | Outbox | `o` | Replies | `r` |
 | Replies | `r` | Clients | `c` |
 | Job alerts | `a` | Numbers | `n` |
-| Best fit | `b` | Automation | `m` |
-| Daily searches | `y` | What you look for | `l` |
-| Profile | `f` | Job sources | `j` |
-| Guides | `g` | Profile | `f` |
-| Settings | `s` | Settings | `s` |
-| Health | `h` | Health | `h` |
+| Numbers | `n` | Automation | `m` |
+| Best fit | `b` | Preferences | `l` |
+| Daily searches | `y` | Job sources | `j` |
+| Preferences | `p` | Profile | `f` |
+| Profile | `f` | Settings | `s` |
+| Guides | `g` | Health | `h` |
+| Settings | `s` | | |
+| Health | `h` | | |
 
 They rest while you type, while a list or question is open, and with Ctrl, Cmd or Alt. The switch in
 the list turns them off on that device (some speech and switch software types single letters).

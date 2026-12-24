@@ -217,6 +217,8 @@ export function changesAt(keys: string[], after = 0, most = 300): CompanyChange[
   if (!keys.length) return [];
   return homeDb().prepare(`SELECT id, "key", what, quote, url, at FROM company_changes WHERE id > ? AND "key" IN (SELECT value FROM json_each(?)) ORDER BY id LIMIT ?`).all(after, JSON.stringify(keys), most) as CompanyChange[];
 }
+/** What changed is told within days; after half a year nobody asks for it any more. */
+export const forgetOldChanges = (at = Date.now()): void => void homeDb().prepare("DELETE FROM company_changes WHERE at < ?").run(new Date(at - 180 * 86_400_000).toISOString());
 export const newestChange = (): number => (homeDb().prepare("SELECT COALESCE(MAX(id), 0) AS n FROM company_changes").get() as { n: number }).n;
 
 /** What a change is, in words, to go after the company's name. */

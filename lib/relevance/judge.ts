@@ -177,7 +177,7 @@ export function judge(c: Candidate, me: Seeker, extra: Extra = {}, at = Date.now
   else if (s.can === "check") ask(s.code, s.why);
   const o = openFor(r.open, me.where);
   if (o.can === "no") for (const w of o.why) out(o.code, w);
-  else if (o.can === "check" && !(me.unsure && r.open.mode === "remote" && !r.open.permit)) for (const w of o.why) ask(o.code, w);
+  else if (o.can === "check" && !(me.unsure && r.open.mode === "remote" && !r.open.permit && !r.open.town)) for (const w of o.why) ask(o.code, w);
 
   // ---- how they want to work
   if (r.kinds.length && r.kinds.every((k) => k === "contract") && me.contractsApart && !me.kinds.has("contract")) out("kind", "It's contract work: your Contractor workspace is for that.");

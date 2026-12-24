@@ -41,6 +41,12 @@ disconnects a Google account with a different address.
 
 - Every account has a database of its own, and so has every contractor or freelance workspace.
   Requests run inside `runAs(tenant)`; without one, `db()` refuses to open anything.
+- Preferences, watched companies, watch lists, news and what was learned from somebody's results are in
+  that account's or workspace's own database. The directory of companies is one for everybody and holds
+  nothing about a user, only what public listings say.
+- Job sources are asked for everybody's job titles and countries put together, never for a person. That
+  sum is kept in the accounts database, for when a workspace's database doesn't answer, without saying
+  whose it is.
 - A workspace can be opened only by its members. The number in an address or a cookie grants nothing:
   it's looked up among the person's own memberships each time (`tests/workspaces.test.ts`).
 - A button does its work in the workspace of the page it's on, not in the one opened last.
@@ -119,6 +125,9 @@ no page prints foreign HTML. Personal answers (`/api/export`, `/api/resume…`, 
 | The log of runs | the latest 400 |
 | Answers you typed on forms and asked to remember | the latest 300; each can be deleted |
 | Listings you did nothing with | tidied as they close and age |
+| What your AI read in an unclear listing | with the listing, until it changes |
+| News of companies you watch | 120 days once seen |
+| What changed at companies, in the directory | 180 days |
 | A password code | 15 minutes, as a fingerprint |
 
 The run logs on GitHub are public. They name accounts by number and hold counts, never addresses,

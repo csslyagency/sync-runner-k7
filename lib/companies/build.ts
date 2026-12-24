@@ -6,7 +6,7 @@ import type { Country } from "../places";
 import { readPost, unpackReading } from "../relevance/read";
 import { hqOf, STAFFING_NAME } from "../relevance/regular";
 import { companyKey, truncate } from "../text";
-import { keysByName, saveCompanies, type BookEntry } from "./book";
+import { forgetOldChanges, keysByName, saveCompanies, type BookEntry } from "./book";
 import { factsOf, REMOTE_FIRST_LIKE, type CompanyListing } from "./signals";
 
 /** Fills the company directory (book.ts) from what the scheduled runs have read already: no request to anybody. */
@@ -111,7 +111,10 @@ export function noteCompanies(conn: Conn, changed: number[], at = Date.now()): {
   const full = !(at - Date.parse(appSetting(EVERYTHING, "")) < DAY - 3_600_000);
   if (!full && !changed.length) return { added: 0, changed: 0, news: 0 };
   const r = saveCompanies(companiesIn(conn, full ? "all" : changed, at), "jobs", at);
-  if (full) setAppSetting(EVERYTHING, new Date(at).toISOString());
+  if (full) {
+    setAppSetting(EVERYTHING, new Date(at).toISOString());
+    forgetOldChanges(at);
+  }
   return r;
 }
 

@@ -1,8 +1,7 @@
-import type { Sorted } from "@/components/SortedOut";
 import { recentJobSql, wantedSql } from "./freshness";
 import { isReason } from "./relevance/judge";
 import { unpackReading } from "./relevance/read";
-import { sortedFrom } from "./relevance/sorted";
+import { sortedFrom, type Sorted } from "./relevance/sorted";
 import { MODE, officeElsewhere, officeIn, remoteFor, VISA_HELP } from "./relevance/sql";
 import { db, now, parseJson } from "./db";
 import { COMPARED_AT } from "./score";

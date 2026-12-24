@@ -101,6 +101,19 @@ const LIMITS: RegExp[] = [
   new RegExp(`\\b(?:position|role|job|opportunity) (?:is|will be) (?:only )?(?:open|available|based|located) (?:only )?(?:to (?:\\w+ ){0,3})?(?:in|within|from) ${TAIL}`, "iu"),
   new RegExp(`\\b(?:candidates|applicants|contractors|freelancers) (?:must|should|need to|have to) (?:be )?(?:based|located|reside|live|residing|living) (?:in|within) ${TAIL}`, "iu"),
 ];
+/** "As a senior engineer based in Poland, you'll…": said of whoever gets the job. */
+LIMITS.splice(1, 0, new RegExp(`\\bAs (?:a|an|our|the) [^.;:\\n]{3,90}?,? based in ([^.;:|\\n!?()]{2,60})`, "u"));
+/** "Based in Singapore, South Korea or Japan, with…", on a line of its own among what's asked for. */
+const BASED_IN_ONE = new RegExp(`(?:^|\\n|[•*·-]\\s|[a-z)] )Based in (?=[^.;:\\n]{0,140}\\bor\\b)${TAIL}`, "u");
+/** "Must work onsite in Madrid", "a hybrid role … from our downtown Boston office": an office the text names. */
+const AT_OFFICE: RegExp[] = [
+  /\b(?:[Oo]n-?[Ss]ite|ONSITE|[Ii]n[- ][Pp]erson|[Ii]n[- ][Oo]ffice|[Hh]ybrid)\b[^.;:\n]{0,45}? (?:in|at|from|out of) (?:our |the |its )?(?:[a-z]+ )?(\p{Lu}[^.;:|\n!?()]{1,50})/u,
+  /\b(?:[Ww]ork(?:ing)?|based|days?(?: (?:a|per) week)?|present|presence)(?: \w+){0,4}? (?:from|in|at|out of) (?:our|the) (?:[a-z]+ )?(\p{Lu}[\p{L}.' -]{1,40}?) (?:[Oo]ffices?|[Hh]ub|[Hh]eadquarters|HQ|[Ss]tudio|[Cc]ampus|[Ll]ab)\b/u,
+];
+/** "This opportunity is Hybrid": the role itself, whatever its board ticked. */
+const ROLE_AT_OFFICE = /\b(?:this|the) (?:role|position|opportunity|job) (?:is|will be) (?:a |an )?(?:fully |primarily |mostly )?(?:hybrid|on-?site|in[- ](?:office|person))\b(?![^.\n]{0,40}\bremote\b)/i;
+/** "This is a remote role. We hire globally": beats the country its board files it under. */
+const WORLD_ROLE = /\b(?:this (?:is a|role is|position is|job is)|fully|100%) (?:fully |100% )?remote(?: (?:role|position|job|opportunity))?[.,;:]?\s+(?:and |where |so )?(?:we )?(?:\w+ ){0,2}?(?:hire|hiring|recruit\w*|employ) (?:\w+ ){0,2}?(?:globally|worldwide|from anywhere|in any country|all over the world)\b/i;
 /** A line ColdDoor's own readers write when a source lists many countries (lib/ingest/boards.ts). */
 export const OPEN_LINE = /^Open to people in: ([^\n]+)$/m;
 
@@ -128,6 +141,39 @@ function placesSaid(raw: string): Places {
   return placesIn(cased);
 }
 const known = (p: Places): boolean => p.countries.length > 0;
+/** What a pattern found, ending with a whole word. */
+const quoted = (text: string, m: RegExpExecArray): string => {
+  const at = m.index + m[0].length;
+  const said = /\p{L}$/u.test(m[0]) && /^\p{L}/u.test(text.slice(at, at + 1)) ? m[0].replace(/\s+\S*$/, "") : m[0];
+  return said.replace(/^(?:[a-z)•*·-]?\s)+(?=Based in)/, "");
+};
+
+/** "Remote | Americas, Europe, or Israel": the places right after the word, as far as they are places. */
+function remoteList(text: string): { places: Places; said: string } | null {
+  for (const m of text.matchAll(/\b(?:Remote|REMOTE)\s*(?:\||:|[–-])\s*([^\n|.;]{3,160})/gu)) {
+    const items: string[] = [];
+    for (const raw of m[1].split(/\s*(?:,|\/|&|\band\b|\bor\b)\s*/)) {
+      if (!raw) continue;
+      const name = placesIn(raw).named[0];
+      if (!name || !raw.replace(/^the /i, "").toLowerCase().startsWith(name.replace(/^the /i, "").toLowerCase())) break;
+      items.push(name);
+      if (raw.replace(/^the /i, "").length > name.length + 2) break; // the last one, with the next sentence behind it
+    }
+    if (items.length > 1) return { places: placesIn(items.join(", ")), said: `Remote: ${items.join(", ")}` };
+  }
+  return null;
+}
+/** "We work with developers based in 75+ eligible countries across Europe, … selected countries in Asia (Japan, Singapore…)": of a region with a list in brackets, only the list. */
+function eligibleList(text: string): { places: Places; said: string } | null {
+  const m = /\b(?:work with|hire|hiring|engage|contract(?: with)?|accept|open to|looking for)\b[^.;:\n]{0,40}\b(?:developers|engineers|contractors|freelancers|people|candidates|talent|specialists|professionals)\b[^.;:\n]{0,20}\b(?:based|located|living|residing) in (?:(?:over |more than )?\d+\+? )?(?:(?:eligible|selected|approved|supported|the following) )*(?:countries|locations|regions)(?: (?:across|in|from|including))?:? ([^\n]{10,800})/i.exec(text);
+  if (!m) return null;
+  const said = m[1].split(/(?<=[a-z)])\.\s+(?=[A-Z])/)[0];
+  const flat = said.replace(/(?:(?:selected|certain|some|specific|a few) (?:countries|locations|parts) (?:in|of|across) )?[^,();]{2,70}\(([^()]{4,400})\)/g, " $1 ");
+  // a long list, a stretch at a time: one that's cut short would leave countries out
+  const read = (flat.match(/[^,;]+(?:[,;]|$)/g) ?? []).map((x) => placesIn(x));
+  const places = { anywhere: false, countries: [...new Set(read.flatMap((p) => p.countries))], named: [...new Set(read.flatMap((p) => p.named))] };
+  return known(places) ? { places, said: words(m[0].slice(0, 150)) } : null;
+}
 
 // ---------------------------------------------------------------- the parts of a listing that name its place
 
@@ -154,12 +200,12 @@ function titlePlace(title: string): Places | null {
 
 /** "Location: Hungary, remote (must be based in Hungary)", on a line of its own in the post. */
 function locationLine(text: string): string | null {
-  const m = /(?:^|[\n.•|]\s*|\s)(?:Job |Work |Primary |Your )?Locations?\s?[:–-]\s?([^\n;|•]{2,110})/u.exec(text.slice(0, 5000));
+  const m = /(?:^|[\n.•|]\s*|\s)(?:Job |Work |Primary |Your )?Locations?\s?[:–-]\s?([^\n;|•]{2,110})/u.exec(text.slice(0, 5000).replace(/\*+/g, ""));
   return m ? words(m[1].split(/\s(?:Rate|Pay|Job Type|Duration|Type|Compensation|Salary|Schedule|Hours|Employment|Start Date|Timings?|Time ?zone|Workplace|Department|Role Type|Engagement|Overview|About|Position|Reports?)\b/)[0].split(/(?<=[a-z)])\.\s/)[0], 110) : null;
 }
 
 const WORLD =
-  /\b(?:(?:work|working|join|apply|remote(?:ly)?|live|hired?|hiring|based|located|candidates|open|available|role|position|job|location|contractors?)\b[^.;\n]{0,40}\b(?:anywhere in the world|anywhere on earth|any country(?! (?:in|where))|all over the world)|(?:hire|hiring|recruit\w*) (?:\w+ ){0,3}?(?:globally|worldwide|from anywhere|in any country)|(?:open|available) (?:to (?:\w+ ){1,3})?(?:worldwide|globally|world[- ]wide)|work(?:ing)? (?:remotely )?from anywhere(?! (?:in|within|inside|across|on|you|for|up to|program|polic|week|day|month|\d))|(?:fully |100% |completely )?remote ?[-–(,/|]{1,2} ?(?:open )?(?:worldwide|globally|global|anywhere|world ?wide)(?! (?:in|within|team|leader|compan|customers|brand)\b)|remote (?:worldwide|anywhere)(?! (?:in|within)\b)|(?:worldwide|global(?:ly)?|anywhere) ?[-–(,/|]{1,2} ?(?:fully |100% )?remote\b|location (?:does(?:n(?:'|’)t| not) matter|is not important)|(?:any|all) countr(?:y|ies) (?:is |are )?(?:welcome|accepted|fine|ok)|where you (?:live|are) does(?:n(?:'|’)t| not) matter|remote[- ]anywhere)\b/iu;
+  /\b(?:(?:work|working|join|apply|remote(?:ly)?|live|hired?|hiring|based|located|candidates|open|available|role|position|job|location|contractors?)\b[^.;\n]{0,40}\b(?:anywhere in the world|anywhere on earth|any country(?! (?:in|where)))|(?:hire|hiring|recruit\w*|candidates|applicants|applications|teachers|developers|engineers|freelancers|contractors) (?:\w+ ){0,3}?from all (?:over|around) the world|(?:hire|hiring|recruit\w*) (?:\w+ ){0,3}?(?:globally|worldwide|from anywhere|in any country)|(?:open|available) (?:to (?:\w+ ){1,3})?(?:worldwide|globally|world[- ]wide)|work(?:ing)? (?:remotely )?from anywhere(?! (?:in|within|inside|across|on|you|for|up to|program|polic|week|day|month|\d))|(?:fully |100% |completely )?remote ?[-–(,/|]{1,2} ?(?:open )?(?:worldwide|globally|global|anywhere|world ?wide)(?! (?:in|within|team|leader|compan|customers|brand)\b)|remote (?:worldwide|anywhere)(?! (?:in|within)\b)|(?:worldwide|global(?:ly)?|anywhere) ?[-–(,/|]{1,2} ?(?:fully |100% )?remote\b|location (?:does(?:n(?:'|’)t| not) matter|is not important)|(?:any|all) countr(?:y|ies) (?:is |are )?(?:welcome|accepted|fine|ok)|where you (?:live|are) does(?:n(?:'|’)t| not) matter|remote[- ]anywhere)\b/iu;
 /** A perk ("four weeks of work from anywhere") or a denial, not where the job may be done. */
 const NOT_WORLD = /\b(?:not|isn(?:'|’)t|no longer|including|includes|weeks?|days?|months?|perks?|option(?:al)? (?:to )?|arrangements,?)\b[^.;\n]{0,40}$/i;
 /** "Our customers are located anywhere in the world": said of somebody else than who does the work. */
@@ -308,6 +354,9 @@ export function openOf(p: OpenPost): OpenTo {
   if (mode === "remote" && /\b(?:some|partly|occasional(?:ly)?|limited|mostly in[- ]person)\b[^|;]{0,20}\bremote\b/i.test(p.location)) mode = "hybrid";
   const at = readLocation(p.location, mode === "remote");
   if (at.remote) mode = "remote"; // "hybrid or remote": from home is possible
+  // its board ticked "remote", it names a town, and the text says the role is at the office there
+  const seat = mode === "remote" && at.town && !/\bremote\b/i.test(p.location) ? ROLE_AT_OFFICE.exec(text) : null;
+  if (seat) (mode = /hybrid/i.test(seat[0]) ? "hybrid" : "onsite"), (at.places = { anywhere: false, countries: at.townIn, named: [at.town] }), (at.town = "");
 
   const mostly = mode === "onsite" || mode === "hybrid" ? HOME_TOO.exec(`${p.location}\n${text.slice(0, 1500)}`) : null;
   const homeToo = mostly && !NEGATED.test(text.slice(0, 1500).slice(0, Math.max(0, mostly.index - p.location.length - 1)).slice(-40)) ? words(mostly[0], 90) : "";
@@ -327,16 +376,29 @@ export function openOf(p: OpenPost): OpenTo {
     if (!own.named.length) own.named = listed;
   }
   const given = known(own) && !own.anywhere;
-  const sentence = (places: Places, quote: string, must: boolean) => {
+  /** the countries its location names one by one, not as part of a region */
+  const byName = new Set(own.named.flatMap((n) => { const { countries } = placesIn(n); return countries.length === 1 ? countries : []; }));
+  const sentence = (places: Places, quote: string, must: boolean, general = false) => {
     if (!given) return void limit(places, quote, 3);
-    const both = places.countries.filter((c) => own.countries.includes(c));
+    // a general list of where an employer hires doesn't take back a country this very listing names
+    const both = own.countries.filter((c) => places.countries.includes(c) || (general && byName.has(c)));
     if (must && both.length && both.length < own.countries.length) limit({ ...places, countries: both }, quote, 3);
   };
   for (const [i, re] of LIMITS.entries()) {
     const m = re.exec(head);
-    if (m) sentence(placesSaid(m[1]), m[0], i === 0 || i === LIMITS.length - 1);
+    if (m) sentence(placesSaid(m[1]), quoted(head, m), i === 0 || i === LIMITS.length - 1);
   }
-  const said1 = `${p.title}\n${text}`.slice(0, 9000); // its location was read on its own, part by part
+  const oneOf = BASED_IN_ONE.exec(text.slice(0, 9000));
+  if (oneOf) sentence(placesSaid(oneOf[1]), quoted(text, oneOf), true);
+  for (const l of [remoteList(text.slice(0, 1500)), eligibleList(text.slice(0, 9000))]) if (l) sentence(l.places, l.said, true, true);
+  if (!given && (mode === "onsite" || mode === "hybrid"))
+    for (const re of AT_OFFICE) {
+      const m = re.exec(text.slice(0, 9000));
+      if (m && known(placesSaid(m[1]))) limit(placesSaid(m[1]), quoted(text, m), 3);
+      if (limits.length) break;
+    }
+  // its location, and the line with the headquarters, were read on their own
+  const said1 = `${p.title}\n${hq ? text.replace(/^\s*Headquarters?:[^\n]*/, (l) => l.slice(l.indexOf(hq.said.slice(0, 12)) + hq.said.length)) : text}`.slice(0, 9000);
   for (const re of SHORT) {
     const m = re.exec(said1);
     if (m) sentence(placesIn(m[1]), m[0], true);
@@ -353,16 +415,20 @@ export function openOf(p: OpenPost): OpenTo {
   }
 
   // ---- open to anyone
-  const world = given || (at.town && /\b(?:hire|hiring|recruit\w*)\b/i.test(worldIn(text) ?? "")) ? null : worldIn(`${p.title}\n${p.location}\n${text}`.slice(0, 7000));
+  const role = WORLD_ROLE.exec(text.slice(0, 9000));
+  const world = role ? words(role[0]) : given || (at.town && /\b(?:hire|hiring|recruit\w*)\b/i.test(worldIn(text) ?? "")) ? null : worldIn(`${p.title}\n${p.location}\n${text}`.slice(0, 7000));
   const label = own.anywhere;
   const strongest = Math.max(0, ...limits.map((l) => l.sure));
   const lineAnywhere = Boolean(line && placesIn(line).anywhere && !known(placesIn(line)));
   // the post's own "anywhere in the world" beats a list of places; "must be based in…" beats that
-  const anywhere = (Boolean(world) || (lineAnywhere && !given)) && strongest < 3 ? true : label && !limits.length;
-  const picked = anywhere ? [] : limits.filter((l) => l.sure === strongest);
+  // "Headquarters: Remote, Canada" above, "Remote-Global" below: two answers, so it's asked and not guessed
+  const both = Boolean(world && !role && hq?.remote && known(hq.places) && strongest === 2 && /^(?:fully )?remote/i.test(world));
+  if (both) (at.town = hq!.places.named.join(", ")), (at.townIn = hq!.places.countries);
+  const anywhere = both ? false : (Boolean(world) || (lineAnywhere && !given)) && strongest < 3 ? true : label && !limits.length;
+  const picked = anywhere || both ? [] : limits.filter((l) => l.sure === strongest);
   // two sentences that name places: a role in several countries is open to all of them
   const only = [...new Set(picked.flatMap((l) => l.places.countries))];
-  const names = [...new Set(picked.flatMap((l) => l.places.named).map((n) => (/^[A-Z]{2}$/.test(n) && !/^(?:US|UK|EU|NL)$/.test(n) ? countryName(placesIn(`x, ${n}`).countries[0] ?? n) : n)))];
+  const names = [...new Set(picked.flatMap((l) => l.places.named).map((n) => (/^[A-Z]{2}$/.test(n) && !/^(?:US|UK|EU|NL)$/.test(n) ? countryName(placesIn(`Town, ${n}`).countries[0] ?? n) : n)))];
   const onlySaid = names.length > 8 ? `${names.length} countries` : words(names.join(", "), 90);
   const why = picked[0]?.said ?? "";
 
@@ -433,7 +499,6 @@ export interface Openness {
 
 const list = (xs: Country[]): string => (xs.length > 3 ? `${xs.slice(0, 3).map(countryName).join(", ")} and ${xs.length - 3} more` : xs.map(countryName).join(" or "));
 
-/** May this person take it? "No" only when the post says so; what it leaves open is for them to check. */
 /** How a listing is open to somebody, in one word, for counts: it says so for everybody, for their country, at an office there, with a move; it doesn't say; or it isn't. */
 export const ACCESS = {
   world: "Open to people anywhere",
@@ -456,6 +521,7 @@ export function accessOf(o: OpenTo, op: Openness, me: Where): Access {
 /** The one country a listing or its company belongs to, for counts by country: the company's, else the only one it names; "" when neither is known. */
 export const homeOf = (hq: Country[], o: Pick<OpenTo, "only">): string => (hq.length === 1 ? hq[0] : !hq.length && o.only.length === 1 ? o.only[0] : "");
 
+/** May this person take it? "No" only when the post says so; what it leaves open is for them to check. */
 export function openFor(o: OpenTo, me: Where): Openness {
   const got = byPlace(o, me);
   const r: Openness = { ...got, code: got.code ?? (got.can === "check" ? "unsaid" : "place") };

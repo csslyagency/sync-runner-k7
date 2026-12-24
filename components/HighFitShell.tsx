@@ -1,6 +1,7 @@
 import type { ReactNode } from "react";
 import Link from "@/components/Link";
-import { SortedOut, type Sorted } from "@/components/SortedOut";
+import { SortedOut } from "@/components/SortedOut";
+import type { Sorted } from "@/lib/relevance/sorted";
 import { EmptyState } from "@/components/ui";
 
 const pill = (on: boolean) => `inline-flex items-center rounded-full border px-3 py-1.5 text-sm transition ${on ? "border-brand-200 bg-brand-50 font-medium text-brand-700" : "border-line bg-white text-muted hover:border-brand-200 hover:text-ink"}`;

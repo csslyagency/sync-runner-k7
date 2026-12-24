@@ -108,6 +108,18 @@ test("filled from what the runs have read; the same again writes nothing; what c
   assert.ok(book.companiesByKey(["acme.example.test"]).get("acme.example.test")!.facts.says.eor, "what it said last is still there, with its date");
 });
 
+test("changes nobody asks about any more go after half a year, with the daily look at everything", () => {
+  const put = (what: string, days: number) => accounts.homeDb().prepare('INSERT INTO company_changes ("key", what, at) VALUES (?, ?, ?)').run("acme", what, iso(Date.now() - days * DAY));
+  put("+visa", 200);
+  put("+eor", 100);
+  const left = () => (accounts.homeDb().prepare("SELECT what FROM company_changes ORDER BY id").all() as { what: string }[]).map((r) => r.what);
+  accounts.setAppSetting("company_book_full_at", iso(Date.now() - HOUR));
+  runAs(master, () => build.noteCompanies(db(), [1]));
+  assert.deepEqual(left(), ["+visa", "+eor"], "not between two daily looks");
+  runAs(master, () => build.noteCompanies(db(), [1], Date.now() + DAY));
+  assert.deepEqual(left(), ["+eor"]);
+});
+
 test("contract work tells who takes contractors and agencies; it never wipes what the boards said, and the same company is one", () => {
   const id = catalogue("Acme", [{ source_id: "1", title: "Backend Engineer", text: "Work from anywhere in the world. TypeScript.", location: "Worldwide" }]);
   note([]);

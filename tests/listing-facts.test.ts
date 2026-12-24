@@ -199,3 +199,9 @@ test("long or hostile text takes a few milliseconds, never seconds", () => {
     assert.ok((performance.now() - from) / 5 < 120, `${text.slice(0, 20)}…: ${Math.round((performance.now() - from) / 5)} ms`);
   }
 });
+
+test("a state after a town is that state, not the country with the same two letters", () => {
+  const at = (l: string) => placesIn(l).countries.join();
+  assert.deepEqual(["Carlsbad, CA", "Crystal City, VA", "Naperville, IL", "Someplace, GA", "King of Prussia, PA"].map(at), ["US", "US", "US", "US", "US"]);
+  assert.deepEqual(["Toronto, CA", "Tel Aviv, IL", "Bogota, CO", "Casablanca, MA", "Walldorf, DE", "Bangalore, IN"].map(at), ["CA", "IL", "CO", "MA", "DE", "IN"], "a town we know keeps its country");
+});
