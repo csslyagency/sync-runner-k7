@@ -4,7 +4,9 @@ import { getText } from "../http";
 import { pool, type RunLogger } from "../runner";
 import { decodeEntities, extractEmails, isGenericEmail, stripTags, truncate } from "../text";
 import type { CompanyRow, JobSource } from "../types";
-import { classifyVisa, experienceAsk } from "./hn";
+import { wantsPlace, wantsTitle } from "../relevance/asking";
+import { visaLabel } from "../relevance/open";
+import { experienceAsk } from "./hn";
 import { fetchKeka, fetchWorkday, fetchZohoRecruit, touchJob } from "./ats-more";
 import { robotsAllows } from "../robots";
 import { jobPostingsIn, type PostingLike } from "./jsonld";
@@ -203,7 +205,7 @@ export async function fetchBoard(provider: Provider, slug: string): Promise<Boar
       // company hosts (*.jobs.personio.de) disallow "/" in robots.txt (checked 13 Dec): not read
       return { status: 403, company: null, jobs: [] };
     case "workday":
-      return fetchWorkday(slug, (t) => ROLE.test(t) && !NOT_ROLE.test(t));
+      return fetchWorkday(slug, (t) => wantsTitle(t));
     case "greenhouse": {
       type G = { jobs?: { id: number; title: string; absolute_url: string; location?: { name?: string }; updated_at?: string; first_published?: string; content?: string }[] };
       const { status, data } = await getJsonStatus<G>(`https://boards-api.greenhouse.io/v1/boards/${slug}/jobs?content=true`);
@@ -371,7 +373,7 @@ export async function fetchBoard(provider: Provider, slug: string): Promise<Boar
           postedAt: null,
           text: "",
         };
-        if (title && ROLE.test(title) && !NOT_ROLE.test(title)) {
+        if (title && wantsTitle(title)) {
           const d = await getJsonStatus<D>(`https://${slug}.bamboohr.com/careers/${j.id}/detail`);
           const det: Det | undefined = d.data?.result?.jobOpening ?? d.data?.result;
           if (det) {
@@ -408,7 +410,7 @@ export async function fetchBoard(provider: Provider, slug: string): Promise<Boar
           postedAt: null,
           text: "",
         };
-        if (title && ROLE.test(title) && !NOT_ROLE.test(title)) {
+        if (title && wantsTitle(title)) {
           const page = await getText(job.url, { timeoutMs: 20_000, maxBytes: 3_000_000 });
           const jp = page.ok ? jobPostingsIn(page.text, job.url)[0] : undefined;
           if (jp) {
@@ -539,7 +541,7 @@ export async function fetchBoard(provider: Provider, slug: string): Promise<Boar
           postedAt: it.createdAt ?? null,
           text: "",
         };
-        if (ROLE.test(title) && !NOT_ROLE.test(title)) {
+        if (wantsTitle(title)) {
           const page = await getText(job.url, { timeoutMs: 20_000, maxBytes: 4_000_000 });
           const jp = page.ok ? jobPostingsIn(page.text, job.url)[0] : undefined;
           if (jp) {
@@ -608,7 +610,7 @@ export async function fetchBoard(provider: Provider, slug: string): Promise<Boar
         const title = html(rawTitle).trim();
         const where = /fa-map-marker[^>]*><\/i>\s*([^<]*)/.exec(meta)?.[1]?.trim() ?? "";
         const job: BoardJob = { id, title, url, location: where, remoteFlag: /\bremote\b/i.test(where) ? true : null, postedAt: null, text: "" };
-        if (title && ROLE.test(title) && !NOT_ROLE.test(title)) {
+        if (title && wantsTitle(title)) {
           const page = await getText(url, { timeoutMs: 20_000, maxBytes: 4_000_000 });
           const jp = page.ok ? jobPostingsIn(page.text, url)[0] : undefined;
           if (jp) {
@@ -631,7 +633,7 @@ export async function fetchBoard(provider: Provider, slug: string): Promise<Boar
       let company: string | null = null;
       for (const j of Array.isArray(data) ? data : []) {
         const job: BoardJob = { id: j.uuid, title: j.name, url: j.url, location: j.workLocation?.label ?? "", remoteFlag: null, postedAt: null, text: "" };
-        if (j.name && ROLE.test(j.name) && !NOT_ROLE.test(j.name)) {
+        if (j.name && wantsTitle(j.name)) {
           const d = await getJsonStatus<D>(`https://api.rippling.com/platform/api/ats/v1/board/${slug}/jobs/${j.uuid}`);
           if (d.data) {
             job.postedAt = d.data.createdOn ?? null;
@@ -678,26 +680,6 @@ export async function fetchBoard(provider: Provider, slug: string): Promise<Boar
 }
 
 // ---------------------------------------------------------------- keeping the relevant ones
-
-export const ROLE = /\b(engineer|developer|programmer|swe|sde|full[\s-]?stack|front[\s-]?end|back[\s-]?end|web dev)/i;
-export const NOT_ROLE = /\b(sales|account executive|recruiter|marketing|designer|support|customer success|writer|manager|director|head of|vp|principal|staff)\b/i;
-export const INDIA = /india|bengaluru|bangalore|hyderabad|pune|mumbai|delhi|gurgaon|gurugram|noida|chennai|kolkata|ahmedabad|jaipur|indore|kochi|apac|asia/i;
-const NEAR_HUBS = /singapore|dubai|united arab emirates|\buae\b|abu dhabi/i;
-
-export function place(job: Pick<BoardJob, "location" | "remoteFlag" | "text">): { remote: string | null; keep: boolean } {
-  const loc = job.location.toLowerCase();
-  const remote = job.remoteFlag === true || /remote|anywhere|distributed|work from home|\bwfh\b/.test(loc);
-  const visa = classifyVisa("", job.text) === "Visa/relocation mentioned";
-  if (remote) {
-    if (/anywhere|worldwide|global/.test(loc)) return { remote: "Remote (worldwide)", keep: true };
-    if (INDIA.test(loc)) return { remote: "Remote (India/APAC)", keep: true };
-    if (/\b(us|usa|u\.s\.|united states|america|canada|latam|mexico|brazil)\b/.test(loc)) return { remote: "Remote (US)", keep: visa };
-    if (/europe|emea|\buk\b|united kingdom|germany|france|spain|portugal|netherlands|poland|ireland|sweden|italy/.test(loc)) return { remote: "Remote (Europe)", keep: visa };
-    return { remote: "Remote", keep: true };
-  }
-  if (INDIA.test(loc) || NEAR_HUBS.test(loc)) return { remote: null, keep: true };
-  return { remote: null, keep: visa };
-}
 
 /** Hiring systems format dates differently ("2026-11-16 19:51:50 UTC", ISO, epoch ms). */
 export function parseDate(s: string | null): number {
@@ -802,10 +784,10 @@ export async function scanCompanySites(
     if (postings.size) {
       const board = `careers:${domain}`;
       for (const p of postings.values()) {
-        if (!ROLE.test(p.title) || NOT_ROLE.test(p.title)) continue;
+        if (!wantsTitle(p.title)) continue;
         const t = parseDate(p.postedAt);
         if (Number.isFinite(t) && (Date.now() - t) / 86_400_000 > 45) continue;
-        const pl = place({ ...p, remoteFlag: p.remoteFlag });
+        const pl = wantsPlace(p);
         if (!pl.keep) continue;
         upsertJob({
           source: "careers",
@@ -814,7 +796,7 @@ export async function scanCompanySites(
           title: truncate(p.title, 200),
           location: truncate(p.location, 160) || null,
           remote: pl.remote,
-          visa: classifyVisa("", p.text),
+          visa: visaLabel(p.text),
           salary: p.salary,
           experience: experienceAsk(p.text),
           url: p.url,
@@ -951,7 +933,7 @@ export interface BoardRead {
   status: number;
   /** every opening the board lists */
   total: number;
-  /** relevant ones stored (software roles, recent, in India / remote / with visa help) */
+  /** relevant ones stored: recent, the work somebody here looks for, and open to them (lib/relevance/asking.ts) */
   kept: number;
   /** openings already stored that were only marked as still open */
   touched: boolean;
@@ -980,11 +962,11 @@ export async function readBoard(
   for (const j of res.jobs) if (j.touchOnly) touchJob(r.provider, sourceIdFor(r.provider, r.slug, j.id));
   out.touched = res.jobs.some((j) => j.touchOnly);
   const kept = res.jobs.filter((j) => {
-    if (j.touchOnly || !j.title || !ROLE.test(j.title) || NOT_ROLE.test(j.title)) return false;
+    if (j.touchOnly || !j.title || !wantsTitle(j.title)) return false;
     const t = parseDate(j.postedAt);
     // a board only lists open roles, so an undated one (Zoho) counts from when we first saw it
     if (Number.isFinite(t) && (Date.now() - t) / 86_400_000 > maxAgeDays) return false;
-    return place(j).keep;
+    return wantsPlace(j).keep;
   });
   if (kept.length) {
     let companyId = r.companyId ?? companyCache.get(key) ?? null;
@@ -1002,7 +984,7 @@ export async function readBoard(
     }
     out.companyId = companyId;
     for (const j of kept) {
-      const p = place(j);
+      const p = wantsPlace(j);
       upsertJob({
         source: r.provider,
         source_id: sourceIdFor(r.provider, r.slug, j.id),
@@ -1010,7 +992,7 @@ export async function readBoard(
         title: truncate(j.title, 200),
         location: truncate(j.location || "", 160) || null,
         remote: p.remote,
-        visa: classifyVisa("", j.text),
+        visa: visaLabel(j.text),
         salary: null,
         experience: j.experience ?? experienceAsk(j.text),
         url: j.url,

@@ -2,7 +2,7 @@ import { db, now } from "../db";
 import { SourceError } from "../freelance/fetch";
 import type { RunLogger } from "../runner";
 import { domainOf, htmlToText, isCompanyHost, isPersonalDomain } from "../text";
-import { NOT_ROLE, ROLE } from "./ats";
+import { wantsTitle } from "../relevance/asking";
 import { json, keepRole, pause } from "./found";
 import { checkedWithinDays, closeUnseen, markChecked, upsertCompany } from "./store";
 
@@ -41,21 +41,14 @@ export function parseJobAd(title: string): { company: string; batch: string; rol
   return { company: m[1].trim(), batch: m[2].toUpperCase(), role: role && role[0].toUpperCase() + role.slice(1), location };
 }
 
-/** One of the roles it names is an engineer's ("ML, product & design engineers", "MTS"). */
-const wanted = (role: string) =>
-  role
-    .replace(/\bmembers? of (?:the )?technical staff\b|\bMTS\b/gi, "engineer")
-    .split(/,|\/|&| and /i)
-    .some((part) => ROLE.test(part) && !NOT_ROLE.test(part));
-
-/** Stores one ad; false when it isn't an engineering role (its startup is remembered all the same). */
+/** Stores one ad; false when it isn't work anybody here looks for (its startup is remembered all the same). */
 function keepAd(ad: HnItem, maxAgeDays: number): boolean {
   const p = parseJobAd(ad.title ?? "");
   if (!p || !ad.time || ad.dead || ad.deleted || Date.now() - ad.time * 1000 > maxAgeDays * DAY) return false;
   const link = /^https?:\/\//.test(ad.url ?? "") ? ad.url! : `https://news.ycombinator.com/item?id=${ad.id}`;
   const host = domainOf(link)?.replace(/^(?:careers|jobs)\./, "");
   const site = host && isCompanyHost(host) && !isPersonalDomain(host) ? `https://${host}` : null;
-  if (!wanted(p.role)) {
+  if (!wantsTitle(p.role)) {
     if (site) upsertCompany({ name: p.company, website: site, domain: domainOf(site), batch: p.batch });
     return false;
   }

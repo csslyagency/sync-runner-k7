@@ -292,3 +292,17 @@ test("preferences: what's saved is checked again when it's read, and a form keep
   assert.deepEqual([whole.prefs.weights, whole.prefs.highFit, whole.prefs.least], [{ fresh: 0 }, 0, null]);
   for (const bad of [{ minYears: "9", maxYears: "3" }, { highFit: "lots" }, { homeZone: "Mars/Olympus" }, { weightsShown: "1", weight_place: "-4" }] as Record<string, string>[]) assert.ok("error" in prefsFromForm(form(bad), NO_PREFS), JSON.stringify(bad));
 });
+
+test("every country has the code in use today, whatever older codes share its name", async () => {
+  const { countryCode, countryName, inRegion, placesIn } = await import("../lib/places");
+  // "FX" (once Metropolitan France) and its like used to win: a listing open to Europe was closed to somebody in France
+  for (const [name, code] of [["France", "FR"], ["Serbia", "RS"], ["Russia", "RU"], ["Benin", "BJ"], ["Burkina Faso", "BF"], ["United Kingdom", "GB"], ["Germany", "DE"], ["India", "IN"]]) assert.equal(countryCode(name), code, name);
+  assert.deepEqual(placesIn("Paris, France").countries, ["FR"]);
+  assert.ok(inRegion("europe", countryCode("France")!));
+  for (let a = 65; a < 91; a++)
+    for (let b = 65; b < 91; b++) {
+      const c = countryCode(countryName(String.fromCharCode(a, b)));
+      assert.ok(!c || Intl.getCanonicalLocales(`und-${c}`)[0] === `und-${c}`, String(c));
+    }
+  assert.equal(see({ title: "Software Engineer", location: "Remote, Europe", text: "Only people in Europe. TypeScript code." }, { ...ENGINEER, location: "Lyon, France" }).verdict, "fit");
+});

@@ -21,6 +21,9 @@ export interface PreferenceChoices {
   zones: string[];
   parts: { id: Part; label: string; says: string }[];
   usual: Weights;
+  /** the words titles are searched with while there are none of your own, and what whole searches look like */
+  phrases: string[];
+  searches: string[];
   /** what it goes by now, in words: "Software and AI engineering, from the titles you look for" */
   read: { field: string; home: string; zone: string; years: string };
 }
@@ -167,6 +170,20 @@ export function AbroadFields({ p, c, children }: { p: OpportunityPrefs; c: Prefe
         says="Off: a remote listing that names no country, and a company that lists no role, wait under “Check first” or for your review. One that says it's closed to you is never written to, whatever this says."
       />
     </>
+  );
+}
+
+/** What the searches on other sites, and Google for Jobs, are asked with. */
+export function SearchFields({ p, c }: { p: OpportunityPrefs; c: PreferenceChoices }) {
+  return (
+    <div className="grid gap-4 sm:grid-cols-2">
+      <Field label="Words your titles are searched with" hint="One per line. Empty: the ones shown.">
+        <textarea name="searchWords" rows={4} defaultValue={p.phrases.join("\n")} placeholder={c.phrases.slice(0, 4).join("\n")} className="input" />
+      </Field>
+      <Field label="Whole searches of your own" hint="One per line. They're asked first. Titles, places and plain words only: nothing about you.">
+        <textarea name="ownSearches" rows={4} defaultValue={p.searches.join("\n")} placeholder={(c.searches.length ? c.searches : ["worldwide remote …"]).join("\n")} className="input" />
+      </Field>
+    </div>
   );
 }
 

@@ -228,7 +228,9 @@ test("saving the profile keeps what you look for, and the other way round", () =
     assert.deepEqual(q.preferences.wishes, p.preferences.wishes);
     assert.deepEqual(q.preferences.skills, ["Kotlin", "Java"]);
     assert.deepEqual(q.preferences.roles, p.preferences.roles, "role words stay as they were");
-    const { searchTitles } = await import("../lib/ingest/apis");
-    assert.deepEqual(searchTitles(q.preferences), ["Android developer"]);
-    assert.deepEqual(searchTitles({ roles: ["full stack"] }), ["full stack"]);
+    // what the job sources are asked for comes from the same titles
+    const { askOf } = await import("../lib/relevance/asking");
+    const { whoLooks } = await import("../lib/relevance/regular");
+    const ask = askOf([whoLooks()]);
+    assert.deepEqual([ask.roles[0], ask.fields, ask.homes], ["android developer", ["software"], ["IN"]]);
   }));

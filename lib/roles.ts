@@ -61,10 +61,6 @@ export const ALL_PRESETS: Preset[] = [...ROLE_PRESETS, ...OTHER_ROLE_PRESETS, ..
 export const presetById = (id: string): Preset | undefined => ALL_PRESETS.find((p) => p.id === id);
 export const tidyPresets = (xs: unknown): string[] => (Array.isArray(xs) ? ALL_PRESETS.filter((p) => xs.includes(p.id)).map((p) => p.id) : []);
 
-/** What people write when they're hiring or have work to give: the ways one search is asked. */
-export const HIRING_PHRASES = ["hiring", "join our team", "send CV", "looking for", "immediate requirement"];
-export const WORK_PHRASES = ["contract", "consulting", "paid project", "freelance", "development partner"];
-
 // ---------------------------------------------------------------- the same title in other words
 
 /** Spellings of one thing. Applied to lower-case text; what's left is compared word by word. */

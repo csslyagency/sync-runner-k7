@@ -69,7 +69,7 @@ export default async function AlertsPage() {
           <h2 className="font-semibold">Companies you watch</h2>
           <p className="mt-1 text-sm text-muted">
             Paste a careers page or job board link, or type the company&apos;s name: ColdDoor finds its board on Greenhouse, Lever, Ashby, Workday, Workable and
-            more. Their software roles in India, remote or with visa help are checked each time it looks for jobs.
+            more. The ones that are your kind of work and open to you are checked each time it looks for jobs.
           </p>
           <div className="mt-4">
             <WatchAdd />

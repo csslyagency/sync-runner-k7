@@ -7,11 +7,14 @@ import { enrichCompanies, enrichmentCandidates } from "./contacts";
 import { db } from "./db";
 import { domainCandidates, findDomains } from "./domains";
 import { refreshStartups, type SourceOutcome } from "./ingest";
-import { searchTitles } from "./ingest/apis";
 import { ALL_SOURCES, BOARDS, BOARD_IDS, SOURCE_EVERY, SOURCE_NAMES, ycPagesAllowed, type BoardId, type Source } from "./ingest/names";
 import { mergeDuplicateCompanies } from "./ingest/store";
 import { replayCatalog } from "./replay";
-import { readJobs } from "./relevance/regular";
+import { askOf, collectingFor, forJobSearch } from "./relevance/asking";
+import { workSeekers } from "./relevance/everybody";
+import { PREFS_KEY, readJobs, seekerFrom } from "./relevance/regular";
+import type { Seeker } from "./relevance/seeker";
+import { allFreelanceWorkspaces } from "./workspaces";
 import { pool, sleep } from "./runner";
 import { beginRun, dueNow, endRun, faultCode, LeaseLost, recordReads, sourceHealth, steady, takeLease, type Lease } from "./scheduler";
 import { rescoreAll } from "./score";
@@ -19,7 +22,6 @@ import { getSecret } from "./secrets";
 import { setting } from "./settings";
 import { changedRows, fingerprints, pullToWorkCopy, pushFromWorkCopy } from "./sync";
 import { runAs, type Tenant } from "./tenant";
-import type { Preferences } from "./types";
 
 /**
  * The scheduled refresh of the job search (scripts/refresh-all.ts, on GitHub's servers):
@@ -235,9 +237,8 @@ export async function refreshAll({ fast = false, sources: picked = [], emails: p
     const lent = lendKeys(users.find((u) => u.role === "admin"));
     // Job alerts: everyone's watched companies (one read per board, quick runs too), into the catalogue
     const watchedBoards = new Map<string, WatchedBoard>();
-    // …and the job titles they're after, when a job API is about to be searched (titles only, and never logged)
-    const titles: string[][] = [];
-    const searching = sources.includes("apis") && lent.some((k) => /^(?:ADZUNA|JOOBLE)/.test(k));
+    // …and what everybody looks for and from where (lib/relevance/asking.ts): only that is asked of a source, and none of it is logged
+    const people: Seeker[] = [];
     for (const u of users) {
       const theirs = createClient({ url: u.db_url, authToken: GROUP });
       try {
@@ -249,20 +250,22 @@ export async function refreshAll({ fast = false, sources: picked = [], emails: p
       } catch {
         // no watch list in this account yet
       }
-      if (searching)
-        try {
-          const p = await theirs.execute("SELECT preferences_json FROM profile WHERE id = 1");
-          titles.push(searchTitles(JSON.parse(String(p.rows[0]?.[0] ?? "{}")) as Partial<Preferences>).slice(0, 3));
-        } catch {
-          // no profile yet
-        }
+      try {
+        const p = (await theirs.execute("SELECT headline, location, analysis_json, preferences_json FROM profile WHERE id = 1")).rows[0];
+        const own = (await theirs.execute({ sql: `SELECT value FROM settings WHERE "key" = ?`, args: [PREFS_KEY] })).rows[0];
+        if (p) people.push(seekerFrom({ headline: p[0], location: p[1], analysis_json: p[2], preferences_json: p[3] }, own?.[0]));
+      } catch {
+        // no profile yet, or it didn't answer: what the others look for is still asked
+      }
     }
-    const roles = [0, 1, 2].flatMap((i) => titles.flatMap((t) => t[i] ?? [])); // everyone's first before anyone's second
+    // …and in the workspaces of client work: contract roles on companies' boards reach them from this same catalogue
+    for (const p of allFreelanceWorkspaces().length ? await workSeekers() : []) if (p) people.push(p);
+    const sought = forJobSearch(askOf(people));
     const since = new Date().toISOString();
     const seq = Date.now(); // this run's place in the list of changes
     let summary: string;
     try {
-      summary = await runAs(catalogTenant, () => collect(log, sources, { catalog: true, onSource: (r) => void outcomes.push(r), boards, deep: full, lastRead: (id) => Date.parse(known.get(id)?.last_success_at ?? "") || null, roles }));
+      summary = await collectingFor(sought, () => runAs(catalogTenant, () => collect(log, sources, { catalog: true, onSource: (r) => void outcomes.push(r), boards, deep: full, lastRead: (id) => Date.parse(known.get(id)?.last_success_at ?? "") || null })));
     } finally {
       for (const env of lent) delete process.env[env];
     }
@@ -271,7 +274,7 @@ export async function refreshAll({ fast = false, sources: picked = [], emails: p
     counts.sources = told.filter((o) => o.count !== null).length;
     counts.failedSources = told.length - counts.sources;
     const watchResults = watchedBoards.size
-      ? await runAs(catalogTenant, () => readWatched([...watchedBoards.values()]))
+      ? await collectingFor(sought, () => runAs(catalogTenant, () => readWatched([...watchedBoards.values()])))
       : new Map<string, { status: number; total: number; kept: number }>();
     if (watchedBoards.size) log(`Watched companies: ${watchedBoards.size} boards read, ${[...watchResults.values()].filter((r) => r.status !== 200).length} didn't answer`);
     // what each new or changed listing says of itself, read once here for every account (lib/relevance/read.ts)

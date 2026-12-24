@@ -3,10 +3,10 @@ import { db, parseJson } from "../db";
 import { COMPANY_BOARDS, LEFT_OUT } from "../freshness";
 import { hourly, payIn } from "../freelance/facts";
 import { countryCode, placesIn, type Country } from "../places";
-import { getProfile } from "../profile";
+import { DEFAULT_PREFERENCES, getProfile } from "../profile";
 import { putSetting, setting } from "../settings";
 import { currentTenant, multiUser } from "../tenant";
-import type { JobRow } from "../types";
+import type { JobRow, Preferences } from "../types";
 import { judge, type Judged, type Said } from "./judge";
 import { prefsOf, type OpportunityPrefs } from "./prefs";
 import { packReading, READING, readPost, unpackReading, type Reading } from "./read";
@@ -22,18 +22,26 @@ export const savePrefs = (p: OpportunityPrefs): void => putSetting(PREFS_KEY, JS
 function contractsApart(): boolean {
   const t = currentTenant();
   if (!multiUser() || !t || t.userId <= 0) return false;
-  try {
-    return Boolean(homeDb().prepare("SELECT 1 FROM workspaces WHERE user_id = ? AND archived_at IS NULL AND COALESCE(mode, 'combined') IN ('contractor', 'combined') LIMIT 1").get(t.userId));
-  } catch {
-    return false; // no workspaces yet
-  }
+  return Boolean(homeDb().prepare("SELECT 1 FROM workspaces WHERE owner_user_id = ? AND archived_at IS NULL AND COALESCE(mode, 'combined') IN ('contractor', 'combined') LIMIT 1").get(t.userId));
 }
 
 /** Who is looking, from their preferences and profile. */
 export const whoLooks = (at = new Date()): Seeker => regularSeeker({ profile: getProfile(), prefs: getPrefs(), contractsApart: contractsApart(), at });
 
-type Post = Pick<JobRow, "title" | "location" | "remote" | "text" | "experience"> & { company_name?: string | null };
-export const readJob = (j: Post): Reading => readPost({ title: j.title ?? "", text: j.text ?? "", location: j.location ?? "", remote: j.remote, client: j.company_name ?? "", experience: j.experience });
+/** The same from another account's own rows, for the refresh that looks for everybody at once. */
+export function seekerFrom(p: { headline: unknown; location: unknown; analysis_json: unknown; preferences_json: unknown }, prefs: unknown): Seeker {
+  const text = (v: unknown) => (typeof v === "string" ? v : "");
+  return regularSeeker({
+    profile: { headline: text(p.headline), location: text(p.location), analysis: parseJson(text(p.analysis_json) || null, null), preferences: { ...DEFAULT_PREFERENCES, ...parseJson<Partial<Preferences>>(text(p.preferences_json) || null, {}) } },
+    prefs: prefsOf(parseJson<unknown>(text(prefs) || null, {})),
+  });
+}
+
+type Post = Pick<JobRow, "title" | "location" | "remote" | "text" | "experience"> & { company_name?: string | null; source?: string; visa?: string | null };
+/** Y Combinator says it in a field of its own; every other source only in the listing's words. */
+const YC_VISA: Record<string, string> = { "will sponsor": "We will sponsor your visa.", "us citizen/visa only": "Must be authorized to work in the United States." };
+const ycVisa = (j: Post): string => (j.source === "yc" && YC_VISA[(j.visa ?? "").trim().toLowerCase()]) || "";
+export const readJob = (j: Post): Reading => readPost({ title: j.title ?? "", text: [ycVisa(j), j.text].filter(Boolean).join("\n\n"), location: j.location ?? "", remote: j.remote, client: j.company_name ?? "", experience: j.experience });
 
 /**
  * Reads every listing that hasn't been, or that changed since (each once: in the shared catalogue for
@@ -43,7 +51,7 @@ export const readJob = (j: Post): Reading => readPost({ title: j.title ?? "", te
 export function readJobs(max = Infinity): number {
   const conn = db();
   const next = conn.prepare(
-    `SELECT j.id, j.title, j.location, j.remote, j.text, j.experience, c.name AS company_name FROM jobs j JOIN companies c ON c.id = j.company_id
+    `SELECT j.id, j.source, j.title, j.location, j.remote, j.visa, j.text, j.experience, c.name AS company_name FROM jobs j JOIN companies c ON c.id = j.company_id
      WHERE j.id > ? AND (j.reading_v IS NULL OR j.reading_v <> ?) ORDER BY j.id LIMIT 1000`,
   );
   const put = conn.prepare("UPDATE jobs SET reading = ?, reading_v = ? WHERE id = ?");

@@ -1,16 +1,17 @@
 import Link from "@/components/Link";
-import { Icon } from "@/components/ui";
 import { WorkSearchForm } from "@/components/WorkSearchForm";
 import { WorkspacePage } from "@/components/WorkspacePage";
 import { asRole } from "@/lib/freelance/jsearch";
 import { getBusinessProfile } from "@/lib/freelance/profile";
 import { getWorkSearch, presetGroups, projectsOf, rolesOf, searchIsSet } from "@/lib/freelance/search";
+import { SearchLinks } from "@/components/SearchLinks";
 import { SortedOut } from "@/components/SortedOut";
 import { seekerOf } from "@/lib/freelance/match";
 import { getWorkPrefs, sortedWork, whoIsLooking } from "@/lib/freelance/store";
 import { placesSaid } from "@/lib/places";
 import { preferenceChoices } from "@/lib/relevance/choices";
-import { allLinks, phrasesFor } from "@/lib/search-links";
+import { phrasesOf, worldSearches } from "@/lib/relevance/searches";
+import { allLinks, wholeSearch } from "@/lib/search-links";
 import { requireFreelance } from "@/lib/session";
 import { baseOf } from "@/lib/workspace-types";
 
@@ -29,15 +30,17 @@ export default async function SearchesPage() {
   const projects = projectsOf(s);
   const fromProfile = !roles.length && !projects.length;
   const named = fromProfile ? [...new Set([...profile.services, ...profile.skills].map(asRole).filter(Boolean))].slice(0, 4) : roles;
-  const phrases = phrasesFor(w.mode);
+  const me = seekerOf(whoIsLooking());
+  const phrases = phrasesOf(w.mode, prefs.phrases);
   const links = allLinks(named, projects, { mode: w.mode, phrases, place: s.places[0] ?? "", remoteOnly: s.remoteOnly });
+  const world = worldSearches({ kind: w.mode, roles: named, projects, home: me.where.home, hq: me.countries, own: prefs.searches }).map((x) => wholeSearch(x, w.mode !== "freelance"));
   return (
     <WorkspacePage w={w} title="Opportunity preferences" subtitle="What decides which listings are for this workspace: in the lists, and in everything ColdDoor writes by itself. Everything is optional, and your other workspaces have their own.">
       <SortedOut s={sortedWork()} fit={`${at}/high-fit`} review={`${at}/high-fit#check`} out={`${at}/opportunities?can=no`} what="listing here" />
       <WorkSearchForm
         s={s}
         p={prefs}
-        more={preferenceChoices(seekerOf(whoIsLooking()), prefs, w.mode)}
+        more={preferenceChoices(me, prefs, w.mode)}
         groups={presetGroups(w.mode)}
         zones={Intl.supportedValuesOf("timeZone")}
         currency={profile.currency}
@@ -56,20 +59,16 @@ export default async function SearchesPage() {
           </p>
         </div>
         {links.length ? (
-          <ul className="divide-y divide-line">
-            {links.map((r) => (
-              <li key={r.role} className="grid gap-2 py-3 sm:grid-cols-[14rem_1fr] sm:items-baseline">
-                <span className="text-sm font-medium">{r.role}</span>
-                <span className="flex flex-wrap gap-x-4 gap-y-2 text-[13px]">
-                  {r.links.map((l) => (
-                    <a key={l.label} href={l.url} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 font-medium text-brand-600 hover:underline">
-                      {l.label} <Icon name="external" className="h-3 w-3" />
-                    </a>
-                  ))}
-                </span>
-              </li>
-            ))}
-          </ul>
+          <>
+            <SearchLinks list={links} />
+            {world.length > 0 && (
+              <div>
+                <h3 className="text-sm font-semibold">With clients anywhere</h3>
+                <p className="mt-0.5 text-xs text-muted">Whole searches from the last week, from your titles and countries above. Change them, or add your own, under Searches.</p>
+                <SearchLinks list={world} />
+              </div>
+            )}
+          </>
         ) : (
           <p className="text-sm text-muted">Pick a role or project above and save: its searches appear here.</p>
         )}

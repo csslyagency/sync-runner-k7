@@ -1,4 +1,3 @@
-import { onceEach } from "../roles";
 import { asRole } from "./as-role";
 import { getSecret } from "../secrets";
 import { setting } from "../settings";
@@ -8,6 +7,8 @@ import { address, budget, httpUrl, iso, plainText, type Found } from "./fetch";
 import { getBusinessProfile } from "./profile";
 import { putWorkSetting } from "./schema";
 import { getWorkSearch, rolesOf } from "./search";
+import { searchTurns } from "../relevance/searches";
+import { getWorkPrefs } from "./store";
 import { Told } from "../told";
 
 export { asRole } from "./as-role";
@@ -154,8 +155,9 @@ export interface JSearchSettings {
 }
 
 /**
- * Each role you look for, then each with the words people use when they hire for this kind of
- * work. A search looks back three days and a day has room for four, so twelve can take turns and
+ * Searches of your own, each role you look for, then each with "worldwide remote" and with the words
+ * people use when they hire for this kind of work (both yours to change in Opportunity preferences,
+ * lib/relevance/searches.ts). A search looks back three days and a day has room for four, so twelve can take turns and
  * nothing posted falls between two turns of the same one.
  */
 export const TURNS = 12;
@@ -164,10 +166,10 @@ const HIRING_WORDS: Record<WorkspaceMode, string[]> = {
   freelance: ["freelance", "paid project", "development partner"],
   combined: ["contract", "freelance", "consulting"],
 };
-function searchTurns(): string[] {
-  const roles = onceEach(rolesOf(getWorkSearch())).slice(0, TURNS);
-  const words = HIRING_WORDS[currentTenant()?.workspace?.mode ?? "combined"];
-  return [...roles, ...words.flatMap((w) => roles.map((r) => `${r} ${w}`))].slice(0, TURNS);
+function myTurns(): string[] {
+  const kind = currentTenant()?.workspace?.mode ?? "combined";
+  const prefs = getWorkPrefs();
+  return searchTurns({ kind, roles: rolesOf(getWorkSearch()), home: [], hq: [], own: prefs.searches, phrases: prefs.phrases.length ? prefs.phrases : HIRING_WORDS[kind] }, TURNS);
 }
 
 export function jsearchSettings(): JSearchSettings {
@@ -178,7 +180,7 @@ export function jsearchSettings(): JSearchSettings {
   return {
     words: setting("jsearch_words") ?? "",
     defaultWords,
-    turns: searchTurns(),
+    turns: myTurns(),
     country: JSEARCH_COUNTRIES.some(([c]) => c === saved) ? saved : defaultCountry,
     defaultCountry,
   };

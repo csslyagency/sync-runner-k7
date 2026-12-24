@@ -5,7 +5,7 @@ import type { OpportunityPrefs } from "@/lib/relevance/prefs";
 import type { JobWishes } from "@/lib/types";
 import { Field, PillChecks } from "./Field";
 import { KeepForm } from "./KeepForm";
-import { AbroadFields, ExperienceFields, FitFields, LeaveOutFields, MatchingFields, Section, type PreferenceChoices } from "./PreferenceFields";
+import { AbroadFields, ExperienceFields, FitFields, LeaveOutFields, MatchingFields, SearchFields, Section, type PreferenceChoices } from "./PreferenceFields";
 import { useAnswer } from "./press";
 import { Select } from "./Select";
 import { Spinner } from "./ui";
@@ -95,6 +95,10 @@ export function JobPreferencesForm({ w, p, words, maxYears, choices, more, place
           <textarea name="exclude" rows={2} defaultValue={w.exclude.join("\n")} className="input" />
         </Field>
         <LeaveOutFields p={p} c={more} words={words} />
+      </Section>
+
+      <Section id="searches" title="Searches" says="For the sites ColdDoor may not read: they make the links on Daily searches.">
+        <SearchFields p={p} c={more} />
       </Section>
 
       <Section id="fit" title="The fit">

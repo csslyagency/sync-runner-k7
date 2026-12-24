@@ -1,7 +1,9 @@
 import { db, now, parseJson } from "./db";
 import { siteUrl } from "./hosted";
 import { getText } from "./http";
-import { boardsIn, fetchBoard, NOT_ROLE, place, readBoard, ROLE, type Provider } from "./ingest/ats";
+import { askOf, forJobSearch, wantsPlace, wantsTitle } from "./relevance/asking";
+import { whoLooks } from "./relevance/regular";
+import { boardsIn, fetchBoard, readBoard, type Provider } from "./ingest/ats";
 import type { RunLogger } from "./runner";
 import { discoveryStale } from "./scheduler";
 import { getSecret, setSecret } from "./secrets";
@@ -322,11 +324,12 @@ export async function detectBoard(
     found = boardsIn(`${page.finalUrl} ${page.text}`);
     if (!found.length) throw new AlertError("No job board ColdDoor can read was found on that page. Paste the link of the board itself, or the company's name.");
   }
+  const ask = forJobSearch(askOf([whoLooks()]));
   const tryBoard = async (b: { provider: Provider; slug: string }) => {
     const r = await fetchBoard(b.provider, b.slug).catch(() => null);
     if (!r || r.status !== 200 || !r.jobs.length) return null;
-    // software roles in India, remote or with visa help, whatever their age
-    const relevant = r.jobs.filter((j) => j.title && ROLE.test(j.title) && !NOT_ROLE.test(j.title) && place(j).keep).length;
+    // the work you look for, open to you or not saying, whatever its age
+    const relevant = r.jobs.filter((j) => j.title && wantsTitle(j.title, ask) && wantsPlace(j, ask).keep).length;
     return { ...b, name: r.company, total: r.jobs.length, relevant, url: isLink ? text : null };
   };
   if (found.length) {
@@ -420,7 +423,7 @@ export async function addWatched(input: string): Promise<string> {
   const where = `${providerName(found.provider)} board`;
   if (r?.status !== 200) return `Watching ${found.name} (${where}). It didn't answer just now; ColdDoor tries again with the next check.`;
   const old = found.relevant - r.kept;
-  return `Watching ${found.name} (${where}): ${r.total} openings, ${r.kept} recent software role${r.kept === 1 ? "" : "s"} in India, remote or with visa help${
+  return `Watching ${found.name} (${where}): ${r.total} openings, ${r.kept} recent one${r.kept === 1 ? "" : "s"} that may be for you${
     old > 0 ? ` (${old} more are listed but were posted over 60 days ago, so they're left out)` : ""
   }. New ones are sent as they appear.`;
 }

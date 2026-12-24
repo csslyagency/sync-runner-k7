@@ -8,6 +8,8 @@ import { closedOnCompanyBoards, READERS, sourceCode, SourceError } from "./fetch
 import { JSearchError, jsearchDue, readJSearch } from "./jsearch";
 import { drawSince, newestSeq, pourIn, preparePool, tidyPool, type Delivery, type PoolConn, type Poured, type SourceRead } from "./pool";
 import { prepareFound, type Prepared } from "./prepare";
+import { askOf, collectingFor, forSomebody, type Asking } from "../relevance/asking";
+import { workSeekers } from "../relevance/everybody";
 import { integratedSources, type SourceInfo } from "./sources";
 import { takePrepared, type Taken } from "./store";
 
@@ -181,18 +183,27 @@ export async function freelancePass({ log = () => {}, budgetMs = 10 * 60_000, tr
   try {
     // -------------------------------------------------- 1. sources → pool
     const health = sourceHealth("freelance");
-    const due = integratedSources().filter((s) => isDue(health.get(s.id), now()));
+    const ready = integratedSources().filter((s) => isDue(health.get(s.id), now()));
+    // what everybody looks for and from where (lib/relevance/asking.ts): the sources are asked for that, and what's
+    // nobody's here isn't kept. A workspace that didn't answer counts as "hasn't said", so nothing of its is dropped.
+    const people = ready.length ? await workSeekers(spaces) : [];
+    const told = people.filter((p) => p !== null);
+    const sought: Asking = { ...askOf(told), ...(told.length < people.length ? { unsaid: true, unplaced: true } : {}) };
+    const needed = (s: SourceInfo) => !s.only || sought.unsaid || sought.training || sought.fields.includes(s.only);
+    const due = ready.filter(needed);
+    if (ready.length) setAppSettings([["freelance_unneeded", JSON.stringify(integratedSources().filter((s) => !needed(s)).map((s) => s.id))]]);
     if (!due.length) log(`Freelance: no shared source due yet (${spaces.length} workspace${spaces.length === 1 ? "" : "s"} waiting).`);
     const results: ReadResult[] = [];
     const reads: SourceRead[] = [];
-    await pool(due, 4, async (s) => {
+    await collectingFor(sought, () => pool(due, 4, async (s) => {
       const startedAt = now();
       const base = { source: s.id, everyMinutes: s.everyMinutes ?? 60, startedAt };
       try {
         const read = await readSource(s);
-        reads.push(read);
+        const found = read.found.filter((f) => forSomebody(f, sought));
+        reads.push({ ...read, found, seen: read.found.length });
         results.push({ ...base, ms: now() - startedAt, count: read.found.length });
-        log(`Freelance: ${s.name}: ${read.found.length} listings`);
+        log(`Freelance: ${s.name}: ${read.found.length} listings${found.length < read.found.length ? `, ${found.length} that may be for somebody here` : ""}`);
       } catch (err) {
         const code = sourceCode(err);
         // the catalogue's copy comes with the job refresh: nobody's fault, and it's due again next time
@@ -205,7 +216,7 @@ export async function freelancePass({ log = () => {}, budgetMs = 10 * 60_000, tr
         results.push({ ...base, ms: now() - startedAt, count: null, error: code, retryAfterMs: err instanceof SourceError ? err.retryAfterMs : null });
         r.sources.failed++;
       }
-    });
+    }));
     r.sources.read = reads.length;
     lease.check();
 

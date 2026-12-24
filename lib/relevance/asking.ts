@@ -1,5 +1,5 @@
 import { AsyncLocalStorage } from "node:async_hooks";
-import { countryName, type Country } from "../places";
+import { countryName, inRegion, type Country } from "../places";
 import { onceEach, projectWords } from "../roles";
 import type { Aim } from "./aim";
 import { NEAR, workOf, type Field, type Work } from "./fields";
@@ -16,8 +16,12 @@ import { levelIn } from "./read";
  * and none of it is logged.
  */
 export interface Asking {
-  /** every profession somebody looks for; empty: nobody has said, so nothing is left out for it */
+  /** every profession somebody looks for */
   fields: Field[];
+  /** somebody hasn't said what they look for, so no listing can be called nobody's for its profession… */
+  unsaid: boolean;
+  /** …or where they are, so none can be called closed to everybody */
+  unplaced: boolean;
   /** job titles to search with, everybody's first before anybody's second */
   roles: string[];
   /** where people live or may work */
@@ -30,6 +34,8 @@ export interface Asking {
   near: boolean;
   /** the highest level anybody goes for (lib/relevance/seeker.ts) */
   top: number;
+  /** countries somebody would move to and wants to see offices in, also when a listing doesn't mention a visa */
+  abroad: Country[];
 }
 
 /** What a field is searched by when nobody named a title of it. */
@@ -59,29 +65,34 @@ export function askOf(people: Seeker[]): Asking {
   for (const f of fields) if (roles.length < 6) roles.push(...(FIELD_ROLES[f] ?? []));
   return {
     fields,
+    unsaid: !people.length || said.length < people.length,
+    unplaced: !people.length || people.some((p) => !p.where.home.length && !p.where.allowed.length),
     roles: onceEach(roles.filter((r) => r.length > 1)),
     homes: [...new Set(people.flatMap((p) => [...p.where.home, ...p.where.allowed]))],
     moves: people.some((p) => p.where.relocate !== "no"),
     training: people.some((p) => p.aim.training),
     near: people.some((p) => p.aim.mode === "broad"),
-    top: Math.max(3, ...people.map((p) => p.top)),
+    top: Math.max(0, ...people.map((p) => p.top)),
+    abroad: [...new Set(people.flatMap((p) => (p.where.relocate === "ask" ? p.countries : [])))],
   };
 }
 
-/** Nobody has said anything: software roles, as ColdDoor always looked for, open to anybody. */
-export const USUAL: Asking = { fields: ["software"], roles: FIELD_ROLES.software!, homes: [], moves: true, training: false, near: false, top: 3 };
+/** What the job search goes by when nobody has said anything: software roles, as ColdDoor always looked for, wherever they're open to. */
+export const USUAL: Asking = { fields: ["software"], unsaid: false, unplaced: false, roles: FIELD_ROLES.software!, homes: [], moves: true, training: false, near: false, top: 3, abroad: [] };
 
 const now = new AsyncLocalStorage<Asking>();
 /** What's being looked for in the reads going on right now. */
 export const asking = (): Asking => now.getStore() ?? USUAL;
 /** Reads the sources for these people: everything `fn` collects is kept by what they look for. */
-export const collectingFor = <T>(a: Asking, fn: () => T): T => now.run(a.fields.length ? a : { ...a, fields: USUAL.fields, roles: USUAL.roles }, fn);
+export const collectingFor = <T>(a: Asking, fn: () => T): T => now.run(a, fn);
+/** For the job search, which reads tens of thousands of companies' boards and can't keep every profession and place: somebody who hasn't said sees what the others look for, or software, and what's open to anybody. */
+export const forJobSearch = (a: Asking): Asking => ({ ...a, unsaid: false, unplaced: false, ...(a.fields.length ? {} : { fields: USUAL.fields, roles: USUAL.roles, top: Math.max(a.top, USUAL.top) }) });
 
 const OLD_ROLE = /\b(engineer|developer|programmer|swe|sde|full[\s-]?stack|front[\s-]?end|back[\s-]?end|web dev)/i;
 
 /** Is this work somebody's? When it isn't clear, yes: it's looked at person by person. */
 export function wantsWork(w: Work, a: Asking = asking()): boolean {
-  if (!a.fields.length || w.sure < 0.75) return true;
+  if (a.unsaid || w.sure < 0.75) return true;
   const mine = new Set<Field>(a.near ? [...a.fields, ...a.fields.flatMap((f) => NEAR[f])] : a.fields);
   return w.roles.some((r) => mine.has(r.field) || (r.field === "ai_training" && (a.training || (mine.has("software") && r.areas.length > 0))));
 }
@@ -94,8 +105,8 @@ export function wantsTitle(title: string, a: Asking = asking()): boolean {
   if (yes === undefined) {
     const w = workOf({ title });
     const level = levelIn(title);
-    // managers and principals only when somebody goes that far
-    const high = level !== null && levelRank(level) > a.top + 1;
+    // directors, principals and managers of engineers only when somebody goes that far
+    const high = a.top < levelRank("lead") && (level === "head" || (level === "lead" && !/\b(?:lead|architect)\b/i.test(title)));
     yes = !high && (w.sure > 0 ? wantsWork({ ...w, sure: Math.max(w.sure, 0.75) }, a) : a.fields.includes("software") && OLD_ROLE.test(title));
     if (titles.size > 50_000) titles.clear();
     titles.set(key, yes);
@@ -112,15 +123,31 @@ export function remoteLabel(o: OpenTo): string | null {
   return `Remote (${said})`;
 }
 
+/** A listing of a shared feed, as a whole: might it be for somebody here? */
+export const forSomebody = (f: { title: string; text: string; location: string; tags?: string[]; client?: string; places?: string[] }, a: Asking = asking()): boolean =>
+  wantsWork(workOf({ title: f.title, text: f.text, tags: f.tags, client: f.client }), a) && wantsPlace(f, a).keep;
+
 /** Is this open to somebody here, or does it leave it open? With how its place is shown. */
 export function wantsPlace(p: { title?: string; text?: string; location: string; remoteFlag?: boolean | null; places?: string[] }, a: Asking = asking()): { keep: boolean; remote: string | null } {
   const o = openOf({ title: p.title ?? "", text: p.text ?? "", location: p.location, remote: p.remoteFlag ? "Remote" : null, places: p.places });
-  const everybody: Where = { home: a.homes, allowed: a.homes, relocate: a.moves ? "sponsored" : "no", offset: null };
-  return { keep: !a.homes.length || openFor(o, everybody).can !== "no", remote: remoteLabel(o) };
+  const home = a.homes.length ? a.homes : ["ZZ"]; // nowhere: only what's open to anybody, or doesn't say, is open to them
+  const everybody: Where = { home, allowed: [...home, ...a.abroad], relocate: a.moves ? "sponsored" : "no", offset: null };
+  return { keep: a.unplaced || openFor(o, everybody).can !== "no", remote: remoteLabel(o) };
 }
 
 /** A source's own words for a place ("Anywhere", "USA Only"): nobody here could take it? */
 export const openToSomebody = (place: string, a: Asking = asking()): boolean => wantsPlace({ location: `Remote, ${place}`, remoteFlag: true }, a).keep;
+
+/** A title as a search box takes it best: "backend developer" finds less than "backend", and "software" alone too much. */
+const shortWord = (role: string): string => /^(.{3,}?) (?:developer|engineer|programmer)s?$/.exec(role.replace(/^(?:software engineer|sde|swe)\b.*/, ""))?.[1]?.replace(/^(?:software|web|ai|ml|data|product|sales|support|app|mobile|cloud|platform|solutions?|rag|llm|genai|applied ai|generative ai|machine learning|mechanical|electrical|civil|design|full)$/, "") || role;
+/** What to type into a source's search, the most wanted first. */
+export const searchWords = (most: number, a: Asking = asking()): string[] => onceEach(a.roles.map(shortWord)).slice(0, most);
+
+/** Where to search besides "worldwide": the countries most people here are in. */
+export const searchHomes = (most: number, a: Asking = asking()): Country[] => a.homes.slice(0, most);
+
+/** A list of countries longer than a card shows, on a line of its own, where the reader looks for it (lib/relevance/open.ts, OPEN_LINE). */
+export const openLine = (places: string[]): string => (places.length > 3 ? `Open to people in: ${places.join(", ")}\n\n` : "");
 
 // ---------------------------------------------------------------- each source's own names for things
 
@@ -147,7 +174,7 @@ const JOBICY_PLACE: Record<Country, string> = {
 };
 const REGIONS: [string, string][] = [["apac", "APAC"], ["emea", "EMEA"], ["latam", "Latin America"], ["europe", "Europe"]];
 /** The places to ask Jobicy for; null when nobody has said where they are (then all of them). */
-export function jobicyPlaces(a: Asking, inRegion: (region: string, c: Country) => boolean): string[] | null {
-  if (!a.homes.length) return null;
+export function jobicyPlaces(a: Asking): string[] | null {
+  if (a.unplaced) return null;
   return ["anywhere", ...REGIONS.filter(([, name]) => a.homes.some((c) => inRegion(name, c))).map(([slug]) => slug), ...a.homes.map((c) => JOBICY_PLACE[c]).filter(Boolean)];
 }

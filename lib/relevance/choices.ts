@@ -4,6 +4,7 @@ import type { PreferenceChoices } from "@/components/PreferenceFields";
 import { MATCH_MODES } from "./aim";
 import { FIELDS, isField } from "./fields";
 import { FIELD_CHOICES, HQ, INDUSTRY_CHOICES, LEVEL_CHOICES, RELOCATE, type OpportunityPrefs } from "./prefs";
+import { PHRASES, worldSearches } from "./searches";
 import type { Seeker } from "./seeker";
 import { PART_IDS, PARTS, USUAL_WEIGHTS, weightsFor } from "./weights";
 
@@ -35,6 +36,8 @@ export function preferenceChoices(me: Seeker, p: OpportunityPrefs, mode: Workspa
     zones: Intl.supportedValuesOf("timeZone"),
     parts: PART_IDS.map((id) => ({ id, ...PARTS[id] })),
     usual: USUAL_WEIGHTS[weightsFor(mode)],
+    phrases: PHRASES[mode ?? "jobs"],
+    searches: worldSearches({ kind: mode ?? "jobs", roles: me.aim.titles, projects: me.aim.projects, home: me.where.home, hq: me.countries, own: [] }, 3),
     read: inWords(me, p),
   };
 }

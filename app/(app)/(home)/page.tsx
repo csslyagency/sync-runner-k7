@@ -17,8 +17,8 @@ const FILTERS: { key: MatchFilter; label: string }[] = [
   { key: "best", label: "Best matches" },
   { key: "new", label: "New today" },
   { key: "email", label: "Email known" },
-  { key: "remote", label: "Remote · India OK" },
-  { key: "india", label: "India / APAC" },
+  { key: "remote", label: "Remote, open to you" },
+  { key: "home", label: "In your country" },
   { key: "visa", label: "Visa / relocation" },
   { key: "yc", label: "YC" },
   { key: "hn", label: "Hacker News" },
@@ -39,7 +39,7 @@ function timeAgo(iso: string | null): string {
 export default async function Home({ searchParams }: { searchParams: Promise<{ f?: string; q?: string }> }) {
   const me = await requireUser(); // this person's own data only
   const sp = await searchParams;
-  const filter = (FILTERS.find((f) => f.key === sp.f)?.key ?? "best") as MatchFilter;
+  const filter = (FILTERS.find((f) => f.key === (sp.f === "india" ? "home" : sp.f))?.key ?? "best") as MatchFilter;
   const profile = getProfile();
   const st = stats();
   const ai = aiReady();

@@ -3,6 +3,7 @@ import { recentJobSql, wantedSql } from "./freshness";
 import { isReason } from "./relevance/judge";
 import { unpackReading } from "./relevance/read";
 import { sortedFrom } from "./relevance/sorted";
+import { MODE, officeElsewhere, officeIn, remoteFor, VISA_HELP } from "./relevance/sql";
 import { db, now, parseJson } from "./db";
 import { putSetting, setting } from "./settings";
 import { ATS_SOURCE_LIST, BOARD_SOURCES } from "./sources";
@@ -76,9 +77,6 @@ const CITY: Record<string, string> = {
   delhi: "(lower(j.location) LIKE '%delhi%' OR lower(j.location) LIKE '%gurgaon%' OR lower(j.location) LIKE '%gurugram%' OR lower(j.location) LIKE '%noida%')",
   chennai: "lower(j.location) LIKE '%chennai%'",
 };
-/** Open to people in one of these countries, by what the listing says (lib/relevance/open.ts). */
-const openToSql = (codes: string[]) => `(${codes.filter((c) => /^[A-Z]{2}$/.test(c)).map((c) => `j.reading->'$.open.only' LIKE '%"${c}"%'`).join(" OR ") || "0"})`;
-const MODE_SAID = "COALESCE(j.reading->>'$.open.mode', '')";
 const quoted = (xs: string[]) => xs.map((x) => `'${x.replace(/'/g, "''")}'`).join(",");
 
 /**
@@ -105,7 +103,7 @@ function where(f: JobFilters): { sql: string; args: (string | number)[] } {
   if (f.only === "wanted") parts.push("(j.rule_reasons LIKE '%+ What you look for%' OR j.rule_reasons LIKE '%+ Close to what you look for%')");
   else if (f.only === "fit") parts.push("j.verdict = 'fit'");
   else if (f.only === "check") parts.push("j.verdict = 'review'");
-  else if (f.only === "visa") parts.push("(lower(COALESCE(j.visa,'')) LIKE '%sponsor%' OR lower(COALESCE(j.visa,'')) LIKE '%relocation%') AND lower(j.visa) NOT LIKE '%no visa%'");
+  else if (f.only === "visa") parts.push(VISA_HELP);
   else if (f.only === "pay") parts.push("COALESCE(j.salary, '') <> ''");
   if (f.why && isReason(f.why) && (f.only === "out" || f.only === "check")) {
     parts.push("j.verdict_code = ?");
@@ -116,14 +114,14 @@ function where(f: JobFilters): { sql: string; args: (string | number)[] } {
     parts.push("(lower(COALESCE(j.title,'')) LIKE ? OR lower(c.name) LIKE ? OR lower(COALESCE(c.one_liner,'')) LIKE ?)");
     args.push(`%${q}%`, `%${q}%`, `%${q}%`);
   }
-  const mine = openToSql(f.home?.length ? f.home : ["IN"]);
-  if (f.where === "remote") parts.push(`${MODE_SAID} = 'remote' AND (j.reading->>'$.open.anywhere' = 1 OR ${mine})`);
-  else if (f.where === "home" || f.where === "india") parts.push(`${MODE_SAID} <> 'remote' AND ${mine}`);
-  else if (f.where === "abroad") parts.push(`${MODE_SAID} IN ('onsite', 'hybrid') AND NOT ${mine}`);
+  const home = f.where === "india" ? ["IN"] : (f.home ?? []);
+  if (f.where === "remote") parts.push(remoteFor(home));
+  else if (f.where === "home" || f.where === "india") parts.push(officeIn(home));
+  else if (f.where === "abroad") parts.push(officeElsewhere(home));
   else if (CITY[f.where]) parts.push(CITY[f.where]);
-  if (f.mode === "remote") parts.push("j.remote IS NOT NULL");
-  else if (f.mode === "hybrid") parts.push("j.remote IS NULL AND (lower(COALESCE(j.location,'')) LIKE '%hybrid%' OR lower(COALESCE(j.title,'')) LIKE '%hybrid%')");
-  else if (f.mode === "onsite") parts.push("j.remote IS NULL AND lower(COALESCE(j.location,'')) NOT LIKE '%hybrid%'");
+  // the same words the card shows (workMode below): one that doesn't say counts as on-site
+  if (f.mode === "remote" || f.mode === "hybrid") parts.push(`${MODE} = '${f.mode}'`);
+  else if (f.mode === "onsite") parts.push(`${MODE} IN ('onsite', '')`);
   if (f.exp !== null) {
     parts.push("(j.experience IS NULL OR CAST(j.experience AS INTEGER) <= ?)");
     args.push(f.exp);

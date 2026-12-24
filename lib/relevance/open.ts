@@ -241,6 +241,12 @@ export function movingIn(text: string): string | null {
   return m && !NEGATED.test(text.slice(Math.max(0, m.index - 45), m.index)) ? words(m[0]) : null;
 }
 
+/** The same for a job's own line; null when it says nothing of either. */
+export function visaLabel(text: string, location = ""): string | null {
+  const v = visaIn(text, location)?.help;
+  return v === "yes" ? "Visa help offered" : v === "no" ? "No visa sponsorship" : movingIn(`${location}\n${text}`) ? "Relocation help offered" : null;
+}
+
 const CITIZENS =
   /\b(?:(?:must be|only|be) (?:a |an )?(?:U\.?S\.?|United States|American|UK|British|EU|Canadian|Australian|Indian) (?:citizens?|persons?|nationals?)|(?:U\.?S\.?|United States) (?:citizenship|citizens?(?: only| required))|citizenship (?:is )?(?:required|requirement)|(?:hire|consider|employ) (?:only )?(?:U\.?S\.?|United States) (?:citizens|persons)|only hire (?:U\.?S\.?|United States)|(?:active |current )?(?:TS\/SCI|top[- ]secret|secret clearance|security clearance)(?: \w+){0,3}(?: required| clearance)?|public trust(?: \w+)? (?:clearance|required|requirements?|position)|export control(?:led)?(?: regulations| laws))\b/iu;
 const NOT_NEEDED = /\b(?:no|not|without|isn(?:'|’)t|if|security clearance: no|clearance: no)\b[^.;\n]{0,25}$/i;

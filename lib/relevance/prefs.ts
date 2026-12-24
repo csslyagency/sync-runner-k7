@@ -4,6 +4,7 @@ import { isMatchMode, type MatchMode } from "./aim";
 import { FIELDS, isField, type Field } from "./fields";
 import { INDUSTRIES, isIndustry, type Industry } from "./industries";
 import { isLevel, LEVELS, type Level } from "./read";
+import { ownSearches } from "./searches";
 import { PARTS, type Part, type Weights } from "./weights";
 
 /**
@@ -55,6 +56,10 @@ export interface OpportunityPrefs {
   /** your time zone, and how many hours apart a working day may be (client work keeps its own) */
   zone: string;
   apart: number | null;
+  /** what your titles are searched together with on the sites you open yourself and Google for Jobs; empty: the usual words */
+  phrases: string[];
+  /** whole searches of your own, asked before the others */
+  searches: string[];
   /** write also about listings that don't say who may apply; off: they wait for you */
   unsure: boolean;
   /** what each part of the fit weighs, where you changed it */
@@ -69,7 +74,7 @@ export const HIGH_FIT = 72;
 export const NO_PREFS: OpportunityPrefs = {
   mode: "strict", field: "", also: [], related: [], required: [], preferred: [], leaveWords: [], leaveIndustries: [], industries: [],
   minYears: null, maxYears: null, levels: [], least: null, highFit: HIGH_FIT, home: "", countries: [], hq: "any", relocate: "", zone: "", apart: null,
-  unsure: false, weights: {}, learn: true, ai: false,
+  phrases: [], searches: [], unsure: false, weights: {}, learn: true, ai: false,
 };
 
 const words = (x: unknown, max: number): string[] => (Array.isArray(x) ? [...new Set(x.filter((v): v is string => typeof v === "string" && v.trim() !== "").map((v) => v.trim().slice(0, 70)))].slice(0, max) : []);
@@ -101,6 +106,8 @@ export function prefsOf(raw: unknown): OpportunityPrefs {
     relocate: typeof p.relocate === "string" && Object.hasOwn(RELOCATE, p.relocate) ? (p.relocate as Relocate) : "",
     zone: typeof p.zone === "string" ? p.zone.slice(0, 60) : "",
     apart: amount(p.apart, 12),
+    phrases: words(p.phrases, 20),
+    searches: words(p.searches, 12),
     unsure: p.unsure === true,
     weights,
     learn: p.learn !== false,
@@ -154,6 +161,7 @@ export function prefsFromForm(form: FormData, was: OpportunityPrefs): { prefs: O
   const field = String(form.get("field") ?? was.field);
   const hq = String(form.get("hq") ?? was.hq);
   const relocate = String(form.get("relocate") ?? was.relocate);
+  const own = has("ownSearches") ? ownSearches(lines(form.get("ownSearches"), 12, 80)) : { searches: was.searches, left: [] };
   const prefs: OpportunityPrefs = {
     mode: isMatchMode(mode) ? mode : was.mode,
     field: isField(field) ? field : "",
@@ -175,6 +183,8 @@ export function prefsFromForm(form: FormData, was: OpportunityPrefs): { prefs: O
     relocate: Object.hasOwn(RELOCATE, relocate) ? (relocate as Relocate) : "",
     zone,
     apart: num("zoneApart", was.apart),
+    phrases: has("searchWords") ? lines(form.get("searchWords"), 20, 40) : was.phrases,
+    searches: own.searches,
     unsure: shown ? form.get("unsure") === "on" : was.unsure,
     weights,
     learn: shown ? form.get("learn") === "on" : was.learn,
@@ -182,6 +192,7 @@ export function prefsFromForm(form: FormData, was: OpportunityPrefs): { prefs: O
   };
   const unknown = [...(home ? myCountries([home]).unknown : []), ...myCountries(prefs.countries).unknown];
   const notes = unknown.length ? [`ColdDoor doesn't know ${unknown.map((u) => `“${u}”`).join(", ")} as a country or region, so ${unknown.length === 1 ? "it isn't" : "they aren't"} compared.`] : [];
+  if (own.left.length) notes.push("A search with an address, a link or a long number in it wasn't kept: searches hold nothing about you.");
   return { prefs, notes };
 }
 

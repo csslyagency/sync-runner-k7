@@ -202,7 +202,7 @@ test("Google for Jobs: the roles you look for take turns, and none waits longer 
       const plain = js.jsearchQueries().map((q) => q.query);
       assert.equal(new Set(plain).size, 1, "no roles set: one search, asked twice (everything, then remote)");
       saveWorkSearch({ ...EMPTY_SEARCH, titles: ["React developer"] });
-      assert.deepEqual(js.jsearchSettings().turns, ["React developer", "React developer contract", "React developer consulting", "React developer immediate requirement"]);
+      assert.deepEqual(js.jsearchSettings().turns, ["React developer", "worldwide remote React developer contract", "React developer contract", "React developer consulting", "React developer immediate requirement"]);
       saveWorkSearch({ ...EMPTY_SEARCH, titles: Array.from({ length: 20 }, (_, i) => `Role ${String.fromCharCode(97 + i)} writer`), remoteOnly: true });
       assert.equal(js.jsearchSettings().turns.length, js.TURNS);
       assert.ok(js.jsearchQueries().every((q) => q.work_from_home === "true"));
@@ -228,7 +228,7 @@ test("Google for Jobs: the roles you look for take turns, and none waits longer 
 test("links to the job sites: the role, a country and the time, nothing else", async () => {
   const { jobSiteLinks, jobSiteList } = await import("../lib/search-links");
   const at = (r: ReturnType<typeof jobSiteLinks>, site: string) => new URL(r.links.find((l) => l.site === site)!.url);
-  const india = jobSiteLinks("Next.js developer", null);
+  const india = jobSiteLinks("Next.js developer", "IN");
   assert.equal(at(india, "Naukri").pathname, "/next-js-developer-jobs");
   assert.equal(at(india, "Indeed").hostname, "in.indeed.com");
   const uk = jobSiteLinks("Nurse", "GB", true);
@@ -236,5 +236,9 @@ test("links to the job sites: the role, a country and the time, nothing else", a
   assert.equal(at(uk, "Indeed").searchParams.get("l"), "Remote");
   assert.ok(!uk.links.some((l) => l.site === "Naukri" || l.site === "Foundit"));
   assert.equal(at(jobSiteLinks("Nurse", "IS"), "Indeed").searchParams.get("l"), "Remote", "no Indeed for that country");
+  // nobody's country is taken for granted: without one they look everywhere, for remote work
+  const anywhere = jobSiteLinks("Next.js developer", null);
+  assert.deepEqual([at(anywhere, "Indeed").hostname, at(anywhere, "Indeed").searchParams.get("l")], ["www.indeed.com", "Remote"]);
+  assert.ok(!anywhere.links.some((l) => l.site === "Naukri" || l.site === "Foundit") && !anywhere.links.some((l) => /India/.test(l.url)));
   assert.equal(jobSiteList(["SDE 1", "Software engineer 1", "Go developer", "Golang developer"], "DE").length, 2);
 });

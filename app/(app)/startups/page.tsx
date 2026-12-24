@@ -14,8 +14,8 @@ const FILTERS: { key: MatchFilter; label: string }[] = [
   { key: "best", label: "Best matches" },
   { key: "new", label: "New today" },
   { key: "email", label: "Email known" },
-  { key: "remote", label: "Remote · India OK" },
-  { key: "india", label: "India / APAC" },
+  { key: "remote", label: "Remote, open to you" },
+  { key: "home", label: "In your country" },
   { key: "visa", label: "Visa / relocation" },
   { key: "yc", label: "YC" },
   { key: "hn", label: "Hacker News" },
@@ -27,7 +27,7 @@ const PAGE = 50;
 export default async function Startups({ searchParams }: { searchParams: Promise<{ f?: string; q?: string; p?: string }> }) {
   await requireUser(); // this person's own data only
   const sp = await searchParams;
-  const filter = (FILTERS.find((f) => f.key === sp.f)?.key ?? "all") as MatchFilter;
+  const filter = (FILTERS.find((f) => f.key === (sp.f === "india" ? "home" : sp.f))?.key ?? "all") as MatchFilter;
   const q = sp.q ?? "";
   const total = countMatches(filter, q);
   const pages = Math.max(1, Math.ceil(total / PAGE));

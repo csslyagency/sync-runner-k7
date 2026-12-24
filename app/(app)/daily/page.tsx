@@ -6,8 +6,10 @@ import { DAILY_LINKS } from "@/lib/daily-links";
 import { groupsToText, jobsUrl, linkedInPrefs, postsUrl } from "@/lib/linkedin-searches";
 import { requireUser } from "@/lib/session";
 import { getProfile } from "@/lib/profile";
-import { myCountries } from "@/lib/places";
-import { jobSiteList } from "@/lib/search-links";
+import { getPrefs, whoLooks } from "@/lib/relevance/regular";
+import { phrasesOf, worldSearches } from "@/lib/relevance/searches";
+import { jobSiteList, wholeSearch } from "@/lib/search-links";
+import { SearchLinks } from "@/components/SearchLinks";
 import { wishesOf, wishRoles } from "@/lib/wishes";
 import { inboxJobs } from "@/lib/linkedin-alerts";
 import { getSettings } from "@/lib/settings";
@@ -22,9 +24,11 @@ export default async function DailyPage() {
   const alertJobs = alertsOn ? inboxJobs(14) : [];
   const looks = wishesOf(getProfile().preferences.wishes);
   const roles = wishRoles(looks);
-  const places = myCountries(looks.places).countries;
-  const remoteOnly = looks.modes.length === 1 && looks.modes[0] === "remote";
-  const own = jobSiteList(roles, places[0] ?? null, remoteOnly);
+  const prefs = getPrefs();
+  const me = whoLooks();
+  const home = me.where.home[0] ?? null;
+  const own = jobSiteList(roles, home, !home || (looks.modes.length === 1 && looks.modes[0] === "remote"), phrasesOf("jobs", prefs.phrases));
+  const world = roles.length || prefs.searches.length ? worldSearches({ kind: "jobs", roles, home: me.where.home, hq: me.countries, own: prefs.searches }).map((x) => wholeSearch(x, true)) : [];
   const change = (
     <Link href="/preferences" className="font-medium text-brand-600 hover:underline">
       What you look for
@@ -125,6 +129,20 @@ export default async function DailyPage() {
               </li>
             ))}
           </ul>
+        </section>
+      )}
+
+      {world.length > 0 && (
+        <section className="card p-5 sm:p-6">
+          <h2 className="font-semibold">At companies anywhere</h2>
+          <p className="mt-1 text-xs text-muted">
+            Whole searches from the last week, from your titles and countries. Change them, or add your own:{" "}
+            <Link href="/preferences#searches" className="font-medium text-brand-600 hover:underline">
+              Searches
+            </Link>
+            .
+          </p>
+          <SearchLinks list={world} />
         </section>
       )}
 

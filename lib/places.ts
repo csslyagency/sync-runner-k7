@@ -69,7 +69,9 @@ function lookup(): Map<string, Country> {
   for (let a = 65; a < 91; a++)
     for (let b = 65; b < 91; b++) {
       const code = String.fromCharCode(a, b);
-      if (code === "EU" || code === "UN" || code === "EZ" || code === "ZZ" || code === "UK") continue;
+      if (code === "EU" || code === "UN" || code === "EZ" || code === "ZZ") continue;
+      // codes of the past still have a name ("FX" is France too): the one in use is meant
+      if (Intl.getCanonicalLocales(`und-${code}`)[0] !== `und-${code}`) continue;
       let n: string | undefined;
       try {
         n = english.of(code);
@@ -105,6 +107,9 @@ export const countryName = (c: Country): string => {
     return c;
   }
 };
+
+/** Is this country in that region ("apac", "Latin America")? */
+export const inRegion = (region: string, c: Country): boolean => (REGIONS[region.toLowerCase()] ?? []).includes(c);
 
 /** What a person typed as places they work from: countries and regions, as codes. Unknown words are returned apart. */
 export function myCountries(words: string[]): { countries: Country[]; unknown: string[] } {

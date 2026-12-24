@@ -15,6 +15,7 @@ const STATE: Record<SourceState, { label: string; cls: string; icon: IconName }>
   late: { label: "Late", cls: "border-amber-200 bg-amber-50 text-amber-800", icon: "clock" },
   resting: { label: "Resting", cls: "border-amber-200 bg-amber-50 text-amber-800", icon: "alert" },
   never: { label: "Not read yet", cls: "border-line bg-stone-50 text-muted", icon: "clock" },
+  idle: { label: "Not needed", cls: "border-line bg-stone-50 text-muted", icon: "clock" },
 };
 const every = (min: number) => (min < 60 ? `every ${min} min` : min === 60 ? "every hour" : min < 1440 ? `every ${min / 60} hours` : "once a day");
 
