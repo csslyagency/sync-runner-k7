@@ -316,3 +316,11 @@ test("quotes are whole words from the listing's own sentence", async () => {
   assert.match(q, /^word [\s\S]*remote-first after( after)*$/);
   assert.equal(around("remote-first", 0, 12), "remote-first");
 });
+
+test("where the customers are says nothing about you; “only people who live in…” does", async () => {
+  const { openOf } = await import("../lib/relevance/open");
+  const o = (text: string) => openOf({ title: "Software Engineer", location: "Remote", text });
+  for (const text of ["Our customers are located anywhere in the world, in ninety countries.", "Our users live anywhere in the world.", "We have clients based all over the world."]) assert.equal(o(text).anywhere, false, text);
+  for (const text of ["You can be based anywhere in the world.", "Candidates can be located anywhere in the world.", "We're a team of ten. Live anywhere in the world."]) assert.equal(o(text).anywhere, true, text);
+  for (const text of ["Only people who live in the United States may apply.", "Open only to candidates who reside in the United States.", "We consider only applicants who are currently based in the United States."]) assert.deepEqual(o(text).only, ["US"], text);
+});

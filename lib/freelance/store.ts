@@ -18,6 +18,8 @@ import { packParts, total, unpackParts, type PartScore } from "../relevance/weig
 import { prefsOf, type OpportunityPrefs } from "../relevance/prefs";
 import { getWorkSearch, meFrom, type Me } from "./search";
 import { myCountries } from "../places";
+import { aiReadingOf, sayAi } from "../relevance/ai-reading";
+import { LEARNED_KEY, learnedFrom } from "../relevance/learning";
 
 /**
  * A contractor or freelance workspace's opportunities, in its own database (lib/freelance/schema.ts:
@@ -69,6 +71,8 @@ export interface Opportunity {
   firstSeenAt: string;
   /** when its source took it down, if it did */
   closedAt: string | null;
+  /** what this workspace's AI read where the rules couldn't tell */
+  aiSaid?: { label: string; said: string }[];
   freshness: Freshness;
 }
 
@@ -105,6 +109,7 @@ interface Row {
   fit_parts: string | null;
   why_code: string | null;
   places: string | null;
+  ai_reading?: string | null;
 }
 
 const fromRow = (r: Row): Opportunity => ({
@@ -126,6 +131,7 @@ const fromRow = (r: Row): Opportunity => ({
   reason: r.reason,
   kindSet: r.kind_set,
   belongs: belongs({ cls: r.class, confidence: r.confidence, reason: r.reason, kindSet: r.kind_set }),
+  aiSaid: r.ai_reading ? sayAi(aiReadingOf(r.ai_reading, { title: r.title, text: r.description, location: r.location })) : [],
   flags: parseJson<string[]>(r.flags, []),
   score: r.score,
   scoreWhy: parseJson<string[]>(r.score_why, []),
@@ -246,7 +252,7 @@ function findKnown(c: ReturnType<typeof conn>, items: Prepared[]): Known[] {
 const meaningful = (fp: string) => fp.replace(/\|/g, "").trim() !== "";
 
 /** You, as listings are compared with: what you look for and your profile. */
-export const whoIsLooking = (at = new Date()): Me => meFrom(getWorkSearch(), getBusinessProfile(), at, getWorkPrefs(), currentTenant()?.workspace?.mode ?? "combined");
+export const whoIsLooking = (at = new Date()): Me => ({ ...meFrom(getWorkSearch(), getBusinessProfile(), at, getWorkPrefs(), currentTenant()?.workspace?.mode ?? "combined"), learned: learnedFrom(setting(LEARNED_KEY)) });
 
 /** This workspace's own opportunity preferences, beside what it looks for (lib/relevance/prefs.ts). */
 export const getWorkPrefs = (): OpportunityPrefs => prefsOf(parseJson<unknown>(setting(PREFS_KEY), {}));
@@ -446,19 +452,19 @@ export const takeFound = (found: Found[], at = Date.now()): Taken => takePrepare
  * ones you haven't touched are worked out again too, and one that turns out not to be work on offer
  * (somebody advertising their own services) goes with the next tidying, as it would from its source.
  */
-export function rescoreOpportunities({ kinds = false, at = Date.now() }: { kinds?: boolean; at?: number } = {}): number {
+export function rescoreOpportunities({ kinds = false, at = Date.now(), only }: { kinds?: boolean; at?: number; only?: number[] } = {}): number {
   const c = conn();
   const me = whoIsLooking();
   const past = new Date(at - 1).toISOString();
   const rows = c
-    .prepare("SELECT id, source, url, apply_url, title, description, employment, tags, location, budget, posted_at, expires_at, class, confidence, reason, flags, status, kind_set, client, score, score_why, facts, can, can_why, missing, sure, fit_parts, why_code, places FROM opportunities WHERE status <> 'dismissed'")
-    .all() as Row[];
+    .prepare("SELECT id, source, url, apply_url, title, description, employment, tags, location, budget, posted_at, expires_at, class, confidence, reason, flags, status, kind_set, client, score, score_why, facts, can, can_why, missing, sure, fit_parts, why_code, places, ai_reading FROM opportunities WHERE status <> 'dismissed'" + (only ? " AND id IN (SELECT value FROM json_each(?))" : ""))
+    .all(...(only ? [JSON.stringify(only)] : [])) as Row[];
   const SAME = ["posted_at", "expires_at", "class", "confidence", "reason", "flags", "score", "score_why", "facts", "can", "can_why", "missing", "sure", "fit_parts", "why_code"] as const;
   const changed = rows.flatMap((r) => {
     const f = { title: r.title, client: r.client, text: r.description, tags: parseJson<string[]>(r.tags, []), employment: r.employment, source: r.source, location: r.location, places: parseJson<string[] | undefined>(r.places, undefined), budget: parseJson<Budget | null>(r.budget, null), postedAt: r.posted_at, url: r.url, applyUrl: r.apply_url };
     const again = kinds && r.status === "new";
     const k = again ? classify(f) : { cls: r.class, confidence: r.confidence, reason: r.reason };
-    const next: Record<string, unknown> = { id: r.id, posted_at: kinds ? tidyPosted(r.posted_at) : r.posted_at, expires_at: again && !r.kind_set && !FREELANCE_CLASSES.includes(k.cls) ? past : r.expires_at, class: k.cls, confidence: k.confidence, reason: k.reason, flags: again ? JSON.stringify(riskFlags(f)) : r.flags, ...judged(f, r.kind_set ?? k.cls, factsOf(f), me, at) };
+    const next: Record<string, unknown> = { id: r.id, posted_at: kinds ? tidyPosted(r.posted_at) : r.posted_at, expires_at: again && !r.kind_set && !FREELANCE_CLASSES.includes(k.cls) ? past : r.expires_at, class: k.cls, confidence: k.confidence, reason: k.reason, flags: again ? JSON.stringify(riskFlags(f)) : r.flags, ...judged(f, r.kind_set ?? k.cls, factsOf(f, aiReadingOf(r.ai_reading, { title: r.title, text: r.description, location: r.location })), me, at) };
     return SAME.every((x) => next[x] === r[x]) ? [] : [next];
   });
   const set = SAME.map((x) => `${x} = j.v->>'${x}'`).join(", ");

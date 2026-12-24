@@ -24,6 +24,10 @@ async function main() {
   } catch (err) {
     failed = err; // planned emails still go out, and the run still ends as failed
   }
+  if (fresh.length) {
+    const { aiPass } = await import("../lib/relevance/ai-pass");
+    await aiPass({ fresh, budgetMs: Math.max(0, Math.min(90_000, 8 * 60_000 - (Date.now() - at))), log });
+  }
   const from = Date.now();
   // the workflow stops this step after 12 minutes, and one answer from the AI may take two
   const minutes = Math.max(0.5, Math.min(Number(process.env.FREELANCE_WORK_MIN || 6), 9.5 - (from - at) / 60_000));

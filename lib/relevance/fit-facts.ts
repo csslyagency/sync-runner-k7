@@ -1,3 +1,4 @@
+import { aiReadingOf, sayAi, withAi } from "./ai-reading";
 import type { Fact } from "@/components/Fit";
 import type { JobListRow } from "../jobs";
 import { sayFacts, sayPay } from "../freelance/say";
@@ -51,8 +52,13 @@ const experienceWords = (r: Reading) => [r.level ? LEVELS[r.level] : "", r.years
 
 const MARKS: Record<string, string> = { saved: "Saved", applied: "Applied", interview: "Interview", offer: "Offer", rejected: "Answered no", hidden: "Hidden" };
 
+/** What your AI read where the rules couldn't tell, with the listing's words. */
+const byAi = (said: { label: string; said: string }[]) => (said.length ? [{ label: "Read by your AI", value: said.map((s) => `${s.label}: “${s.said}”`).join("; ") }] : []);
+
 export function viewOfJob(j: JobListRow, me: Seeker): FitView {
-  const r = unpackReading(j.reading);
+  const ai = aiReadingOf(j.ai_reading);
+  const own = unpackReading(j.reading);
+  const r = own && withAi(own, ai);
   const parts = unpackParts(j.fit_parts);
   const why = parseJson<string[]>(j.verdict_why ?? null, []);
   const verdict = j.verdict ?? null;
@@ -76,6 +82,7 @@ export function viewOfJob(j: JobListRow, me: Seeker): FitView {
       { label: "How to apply", value: j.has_contact ? "Email the founder, or its own form" : (COMPANY_BOARDS as readonly string[]).includes(j.source) ? "The company's own form, which ColdDoor can fill" : j.apply_url || j.url ? "On its own page" : NOT_SAID },
       { label: "Found on", value: sourceLabel(j.source) },
       { label: "Where you are with it", value: j.mark ? MARKS[j.mark] : "Nothing done yet" },
+      ...byAi(sayAi(ai)),
     ],
   };
 }
@@ -102,6 +109,7 @@ export function viewOfWork(o: Opportunity, me: Seeker): FitView {
       { label: "Terms", value: terms.length ? cap(terms.join(", ")) : NOT_SAID },
       { label: "How to apply", value: channelFor(o).how },
       { label: "Where you are with it", value: o.status === "applied" ? "Applied" : o.status === "saved" ? "Saved" : "Nothing done yet" },
+      ...byAi(o.aiSaid ?? []),
     ],
   };
 }

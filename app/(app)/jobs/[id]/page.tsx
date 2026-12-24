@@ -47,7 +47,7 @@ export default async function JobPage({ params }: { params: Promise<{ id: string
   const posted = daysAgo(j.posted_at ?? j.created_at);
   const mode = workMode(j);
   const place = j.remote && j.remote !== mode ? j.remote : j.location; // the listing's own words on where
-  const view = viewOfJob({ ...j, id: j.id, company: j.company, has_contact: contact ? 1 : 0, website: j.website, batch: j.batch, company_country: j.company_country, company_place: j.company_location, verdict: j.verdict, verdict_why: j.verdict_why ?? null, verdict_code: j.verdict_code ?? null, fit_parts: j.fit_parts ?? null, reading: j.reading ?? null }, whoLooks());
+  const view = viewOfJob({ ...j, id: j.id, company: j.company, has_contact: contact ? 1 : 0, website: j.website, batch: j.batch, company_country: j.company_country, company_place: j.company_location, verdict: j.verdict, verdict_why: j.verdict_why ?? null, verdict_code: j.verdict_code ?? null, fit_parts: j.fit_parts ?? null, reading: j.reading ?? null, ai_reading: j.ai_reading ?? null }, whoLooks());
   const lines: [string, string][] = [
     ["Name", p.name],
     ["Email", p.email],

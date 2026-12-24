@@ -1,3 +1,4 @@
+import type { Learned } from "../relevance/learning";
 import { parseJson } from "../db";
 import { line, lines, number } from "../form-text";
 import { countryName, myCountries, offsetOf, type Country } from "../places";
@@ -115,6 +116,8 @@ export interface Me {
   /** the workspace's other preferences, and what it's for */
   prefs: OpportunityPrefs;
   mode: WorkspaceMode;
+  /** what this workspace's own results showed (lib/relevance/learning.ts) */
+  learned?: Learned | null;
 }
 
 export function meFrom(s: WorkSearch, p: BusinessProfile, at = new Date(), prefs: OpportunityPrefs = NO_PREFS, mode: WorkspaceMode = "combined"): Me {

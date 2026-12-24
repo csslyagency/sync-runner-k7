@@ -18,12 +18,13 @@ import { jsonChunks } from "./batch";
  *   refresh owns  jobs, source_checks, company details + best_score, people's
  *                 public details and emails it found
  *   you own       drafts, profile, settings, files, company status / AI scores,
+ *                 what your AI read in a listing (jobs.ai_reading),
  *                 emails you entered yourself ("Entered by you")
  */
 
 const PULL_TABLES = ["settings", "profile", "companies", "people", "jobs", "source_checks"];
 /** Columns that change on every visit without meaning anything changed. */
-const VOLATILE: Record<string, string[]> = { jobs: ["last_seen_at"], companies: ["updated_at"], people: [] };
+const VOLATILE: Record<string, string[]> = { jobs: ["last_seen_at", "ai_reading"], companies: ["updated_at"], people: [] };
 const FINGERPRINTED = Object.keys(VOLATILE);
 /**
  * Columns ColdDoor works out itself (what a listing says of itself, how it suits its owner). When
@@ -160,7 +161,9 @@ export async function pushFromWorkCopy(client: Client, work: Conn, since: string
   // jobs: new ones, changed ones (text, scores…) and any closed during this refresh; a fresh
   // "last seen" stamp alone isn't sent (the shared copy doesn't need it)
   const jCols = columns(work, "jobs");
-  const jUpdate = jCols.filter((c) => c !== "id").map((c) => `${q(c)} = excluded.${q(c)}`).join(", ");
+  // what the account's AI read may be newer there than in this copy: it stays, unless the listing itself changed
+  const jMine = jCols.includes("ai_reading") ? ["ai_reading = CASE WHEN jobs.title IS excluded.title AND jobs.location IS excluded.location AND jobs.text IS excluded.text THEN jobs.ai_reading END"] : [];
+  const jUpdate = [...jCols.filter((c) => c !== "id" && c !== "ai_reading").map((c) => `${q(c)} = excluded.${q(c)}`), ...jMine].join(", ");
   for (const r of work.prepare(`SELECT ${jCols.map(q).join(", ")} FROM jobs WHERE closed_at IS NULL OR closed_at >= ?`).all(since) as Row[])
     if (changed("jobs", jCols, r)) stmts.push(upsert("jobs", jCols, jUpdate, r));
 

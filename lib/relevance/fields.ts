@@ -99,7 +99,7 @@ export interface Work extends Role {
   sure: number;
   /** the words that say so, as they stand in the listing */
   said: string;
-  by: "title" | "category" | "text" | "nothing";
+  by: "title" | "category" | "text" | "ai" | "nothing";
   /** the paid task is to teach or grade an AI (rate its answers, write its test questions), whoever it's for */
   training: boolean;
   /** how many different things in the post only somebody who builds software would be told */

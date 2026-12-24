@@ -91,7 +91,7 @@ const TAIL = "([^.;:|\\n!?()]{2,150}(?:\\bU\\.S\\.?A?\\.?[^.;:|\\n!?()]{0,60})?)
 /** Said of people: who may apply, or where you'd have to be. */
 const LIMITS: RegExp[] = [
   new RegExp(`\\b(?:must|need(?:s|ed)? to|have to|has to|should|required to|you(?:'ll|’ll| will)|expected to|requires? (?:you|candidates|applicants) to) (?:\\w+ ){0,3}?(?:be )?(?:currently |physically |legally |permanently |already ){0,2}(?:based|located|living|live|reside|residing|residents?|situated|domiciled|work(?:ing)? remotely) (?:and \\w+ )?(?:in|within|inside|of|from)\\b ${TAIL}`, "iu"),
-  new RegExp(`\\b(?:only|open(?: only)?|limited|restricted|available|exclusive(?:ly)?)\\b (?:\\w+ ){0,3}?(?:to |for |from |considering |accepting |hiring |hire |employ )?(?:\\w+ ){0,2}?(?:candidates|applicants|contractors|freelancers|people|residents|individuals|employees|talent|those|professionals|engineers|developers|teams|companies|agencies)(?: who are| that are| currently| already)?(?: based| located| living| residing| resident)?(?: anywhere)? (?:in|from|within|of) ${TAIL}`, "iu"),
+  new RegExp(`\\b(?:only|open(?: only)?|limited|restricted|available|exclusive(?:ly)?)\\b (?:\\w+ ){0,3}?(?:to |for |from |considering |accepting |hiring |hire |employ )?(?:\\w+ ){0,2}?(?:candidates|applicants|contractors|freelancers|people|residents|individuals|employees|talent|those|professionals|engineers|developers|teams|companies|agencies)(?: (?:who|that)(?: are)?(?: currently| already| legally| permanently)?| currently| already)?(?: based| located| living| live| residing| reside| resident)?(?: anywhere)? (?:in|from|within|of) ${TAIL}`, "iu"),
   new RegExp(`\\b(?:looking for|seeking|interested in|consider(?:ing)?|accept(?:ing)?|hiring|to hire) (?:\\w+ ){0,3}?(?:someone|somebody|candidates|applicants|people|individuals|engineers|developers|talent) (?:who (?:is|are) )?(?:based|located|living|residing|resident)(?: anywhere)? (?:in|within) ${TAIL}`, "iu"),
   new RegExp(`\\b(?:fully|completely|100%|entirely)?[- ]?(?:remote|remotely|work(?:ing)? remotely|work(?:ing)? from (?:home|anywhere)|working|home[- ]based|home office)(?: friendly| eligible| role| position| work)?,? (?:but )?(?:from )?(?:anywhere )?(?:with)?in (?!a\\b|an\\b|our\\b|your\\b|this\\b|any\\b|every\\b|which\\b|different\\b|multiple\\b|many\\b|the (?:office|team|field|world|future|same|areas?|following)\\b|\\d)${TAIL}`, "iu"),
   new RegExp(`\\banywhere (?:with)?in (?!the world\\b|a\\b|our\\b)${TAIL}`, "iu"),
@@ -162,8 +162,15 @@ const WORLD =
   /\b(?:(?:work|working|join|apply|remote(?:ly)?|live|hired?|hiring|based|located|candidates|open|available|role|position|job|location|contractors?)\b[^.;\n]{0,40}\b(?:anywhere in the world|anywhere on earth|any country(?! (?:in|where))|all over the world)|(?:hire|hiring|recruit\w*) (?:\w+ ){0,3}?(?:globally|worldwide|from anywhere|in any country)|(?:open|available) (?:to (?:\w+ ){1,3})?(?:worldwide|globally|world[- ]wide)|work(?:ing)? (?:remotely )?from anywhere(?! (?:in|within|inside|across|on|you|for|up to|program|polic|week|day|month|\d))|(?:fully |100% |completely )?remote ?[-–(,/|]{1,2} ?(?:open )?(?:worldwide|globally|global|anywhere|world ?wide)(?! (?:in|within|team|leader|compan|customers|brand)\b)|remote (?:worldwide|anywhere)(?! (?:in|within)\b)|(?:worldwide|global(?:ly)?|anywhere) ?[-–(,/|]{1,2} ?(?:fully |100% )?remote\b|location (?:does(?:n(?:'|’)t| not) matter|is not important)|(?:any|all) countr(?:y|ies) (?:is |are )?(?:welcome|accepted|fine|ok)|where you (?:live|are) does(?:n(?:'|’)t| not) matter|remote[- ]anywhere)\b/iu;
 /** A perk ("four weeks of work from anywhere") or a denial, not where the job may be done. */
 const NOT_WORLD = /\b(?:not|isn(?:'|’)t|no longer|including|includes|weeks?|days?|months?|perks?|option(?:al)? (?:to )?|arrangements,?)\b[^.;\n]{0,40}$/i;
+/** "Our customers are located anywhere in the world": said of somebody else than who does the work. */
+const OTHERS = /\b(?:customers?|clients?|users?|offices?|partners?|brands?|stores?|shops?|merchants?|players?|students?|patients?|guests?|investors?|suppliers?|subscribers?|readers?|viewers?|audiences?|businesses|families|travell?ers?)\b[^.;!?\n]{0,60}$/i;
 function worldIn(text: string): string | null {
-  for (const m of text.matchAll(new RegExp(WORLD, "giu"))) if (!NOT_WORLD.test(text.slice(Math.max(0, m.index - 45), m.index)) && !/\bnot\b/i.test(m[0])) return m[0];
+  for (const m of text.matchAll(new RegExp(WORLD, "giu"))) {
+    const before = text.slice(Math.max(0, m.index - 80), m.index);
+    if (NOT_WORLD.test(before.slice(-45)) || /\bnot\b/i.test(m[0])) continue;
+    if (/^(?:based|located|live|available|open)\b/i.test(m[0]) && OTHERS.test(before)) continue;
+    return m[0];
+  }
   return null;
 }
 

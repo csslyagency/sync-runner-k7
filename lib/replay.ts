@@ -43,7 +43,8 @@ export function replayCatalog(master: { companies: Row[]; jobs: Row[]; people: R
        visa = excluded.visa, salary = excluded.salary, experience = excluded.experience, url = excluded.url, apply_url = excluded.apply_url, text = excluded.text,
        posted_at = excluded.posted_at, contact_emails = excluded.contact_emails, poster = excluded.poster, board = excluded.board,
        last_seen_at = excluded.last_seen_at, closed_at = excluded.closed_at,
-       reading = excluded.reading, reading_v = excluded.reading_v`,
+       reading = excluded.reading, reading_v = excluded.reading_v,
+       ai_reading = CASE WHEN jobs.title IS excluded.title AND jobs.location IS excluded.location AND jobs.text IS excluded.text THEN jobs.ai_reading END`, // what their AI read in it goes when the listing changes
   );
   for (const j of master.jobs) {
     const cid = localCompany(j.company_id);

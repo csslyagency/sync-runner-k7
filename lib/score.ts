@@ -3,6 +3,7 @@ import { LEFT_OUT } from "./freshness";
 import { jsonChunks } from "./batch";
 import { isHosted } from "./hosted";
 import { hasWord, type Verdict } from "./relevance/judge";
+import { aiReadingOf, withAi } from "./relevance/ai-reading";
 import { packParts } from "./relevance/weights";
 import { judgeJob, keptScore, readJob, readJobs, reasonLines, unpackReading, whoLooks, type JobLike } from "./relevance/regular";
 import type { Seeker } from "./relevance/seeker";
@@ -22,6 +23,7 @@ interface Compared extends JobLike {
   id: number;
   company_id: number;
   reading: string | null;
+  ai_reading: string | null;
   rule_score: number | null;
   rule_reasons: string | null;
   verdict: string | null;
@@ -55,19 +57,21 @@ export interface Rescored {
 /**
  * Compares every open job again, then works out each company's best (plus a little for a founder who can be
  * written to). Only what changed is written, a thousand rows to a request, so it's quick from the website too.
+ * `only`: just these jobs, after something about them alone changed.
  */
-export function rescoreAll(at = Date.now()): Rescored {
+export function rescoreAll(at = Date.now(), only?: number[]): Rescored {
   const conn = db();
-  readJobs(isHosted() ? 1000 : Infinity); // the few that didn't come from the catalogue
+  if (!only) readJobs(isHosted() ? 1000 : Infinity); // the few that didn't come from the catalogue
+  const some = only ? "AND j.id IN (SELECT value FROM json_each(?))" : "";
   const me = whoLooks(new Date(at));
   const jobs = conn
     .prepare(
-      `SELECT j.id, j.company_id, j.title, j.location, j.source, j.salary, j.posted_at, j.contact_emails, j.apply_url, j.url, j.reading, j.rule_score, j.rule_reasons, j.verdict, j.verdict_why, j.verdict_code, j.fit_parts,
+      `SELECT j.id, j.company_id, j.title, j.location, j.source, j.salary, j.posted_at, j.contact_emails, j.apply_url, j.url, j.reading, j.ai_reading, j.rule_score, j.rule_reasons, j.verdict, j.verdict_why, j.verdict_code, j.fit_parts,
               c.name AS company_name, c.country AS company_country, c.location AS company_place,
               (SELECT COUNT(*) FROM jobs b WHERE b.company_id = j.company_id AND b.source IN ('himalayas','remoteok','remotive','wwr')) AS board_roles
-       FROM jobs j JOIN companies c ON c.id = j.company_id WHERE j.closed_at IS NULL`,
+       FROM jobs j JOIN companies c ON c.id = j.company_id WHERE j.closed_at IS NULL ${some}`,
     )
-    .all() as Compared[];
+    .all(...(only ? [JSON.stringify(only)] : [])) as Compared[];
   const reach = new Map<number, { reachable: boolean; founder: boolean }>();
   for (const p of conn.prepare("SELECT company_id, email_status, is_founder FROM people").all() as { company_id: number; email_status: string; is_founder: number }[]) {
     const r = reach.get(p.company_id) ?? { reachable: false, founder: false };
@@ -80,11 +84,13 @@ export function rescoreAll(at = Date.now()): Rescored {
   const sorted: Record<Verdict, number> = { fit: 0, review: 0, out: 0 };
   let waiting = 0;
   for (const j of jobs) {
-    const reading = unpackReading(j.reading);
-    if (!reading) {
+    const read = unpackReading(j.reading);
+    if (!read) {
       waiting++; // the next refresh reads it; until then nothing is done with it by itself
       continue;
     }
+    // what the AI found in the few the rules couldn't place, each point with the listing's words (dropped when the listing changes)
+    const reading = withAi(read, aiReadingOf(j.ai_reading));
     const d = judgeJob(j, reading, me, { companyName: j.company_name, companyCountry: j.company_country, companyPlace: j.company_place, boardRoles: j.board_roles, reachable: reach.get(j.company_id)?.reachable, text: texts.get(j.id) }, at);
     sorted[d.verdict]++;
     const next = { rule_score: keptScore(d), rule_reasons: JSON.stringify(reasonLines(d)), verdict: d.verdict, verdict_why: JSON.stringify(d.why), verdict_code: d.code, fit_parts: packParts(d.parts) };
@@ -93,7 +99,8 @@ export function rescoreAll(at = Date.now()): Rescored {
   }
   const set = KEPT.map((k) => `${k} = x.v->>'${k}'`).join(", ");
   for (const part of jsonChunks(changed, { maxRows: 1000 })) conn.prepare(`UPDATE jobs SET ${set} FROM (SELECT value AS v FROM json_each(?)) AS x WHERE jobs.id = x.v->>'id'`).run(part);
-  const companies = conn.prepare("SELECT id, best_score FROM companies").all() as Pick<CompanyRow, "id" | "best_score">[];
+  const theirs = only ? new Set(jobs.map((j) => j.company_id)) : null;
+  const companies = (conn.prepare("SELECT id, best_score FROM companies").all() as Pick<CompanyRow, "id" | "best_score">[]).filter((c) => !theirs || theirs.has(c.id));
   const best = new Map(
     (conn.prepare("SELECT company_id, MAX(rule_score) AS m FROM jobs WHERE closed_at IS NULL GROUP BY company_id").all() as { company_id: number; m: number | null }[]).map((r) => [r.company_id, r.m]),
   );
@@ -110,4 +117,4 @@ export function rescoreAll(at = Date.now()): Rescored {
 }
 
 /** One job, compared as rescoreAll does it: for a page that shows why. */
-export const compareJob = (job: JobRow, me: Seeker, c: Parameters<typeof judgeJob>[3] = {}, at = Date.now()) => judgeJob(job, unpackReading(job.reading) ?? readJob(job), me, { ...c, text: job.text }, at);
+export const compareJob = (job: JobRow, me: Seeker, c: Parameters<typeof judgeJob>[3] = {}, at = Date.now()) => judgeJob(job, withAi(unpackReading(job.reading) ?? readJob(job), aiReadingOf(job.ai_reading)), me, { ...c, text: job.text }, at);

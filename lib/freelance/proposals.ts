@@ -14,7 +14,9 @@ import { ProposalError } from "./proposal-error";
 import { freelanceDb } from "./schema";
 import type { SendState } from "./send-states";
 import { insertSend, LIVE_SQL, liveSend, type Send } from "./sends";
-import { getOpportunity, setOpportunityStatus, type Opportunity } from "./store";
+import { seekerOf } from "./match";
+import { NO_STANDS, standing, standingBlock } from "../relevance/stand";
+import { getOpportunity, setOpportunityStatus, whoIsLooking, type Opportunity } from "./store";
 import { aboutFigures, textChecks, unbackedFigures, type Backing } from "../text-checks";
 
 /**
@@ -227,7 +229,9 @@ export async function writeProposal(opportunityId: number, { auto = false }: { a
   const route = channelFor(o);
   const signature = p.signature || p.displayName;
   const brief = businessBrief(p, kind, mode);
-  const prompt = `<business>\n${brief}\n</business>\n\n<project>\n${asData(projectText(o))}\n</project>\n\n<how_it_goes>\n${
+  // where they work from, whether the post takes people there, how far apart the hours are: by rules, never guessed
+  const stands = o.facts?.reading ? standing(o.facts.reading, seekerOf(whoIsLooking()), mode === "contractor" ? "contractor" : "sender") : NO_STANDS;
+  const prompt = `<business>\n${brief}\n</business>\n\n<project>\n${asData(projectText(o))}\n</project>\n\n${standingBlock(stands)}\n\n<how_it_goes>\n${
     route.channel === "email" ? "Sent as an email to the address in the post." : "Pasted into the application or message box on the project's page."
   }\n</how_it_goes>\n\nSignature to end with:\n${signature}`;
   // you've had one for this before: another version is wanted, not the same one again
@@ -240,7 +244,8 @@ export async function writeProposal(opportunityId: number, { auto = false }: { a
     const subject = humanize(scrubTraps(data.subject, asks, { singleLine: true }), { singleLine: true }).slice(0, 160) || o.title.slice(0, 120);
     return { out: { subject, body: withSignature(humanize(scrubTraps(data.body, asks)), signature), questions: data.questions ?? [] }, model };
   };
-  const k = sourcesFor(o, p, mode, kind);
+  const known = sourcesFor(o, p, mode, kind);
+  const k = { ...known, profile: [known.profile, ...stands.mine].join("\n") };
   const figures = (t: { subject: string; body: string }) => unbackedFigures(`${t.subject}\n${t.body}`, `${k.profile}\n${k.post}`);
   // one nobody asked for is written again once when something in it isn't backed up; when you're
   // waiting for it, you get it at once with what to check marked on the page

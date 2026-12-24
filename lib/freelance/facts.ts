@@ -1,3 +1,4 @@
+import { withAi, type AiReading } from "../relevance/ai-reading";
 import { placesIn, type Country } from "../places";
 import { readPost, type Reading } from "../relevance/read";
 import { ASKS_AGENCY, NO_CONTRACTORS, withoutRefusals } from "./classify";
@@ -387,10 +388,10 @@ export function permitIn(text: string): { said: string; in: Country[] } | null {
 }
 
 /** Everything above, for one listing. */
-export function factsOf(f: Pick<Found, "title" | "text" | "location" | "budget" | "postedAt"> & Partial<Pick<Found, "tags" | "client" | "employment" | "places">>): Facts {
+export function factsOf(f: Pick<Found, "title" | "text" | "location" | "budget" | "postedAt"> & Partial<Pick<Found, "tags" | "client" | "employment" | "places">>, ai: AiReading | null = null): Facts {
   const text = `${f.title}\n${f.text}`;
   const tag = f.tags?.find((x) => /^(?:remote|hybrid)$/i.test(x.trim()));
-  const reading = readPost({ title: f.title, text: f.text, location: f.location, places: f.places, client: f.client, employment: f.employment, tags: f.tags });
+  const reading = withAi(readPost({ title: f.title, text: f.text, location: f.location, places: f.places, client: f.client, employment: f.employment, tags: f.tags }), ai);
   if (reading.open.mode === null && tag) reading.open.mode = tag.trim().toLowerCase() as WorkMode;
   const { open } = reading;
   const at = placesIn(f.location);

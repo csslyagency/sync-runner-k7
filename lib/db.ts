@@ -319,7 +319,7 @@ function migrate(conn: Conn) {
     FROM job_ai a WHERE a.kind = 'sent' AND json_valid(a.content) AND NOT EXISTS (SELECT 1 FROM apply_attempts t WHERE t.job_id = a.job_id)`);
   // what each listing says of itself (its profession, who may take it), read once for everybody, and what
   // came of comparing it with you: fits, to check, or left out, why, and the parts of its fit (lib/relevance)
-  addColumns(conn, "jobs", { reading: "TEXT", reading_v: "INTEGER", verdict: "TEXT", verdict_why: "TEXT", verdict_code: "TEXT", fit_parts: "TEXT" }, cols("jobs"));
+  addColumns(conn, "jobs", { reading: "TEXT", reading_v: "INTEGER", verdict: "TEXT", verdict_why: "TEXT", verdict_code: "TEXT", fit_parts: "TEXT", ai_reading: "TEXT" }, cols("jobs"));
   conn.exec("CREATE INDEX IF NOT EXISTS idx_jobs_verdict ON jobs(closed_at, verdict, verdict_code, rule_score, posted_at, created_at, company_id, title)");
   // companies and lists you watch in the company directory, and the news about them (lib/companies/watch.ts)
   for (const sql of WATCH_SCHEMA) conn.exec(sql);

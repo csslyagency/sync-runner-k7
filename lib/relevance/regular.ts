@@ -8,6 +8,7 @@ import { putSetting, setting } from "../settings";
 import { currentTenant, multiUser } from "../tenant";
 import type { JobRow, Preferences } from "../types";
 import { judge, type Judged, type Said } from "./judge";
+import { LEARNED_KEY, learnedFrom } from "./learning";
 import { prefsOf, type OpportunityPrefs } from "./prefs";
 import { packReading, READING, readPost, unpackReading, type Reading } from "./read";
 import { regularSeeker, type Seeker } from "./seeker";
@@ -26,7 +27,7 @@ function contractsApart(): boolean {
 }
 
 /** Who is looking, from their preferences and profile. */
-export const whoLooks = (at = new Date()): Seeker => regularSeeker({ profile: getProfile(), prefs: getPrefs(), contractsApart: contractsApart(), at });
+export const whoLooks = (at = new Date()): Seeker => regularSeeker({ profile: getProfile(), prefs: getPrefs(), contractsApart: contractsApart(), learned: learnedFrom(setting(LEARNED_KEY)), at });
 
 /** The same from another account's own rows, for the refresh that looks for everybody at once. */
 export function seekerFrom(p: { headline: unknown; location: unknown; analysis_json: unknown; preferences_json: unknown }, prefs: unknown): Seeker {
@@ -123,7 +124,7 @@ export function judgeJob(job: JobLike, reading: Reading, me: Seeker, c: JobConte
   const written = parseJson<string[]>(job.contact_emails, []).length > 0;
   const channel = written || c.reachable ? "direct" : (COMPANY_BOARDS as readonly string[]).includes(job.source) ? "form" : job.apply_url || job.url ? "link" : "none";
   return judge(
-    { title: job.title ?? "", company: c.companyName ?? "", reading, postedAt: job.posted_at, hq: hqOf(c.companyCountry, c.companyPlace), channel, text: c.text ?? undefined },
+    { title: job.title ?? "", company: c.companyName ?? "", source: job.source, reading, postedAt: job.posted_at, hq: hqOf(c.companyCountry, c.companyPlace), channel, text: c.text ?? undefined },
     me,
     { no, check, parts: { pay } },
     at,

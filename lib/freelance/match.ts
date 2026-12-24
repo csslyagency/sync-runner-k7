@@ -70,7 +70,7 @@ export function seekerOf(me: Me): Seeker {
   return s;
 }
 
-type Listed = Pick<Found, "title" | "text" | "tags"> & Partial<Pick<Found, "client" | "postedAt" | "applyUrl" | "url" | "location">>;
+type Listed = Pick<Found, "title" | "text" | "tags"> & Partial<Pick<Found, "client" | "postedAt" | "applyUrl" | "url" | "location" | "source">>;
 
 /** Past projects that used the skills it asks for. */
 function portfolio(skills: string[], me: Me): { part: number; say: string } {
@@ -138,7 +138,7 @@ export function matchOne(f: Listed, cls: OpportunityClass, facts: Facts, me: Me,
   if (me.skills.length) missing.push(...missingSkills(f, [...me.skills, ...me.services]));
   const direct = facts.reading ? /@/.test(f.text) && applyByEmail.test(f.text) : false;
   const d = judge(
-    { title: f.title, company: f.client ?? "", tags: f.tags, reading, postedAt: f.postedAt ?? null, channel: direct ? "direct" : f.applyUrl ? "form" : f.url ? "link" : "none", text: f.text },
+    { title: f.title, company: f.client ?? "", source: f.source, tags: f.tags, reading, postedAt: f.postedAt ?? null, channel: direct ? "direct" : f.applyUrl ? "form" : f.url ? "link" : "none", text: f.text },
     seeker,
     { no, check, parts: { terms, pay: paid, portfolio: portfolio(reading.skills, me) } },
     at,

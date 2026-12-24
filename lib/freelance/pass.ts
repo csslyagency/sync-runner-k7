@@ -14,7 +14,8 @@ import { noteClients } from "../companies/build";
 import { gatherNews } from "../companies/watch";
 import { seekerOf } from "./match";
 import { integratedSources, type SourceInfo } from "./sources";
-import { takePrepared, whoIsLooking, type Taken } from "./store";
+import { learnWork } from "./results";
+import { rescoreOpportunities, takePrepared, whoIsLooking, type Taken } from "./store";
 
 /**
  * The scheduled freelance pass (scripts/freelance-pass.ts), in two halves that don't wait for each
@@ -142,8 +143,12 @@ async function give(w: Space, d: Delivery, now: () => number): Promise<{ taken: 
     }
   }
   const taken = await steady(() => runAs(tenant, () => takePrepared([...d.items, ...own], { at: now(), closed: d.closed })), lost);
-  // what's new at the companies this workspace watches (lib/companies/watch.ts); its listings are in either way
-  await steady(() => runAs(tenant, () => gatherNews(seekerOf(whoIsLooking()).where.home)), lost).catch(() => 0);
+  // what's new at the companies this workspace watches, and twice a day what its own results show; its listings are in either way
+  const after = () => {
+    gatherNews(seekerOf(whoIsLooking()).where.home);
+    if (learnWork(now())) rescoreOpportunities({ at: now() });
+  };
+  await steady(() => runAs(tenant, after), lost).catch(() => undefined);
   return { taken, note };
 }
 

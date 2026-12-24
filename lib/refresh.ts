@@ -13,6 +13,7 @@ import { replayCatalog } from "./replay";
 import { askOf, collectingFor, forJobSearch } from "./relevance/asking";
 import { boardsWatchedByWorkspaces, workSeekers } from "./relevance/everybody";
 import { PREFS_KEY, readJobs, seekerFrom, whoLooks } from "./relevance/regular";
+import { learnJobs } from "./relevance/results";
 import type { Seeker } from "./relevance/seeker";
 import { allFreelanceWorkspaces } from "./workspaces";
 import { pool, sleep } from "./runner";
@@ -463,9 +464,12 @@ export async function refreshAll({ fast = false, sources: picked = [], emails: p
       }
       // what's new at the companies they watch, then job alerts on Telegram (after the jobs above are in this person's database)
       try {
-        runAs(w.remote, () => gatherNews(whoLooks().where.home));
+        runAs(w.remote, () => {
+          gatherNews(whoLooks().where.home);
+          learnJobs(); // from what they sent and what came back, twice a day; the next comparing uses it
+        });
       } catch (err) {
-        log(`${w.label} company news: failed (${faultCode(err)})`);
+        log(`${w.label} company news and results: failed (${faultCode(err)})`);
       }
       try {
         const alerts = await runAs(w.remote, async () => {

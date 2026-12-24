@@ -74,13 +74,14 @@ when the words change in a way that matters.
 
 | Template | Version | For |
 | --- | --- | --- |
-| `PERSONAL_APPLICATION` | 2 | a first email to a company (Regular Jobs) |
+| `PERSONAL_APPLICATION` | 3 | a first email to a company (Regular Jobs) |
 | `PERSONAL_FOLLOW_UP` | 2 | the one follow-up |
-| `CONTRACTOR_APPLICATION` | 2 | a contractor's application |
-| `FREELANCE_PROPOSAL`, `MIXED_PROPOSAL` | 2 | a freelancer's or agency's proposal; a workspace of both kinds |
-| `formAnswersTemplate` | 1 | questions on an application form |
+| `CONTRACTOR_APPLICATION` | 3 | a contractor's application |
+| `FREELANCE_PROPOSAL`, `MIXED_PROPOSAL` | 3 | a freelancer's or agency's proposal; a workspace of both kinds |
+| `formAnswersTemplate` | 3 | questions on an application form |
 | `matchTemplate` | 2 | how well roles fit (scores) |
-| `REPLY_KIND` | 1 | what kind of reply came back (off until switched on) |
+| `REPLY_KIND`, `WORK_REPLY_KIND` | 1 | what kind of reply came back (off until switched on) |
+| `LISTING` | 1 | the few listings the rules can't place, when switched on in Opportunity preferences |
 | `FUNDING_NEWS` | 1 | rounds raised, from headlines |
 
 Two rules are in all of them: only facts from the person's own profile, and whatever other people wrote

@@ -46,6 +46,8 @@ const ADDED: Record<string, Record<string, string>> = {
     fit_parts: "TEXT",
     why_code: "TEXT",
     places: "TEXT",
+    // what this workspace's AI found where the rules couldn't tell (lib/relevance/ai-reading.ts)
+    ai_reading: "TEXT",
   },
   clients: { work: "TEXT", work_at: "TEXT" },
   // you said there's nothing to answer
@@ -284,7 +286,7 @@ function fillSends(c: ReturnType<typeof db>): void {
 }
 
 /** Bump when SCHEMA, ADDED or INDEXES change: a workspace that has this version skips the checks. */
-const FREELANCE_SCHEMA_VERSION = "9";
+const FREELANCE_SCHEMA_VERSION = "10";
 
 type Bag = { __flFreelanceReady?: boolean };
 

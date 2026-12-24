@@ -9,6 +9,7 @@ import { aimOf, type Aim } from "./aim";
 import type { Industry } from "./industries";
 import type { Where } from "./open";
 import type { Hq, OpportunityPrefs } from "./prefs";
+import type { Learned } from "./learning";
 import { levelIn, LEVELS, type Level } from "./read";
 import { weightsOf, type Weights } from "./weights";
 
@@ -53,6 +54,8 @@ export interface Seeker {
   unsure: boolean;
   weights: Weights;
   pay: { hour: number; said: string; currency: string } | null;
+  /** what their own results showed, when they let it count and there are enough of them */
+  learned: Learned | null;
 }
 
 /** What older versions filled in for everybody (lib/profile.ts); left as it was, it says nothing about a person. */
@@ -99,6 +102,7 @@ export interface RegularFrom {
   prefs: OpportunityPrefs;
   /** they also have a workspace for contract work */
   contractsApart?: boolean;
+  learned?: Learned | null;
   at?: Date;
 }
 
@@ -127,7 +131,7 @@ export function whereOf(profile: Pick<Profile, "location" | "preferences">, pref
   };
 }
 
-export function regularSeeker({ profile, prefs, contractsApart = false, at = new Date() }: RegularFrom): Seeker {
+export function regularSeeker({ profile, prefs, contractsApart = false, learned = null, at = new Date() }: RegularFrom): Seeker {
   const p: Preferences = profile.preferences;
   const wishes: JobWishes = wishesOf(p.wishes);
   const titles = [...new Set([...wishRoles(wishes), ...(wishRoles(wishes).length ? [] : ownWords(p.roles, OLD_DEFAULTS.roles))])];
@@ -163,6 +167,7 @@ export function regularSeeker({ profile, prefs, contractsApart = false, at = new
     unsure: prefs.unsure,
     weights: weightsOf(null, prefs.weights),
     pay: hour && wishes.currency ? { hour, said: `${wishes.currency} ${wishes.least!.toLocaleString("en")} a ${wishes.leastPer}`, currency: wishes.currency } : null,
+    learned: prefs.learn ? learned : null,
   };
 }
 
@@ -197,6 +202,7 @@ export function workSeeker(me: Me, at = new Date()): Seeker {
     unsure: prefs.unsure,
     weights: weightsOf(me.mode, prefs.weights),
     pay: null,
+    learned: prefs.learn ? (me.learned ?? null) : null,
   };
 }
 

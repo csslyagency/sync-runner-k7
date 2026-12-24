@@ -1,5 +1,9 @@
 // The Gemini SDK is loaded on first use, so pages that only ask "is Gemini connected?" stay light.
-import { OLD_DEFAULTS, ownWords } from "./relevance/seeker";
+import { aiReadingOf, withAi } from "./relevance/ai-reading";
+import { unpackReading } from "./relevance/read";
+import { getPrefs, readJob } from "./relevance/regular";
+import { OLD_DEFAULTS, ownWords, regularSeeker } from "./relevance/seeker";
+import { NO_STANDS, standing, standingBlock } from "./relevance/stand";
 import type { GenerateContentConfig, GoogleGenAI } from "@google/genai";
 import { asData, checkNotes, humanize, POST_IS_DATA, postAsks, scrubTraps } from "./post-asks";
 import { z } from "zod";
@@ -807,6 +811,8 @@ export interface Written {
 /** One personal email. Returns the model that wrote it (the fallback model once the main one's daily quota is used). */
 export async function draftEmail(p: Profile, s: Settings, { company, job, person }: DraftInput, { me = myFacts(p, s), fresh = false }: WriteOptions = {}): Promise<Written & { subject: string }> {
   const greetingName = person && !/inbox|\(HN\)/i.test(person.full_name) ? firstName(person.full_name) : `${company.name} team`;
+  // which country they work from, whether the post takes people there, how far apart the hours are: by rules, never guessed
+  const stands = job ? standing(withAi(unpackReading(job.reading) ?? readJob(job), aiReadingOf(job.ai_reading)), regularSeeker({ profile: p, prefs: getPrefs() }), "candidate") : NO_STANDS;
   const prompt = `${candidateBlock(p)}
 
 <company>
@@ -832,6 +838,8 @@ ${
 }
 </job_post>
 
+${standingBlock(stands)}
+
 Signature to end with:
 ${s.signature || p.name}`;
   // a safety net under POST_IS_DATA: no planted AI-trap phrase reaches the email, and checks
@@ -843,7 +851,7 @@ ${s.signature || p.name}`;
       const subject = humanize(scrubTraps(data.subject, asks, { singleLine: true }), { singleLine: true }) || `${job?.title ?? "Engineering roles"} at ${company.name}`;
       return { out: { subject, body: humanize(scrubTraps(data.body, asks)) }, model };
     },
-    (mail) => concerns(mail, me, { company, job, person }),
+    (mail) => concerns(mail, { ...me, text: [me.text, ...stands.mine].join("\n") }, { company, job, person }),
   );
   const notes = checkNotes(out.body, asks);
   return { subject: out.subject, body: notes ? `${out.body}\n\n${notes}` : out.body, model, concerns: left };

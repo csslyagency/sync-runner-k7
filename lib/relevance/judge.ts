@@ -4,6 +4,7 @@ import { leftOut } from "../roles";
 import { JOB_MODES, JOB_TYPES } from "../wishes";
 import { suits, type Suits } from "./aim";
 import { INDUSTRIES } from "./industries";
+import { lessonFor, traitsOf } from "./learning";
 import { openFor, type Openness, type Tag } from "./open";
 import type { Reading } from "./read";
 import { LEVELS } from "./read";
@@ -51,6 +52,8 @@ export interface Said {
 export interface Candidate {
   title: string;
   company: string;
+  /** where it was found, for what your own results say of it */
+  source?: string;
   tags?: string[];
   reading: Reading;
   postedAt: string | null;
@@ -211,8 +214,12 @@ export function judge(c: Candidate, me: Seeker, extra: Extra = {}, at = Date.now
     ...extra.parts,
   };
   const parts: PartScore[] = PART_IDS.filter((id) => me.weights[id] > 0).map((id) => ({ id, of: me.weights[id], part: got[id]?.part ?? 0.5, say: got[id]?.say ?? "the listing doesn't say" }));
+  // your own results move the order a little; whether it's for you, and your lowest fit, go by the listing alone
+  const plain = total(parts);
+  if (!no.length && me.least !== null && plain < me.least) out("least", `Its fit (${plain}) is under the ${me.least} you set.`);
+  const lesson = me.learned && c.source ? lessonFor(traitsOf({ source: c.source, reading: r, hq: c.hq ?? [], postedAt: c.postedAt, channel: c.channel, maxYears: me.maxYears, home: me.where.home }, at), me.learned) : null;
+  if (lesson) parts.push({ id: "learned", of: 0, part: lesson.points, say: lesson.say });
   // another profession never ranks beside your own, however new it is or well it pays
-  const score = s.can === "no" ? Math.min(20, total(parts)) : total(parts);
-  if (!no.length && me.least !== null && score < me.least) out("least", `Its fit (${score}) is under the ${me.least} you set.`);
+  const score = s.can === "no" ? Math.min(20, plain) : total(parts);
   return { verdict: no.length ? "out" : check.length ? "review" : "fit", why: (no.length ? no : check).map((x) => x.text), code: (no.length ? no : check)[0]?.code ?? null, score, parts, suits: s, open: o, skills };
 }

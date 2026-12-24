@@ -220,7 +220,7 @@ export function FitFields({ p, c }: { p: OpportunityPrefs; c: PreferenceChoices 
       </details>
       <div className="grid gap-3 sm:grid-cols-2">
         <Tick name="learn" on={p.learn} label="Let my own results move the fit" says="By at most 5 points, and only once there are enough answers of a kind. The Numbers page shows what was learned. Only from this workspace." />
-        <Tick name="askAi" on={p.ai} label="Ask my Gemini about unclear listings" says="A few a day, only ones the rules can't place. Its answer has to quote the listing, and each is asked about once. It uses your own Gemini key's allowance." />
+        <Tick name="askAi" on={p.ai} label="Ask my Gemini about unclear listings" says="Up to 12 a day, only ones the rules can't place, each once. An answer counts only with the listing's own words behind it. Your Gemini key is used, and Claude only if you made it your paid backup. What's sent: the listing, the titles you look for and your country." />
       </div>
     </>
   );

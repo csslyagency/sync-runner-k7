@@ -36,26 +36,30 @@ export function weightsOf(mode: WorkspaceMode | null | undefined, own: Partial<W
 
 /** One part of a fit, as it's kept: how much of it there is (0 to 1), what it weighs, and why. */
 export interface PartScore {
-  id: Part;
+  /** "learned": what your own results add or take, in points (lib/relevance/learning.ts); it weighs nothing itself */
+  id: Part | "learned";
   part: number;
   of: number;
   say: string;
 }
-/** 0 to 100, from the parts by their weights. */
-export function total(parts: PartScore[]): number {
+/** 0 to 100, from the parts by their weights, and the few points your own results add or take. */
+export function total(parts: PartScore[], { learned = true } = {}): number {
   const all = parts.reduce((n, p) => n + p.of, 0);
-  return all ? Math.round((parts.reduce((n, p) => n + p.part * p.of, 0) / all) * 100) : 0;
+  const fit = all ? Math.round((parts.reduce((n, p) => n + p.part * p.of, 0) / all) * 100) : 0;
+  const more = learned ? (parts.find((p) => p.id === "learned")?.part ?? 0) : 0;
+  return Math.max(0, Math.min(100, fit + more));
 }
 /** Points out of 100 one part adds. */
 export const pointsOf = (p: PartScore, parts: PartScore[]): number => {
+  if (p.id === "learned") return p.part;
   const all = parts.reduce((n, x) => n + x.of, 0);
   return all ? Math.round((p.part * p.of * 1000) / all) / 10 : 0;
 };
 export const packParts = (parts: PartScore[]): string => JSON.stringify(parts.map((p) => [p.id, Math.round(p.part * 100) / 100, p.of, p.say]));
 export function unpackParts(json: string | null | undefined): PartScore[] {
   try {
-    const xs = JSON.parse(json || "[]") as [Part, number, number, string][];
-    return Array.isArray(xs) ? xs.filter((x) => Array.isArray(x) && Object.hasOwn(PARTS, x[0])).map(([id, part, of, say]) => ({ id, part, of, say })) : [];
+    const xs = JSON.parse(json || "[]") as [PartScore["id"], number, number, string][];
+    return Array.isArray(xs) ? xs.filter((x) => Array.isArray(x) && (x[0] === "learned" || Object.hasOwn(PARTS, x[0]))).map(([id, part, of, say]) => ({ id, part, of, say })) : [];
   } catch {
     return [];
   }
