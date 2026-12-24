@@ -324,3 +324,15 @@ test("where the customers are says nothing about you; “only people who live in
   for (const text of ["You can be based anywhere in the world.", "Candidates can be located anywhere in the world.", "We're a team of ten. Live anywhere in the world."]) assert.equal(o(text).anywhere, true, text);
   for (const text of ["Only people who live in the United States may apply.", "Open only to candidates who reside in the United States.", "We consider only applicants who are currently based in the United States."]) assert.deepEqual(o(text).only, ["US"], text);
 });
+
+test("strict: a title that names a language or framework you have is close to yours; other corners stay out", () => {
+  const me: Someone = { location: "Pune, India", profile: { skills: ["React", "Node.js", "AWS", "Docker"] }, wishes: { titles: ["React developer", "Bookkeeper"] } };
+  const post = (title: string) => see({ title, location: "Worldwide", text: "Work from anywhere in the world. Join our team." }, me);
+  assert.equal(post("React Developer").verdict, "fit");
+  assert.equal(post("Node.js Engineer").verdict, "fit");
+  assert.ok(post("Node.js Engineer").score < post("React Developer").score);
+  for (const title of ["Go Backend Engineer", "AWS DevOps Engineer", "Machine Learning Engineer", "QA Tester"]) assert.equal(post(title).code, "corner", title);
+  // the reason names everything you look for, not one of it
+  assert.match(post("Customer Support Agent").why[0], /you look for software work or finance and accounting/);
+  assert.equal(post("Bookkeeper").verdict, "fit");
+});

@@ -67,6 +67,21 @@ Offered: Opus 5.5 (default), Opus 5.6, Sonnet 5.5, Sonnet 5.6, Haiku 5.5. The 5.
 as 5.5 and haven't been tried against the real service from here. Opus 5.6 needs an Anthropic
 organisation with the normal 30-day data retention.
 
+## Listings the rules can't place
+
+Off until *Ask my AI about unclear listings* is on in Opportunity preferences (each workspace has its
+own switch, key and count). At most 12 a day, each once, asked of Gemini's small model; Claude only when
+it's connected as the paid backup, within its limits. What's sent: the listing (up to 7,000 characters),
+the titles looked for and the country. Never a name, an address, an employer or a résumé.
+
+The answer has a fixed shape: profession, corners, duties, employment, skills, years, who may apply and
+where, a right to work, terms for people abroad, agencies, how close it is, whether it's open to the
+person, how sure it is, reasons, and for each point the listing's own words. `lib/relevance/ai-reading.ts`
+then keeps only points whose words really are in the listing and are about that point, from an answer
+that is at least 70% sure; its opinion of how close it is, or whether the person may take it, decides
+nothing. What the rules read themselves always stands. The rest is dropped, and a listing isn't asked
+about again until it changes.
+
 ## Templates
 
 One for each kind of text, because what's right in one would be wrong in another. The version goes up

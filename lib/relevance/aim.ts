@@ -1,6 +1,6 @@
 import { asRole } from "../freelance/as-role";
 import { PROJECT_PRESETS, roleFor, titleFit } from "../roles";
-import { skillCalled } from "../skills";
+import { namesSkill, skillCalled } from "../skills";
 import { FIELDS, NEAR, sayWork, titleRole, type Area, type Field, type Role, type Work } from "./fields";
 
 /**
@@ -30,6 +30,8 @@ export interface Aim {
   mode: MatchMode;
   /** AI-training work for people who code, when they said they want it */
   training: boolean;
+  /** what they build with, by their profile: a title that names one is close to theirs also when it's another corner */
+  skills: string[];
 }
 
 /** A corner of software work and what naturally goes with it: a full-stack developer does frontend work. */
@@ -79,6 +81,8 @@ const SKILL_AREAS: [Area, RegExp][] = [
   ["enterprise", /^(?:salesforce|sap)$/i],
   ["data_eng", /^(?:spark|airflow|snowflake|data engineering)$/i],
 ];
+/** Languages and frameworks: "Node.js Engineer" is close to somebody who has Node.js, whatever corner their titles name. */
+const BUILT_WITH = SKILL_AREAS.filter(([x]) => x === "frontend" || x === "backend").map(([, re]) => re);
 /** …and those that say another field altogether. */
 const SKILL_FIELDS: [Field, RegExp][] = [
   ["design", /^(?:figma|photoshop|illustrator|ui\/ux design)$/i],
@@ -132,7 +136,7 @@ export function aimOf(a: AimFrom): Aim {
   }
   const primary = a.field || (fields.length ? [...fields].sort((x, y) => read(titles).filter((r) => r.field === y).length - read(titles).filter((r) => r.field === x).length)[0] : null);
   const all = [...new Set([...(primary ? [primary] : []), ...fields, ...also])];
-  return { from, primary, fields: all, areas: [...new Set(all.includes("software") && !areas.length ? WITH.general : areas)], titles, projects, mode, training: also.includes("ai_training") || primary === "ai_training" };
+  return { from, primary, fields: all, areas: [...new Set(all.includes("software") && !areas.length ? WITH.general : areas)], titles, projects, mode, training: also.includes("ai_training") || primary === "ai_training", skills: [...new Set((a.skills ?? []).map((s) => skillCalled(s) ?? s))].filter((s) => BUILT_WITH.some((re) => re.test(s))) };
 }
 
 export interface Suits {
@@ -147,7 +151,10 @@ export interface Suits {
   code: "profession" | "corner" | "training" | "unclear";
 }
 
-const looksFor = (aim: Aim): string => (aim.primary ? sayWork({ field: aim.primary, areas: [] }) : "another kind of work");
+const looksFor = (aim: Aim): string => {
+  const all = aim.fields.slice(0, 3).map((field) => sayWork({ field, areas: [] }));
+  return all.length > 1 ? `${all.slice(0, -1).join(", ")} or ${all.at(-1)}` : (all[0] ?? "another kind of work");
+};
 
 /** Is this listing's work theirs? Another profession is "no" whatever else speaks for it. */
 export function suits(post: { title: string; text?: string }, work: Work, aim: Aim): Suits {
@@ -198,6 +205,7 @@ export function suits(post: { title: string; text?: string }, work: Work, aim: A
     const apart = r.areas.filter((x) => APART.has(x) && !wants.has(x));
     if (mine.length && !apart.length) better({ can: "yes", part: named?.how === "same" ? 1 : named?.how === "close" ? 0.88 : 0.8, name: named?.name ?? null, how: named?.how === "same" ? "same" : "close", why: "" });
     else if (mine.length) better({ can: "yes", part: named?.how === "same" ? 0.8 : 0.62, name: named?.name ?? null, how: "related", why: "" });
+    else if (aim.mode === "strict" && !apart.length && aim.skills.some((x) => namesSkill(post.title, x))) better({ can: "yes", part: 0.6, name: aim.skills.find((x) => namesSkill(post.title, x))!, how: "related", why: "" });
     else if (aim.mode === "strict") better({ can: "no", part: 0, name: null, how: "other", why: `It's ${sayWork(r)}${quote}: another corner of software than you look for.` });
     else better({ can: "yes", part: 0.5, name: null, how: "related", why: "" });
   }

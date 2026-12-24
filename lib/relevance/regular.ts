@@ -123,12 +123,13 @@ export function judgeJob(job: JobLike, reading: Reading, me: Seeker, c: JobConte
   else if (BOARD.has(job.source) && (c.boardRoles ?? 0) >= 8) check.push({ code: "middleman", text: `${c.boardRoles} of its roles are on job boards at once, as staffing firms do.` });
   const written = parseJson<string[]>(job.contact_emails, []).length > 0;
   const channel = written || c.reachable ? "direct" : (COMPANY_BOARDS as readonly string[]).includes(job.source) ? "form" : job.apply_url || job.url ? "link" : "none";
-  return judge(
+  const d = judge(
     { title: job.title ?? "", company: c.companyName ?? "", source: job.source, reading, postedAt: job.posted_at, hq: hqOf(c.companyCountry, c.companyPlace), channel, text: c.text ?? undefined },
     me,
     { no, check, parts: { pay } },
     at,
   );
+  return me.pay && pay.part === 1 && !(me.weights.pay > 0) ? { ...d, more: [pay.say] } : d;
 }
 
 const first = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
@@ -138,6 +139,7 @@ export function reasonLines(j: Judged): string[] {
   const lines: string[] = [];
   if (j.suits.name) lines.push(j.suits.how === "same" ? `+ What you look for: ${j.suits.name}` : `+ Close to what you look for: ${j.suits.name}`);
   if (j.skills.length) lines.push(`+ Stack overlap: ${j.skills.slice(0, 6).join(", ")}`);
+  for (const m of j.more ?? []) lines.push(`+ ${first(m)}`);
   for (const p of j.parts) if (p.id !== "work" && p.of > 0 && !(p.id === "place" && j.open.can !== "yes")) lines.push(`${p.part >= 0.7 ? "+" : p.part < 0.35 ? "−" : "~"} ${first(p.say)}`);
   return [...lines, ...j.why.map((w) => `~ Check first: ${w}`)];
 }

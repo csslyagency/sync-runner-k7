@@ -7,6 +7,7 @@ import { aiReadingOf, withAi } from "./relevance/ai-reading";
 import { packParts } from "./relevance/weights";
 import { judgeJob, keptScore, readJob, readJobs, reasonLines, unpackReading, whoLooks, type JobLike } from "./relevance/regular";
 import type { Seeker } from "./relevance/seeker";
+import { putSetting } from "./settings";
 import { knownSkill } from "./skills";
 import type { CompanyRow, JobRow } from "./types";
 
@@ -15,6 +16,9 @@ import type { CompanyRow, JobRow } from "./types";
  * how well it suits them, 0 to 100, with the reasons. No AI, so thousands take seconds. What a job says
  * of itself was read once, in the catalogue, so its text isn't opened again here.
  */
+
+/** When comparing last changed anything: totals kept from before it are out of date, on every server (lib/jobs.ts). */
+export const COMPARED_AT = "jobs_compared_at";
 
 /** What comparing writes down. */
 const KEPT = ["rule_score", "rule_reasons", "verdict", "verdict_why", "verdict_code", "fit_parts", "access", "from_country"] as const;
@@ -115,6 +119,7 @@ export function rescoreAll(at = Date.now(), only?: number[]): Rescored {
     if (next !== c.best_score) bests.push([c.id, next]);
   }
   for (const part of jsonChunks(bests, { maxRows: 2000 })) conn.prepare("UPDATE companies SET best_score = x.v->>1 FROM (SELECT value AS v FROM json_each(?)) AS x WHERE companies.id = x.v->>0").run(part);
+  if (changed.length) putSetting(COMPARED_AT, new Date().toISOString());
   return { jobs: changed.length, companies: companies.length, for: sorted, waiting };
 }
 

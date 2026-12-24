@@ -12,7 +12,8 @@ export interface Sorted {
   why: { code: Reason; n: number }[];
 }
 
-export function SortedOut({ s, fit, review, out, what }: { s: Sorted; fit: string; review: string; out: string; what: string }) {
+/** `what`: one of them ("listing"); `here`: said after it ("here"). */
+export function SortedOut({ s, fit, review, out, what, here = "" }: { s: Sorted; fit: string; review: string; out: string; what: string; here?: string }) {
   const n = (x: number) => x.toLocaleString("en");
   const all = s.fit + s.review + s.out;
   if (!all && !s.waiting) return null;
@@ -22,7 +23,8 @@ export function SortedOut({ s, fit, review, out, what }: { s: Sorted; fit: strin
       {all > 0 && (
         <p className="text-sm">
           Of {n(all)} {what}
-          {all === 1 ? "" : "s"},{" "}
+          {all === 1 ? "" : "s"}
+          {here && ` ${here}`},{" "}
           <Link href={fit} className="font-semibold text-emerald-700 underline underline-offset-4">
             {n(s.fit)} {s.fit === 1 ? "is" : "are"} for you
           </Link>

@@ -36,7 +36,7 @@ export default async function SearchesPage() {
   const world = worldSearches({ kind: w.mode, roles: named, projects, home: me.where.home, hq: me.countries, own: prefs.searches }).map((x) => wholeSearch(x, w.mode !== "freelance"));
   return (
     <WorkspacePage w={w} title="Opportunity preferences" subtitle="What decides which listings are for this workspace: in the lists, and in everything ColdDoor writes by itself. Everything is optional, and your other workspaces have their own.">
-      <SortedOut s={sortedWork()} fit={`${at}/high-fit`} review={`${at}/high-fit#check`} out={`${at}/opportunities?can=no`} what="listing here" />
+      <SortedOut s={sortedWork()} fit={`${at}/high-fit`} review={`${at}/high-fit#check`} out={`${at}/opportunities?can=no`} what="listing" here="here" />
       <WorkSearchForm
         s={s}
         p={prefs}

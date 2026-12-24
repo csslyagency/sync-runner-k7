@@ -184,13 +184,15 @@ test("the list: by when it was posted, unknown times last, a role you leave out 
       ["In the last hour", "1 to 6 hours ago", "2 to 3 days ago", "Older than 3 days", "Posting time unknown"],
     );
 
+    assert.deepEqual([jobs.leftOutCount(), jobs.jobTabCounts().all, jobs.sortedJobs().out], [0, 5, 0], "counted once before anything is left out");
+    // no emptying of kept counts here: the page must say the new ones by itself, right after saving
     assert.match(await actions.saveWishesAction(null, form({ titles: "React developer, Backend developer", exclude: "intern", places: "India" })), /^Saved/);
-    jobs.clearJobCounts();
     // the designer's job is another profession now that this person says what they look for
     assert.deepEqual(ids(), [two, dated, unknown], "left out");
     assert.deepEqual(ids({ only: "out" }), [intern, hour]);
     assert.deepEqual(ids({ only: "wanted" }), [two, dated]);
     assert.equal(jobs.leftOutCount(), 2);
+    assert.equal(jobs.sortedJobs().out, 2);
     assert.equal(jobs.jobTabCounts().all, 3);
     assert.equal(ids({ sort: "match" })[0], two, "best match first is still there");
   }));

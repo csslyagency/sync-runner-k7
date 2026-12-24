@@ -85,6 +85,8 @@ export interface Judged {
   from: string;
   /** their skills it names */
   skills: string[];
+  /** more that speaks for it, worth a line though it weighs nothing here */
+  more?: string[];
 }
 
 const FRESH: Record<Exclude<Freshness, "old">, number> = { critical: 1, very_high: 1, high: 1, normal: 0.85, low: 0.7, optional: 0.55, unknown: 0.3 };

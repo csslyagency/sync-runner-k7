@@ -5,6 +5,7 @@ import { unpackReading } from "./relevance/read";
 import { sortedFrom } from "./relevance/sorted";
 import { MODE, officeElsewhere, officeIn, remoteFor, VISA_HELP } from "./relevance/sql";
 import { db, now, parseJson } from "./db";
+import { COMPARED_AT } from "./score";
 import { putSetting, setting } from "./settings";
 import { ATS_SOURCE_LIST, BOARD_SOURCES } from "./sources";
 import type { JobRow } from "./types";
@@ -156,11 +157,19 @@ function where(f: JobFilters): { sql: string; args: (string | number)[] } {
 
 export const JOBS_PAGE = 30;
 
-// Counting scans every matching job, and Turso bills rows scanned, so totals are cached briefly.
-type GlobalWithCounts = { __flJobCounts?: Map<string, { at: number; n: number }> };
+// Counting scans every matching job, and Turso bills rows scanned, so totals are cached briefly: until the
+// jobs are compared again (after you save your preferences, say), on whichever server that was.
+type GlobalWithCounts = { __flJobCounts?: Map<string, { at: number; n: number }>; __flSorted?: { at: number; s: Sorted }; __flCounted?: string };
 const COUNT_TTL_MS = 10 * 60_000;
+function counted(): GlobalWithCounts {
+  const kept = tenantBag<GlobalWithCounts>();
+  const compared = setting(COMPARED_AT) ?? "";
+  if (kept.__flCounted !== compared) clearJobCounts();
+  kept.__flCounted = compared;
+  return kept;
+}
 function cachedCount(key: string, compute: () => number): number {
-  const m = (tenantBag<GlobalWithCounts>().__flJobCounts ??= new Map());
+  const m = (counted().__flJobCounts ??= new Map());
   const hit = m.get(key);
   if (hit && Date.now() - hit.at < COUNT_TTL_MS) return hit.n;
   const n = compute();
@@ -168,8 +177,9 @@ function cachedCount(key: string, compute: () => number): number {
   return n;
 }
 export function clearJobCounts() {
-  tenantBag<GlobalWithCounts>().__flJobCounts?.clear();
-  delete tenantBag<{ __flSorted?: unknown }>().__flSorted;
+  const kept = tenantBag<GlobalWithCounts>();
+  kept.__flJobCounts?.clear();
+  delete kept.__flSorted;
 }
 
 /** By when it was posted, whichever source it's from; the better match when two were posted together; the ones that don't say come last, the latest found first. */
@@ -208,7 +218,7 @@ export function listJobs(f: JobFilters): { rows: JobListRow[]; total: number } {
 
 /** How every open job came out (lib/relevance/judge.ts): counted from the index alone, and kept for a few minutes. */
 export function sortedJobs(): Sorted {
-  const kept = tenantBag<{ __flSorted?: { at: number; s: Sorted } }>();
+  const kept = counted();
   if (kept.__flSorted && Date.now() - kept.__flSorted.at < COUNT_TTL_MS) return kept.__flSorted.s;
   const rows = db().prepare("SELECT verdict, verdict_code AS code, COUNT(*) AS n FROM jobs WHERE closed_at IS NULL GROUP BY 1, 2").all() as { verdict: string | null; code: string | null; n: number }[];
   const s = sortedFrom(rows);

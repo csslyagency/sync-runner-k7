@@ -21,6 +21,7 @@ interface Row {
   channel: string;
   stage: string | null;
   kinds: string | null;
+  replied: number;
   source: string;
   title: string;
   client: string;
@@ -36,7 +37,7 @@ interface Row {
 export function workAttempts(at = Date.now(), days = 365): Attempt[] {
   const rows = freelanceDb()
     .prepare(
-      `SELECT COALESCE(s.sent_at, s.created_at) AS at, s.channel, c.stage, (SELECT GROUP_CONCAT(DISTINCT r.kind) FROM work_replies r WHERE r.send_id = s.id AND r.dropped_at IS NULL) AS kinds,
+      `SELECT COALESCE(s.sent_at, s.created_at) AS at, s.channel, c.stage, (SELECT GROUP_CONCAT(DISTINCT r.kind) FROM work_replies r WHERE r.send_id = s.id AND r.dropped_at IS NULL) AS kinds, s.replied_at IS NOT NULL AS replied,
               o.source, o.title, o.client, substr(o.description, 1, 7000) AS description, o.employment, o.tags, o.location, o.places, o.posted_at, o.score
          FROM proposal_sends s JOIN opportunities o ON o.id = s.opportunity_id LEFT JOIN clients c ON c.id = s.client_id
         WHERE s.state IN (${WENT.map((x) => `'${x}'`).join(", ")}) AND COALESCE(s.sent_at, s.created_at) >= ? ORDER BY s.id DESC LIMIT 3000`,
@@ -48,7 +49,7 @@ export function workAttempts(at = Date.now(), days = 365): Attempt[] {
     if (!Number.isFinite(went)) return [];
     const kinds = (r.kinds ?? "").split(",").filter((k) => k && !isMachine(k as WorkReplyKind)) as WorkReplyKind[];
     const good = kinds.some((k) => GOOD.has(k)) || ["meeting", "negotiation", "won"].includes(r.stage ?? "");
-    const result: Result = good ? "good" : kinds.length || r.stage === "replied" || r.stage === "lost" ? "answered" : at - went < WAIT_DAYS * DAY ? "waiting" : "none";
+    const result: Result = good ? "good" : kinds.length || r.replied || r.stage === "replied" ? "answered" : at - went < WAIT_DAYS * DAY ? "waiting" : "none";
     const reading = readPost({ title: r.title, text: r.description, location: r.location, places: parseJson<string[] | undefined>(r.places, undefined), client: r.client, employment: r.employment, tags: parseJson<string[]>(r.tags, []) });
     const got = r.stage === "won" ? "won" : kinds.includes("meeting") || kinds.includes("negotiation") || r.stage === "meeting" || r.stage === "negotiation" ? "talk" : null;
     return [{ at: new Date(went).toISOString(), result, ...(got ? { got } : {}), from: homeOf([], reading.open), traits: traitsOf({ source: r.source, reading, hq: [], postedAt: r.posted_at, channel: r.channel === "email" ? "direct" : "link", maxYears: me.maxYears, home: me.where.home, score: r.score }, went) }];
