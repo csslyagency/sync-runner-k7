@@ -74,7 +74,14 @@ abroad are taken, and keeps the listing's own words for each. The labels on a ca
 - A board's own "Anywhere", or the country it files a role under, counts until the post says otherwise:
   "Headquarters: Remote, Poland", "on-site 2 days a week in Madrid", "a remote role, we hire globally".
 - A listing that contradicts itself is one to ask about: filed under Pune while the text puts the role in
-  Riyadh, or naming India while the employer's own list of countries leaves it out.
+  Riyadh, naming India while the employer's own list of countries leaves it out, or "you must be based in
+  Canada" under a location in Asia.
+- A no is read as a no (`refusal.ts`), though its words are mostly those of a yes: "visa sponsorship cannot
+  be provided", "you don't need to live in the US", "we can't hire globally". Countries it says it can't take
+  people from ("not open to candidates from India", "worldwide, except Brazil") are closed to whoever lives
+  there. A state or a town it leaves out says nothing about the rest of the country.
+- Until you've said where you live, only a job open to people anywhere is *for you*. For the others, saying it
+  is what there is to do first.
 
 What one company says in its other listings is shown beside a job that doesn't say
 ([companies.md](companies.md)), and never decides for it.
@@ -121,11 +128,12 @@ it goes by instead ("Read as: India, from your profile").
 
 ## Where it counts
 
-The same answer, at the server, before anything is done: every list and page, counts, High-fit, the
-apply list, today's emails and their approval, emails planned before the rules changed (held once and
-checked again), proposals and their automation, job alerts on Telegram, LinkedIn's alert emails, the
-browser extension's list and what it submits by itself, and companies you watch. Nothing is done by
-itself with a listing that hasn't been compared yet. A page you open yourself is yours to fill in.
+The same answer, at the server, before anything is done: every list and page, counts, High-fit, the apply
+list, today's emails, their approval and a last look right before they go
+([sending.md](sending.md#which-roles-it-writes-about-by-itself)), proposals and their automation, job
+alerts on Telegram, LinkedIn's alert emails, the browser extension's list and what it submits by itself,
+and companies you watch. Nothing is done by itself with a listing that hasn't been compared yet. A page
+you open yourself is yours to fill in.
 
 ## Your AI for unclear listings
 
@@ -135,8 +143,9 @@ key is asked (Claude only if you made it your paid backup), and sees the listing
 for and your country, nothing else of you.
 
 An answer is used only point by point: each has to come with the listing's exact words, those words
-have to be in the listing, and they have to be about that point (`ai-reading.ts`). Then the rules decide,
-as for every listing. It is kept with the listing until the listing changes. [ai.md](ai.md)
+have to be in the listing, and they have to be about that point (`ai-reading.ts`): a profession needs
+words about its work, a place words that say yes and speak of you, not of the customers. Then the rules
+decide, as for every listing. It is kept with the listing until the listing changes. [ai.md](ai.md)
 
 ## Your own results
 

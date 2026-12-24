@@ -84,7 +84,9 @@ refuses because of the account (key, credits, too many calls), the emails keep t
 - Bounces in the last 7 days. Brevo: 3, or more than 8% once 10 went out. Your Gmail: 3 that are also
   more than 5%, or more than 8% once 10 went out. Switching automation back on starts the count anew.
 - Gmail's own limit notice: 24 hours.
-- You: Pause on the autopilot card.
+- You: Pause on the autopilot card. Nothing new is written or planned. What was planned before still goes at
+  its time, and every run still looks whether it should ([below](#which-roles-it-writes-about-by-itself));
+  *take back* on the card stops those too.
 
 ## Which roles it writes about by itself
 
@@ -92,6 +94,19 @@ Only about a role that's *for you* by your preferences ([matching.md](matching.m
 first that you saved, so you looked at it. That's asked three times: when a company is picked, when its
 email is approved, and just before it leaves. Whatever fails waits for you, with the reason; a role that
 hasn't been compared with your preferences yet waits until it is.
+
+The last look (`lib/freshness.ts`, `lastLook` in `lib/mailer.ts`) goes by whose yes an email has, which is
+written down with it:
+
+| Approved by | Comes back to *To review* when |
+| --- | --- |
+| ColdDoor | its role closed, is too old, isn't for you, or is now one to check first; or it names no role and what the company lists no longer shows that it hires you |
+| you | its role closed, is too old, or isn't for you by your preferences. Approve it again and it goes: you looked |
+| nobody knows (approved before that was written down) | as if ColdDoor had |
+
+It happens on every run, also while the autopilot is paused or no AI is connected, and wherever the email
+waits: here, at Google (told at once) or at Brevo (asked to give it back; if Brevo can't, it stays *Scheduled*,
+because it will go out). One that Google sends within 15 minutes is left alone.
 
 A company that just raised money and lists no role at all may be written to as before, but its email
 waits for your OK, because nothing says whom it hires. A company whose every open role isn't for you

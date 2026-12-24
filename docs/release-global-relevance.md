@@ -164,8 +164,10 @@ when it's approved, and just before it leaves:
 | | Released version | Now |
 |---|---|---|
 | First emails | Any role with 45 points | A role that's for you |
-| Emails already approved or planned | Go | Looked at once more after the update; one that's not for you, or to be checked, comes back with the reason |
+| Emails already approved or planned | Go, unless their role closed or got old | Looked at again on every run, also at Google and Brevo and while the autopilot is paused. One ColdDoor approved has to pass that day's check; one you approved comes back only if its role closed, got old or isn't for you, and goes once you approve it again |
+| …from before this version | Go | Nobody wrote down who approved them, so they're treated as ColdDoor's |
 | A company with fresh money and no role listed | Written to | Written, and waits for your OK (a switch lets it go) |
+| Somebody who hasn't said where they live | Everything counted as open to them | Only jobs open to people anywhere |
 | Client letters written by themselves | By score | Written, planned and sent only while the listing is for you |
 | Client letters you approved, still waiting | Go | Looked at once after the update; one whose listing isn't for you comes back, and goes if you approve it again |
 | The extension's list and its *submit by itself* | By score | Refused on the server unless it's for you |
@@ -193,11 +195,11 @@ One laptop (8 cores, 8 GB, Node 22). Good for comparing versions, not a promise 
 
 | | |
 |---|---|
-| Reading what 17,000 jobs say, once for everybody after a release | 49 s |
-| Comparing them with one person | 5 s the first time, 3 s in every later run; 8 s after changed preferences |
+| Reading what 17,000 jobs say, once for everybody after a release | 50 to 70 s |
+| Comparing them with one person | 5 s the first time, 3 s in every later run; 5 to 8 s after changed preferences |
 | Kept per job | about 400 characters |
 | Building the directory from them: 3,400 companies | 3 s, 1 s a day later |
-| Memory | 267 MB |
+| Memory | about 300 MB |
 | Client work, five workspaces, nothing due | 8 s, as before |
 | …all sources, everything new | 91 s (58 before), and a third of the listings to write |
 | …all sources, nothing new | 31 s (20 before) |
@@ -205,21 +207,47 @@ One laptop (8 cores, 8 GB, Node 22). Good for comparing versions, not a promise 
 The client-work run is slower because each workspace is asked what it looks for and what it watches. It has
 ten minutes. [freelance-pipeline.md](freelance-pipeline.md#measured)
 
-PAGES-HERE
+**Pages**, answered whole by the server, 20 requests each, on made-up data (12,000 jobs, 4,000 listings, 1,800
+emails), middle value and 95th of 100:
+
+| | Released version | This version |
+|---|---|---|
+| Matches | 64 / 72 ms | 65 / 68 ms |
+| Dashboard | 142 / 147 ms | 150 / 160 ms |
+| Jobs | 56 / 85 ms | 68 / 70 ms |
+| One job | 65 / 67 ms | 80 / 84 ms |
+| Outbox | 96 / 100 ms | 97 / 101 ms |
+| Settings | 73 / 74 ms | 79 / 82 ms |
+| Client work: opportunities | 59 / 66 ms | 66 / 68 ms |
+| Client work: numbers | 61 / 72 ms | 88 / 143 ms |
+| High-fit jobs (new) | – | 82 / 86 ms |
+| High-fit work (new) | – | 100 / 102 ms |
+| Companies abroad (new) | – | 73 / 76 ms |
+| Preferences, Numbers (new) | – | 36, 49 ms |
+
+Of the other ten pages nine are within 8 ms of what they were; client work's settings went from 74 to 88 ms.
+Ten people at once: 17.4 pages a second (18.7 before), none failed, at most 227 MB of memory (209).
+
+**A phone** (390 px, slower processor, Fast 4G), first load of eight pages: the main content stands after 0.54 to
+0.75 s (0.52 to 0.78 before), nothing jumps, and a press is answered within 40 ms (56). Each card now says why it
+fits, so the longest lists travel heavier: Jobs 34 KB (27), client work's opportunities 26 KB (23).
 
 ## Old data
 
 Everything is added, nothing is changed or deleted: columns that may be empty (`jobs`: reading, verdict and
-its reasons, access; `opportunities`: the same), a few indexes, and new tables (`company_book`,
-`company_changes` in the accounts database; `watched_companies`, `watch_lists`, `company_news` in each
-account's and workspace's own; `arrived_as` for counts). They're made the first time a database is opened.
+its reasons, access; `opportunities`: the same; `drafts`: who approved it, when it was held back), a few
+indexes, and new tables (`company_book`, `company_changes` in the accounts database; `watched_companies`, `watch_lists`, `company_news` in each
+account's and workspace's own; `arrived_as` for counts). They're made the first time a database is opened; the
+scheduled run opens the shared catalogue and every account for that before it reads them.
 
 After a release, in this order and by itself:
 
 1. The next scheduled run reads what all jobs say, once for everybody (about a minute for 17,000), and
    compares them with each account (seconds each).
 2. Each workspace's listings are read and compared again by the new rules.
-3. Emails and letters that were planned are looked at once. One that isn't for you comes back with the reason.
+3. Emails and letters that were planned are looked at. One that isn't for you, or isn't sure to be, comes back
+   with the reason; one whose role isn't compared yet waits for that. What Google already has goes at its time
+   until that first run, normally within 20 minutes of the release, has looked at it.
 4. The company directory fills.
 
 Until a listing has been compared, nothing is done with it by itself. Applications, sent emails, answers,
@@ -228,7 +256,54 @@ that once counted against a role are now words you leave out.
 
 ## Tests
 
-TESTS-HERE
+Made-up people, throwaway databases, stand-ins for every outside service. A guard refuses any connection to a
+real one.
+
+| | Result |
+|---|---|
+| Unit and integration tests in the repository | 646 of 646 |
+| Server-side suites (private, not in the public repository) | 26 suites, 633 checks, all pass |
+| A real browser: every page of all three products, laptop, phone, dark, keyboard, contrast | 19 suites, 590 checks, all pass. After the last two small corrections the six suites they touch ran again on the final build |
+| The extension fills forms on made-up career pages | 101 of 101, on 24 December, before the last corrections |
+| The extension in client work, start to finish | 18 of 18, the same day |
+| The extension submits by itself, Regular Jobs | **Not finished.** It stopped at its own made-up jobs, which nobody had compared yet, so the new rule rightly refused them. The test's data is corrected; it hasn't run since |
+| The extension's daily list, Regular Jobs | **Not finished.** Its first 6 checks passed, then the run was stopped |
+| Old databases, released version → this one → back → forward | The full suite ran before the last corrections. It found one page that sorted a workspace's listings while somebody waited; that's corrected, and **the suite hasn't run since**. Tried apart: five workspaces made by the released version were opened by this one; and on 17,000 jobs the released version worked on what this one had made, changed some listings, and this one then read those again and answered anew |
+| Types, production build, `npm audit` | No type errors, the build is clean, 0 known vulnerabilities |
+| Names, addresses, keys in what would become public | SCAN-HERE |
+
+The three unfinished runs belong before a release.
+
+### What a second reader found
+
+On 24 December a reviewer who hadn't written it (an AI agent, with the code to read and nothing to change) went
+through the branch and found eleven faults the tests had missed. All were checked against the code and corrected,
+each with a test:
+
+1. **The first scheduled run after a release would have failed.** Only the run's own copy of the shared
+   catalogue got the new columns, not the catalogue itself, nor an account nobody had opened. The tests had
+   prepared both. Now each is brought up to date before it's read, also tried over HTTP as Turso speaks it.
+2. Refused visa help ("cannot be provided", "we aren't able to sponsor") counted as offered.
+3. Preferences changed while a run was at work could be answered with results from before the change.
+4. The last look before sending let through what was only *to check*, and didn't happen while paused or at Brevo.
+5. "Not open to candidates from India", "we can't hire globally" were read as places it's open to.
+6. An email approved again after it was held back was held back again, when it goes from Gmail.
+7. *Also write when a listing doesn't say* also took listings that contradict themselves.
+8. In Regular Jobs, everything counted as open to somebody who hadn't said where they live.
+9. The AI's word for a profession or a place counted with any words of the listing behind it.
+10. The AI's answer could land on a listing that had changed while it was asked.
+11. After a way back and forth, listings the older version had changed kept what was read before.
+
+On the 2,792 public listings of both samples these corrections changed what's read in two, both for the
+better, and no answer for the engineer in India; so the measured numbers stand. Testing everything again
+turned up one more, corrected as well: "Employer of Record" with capitals wasn't recognised, so a company that
+employs people abroad that way looked like one that only takes contractors.
+
+Older tests were changed only where the brief changed what's right, each with a comment: made-up jobs are now
+marked as compared; a role in another country is refused by the shared rule and no longer by the alerts' own;
+sources nobody needs aren't read. None was dropped or loosened to pass. They found five faults in this branch
+(an old count shown after saving preferences, for one), and all are corrected.
+
 
 ## Requirement by requirement
 
@@ -310,4 +385,4 @@ Only after the owner's yes to this release:
 **Way back:** promote the previous Vercel deployment and push a revert of the merge. The databases stay: the
 released version runs on them, ignores the new columns, and works its own scores out again with its next run.
 What people entered in the new preferences stays stored for later. Emails that came back to *To review* wait
-there, as any other.
+there, as any other. Should this version return after that, it reads again whatever listing changed meanwhile.
