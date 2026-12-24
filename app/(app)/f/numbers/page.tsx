@@ -3,17 +3,24 @@ import { Funnel } from "@/components/Funnel";
 import Link from "@/components/Link";
 import { SentChart } from "@/components/SentChart";
 import { WorkspacePage } from "@/components/WorkspacePage";
-import { Card, EmptyState, Pills, Stat } from "@/components/ui";
-import { PERIODS, workNumbers } from "@/lib/freelance/numbers";
+import { CameBack, NumbersFilter, WhatWorked, WhereFrom, WhomFor } from "@/components/NumbersParts";
+import { Card, EmptyState, Stat } from "@/components/ui";
+import { seekerOf } from "@/lib/freelance/match";
+import { workNumbers } from "@/lib/freelance/numbers";
+import { workAttempts } from "@/lib/freelance/results";
 import { SOURCE_NAME } from "@/lib/freelance/source-names";
 import { STAGES } from "@/lib/freelance/stages";
-import { AGES } from "@/lib/freelance/store";
+import { AGES, getWorkPrefs, whoIsLooking } from "@/lib/freelance/store";
+import { LEARNED_KEY, learnedFrom } from "@/lib/relevance/learning";
+import { pageNumbers, PERIODS } from "@/lib/relevance/numbers-page";
+import { setting } from "@/lib/settings";
 import { requireFreelance } from "@/lib/session";
 import { baseOf, MODES } from "@/lib/workspace-types";
 
 export const metadata = { title: "Numbers" };
 
 const say = (n: number) => n.toLocaleString("en");
+const sourceName = (id: string) => (id === "manual" ? "Added by you" : id === "boards" ? "Companies' careers pages" : (SOURCE_NAME[id] ?? id));
 const share = (a: number, of: number) => (of ? `${Math.round((a / of) * 100)}%` : "–");
 const money = (m: Record<string, number>) =>
   Object.entries(m)
@@ -21,12 +28,13 @@ const money = (m: Record<string, number>) =>
     .join(" + ");
 
 /** What came in, what was sent and what came of it: counted from this workspace's own records, nothing estimated. */
-export default async function NumbersPage({ searchParams }: { searchParams: Promise<{ days?: string }> }) {
+export default async function NumbersPage({ searchParams }: { searchParams: Promise<{ days?: string; place?: string }> }) {
   const w = (await requireFreelance()).workspace;
   const words = MODES[w.mode];
   const at = baseOf(w.mode);
-  const asked = (await searchParams).days;
-  const { days, label } = PERIODS.find((p) => String(p.days) === asked) ?? PERIODS[0];
+  const prefs = getWorkPrefs();
+  const whom = pageNumbers(await searchParams, seekerOf(whoIsLooking()), prefs.highFit, (d) => workAttempts(Date.now(), d));
+  const { days, label } = whom;
   const n = workNumbers(days);
   const won = n.clients.byStage.won ?? 0;
   const fresh = n.ages.filter((a) => a.id === "1" || a.id === "3").reduce((sum, a) => sum + a.n, 0);
@@ -48,9 +56,7 @@ export default async function NumbersPage({ searchParams }: { searchParams: Prom
         </EmptyState>
       ) : (
         <>
-          <nav aria-label="How far back">
-            <Pills active={String(days)} items={PERIODS.map((p) => ({ key: String(p.days), label: p.label, href: p === PERIODS[0] ? `${at}/numbers` : `${at}/numbers?days=${p.days}` }))} />
-          </nav>
+          <NumbersFilter base={`${at}/numbers`} days={days} periods={PERIODS} place={whom.place} places={whom.places} />
           <section aria-label="In short" className="grid grid-cols-2 gap-3 lg:grid-cols-4">
             <Stat label="To look at now" value={say(n.look)} hint={`${say(fresh)} posted in the last 3 days`} href={`${at}/opportunities?age=all`} />
             <Stat label={`Sent, ${label}`} value={say(n.sent)} hint={`${words.pieces} that went out`} href={`${at}/outbox`} />
@@ -163,6 +169,22 @@ export default async function NumbersPage({ searchParams }: { searchParams: Prom
               </div>
             </Card>
           )}
+          <WhomFor
+            f={whom.found}
+            highFit={prefs.highFit}
+            label={label}
+            what="listings"
+            links={{ fit: `${at}/opportunities?can=yes&age=all`, high: `${at}/high-fit`, out: (code) => `${at}/opportunities?can=no&age=all&why=${code}` }}
+            preferences={`${at}/searches`}
+          />
+          <WhereFrom f={whom.found} sourceName={sourceName} />
+          <CameBack
+            r={whom.results}
+            months={whom.months}
+            label={label}
+            names={{ sent: `${words.Pieces} sent`, hint: `${words.Pieces} about a listing that went out during the last ${label}. The country filter above counts here too.`, talk: w.mode === "contractor" ? "Interviews and calls" : "Meetings", won: w.mode === "contractor" ? "Contracts won" : w.mode === "freelance" ? "Projects won" : "Contracts and projects won" }}
+          />
+          <WhatWorked kinds={whom.kinds} learned={learnedFrom(setting(LEARNED_KEY))} on={prefs.learn} preferences={`${at}/searches#fit`} sourceName={sourceName} />
           <p className="text-sm text-muted">
             Answers from a person are counted, automatic replies aren&apos;t. How the checks themselves are running is on the{" "}
             <Link href={`${at}/health`} className="font-medium text-brand-700 underline underline-offset-4">

@@ -27,6 +27,7 @@ const NAV: { href: string; label: string; short: string; icon: IconName; letter:
   { href: "/outbox", label: "Outbox", short: "Outbox", icon: "send" as const, letter: "o" },
   { href: "/replies", label: "Replies", short: "Replies", icon: "mail" as const, letter: "r" },
   { href: "/alerts", label: "Job alerts", short: "Alerts", icon: "bell" as const, letter: "a" },
+  { href: "/numbers", label: "Numbers", short: "Numbers", icon: "trend" as const, letter: "n" },
   { href: "/fit", label: "Best fit", short: "Best fit", icon: "sparkles" as const, letter: "b" },
   { href: "/daily", label: "Daily searches", short: "Daily", icon: "search" as const, letter: "y" },
   { href: "/preferences", label: "Preferences", short: "Preferences", icon: "sliders" as const, letter: "p" },

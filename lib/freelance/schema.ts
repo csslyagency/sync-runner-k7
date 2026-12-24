@@ -48,6 +48,9 @@ const ADDED: Record<string, Record<string, string>> = {
     places: "TEXT",
     // what this workspace's AI found where the rules couldn't tell (lib/relevance/ai-reading.ts)
     ai_reading: "TEXT",
+    // how it's open to you and which country it belongs to, in a word each, for counts
+    access: "TEXT",
+    from_country: "TEXT",
   },
   clients: { work: "TEXT", work_at: "TEXT" },
   // you said there's nothing to answer
@@ -254,6 +257,22 @@ const ARRIVALS = `CREATE TABLE IF NOT EXISTS arrivals (
   PRIMARY KEY (day, source)
 )`;
 
+/**
+ * …and what they were found to be as they arrived (your kind of work, open to you, a high fit), for the
+ * Numbers page. The country is the one a listing belongs to, "" when it names none.
+ */
+const ARRIVED_AS = `CREATE TABLE IF NOT EXISTS arrived_as (
+  day TEXT NOT NULL,
+  source TEXT NOT NULL,
+  can TEXT NOT NULL,
+  code TEXT NOT NULL,
+  access TEXT NOT NULL,
+  from_country TEXT NOT NULL,
+  high INTEGER NOT NULL,
+  n INTEGER NOT NULL,
+  PRIMARY KEY (day, source, can, code, access, from_country, high)
+)`;
+
 const INDEXES = `
 CREATE INDEX IF NOT EXISTS opportunities_link ON opportunities (link_key) WHERE link_key IS NOT NULL;
 CREATE INDEX IF NOT EXISTS opportunities_expires ON opportunities (expires_at) WHERE expires_at IS NOT NULL;
@@ -320,6 +339,7 @@ export function freelanceDb() {
       for (const [table, columns] of Object.entries(ADDED)) addColumns(c, table, columns, have(table));
       c.exec(INDEXES);
       c.exec(ARRIVALS);
+      c.exec(ARRIVED_AS);
       // from before anything was counted: the listings that are still here
       c.exec("INSERT OR IGNORE INTO arrivals (day, source, n) SELECT substr(first_seen_at, 1, 10), source, COUNT(*) FROM opportunities GROUP BY 1, 2");
       if (!setting("arrivals_since")) putSetting("arrivals_since", new Date().toISOString());

@@ -25,7 +25,7 @@ export const TRAITS = {
   years: "Years it asks for",
   industry: "Industry",
   skill: "Skills it names",
-  fit: "Its fit then",
+  fit: "Its fit at the time",
 } as const;
 export type Trait = keyof typeof TRAITS;
 export const TRAIT_IDS = Object.keys(TRAITS) as Trait[];
@@ -37,6 +37,10 @@ export interface Attempt {
   at: string;
   result: Result;
   traits: Traits;
+  /** how far it got beyond a good answer: a conversation, or an offer or a yes */
+  got?: "talk" | "won";
+  /** the one country it belongs to (lib/relevance/open.ts, homeOf); "" when not known */
+  from?: string;
 }
 
 export const MIN = 20;

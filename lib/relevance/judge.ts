@@ -5,7 +5,7 @@ import { JOB_MODES, JOB_TYPES } from "../wishes";
 import { suits, type Suits } from "./aim";
 import { INDUSTRIES } from "./industries";
 import { lessonFor, traitsOf } from "./learning";
-import { openFor, type Openness, type Tag } from "./open";
+import { accessOf, homeOf, openFor, type Access, type Openness, type Tag } from "./open";
 import type { Reading } from "./read";
 import { LEVELS } from "./read";
 import { levelRank, type Seeker } from "./seeker";
@@ -80,6 +80,9 @@ export interface Judged {
   /** which of their titles or projects it answers to */
   suits: Suits;
   open: Openness;
+  /** the same in one word, and the country it belongs to, for counts */
+  access: Access;
+  from: string;
   /** their skills it names */
   skills: string[];
 }
@@ -221,5 +224,5 @@ export function judge(c: Candidate, me: Seeker, extra: Extra = {}, at = Date.now
   if (lesson) parts.push({ id: "learned", of: 0, part: lesson.points, say: lesson.say });
   // another profession never ranks beside your own, however new it is or well it pays
   const score = s.can === "no" ? Math.min(20, plain) : total(parts);
-  return { verdict: no.length ? "out" : check.length ? "review" : "fit", why: (no.length ? no : check).map((x) => x.text), code: (no.length ? no : check)[0]?.code ?? null, score, parts, suits: s, open: o, skills };
+  return { verdict: no.length ? "out" : check.length ? "review" : "fit", why: (no.length ? no : check).map((x) => x.text), code: (no.length ? no : check)[0]?.code ?? null, score, parts, suits: s, open: o, access: accessOf(r.open, o, me.where), from: homeOf(c.hq ?? [], r.open), skills };
 }

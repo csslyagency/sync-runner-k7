@@ -1,5 +1,6 @@
 import { hoursApart } from "../places";
 import { judge, type Reason, type Said } from "../relevance/judge";
+import type { Access } from "../relevance/open";
 import { readPost } from "../relevance/read";
 import { workSeeker, type Seeker } from "../relevance/seeker";
 import type { PartScore } from "../relevance/weights";
@@ -34,6 +35,9 @@ export interface Match {
   parts: PartScore[];
   /** what kind of reason the first of `canWhy` is */
   code: Reason | null;
+  /** how it's open to you and which country it belongs to, in a word each */
+  access: Access;
+  from: string;
 }
 
 const round = (n: number) => (n >= 100 ? Math.round(n) : Math.round(n * 10) / 10);
@@ -150,7 +154,7 @@ export function matchOne(f: Listed, cls: OpportunityClass, facts: Facts, me: Me,
   // ---- how much is there to judge by?
   const told = [f.text.length > 400, f.tags.length > 0 || missing.length > 0, facts.mode !== null || facts.only.length > 0, facts.pay !== null, cls !== "uncertain"].filter(Boolean).length;
   const sure = !known ? "low" : told >= 4 ? "high" : told >= 2 ? "medium" : "low";
-  return { can: d.verdict === "out" ? "no" : d.verdict === "review" ? "check" : "yes", canWhy: d.why, score: known ? d.score : null, why, missing: missing.slice(0, 8), sure, parts: d.parts, code: d.code };
+  return { can: d.verdict === "out" ? "no" : d.verdict === "review" ? "check" : "yes", canWhy: d.why, score: known ? d.score : null, why, missing: missing.slice(0, 8), sure, parts: d.parts, code: d.code, access: d.access, from: d.from };
 }
 /** It asks to be written to; which address, and whether it's for that, is lib/freelance/channel.ts's to say. */
 const applyByEmail = /\b(?:e-?mail|send|apply|contact|write|reach)\b[^\n]{0,80}@|@[^\s]+\b[^\n]{0,60}\b(?:apply|cv|resume|portfolio)/i;

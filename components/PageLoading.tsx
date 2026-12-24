@@ -39,7 +39,7 @@ import WorkSources from "@/app/(app)/f/sources/outline";
 
 const PAGES: Record<string, ComponentType> = {
   "/": Matches, "/account": Account, "/admin": Admin, "/alerts": Alerts, "/companies": Companies, "/daily": Daily, "/dashboard": Dashboard, "/fit": Fit, "/guides": Guides, "/health": Health, "/high-fit": HighFit,
-  "/jobs": Jobs, "/outbox": Outbox, "/preferences": Preferences, "/profile": Profile, "/replies": Replies, "/settings": Settings, "/sources": Sources, "/startups": Startups, "/welcome": Welcome,
+  "/jobs": Jobs, "/numbers": WorkNumbers, "/outbox": Outbox, "/preferences": Preferences, "/profile": Profile, "/replies": Replies, "/settings": Settings, "/sources": Sources, "/startups": Startups, "/welcome": Welcome,
 };
 
 /** Contractor and Freelance (/c and /f): the same pages, so the same outlines. */

@@ -31,7 +31,7 @@ const FINGERPRINTED = Object.keys(VOLATILE);
  * nothing else of a row changed, only these are sent, many rows to a statement: a new version of the
  * rules touches every job, and sending each one's whole text again would take minutes a database.
  */
-const WORKED_OUT: Record<string, string[]> = { jobs: ["reading", "reading_v", "rule_score", "rule_reasons", "verdict", "verdict_why", "verdict_code", "fit_parts"], companies: ["best_score"], people: [] };
+const WORKED_OUT: Record<string, string[]> = { jobs: ["reading", "reading_v", "rule_score", "rule_reasons", "verdict", "verdict_why", "verdict_code", "fit_parts", "access", "from_country"], companies: ["best_score"], people: [] };
 
 function fingerprint(table: string, cols: string[], row: Row, without: string[] = []): string {
   const skip = [...(VOLATILE[table] ?? []), ...without];

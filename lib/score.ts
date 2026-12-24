@@ -17,7 +17,7 @@ import type { CompanyRow, JobRow } from "./types";
  */
 
 /** What comparing writes down. */
-const KEPT = ["rule_score", "rule_reasons", "verdict", "verdict_why", "verdict_code", "fit_parts"] as const;
+const KEPT = ["rule_score", "rule_reasons", "verdict", "verdict_why", "verdict_code", "fit_parts", "access", "from_country"] as const;
 
 interface Compared extends JobLike {
   id: number;
@@ -30,6 +30,8 @@ interface Compared extends JobLike {
   verdict_why: string | null;
   verdict_code: string | null;
   fit_parts: string | null;
+  access: string | null;
+  from_country: string | null;
   company_name: string;
   company_country: string | null;
   company_place: string | null;
@@ -66,7 +68,7 @@ export function rescoreAll(at = Date.now(), only?: number[]): Rescored {
   const me = whoLooks(new Date(at));
   const jobs = conn
     .prepare(
-      `SELECT j.id, j.company_id, j.title, j.location, j.source, j.salary, j.posted_at, j.contact_emails, j.apply_url, j.url, j.reading, j.ai_reading, j.rule_score, j.rule_reasons, j.verdict, j.verdict_why, j.verdict_code, j.fit_parts,
+      `SELECT j.id, j.company_id, j.title, j.location, j.source, j.salary, j.posted_at, j.contact_emails, j.apply_url, j.url, j.reading, j.ai_reading, j.rule_score, j.rule_reasons, j.verdict, j.verdict_why, j.verdict_code, j.fit_parts, j.access, j.from_country,
               c.name AS company_name, c.country AS company_country, c.location AS company_place,
               (SELECT COUNT(*) FROM jobs b WHERE b.company_id = j.company_id AND b.source IN ('himalayas','remoteok','remotive','wwr')) AS board_roles
        FROM jobs j JOIN companies c ON c.id = j.company_id WHERE j.closed_at IS NULL ${some}`,
@@ -93,7 +95,7 @@ export function rescoreAll(at = Date.now(), only?: number[]): Rescored {
     const reading = withAi(read, aiReadingOf(j.ai_reading));
     const d = judgeJob(j, reading, me, { companyName: j.company_name, companyCountry: j.company_country, companyPlace: j.company_place, boardRoles: j.board_roles, reachable: reach.get(j.company_id)?.reachable, text: texts.get(j.id) }, at);
     sorted[d.verdict]++;
-    const next = { rule_score: keptScore(d), rule_reasons: JSON.stringify(reasonLines(d)), verdict: d.verdict, verdict_why: JSON.stringify(d.why), verdict_code: d.code, fit_parts: packParts(d.parts) };
+    const next = { rule_score: keptScore(d), rule_reasons: JSON.stringify(reasonLines(d)), verdict: d.verdict, verdict_why: JSON.stringify(d.why), verdict_code: d.code, fit_parts: packParts(d.parts), access: d.access, from_country: d.from };
     if (KEPT.every((k) => next[k] === j[k])) continue;
     changed.push({ id: j.id, ...next });
   }

@@ -110,6 +110,8 @@ interface Row {
   why_code: string | null;
   places: string | null;
   ai_reading?: string | null;
+  access?: string | null;
+  from_country?: string | null;
 }
 
 const fromRow = (r: Row): Opportunity => ({
@@ -207,10 +209,33 @@ const FIND = `SELECT ${KNOWN} FROM json_each(?) AS k CROSS JOIN opportunities AS
 UNION ALL SELECT ${KNOWN} FROM json_each(?) AS k CROSS JOIN opportunities AS o WHERE o.fingerprint = k.value
 UNION ALL SELECT ${KNOWN} FROM json_each(?) AS k CROSS JOIN opportunities AS o WHERE o.link_key = k.value`;
 
-const FIELDS = ["source", "external_id", "url", "apply_url", "title", "client", "description", "posted_at", "expires_at", "employment", "tags", "location", "budget", "class", "confidence", "reason", "flags", "score", "score_why", "facts", "can", "can_why", "missing", "sure", "fit_parts", "why_code", "places", "fingerprint", "link_key", "content_hash", "also_on"] as const;
+const FIELDS = ["source", "external_id", "url", "apply_url", "title", "client", "description", "posted_at", "expires_at", "employment", "tags", "location", "budget", "class", "confidence", "reason", "flags", "score", "score_why", "facts", "can", "can_why", "missing", "sure", "fit_parts", "why_code", "access", "from_country", "places", "fingerprint", "link_key", "content_hash", "also_on"] as const;
 const ADD = `INSERT INTO opportunities (${FIELDS.join(", ")}, first_seen_at, updated_at)
 SELECT ${FIELDS.map((f) => `v->>'${f}'`).join(", ")}, ?, ? FROM (SELECT value AS v FROM json_each(?)) WHERE true
 ON CONFLICT (source, external_id) DO NOTHING`;
+
+/** What a listing was found to be when it came in, counted for the Numbers page (the arrived_as table). */
+interface Arrived {
+  source: string;
+  can: string | null;
+  why_code: string | null;
+  access: string | null;
+  from_country: string | null;
+  score: number | null;
+}
+function tallyAs(c: ReturnType<typeof conn>, day: string, rows: Arrived[]): void {
+  const high = getWorkPrefs().highFit;
+  const by = new Map<string, number>();
+  for (const r of rows) {
+    const k = JSON.stringify([r.source, r.can ?? "", r.why_code ?? "", r.access ?? "", r.from_country ?? "", r.can === "yes" && (r.score ?? 0) >= high ? 1 : 0]);
+    by.set(k, (by.get(k) ?? 0) + 1);
+  }
+  for (const part of jsonChunks([...by].map(([k, n]) => [...(JSON.parse(k) as unknown[]), n])))
+    c.prepare(
+      `INSERT INTO arrived_as (day, source, can, code, access, from_country, high, n) SELECT ?, v->>0, v->>1, v->>2, v->>3, v->>4, v->>5, v->>6 FROM (SELECT value AS v FROM json_each(?)) WHERE true
+       ON CONFLICT (day, source, can, code, access, from_country, high) DO UPDATE SET n = arrived_as.n + excluded.n`,
+    ).run(day, part);
+}
 
 /** Adds to what a source brought that day (the arrivals table): [source, how many][] as JSON. */
 const TALLY = `INSERT INTO arrivals (day, source, n) SELECT ?, v->>0, v->>1 FROM (SELECT value AS v FROM json_each(?)) WHERE true
@@ -262,7 +287,7 @@ const PREFS_KEY = "opportunity_prefs";
 /** The columns that say whether a listing is for you and how well it suits you. */
 function judged(f: Parameters<typeof matchOne>[0], cls: OpportunityClass, facts: Facts, me: Me, at = Date.now()) {
   const m = matchOne(f, cls, facts, me, at);
-  return { fit_parts: packParts(m.parts), why_code: m.code, score: m.score, score_why: JSON.stringify(m.why), facts: JSON.stringify(keptFacts(facts, me)), can: m.can, can_why: JSON.stringify(m.canWhy), missing: JSON.stringify(m.missing), sure: m.sure };
+  return { fit_parts: packParts(m.parts), why_code: m.code, access: m.access, from_country: m.from, score: m.score, score_why: JSON.stringify(m.why), facts: JSON.stringify(keptFacts(facts, me)), can: m.can, can_why: JSON.stringify(m.canWhy), missing: JSON.stringify(m.missing), sure: m.sure };
 }
 
 /** What a row says of its listing: everything but where it came from and its dates. */
@@ -298,6 +323,14 @@ export function byPresentRules(at = Date.now()): void {
   conn();
   if (setting("match_rules") === RULES) return;
   rescoreOpportunities({ kinds: true, at });
+  if (!setting("arrived_as_since")) {
+    // from before what they were found to be was counted: the ones still here, by the day they came
+    const c = conn();
+    const days = new Map<string, Arrived[]>();
+    for (const r of c.prepare("SELECT substr(first_seen_at, 1, 10) AS on_day, source, can, why_code, access, from_country, score FROM opportunities").all() as (Arrived & { on_day: string })[]) days.set(r.on_day, [...(days.get(r.on_day) ?? []), r]);
+    for (const [day, rows] of days) tallyAs(c, day, rows);
+    putWorkSetting("arrived_as_since", new Date(at).toISOString());
+  }
   putWorkSetting("match_rules", RULES);
 }
 /** Which rules this version compares by: planned proposals from before them are looked at again (lib/freelance/outbox.ts). */
@@ -405,6 +438,8 @@ export function takePrepared(items: Prepared[], { at = Date.now(), closed = [] }
     const counts = new Map<string, number>();
     for (const x of sources) counts.set(x, (counts.get(x) ?? 0) + 1);
     c.prepare(TALLY).run(now.slice(0, 10), JSON.stringify([...counts]));
+    const rows = t.added === add.length ? add.map(({ row }) => row as unknown as Arrived) : (c.prepare("SELECT source, can, why_code, access, from_country, score FROM opportunities WHERE first_seen_at = ?").all(now) as Arrived[]);
+    tallyAs(c, now.slice(0, 10), rows);
   }
   t.unchanged += add.length - t.added;
   for (const part of jsonChunks(rewrite)) c.prepare(REWRITE).run(now, part);
@@ -437,7 +472,10 @@ export function addListing(found: Omit<Found, "source" | "externalId">, kind: Op
   }
   const said = kind ?? (FREELANCE_CLASSES.includes(p.cls) ? null : "uncertain");
   const row = { source: BY_HAND, external_id: p.f.externalId, posted_at: p.f.postedAt, expires_at: null, also_on: "[]", ...listed(p, whoIsLooking(), said) };
-  if (c.prepare(ADD).run(t, t, JSON.stringify([row])).changes) c.prepare(TALLY).run(t.slice(0, 10), JSON.stringify([[BY_HAND, 1]]));
+  if (c.prepare(ADD).run(t, t, JSON.stringify([row])).changes) {
+    c.prepare(TALLY).run(t.slice(0, 10), JSON.stringify([[BY_HAND, 1]]));
+    tallyAs(c, t.slice(0, 10), [row as unknown as Arrived]);
+  }
   const { id } = c.prepare("SELECT id FROM opportunities WHERE source = ? AND external_id = ?").get(BY_HAND, p.f.externalId) as { id: number };
   c.prepare("UPDATE opportunities SET status = 'saved', kind_set = ?, kind_set_at = ?, updated_at = ? WHERE id = ?").run(said, said ? t : null, t, id);
   return { id, already: false };
@@ -457,9 +495,9 @@ export function rescoreOpportunities({ kinds = false, at = Date.now(), only }: {
   const me = whoIsLooking();
   const past = new Date(at - 1).toISOString();
   const rows = c
-    .prepare("SELECT id, source, url, apply_url, title, description, employment, tags, location, budget, posted_at, expires_at, class, confidence, reason, flags, status, kind_set, client, score, score_why, facts, can, can_why, missing, sure, fit_parts, why_code, places, ai_reading FROM opportunities WHERE status <> 'dismissed'" + (only ? " AND id IN (SELECT value FROM json_each(?))" : ""))
+    .prepare("SELECT id, source, url, apply_url, title, description, employment, tags, location, budget, posted_at, expires_at, class, confidence, reason, flags, status, kind_set, client, score, score_why, facts, can, can_why, missing, sure, fit_parts, why_code, access, from_country, places, ai_reading FROM opportunities WHERE status <> 'dismissed'" + (only ? " AND id IN (SELECT value FROM json_each(?))" : ""))
     .all(...(only ? [JSON.stringify(only)] : [])) as Row[];
-  const SAME = ["posted_at", "expires_at", "class", "confidence", "reason", "flags", "score", "score_why", "facts", "can", "can_why", "missing", "sure", "fit_parts", "why_code"] as const;
+  const SAME = ["posted_at", "expires_at", "class", "confidence", "reason", "flags", "score", "score_why", "facts", "can", "can_why", "missing", "sure", "fit_parts", "why_code", "access", "from_country"] as const;
   const changed = rows.flatMap((r) => {
     const f = { title: r.title, client: r.client, text: r.description, tags: parseJson<string[]>(r.tags, []), employment: r.employment, source: r.source, location: r.location, places: parseJson<string[] | undefined>(r.places, undefined), budget: parseJson<Budget | null>(r.budget, null), postedAt: r.posted_at, url: r.url, applyUrl: r.apply_url };
     const again = kinds && r.status === "new";
@@ -590,7 +628,7 @@ export function setOpportunityKind(id: number, kind: OpportunityClass | null): v
   const o = getOpportunity(id);
   if (!o) return;
   const j = judged({ title: o.title, client: o.client, text: o.description, tags: o.tags, postedAt: o.postedAt, applyUrl: o.applyUrl, url: o.url }, o.cls, o.facts ?? factsOf({ title: o.title, client: o.client, employment: o.employment, tags: o.tags, text: o.description, location: o.location, budget: o.budget, postedAt: o.postedAt }), whoIsLooking());
-  c.prepare("UPDATE opportunities SET score = ?, score_why = ?, facts = ?, can = ?, can_why = ?, missing = ?, sure = ?, fit_parts = ?, why_code = ? WHERE id = ?").run(j.score, j.score_why, j.facts, j.can, j.can_why, j.missing, j.sure, j.fit_parts, j.why_code, id);
+  c.prepare("UPDATE opportunities SET score = ?, score_why = ?, facts = ?, can = ?, can_why = ?, missing = ?, sure = ?, fit_parts = ?, why_code = ?, access = ?, from_country = ? WHERE id = ?").run(j.score, j.score_why, j.facts, j.can, j.can_why, j.missing, j.sure, j.fit_parts, j.why_code, j.access, j.from_country, id);
 }
 
 // ---------------------------------------------------------------- the Numbers page

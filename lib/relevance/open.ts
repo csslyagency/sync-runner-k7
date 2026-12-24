@@ -434,6 +434,28 @@ export interface Openness {
 const list = (xs: Country[]): string => (xs.length > 3 ? `${xs.slice(0, 3).map(countryName).join(", ")} and ${xs.length - 3} more` : xs.map(countryName).join(" or "));
 
 /** May this person take it? "No" only when the post says so; what it leaves open is for them to check. */
+/** How a listing is open to somebody, in one word, for counts: it says so for everybody, for their country, at an office there, with a move; it doesn't say; or it isn't. */
+export const ACCESS = {
+  world: "Open to people anywhere",
+  country: "Open to your country by name",
+  office: "At an office in your country",
+  move: "Abroad, with a move",
+  unsaid: "Doesn't say who may apply",
+  no: "Not open to you",
+} as const;
+export type Access = keyof typeof ACCESS;
+export const isAccess = (x: unknown): x is Access => typeof x === "string" && Object.hasOwn(ACCESS, x);
+export function accessOf(o: OpenTo, op: Openness, me: Where): Access {
+  if (op.can === "no") return "no";
+  const mine = o.only.some((c) => me.home.includes(c) || me.allowed.includes(c));
+  if (op.can === "check" && op.code !== "permit" && !mine) return o.only.length ? "move" : "unsaid";
+  if (o.anywhere) return "world";
+  if (mine) return o.mode === "onsite" || o.mode === "hybrid" ? "office" : "country";
+  return o.only.length ? "move" : "unsaid";
+}
+/** The one country a listing or its company belongs to, for counts by country: the company's, else the only one it names; "" when neither is known. */
+export const homeOf = (hq: Country[], o: Pick<OpenTo, "only">): string => (hq.length === 1 ? hq[0] : !hq.length && o.only.length === 1 ? o.only[0] : "");
+
 export function openFor(o: OpenTo, me: Where): Openness {
   const got = byPlace(o, me);
   const r: Openness = { ...got, code: got.code ?? (got.can === "check" ? "unsaid" : "place") };

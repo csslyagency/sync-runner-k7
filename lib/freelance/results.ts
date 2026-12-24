@@ -1,5 +1,6 @@
 import { parseJson } from "../db";
 import { LEARN_EVERY, LEARNED_KEY, learnedFrom, learnFrom, traitsOf, type Attempt, type Result } from "../relevance/learning";
+import { homeOf } from "../relevance/open";
 import { readPost } from "../relevance/read";
 import { setting } from "../settings";
 import { seekerOf } from "./match";
@@ -49,7 +50,8 @@ export function workAttempts(at = Date.now(), days = 365): Attempt[] {
     const good = kinds.some((k) => GOOD.has(k)) || ["meeting", "negotiation", "won"].includes(r.stage ?? "");
     const result: Result = good ? "good" : kinds.length || r.stage === "replied" || r.stage === "lost" ? "answered" : at - went < WAIT_DAYS * DAY ? "waiting" : "none";
     const reading = readPost({ title: r.title, text: r.description, location: r.location, places: parseJson<string[] | undefined>(r.places, undefined), client: r.client, employment: r.employment, tags: parseJson<string[]>(r.tags, []) });
-    return [{ at: new Date(went).toISOString(), result, traits: traitsOf({ source: r.source, reading, hq: [], postedAt: r.posted_at, channel: r.channel === "email" ? "direct" : "link", maxYears: me.maxYears, home: me.where.home, score: r.score }, went) }];
+    const got = r.stage === "won" ? "won" : kinds.includes("meeting") || kinds.includes("negotiation") || r.stage === "meeting" || r.stage === "negotiation" ? "talk" : null;
+    return [{ at: new Date(went).toISOString(), result, ...(got ? { got } : {}), from: homeOf([], reading.open), traits: traitsOf({ source: r.source, reading, hq: [], postedAt: r.posted_at, channel: r.channel === "email" ? "direct" : "link", maxYears: me.maxYears, home: me.where.home, score: r.score }, went) }];
   });
 }
 
