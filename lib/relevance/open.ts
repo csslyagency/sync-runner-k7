@@ -41,6 +41,8 @@ export interface OpenTo {
   /** a town it names beside "remote", which says where the office is and not where you may be */
   town: string;
   townIn: Country[];
+  /** countries its location names while the text says otherwise, and what the text says: to ask about, not to go by */
+  doubt: { in: Country[]; say: string } | null;
   /** an office job that says some may do it from home, in its own words */
   homeToo: string;
   /** a right to work, a citizenship or a clearance it asks for, as it says it */
@@ -112,6 +114,8 @@ const AT_OFFICE: RegExp[] = [
 ];
 /** "This opportunity is Hybrid": the role itself, whatever its board ticked. */
 const ROLE_AT_OFFICE = /\b(?:this|the) (?:role|position|opportunity|job) (?:is|will be) (?:a |an )?(?:fully |primarily |mostly )?(?:hybrid|on-?site|in[- ](?:office|person))\b(?![^.\n]{0,40}\bremote\b)/i;
+/** "The role is based in office in Riyadh", under a location in India. */
+const ROLE_BASED = /\b(?:[Tt]he|[Tt]his) (?:role|position|job) is based (?:in|at|out of|from) (?:(?:the |our )?offices? in )?(\p{Lu}[^.;:|\n!?()]{1,50})/u;
 /** "This is a remote role. We hire globally": beats the country its board files it under. */
 const WORLD_ROLE = /\b(?:this (?:is a|role is|position is|job is)|fully|100%) (?:fully |100% )?remote(?: (?:role|position|job|opportunity))?[.,;:]?\s+(?:and |where |so )?(?:we )?(?:\w+ ){0,2}?(?:hire|hiring|recruit\w*|employ) (?:\w+ ){0,2}?(?:globally|worldwide|from anywhere|in any country|all over the world)\b/i;
 /** A line ColdDoor's own readers write when a source lists many countries (lib/ingest/boards.ts). */
@@ -376,12 +380,15 @@ export function openOf(p: OpenPost): OpenTo {
     if (!own.named.length) own.named = listed;
   }
   const given = known(own) && !own.anywhere;
+  let doubt: OpenTo["doubt"] = null;
   /** the countries its location names one by one, not as part of a region */
   const byName = new Set(own.named.flatMap((n) => { const { countries } = placesIn(n); return countries.length === 1 ? countries : []; }));
   const sentence = (places: Places, quote: string, must: boolean, general = false) => {
     if (!given) return void limit(places, quote, 3);
     // a general list of where an employer hires doesn't take back a country this very listing names
     const both = own.countries.filter((c) => places.countries.includes(c) || (general && byName.has(c)));
+    const named = general ? both.filter((c) => !places.countries.includes(c)) : [];
+    if (named.length) doubt = { in: named, say: "the countries it says it hires in leave it out" };
     if (must && both.length && both.length < own.countries.length) limit({ ...places, countries: both }, quote, 3);
   };
   for (const [i, re] of LIMITS.entries()) {
@@ -398,6 +405,9 @@ export function openOf(p: OpenPost): OpenTo {
       if (limits.length) break;
     }
   // its location, and the line with the headquarters, were read on their own
+  const seated = given ? ROLE_BASED.exec(text.slice(0, 9000)) : null;
+  const seatIn = seated ? placesSaid(seated[1]) : null;
+  if (seatIn && known(seatIn) && !seatIn.countries.some((c) => own.countries.includes(c))) doubt = { in: own.countries, say: `the text says the role is in ${seatIn.named[0]}` };
   const said1 = `${p.title}\n${hq ? text.replace(/^\s*Headquarters?:[^\n]*/, (l) => l.slice(l.indexOf(hq.said.slice(0, 12)) + hq.said.length)) : text}`.slice(0, 9000);
   for (const re of SHORT) {
     const m = re.exec(said1);
@@ -469,7 +479,7 @@ export function openOf(p: OpenPost): OpenTo {
   if (!anywhere && !only.length && !(permit && permitAt.length)) tag("unknown", mode === "remote" ? "Remote" : "");
   if (!said.unknown) delete said.unknown;
 
-  return { mode, anywhere, only, onlySaid, town: anywhere || only.length ? "" : words(at.town, 60), townIn: anywhere || only.length ? [] : at.townIn, homeToo, permit, permitIn: permitAt, citizens, visa: v?.help ?? null, moving: Boolean(moving), zone: zone && { from: zone.from, to: zone.to, overlap: zone.overlap, name: zone.name }, who, tags: [...tags], said };
+  return { mode, anywhere, only, onlySaid, town: anywhere || only.length ? "" : words(at.town, 60), townIn: anywhere || only.length ? [] : at.townIn, doubt: anywhere ? null : doubt, homeToo, permit, permitIn: permitAt, citizens, visa: v?.help ?? null, moving: Boolean(moving), zone: zone && { from: zone.from, to: zone.to, overlap: zone.overlap, name: zone.name }, who, tags: [...tags], said };
 }
 
 // ---------------------------------------------------------------- …and for one person
@@ -525,6 +535,9 @@ export const homeOf = (hq: Country[], o: Pick<OpenTo, "only">): string => (hq.le
 export function openFor(o: OpenTo, me: Where): Openness {
   const got = byPlace(o, me);
   const r: Openness = { ...got, code: got.code ?? (got.can === "check" ? "unsaid" : "place") };
+  const mine = [...me.home, ...me.allowed];
+  if (r.can === "yes" && o.doubt?.in.some((c) => mine.includes(c)) && !o.only.some((c) => mine.includes(c) && !o.doubt!.in.includes(c)))
+    return { can: "check", why: [`It's listed for ${countryName(o.doubt.in.find((c) => mine.includes(c))!)}, but ${o.doubt.say}: ask before you apply.`], good: [], part: 0.3, code: "unsaid" };
   // open where you are, and it asks for a clearance without saying whose
   if (r.can === "yes" && o.permit && !o.permitIn.length && /clear|nv1|trust|secret|baseline/i.test(o.permit)) return { can: "check", why: [`It asks for a clearance (“${o.permit}”).`], good: r.good, part: 0.3, code: "permit" };
   return r;

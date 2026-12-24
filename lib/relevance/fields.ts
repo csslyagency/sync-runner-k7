@@ -129,7 +129,8 @@ const SAID: [Field, RegExp][] = [
   ["sales", any("business develop\\w*|sales (?:development|engineer\\w*|architect\\w*)|pre-?sales(?: \\w+){0,2}|value engineer\\w*|(?:solutions?|presales) consult\\w*|(?:strategic )?partnerships?|corporate partnerships?")],
   ["finance", any("corporate development|real estate develop\\w*|property develop\\w*|land develop\\w*|revenue account\\w*|(?:financial|fund|cost|project) account\\w*|quantity surveyors?")],
   ["people", any("(?:people|talent|organi[sz]ational|leadership|workforce) (?:development|operations|partners?|acquisition|management)|technical (?:recruiters?|sourcers?)|interview engineers?|(?:technical |engineering )?interviewers?")],
-  ["marketing", any("growth hack\\w*")],
+  ["marketing", any("growth hack\\w*|(?:technical )?seo (?:engineers?|developers?)")],
+  ["support", any("customer (?:success|support|care|experience)(?: \\w+)? (?:engineers?|architects?)")],
   ["media", any("(?:audio|sound|recording|mixing|mastering|broadcast|lighting) (?:engineers?|engineering)")],
   ["it", any("data cent(?:er|re)s?(?: \\w+){0,3}")],
   ["admin", any("data[- ]entry(?: \\w+)?|virtual assistants?|(?:executive|personal|administrative|office|admin|legal|medical|merchandising) assistants?|receptionists?|secretar(?:y|ies)|office managers?|clerks?|typists?")],
@@ -156,7 +157,7 @@ const SAID: [Field, RegExp][] = [
 ];
 
 /** How many of SAID, from the top, have a builder's word in them without being builders. */
-const NOT_BUILDERS = 9;
+const NOT_BUILDERS = 10;
 /** The last word is somebody ("recruiter", "manager"), not a subject ("trading", "payroll"). */
 const SOMEBODY = /(?:er|or|ist|ant|ian|ee|ive|ent|ess|yst|ead|head|rep|bdr|sdr|nurse|clerk|fellow|expert|counsel|tutor|advocate|assistant)s?$/i;
 
@@ -171,9 +172,9 @@ const SOFTWARE_SURE = any(
 
 /** Corners of software work, the telling ones first. A title can have more than one. */
 const IN_AREA: [Area, RegExp][] = [
-  ["enterprise", any("salesforce|sfdc|apex|sap|abap|servicenow|dynamics(?: 365)?|oracle(?: \\w+){0,3}|workday|netsuite|power (?:apps|platform|automate)|sharepoint|odoo|erp|mainframe|cobol|pega|guidewire|duck creek|outsystems|mulesoft|boomi|tibco|informatica|peoplesoft|successfactors|lifeasia|life ?/? ?400|rpa|uipath|blue prism|automation anywhere|as/?400|iam|sailpoint|optimizely|appian|google workspace")],
+  ["enterprise", any("salesforce|sfdc|sfcc|commerce cloud|apex|sap|abap|hana|fiori|amazon connect|genesys|hubspot|quickbase|zoho|servicenow|dynamics(?: 365)?|oracle(?: \\w+){0,3}|workday|netsuite|power (?:apps|platform|automate)|sharepoint|odoo|erp|mainframe|cobol|pega|guidewire|duck creek|outsystems|mulesoft|boomi|tibco|informatica|peoplesoft|successfactors|lifeasia|life ?/? ?400|rpa|uipath|blue prism|automation anywhere|as/?400|iam|sailpoint|optimizely|appian|google workspace")],
   ["web", any("wordpress|shopify|webflow|magento|adobe commerce|woo ?commerce|squarespace|wix|drupal|cms|web ?sites?|landing pages?|online (?:shop|store)s?|e-?commerce")],
-  ["blockchain", any("blockchain|solidity|web3|smart contracts?|crypto|defi|nft|ethereum|solana")],
+  ["blockchain", any("blockchain|solidity|web3|validators?|smart contracts?|crypto|defi|nft|ethereum|solana")],
   ["game", any("games?|gameplay|unity|unreal|godot|ar/vr|xr")],
   ["embedded", any("embedded|firmware|fpga|robotics?|iot|device drivers?|plc|drones?|autonomous vehicles?|ros")],
   ["mobile", any("mobile|ios|android|flutter|react[- ]native|swift|swiftui|jetpack compose|iphone")],
@@ -191,6 +192,10 @@ const IN_AREA: [Area, RegExp][] = [
 ];
 /** Corners that say what kind of developer it is even beside a wider word ("React Native full stack" is still mobile work). */
 const NARROW = new Set<Area>(["enterprise", "web", "blockchain", "game", "embedded", "mobile", "qa", "security", "data_eng", "devops", "lead"]);
+/** Theirs whatever it's written in: "SAP backend developer", "JavaScript game developer". */
+const OWN_TRADE = new Set<Area>(["enterprise", "qa", "game", "embedded", "security"]);
+/** …unless what comes right before the trade says otherwise: "Game backend engineer". Business systems and testing stay what they are. */
+const BUILDS_FOR = /\b(?:full[- ]?stack|front[- ]?end|back[- ]?end|web) (?:software )?(?:engineers?|developers?|programmers?)\b/i;
 /** …and the ones that are a specialty of their own whatever they're used for. */
 const APART_BY_NAME = new Set<Area>(["enterprise", "embedded", "game", "mobile", "qa", "security", "data_eng", "devops"]);
 
@@ -227,6 +232,7 @@ const tidy = (s: string): string =>
     .replace(/^\s*(?:#\d+|[A-Z]{2,8}\d{2,})\s*[-:]\s*/, " ")
     .replace(/\[[^\]]{1,20}\]/g, " ")
     .replace(/\bdev ?op'?s\b/gi, "DevOps")
+    .replace(/\bresearch (?:&|and) development\b|\bR ?& ?D\b/gi, "RnD")
     // "Coordinator, School of Programming": whose it is, not what it is
     .replace(/(\S\s*[-,|·]\s*)(?:school|college|faculty|department|dept\.?|institute|academy|cent(?:er|re)) of (?:[a-z]+ ?(?:&|and)? ?){1,3}/gi, "$1 ")
     .replace(/\s+/g, " ")
@@ -256,6 +262,8 @@ function phrase(raw: string, around: string): { role: Role; sure: number } | nul
     // "Android developer - AI finance agent", "Platform security engineer": a corner its own name says isn't widened by what it works on
     if (mine.some((a) => APART_BY_NAME.has(a))) {
       mine = mine.filter((a) => a !== "platform" && (a !== "ai" || AI_ENGINEER.test(p)));
+      const own = mine.filter((a) => OWN_TRADE.has(a));
+      if (own.length && (own.some((a) => a === "enterprise" || a === "qa") || !BUILDS_FOR.test(p))) mine = mine.filter((a) => NARROW.has(a) || a === "ai");
       for (const a of areas(around)) if (!mine.includes(a) && NARROW.has(a)) mine.push(a);
       return { role: { field: "software", areas: mine }, sure };
     }
@@ -271,6 +279,8 @@ function phrase(raw: string, around: string): { role: Role; sure: number } | nul
     // "Sales engineer", "Curriculum developer", "Medical coder"; "Support engineer" looks after customers
     if (said && at < NOT_BUILDERS) return { role: { field: said[0], areas: [] }, sure: 0.9 };
     if (/\bsupport engineers?\b/i.test(p)) return { role: { field: "support", areas: [] }, sure: 0.85 };
+    // "Software engineer - Production support": it keeps what's there running
+    if (/\b(?:production|application|app) support\b/i.test(`${p} ${around}`)) return { role: { field: "it", areas: [] }, sure: 0.85 };
     // "Engineering recruiter", "Software sales manager": the last word says who somebody is. "Finance developer" builds.
     const who = SAID.slice(NOT_BUILDERS).map(([f, re]) => ({ f, m: [...p.matchAll(new RegExp(re, "gi"))].at(-1) })).find(({ m }) => m && m.index > last.index && SOMEBODY.test(m[0]));
     if (who && !/^engineering (?:managers?|leads?|leaders?|directors?|heads?)/i.test(p.slice(last.index))) return { role: { field: who.f, areas: [] }, sure: 0.9 };
@@ -285,7 +295,7 @@ function phrase(raw: string, around: string): { role: Role; sure: number } | nul
   // "AI research scientist", "Cloud specialist", "Shopify expert": a corner of software work, by its name
   const mine = areas(p);
   if (/\b(?:scientists?|researchers?)\b/i.test(p)) return mine.length ? { role: { field: "software", areas: mine }, sure: 0.7 } : { role: { field: "science", areas: [] }, sure: 0.6 };
-  if (/\b(?:experts?|specialists?|consultants?|leads?|leaders?|heads?|managers?|directors?|analysts?|advisors?|smes?|architects?|professionals?|freelancers?|people|person|wizards?|gurus?|officers?|administrators?|partners?|owners?|associates?)\b/i.test(p)) {
+  if (/\b(?:experts?|specialists?|consultants?|leads?|leaders?|heads?|managers?|directors?|analysts?|advisors?|smes?|architects?|professionals?|freelancers?|people|person|wizards?|gurus?|administrators?)\b/i.test(p)) {
     if (TOUCHABLE.test(p) || /\bengineering\b/i.test(p)) return { role: { field: "engineering", areas: [] }, sure: 0.6 };
     if (mine.length) return { role: { field: "software", areas: mine }, sure: 0.7 };
   }

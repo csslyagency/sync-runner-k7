@@ -128,6 +128,15 @@ test("a role's own name decides its corner, not what it works on, who teaches it
     ["Agentic QA Engineer", "qa"],
     ["AI Security Engineer", "security"],
     ["Security AI Engineer", "security+ai"],
+    ["SAP CAP Backend Developer - BTP - Freelancer", "enterprise"],
+    ["Salesforce Full Stack Developer", "enterprise"],
+    ["Lead 2D JavaScript Game Developer", "game"],
+    ["Game Backend Engineer", "game+backend"],
+    ["Full Stack Engineer, Security Products", "fullstack+security"],
+    ["Research & Development Engineer - QA", "qa"],
+    ["Software Engineer - Production Support", "it"],
+    ["Customer Success Solution Engineer", "support"],
+    ["Technical SEO Engineer", "marketing"],
     ["Platform Security Engineer", "security"],
     ["Distributed Systems Testing Software Engineer, Python / Go", "qa"],
     ["Technical Lead - Data Engineer (Data&AI)", "data_eng"],
@@ -176,7 +185,13 @@ test("the text says where, however its board files it", () => {
   const list = "We work with developers based in 75+ eligible countries across Europe, the U.S. and Canada, selected countries in Asia and the Middle East (Japan, Singapore, the Philippines, and Israel), Oceania (Australia, New Zealand).";
   const o = openOf({ title: "Engineer", location: "Europe, Asia-Pacific, the U.S., Canada", remote: "Remote (4 countries)", text: list });
   assert.deepEqual(["IN", "JP", "DE", "US", "FJ"].map((c) => o.only.includes(c)), [false, true, true, true, false], "of a region with a list, only the list");
-  assert.equal(openOf({ title: "Engineer", location: "EU, India, Singapore, US, Canada", remote: "Remote (5 countries)", text: list }).only.includes("IN"), true, "a country the listing itself names stays");
+  // the listing names India, the employer's own list doesn't; or it's filed under Pune and the role is in Riyadh: to ask
+  const asks = (p: Partial<ReadPost>) => { const d = see({ title: "Software Engineer", ...p }); return [d.verdict, d.why[0] ?? ""]; };
+  const [v, why] = asks({ location: "EU, India, Singapore, US, Canada", remote: "Remote (5 countries)", text: `${list}${BUILDS}` });
+  assert.equal(v, "review");
+  assert.match(why, /It's listed for India, but the countries it says it hires in leave it out: ask/);
+  assert.deepEqual(asks({ location: "Pune, India", text: `The role is based in office in Riyadh, visa and flights provided.${BUILDS}` }), ["review", "It's listed for India, but the text says the role is in Riyadh: ask before you apply."]);
+  assert.equal(asks({ location: "Pune, India", text: `The role is based in our office in Pune.${BUILDS}` })[0], "fit");
   assert.equal(openOf({ title: "Engineer", location: "", text: "We're proud of working together, and supporting each other, all over the world. Location: China (Shanghai/Dalian)" }).only.join(), "CN", "a company's own praise isn't an offer");
   assert.equal(openOf({ title: "Teacher", location: "Remote", text: "Hiring teachers from all around the world." }).anywhere, true);
   assert.match(openOf({ title: "Engineer", location: "", remote: "Remote", text: "As a Senior Software Engineer based in Poland, you'll build and run the important side of our product across everything." }).said.countries!, /\w$/);
