@@ -51,11 +51,13 @@ that either, nothing is left out for its profession. Three ways to match:
 
 | | What counts as your kind of work |
 |---|---|
-| **Strict** (as it starts) | your field, and the corners of it your titles name; a title that names a language or framework you have |
+| **Strict** (as it starts) | your field, and the corners of it your titles name; a title that names a language or framework you have. A role's own name decides: an "Android developer, AI app" is mobile work |
 | **Balanced** | also the other corners of your field, such as testing or data engineering for a developer |
 | **Broad** | also the fields next to yours |
 
-What you leave out, and places closed to you, stay out in all three. Any profession works the same way:
+What you leave out, and places closed to you, stay out in all three. So does paid work on training data for
+AI, which builds nothing, unless you tick it; for people who code, a wider way puts it under *Check first*.
+Any profession works the same way:
 nothing in the code assumes a developer, or India.
 
 ## Who may take it
@@ -68,7 +70,10 @@ abroad are taken, and keeps the listing's own words for each. The labels on a ca
 - "US only", "must be based in…", "authorized to work in the US", "U.S. citizens" rule somebody out who
   isn't there, unless the country is among those where they may work.
 - An office abroad needs visa help, or your wish to see such jobs all the same.
-- A board's own "Anywhere" counts until the post says otherwise.
+- A board's own "Anywhere", or the country it files a role under, counts until the post says otherwise:
+  "Headquarters: Remote, Poland", "on-site 2 days a week in Madrid", "a remote role, we hire globally".
+- A listing that contradicts itself is one to ask about: filed under Pune while the text puts the role in
+  Riyadh, or naming India while the employer's own list of countries leaves it out.
 
 What one company says in its other listings is shown beside a job that doesn't say
 ([companies.md](companies.md)), and never decides for it.
@@ -191,7 +196,38 @@ comes round within the 3 days a search looks back.
 
 ## How right it is
 
-MEASURED-HERE
+Measured on 24 December 2026 for one person: a software engineer in India who looks for software, full
+stack, frontend, backend and AI engineer roles, without moving. The released version and this one read
+the same public answers of the same sources; random parts of what each showed were mixed, numbered, and
+judged by four independent AI readers (Claude Sonnet) who read each whole listing and knew neither which
+version it came from nor what either had said (266 listings; 88 of them twice, and the two agreed on 87).
+Where two differed, the listing was read again without a look at the verdicts. *Right* means their work,
+and open to them from India.
+
+| | Before | Now, first round | Now, second round |
+|---|---|---|---|
+| Jobs shown as a match: right | 15 of 50 (30%) | 39 of 50 (78%) | 33 of 45 (73%) |
+| …closed to somebody in India | 25 of 50 (50%) | 1 of 50 (2%) | 2 of 45 (4%) |
+| …another profession | 4 of 50 (8%) | 0 of 50 | 3 of 45 (7%) |
+| Client work shown: right | 0 of 35 | 20 of 25 (80%) | 19 of 25 (76%) |
+| …closed to somebody in India | 7 of 35 (20%) | 1 of 25 (4%) | 0 of 25 |
+| …another profession | 34 of 35 (97%) | 3 of 25 (12%) | 1 of 25 (4%) |
+
+"Before" is a job with 45 or more of 100, and a client listing not marked as closed. With 25 to 50 listings
+a number may be off by 12 to 20 points either way. Between the rounds the causes found in the first were
+corrected, and the second used 90 listings nobody had judged. Of what those corrections newly left out, 0
+of 20 would have been right. The second round's causes were corrected too, and that wasn't measured again.
+
+- **About three in four are right.** Most of the others are the next corner of the same field (a platform or
+  test engineer for a software engineer), not another profession. Two or three in a hundred are closed.
+- **Of the right jobs there were**, the first round put about 56% *for you*, 21% under *Check first* and
+  24% under *Not for you* (from 2 of 40, so roughly); the released version showed 53%. The ones left out
+  were one employer's: it files roles that are open worldwide under single countries. That's read now, and
+  they're under *Check first*. Of the right client listings 97% were *for you*; the released one showed 15%.
+- A second, older sample of 220 jobs, looked at while the rules were made, isn't a fair test: there 39 of
+  47 right ones are *for you*, and the other eight say what to check or why not.
+- One profession, one country and one day were measured. For others the rules are tested, not measured.
+- Himalayas' own filter against AI-training work is used. Of 48 listings it hid, about 3 were real jobs.
 
 ### Pay, length and terms of client work
 

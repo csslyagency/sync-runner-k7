@@ -155,11 +155,13 @@ test("a role's own name decides its corner, not what it works on, who teaches it
     ["Software Engineer - AI/ML", "ai"],
     ["Senior Software Engineer - AI Experiences", "ai"],
     ["Fullstack Engineer (Typescript), AI Engineering", "fullstack+ai"],
+    ["UI Engineer", "frontend"],
     ["AI Engineer", "ai"],
     ["Machine Learning Engineer", "ai"],
     ["Technical Lead", "general"],
   ];
   assert.deepEqual(cases.map(([t]) => [t, corner(t)]), cases);
+  assert.equal(workOf({ title: "UI Engineer", text: "" }).sure >= 0.8, true, "plain without its text");
   assert.equal(corner("System/Cloud Engineer", "Run our servers."), "devops");
   assert.equal(corner("Engineering Lead", "This is a hands-on role: you will design systems, write code and lead three people."), "general");
   assert.equal(corner("Engineering Lead", "You run the team: hiring, reviews, budgets."), "lead");
