@@ -4,6 +4,9 @@ import { inBands, postedByThen, tidyPosted } from "../lib/bands";
 import type { Tenant } from "../lib/tenant";
 import type { JobRow, JobWishes, Preferences } from "../lib/types";
 import { firstWishes, modeSaid, NO_WISHES, sayWishes, typesSaid, wished, wishesFromForm } from "../lib/wishes";
+import { NO_PREFS } from "../lib/relevance/prefs";
+import { judgeJob, keptScore, readJob, reasonLines } from "../lib/relevance/regular";
+import { regularSeeker } from "../lib/relevance/seeker";
 import { DAY, HOUR, iso, madeUpPerson, standInForNext, throwawayAccounts } from "./helpers";
 
 throwawayAccounts();
@@ -33,28 +36,42 @@ const job = (o: Partial<JobRow> = {}): JobRow =>
     id: 1, source: "ashby", source_id: "1", company_id: 1, title: "React developer", location: "Bengaluru, India", remote: null, visa: null, salary: null, experience: null, url: null, apply_url: null,
     text: "Build our web app with React.", posted_at: iso(Date.now() - 2 * HOUR), contact_emails: null, poster: null, created_at: iso(Date.now()), rule_score: null, rule_reasons: null, closed_at: null, ...o,
   }) as JobRow;
-const judge = (o: Partial<JobRow>, w: Partial<JobWishes>, prefs: Partial<Preferences> = {}) => score.scoreJob(job(o), { ...PREFS, ...prefs }, { companyName: "Acme", wished: wished(w) });
+/** Somebody in India with these skills, and what they said they look for. */
+const judged = (o: Partial<JobRow>, w: Partial<JobWishes>, prefs: Partial<Preferences> = {}) => {
+  const me = regularSeeker({ profile: { headline: "", location: "Pune, India", analysis: null, preferences: { ...PREFS, ...prefs, wishes: { ...NO_WISHES, ...w } } } as never, prefs: NO_PREFS });
+  const row = job(o);
+  return judgeJob(row, readJob(row), me, { companyName: "Acme" });
+};
+const judge = (o: Partial<JobRow>, w: Partial<JobWishes>, prefs?: Partial<Preferences>) => {
+  const d = judged(o, w, prefs);
+  return { score: keptScore(d), reasons: reasonLines(d), verdict: d.verdict, why: d.why };
+};
 const points = (o: Partial<JobRow>, w: Partial<JobWishes>, prefs?: Partial<Preferences>) => judge(o, w, prefs).score;
 
-test("nothing set: matching is what it was", () => {
+// 24 Dec 2026: what used to add or take points decides first whether a role is for you at all
+// (lib/relevance/judge.ts), so where these tests compared points for that, they now ask for the decision.
+
+test("nothing set: the profile speaks, and what it doesn't say rules nothing out", () => {
   assert.equal(wished(undefined), null);
   assert.equal(wished(NO_WISHES), null);
-  assert.deepEqual(judge({}, {}), score.scoreJob(job(), PREFS, { companyName: "Acme" }));
+  assert.equal(judge({}, {}).verdict, "fit", "React and Node.js in the profile, a React job in India");
+  assert.notEqual(judge({ title: "Product designer", text: "" }, {}, { skills: [] }).verdict, "out");
 });
 
 test("the roles you name come first, whatever the profession", () => {
   const named = judge({ title: "Product designer" }, { titles: ["Product designer"] });
   assert.ok(named.reasons.includes("+ What you look for: Product designer"));
-  assert.ok(!named.reasons.some((r) => r.includes("Not an engineering role")));
-  assert.ok(named.score > points({ title: "Product designer" }, {}) + 40);
+  assert.equal(named.verdict, "fit");
   const other = judge({ title: "React developer" }, { titles: ["Product designer"] });
-  assert.ok(other.reasons.includes("− None of the roles you look for"));
-  assert.ok(points({}, { presets: ["react"] }) > points({}, {}));
+  assert.equal(other.verdict, "out");
+  assert.match(other.reasons[0], /^− It's frontend work .* and you look for design\./);
+  assert.ok(points({}, { presets: ["react"] }) > points({ title: "Java developer" }, { presets: ["react"] }));
   assert.ok(points({ title: "Senior React developer" }, { presets: ["react"] }, { max_years_required: 8 }) > points({ title: "Senior React developer" }, { presets: ["react"] }));
 });
 
 test("a word you leave out rules a role out, by its title or its company, and only as a word", () => {
-  assert.deepEqual(judge({ title: "React developer intern" }, { exclude: ["Intern"] }), { score: -1, reasons: ["− You leave out “Intern”"] });
+  const out = judge({ title: "React developer intern" }, { exclude: ["Intern"] });
+  assert.deepEqual([out.score, out.reasons], [-1, ["− It has “Intern”, which you leave out."]]);
   assert.equal(judge({}, { exclude: ["acme"] }).score, -1);
   assert.ok(points({ title: "Internal tools developer" }, { exclude: ["intern"] }) > 0);
   assert.ok(points({ text: "You'll mentor an intern." }, { exclude: ["intern"] }) > 0, "a word in the text rules nothing out");
@@ -66,35 +83,46 @@ test("employment, as the post says it: unknown costs nothing", () => {
   assert.deepEqual([...typesSaid("Engineer", `${"x ".repeat(200)}Employment type: Part-time\n`)], ["part_time"]);
   assert.equal(typesSaid("Contracts manager", "You'll manage contracts.").size, 0);
   const full: Partial<JobWishes> = { types: ["full_time"] };
-  assert.equal(points({ title: "React developer (contract)" }, full), points({ title: "React developer (contract)" }, { modes: ["onsite"] }) - 25);
-  assert.equal(points({}, full), points({}, { modes: ["onsite"] }));
+  assert.deepEqual([judge({ title: "React developer (contract)" }, full).verdict, judge({ title: "React developer (contract)" }, { types: ["contract"] }).verdict], ["out", "fit"]);
+  assert.equal(points({}, full), points({}, {}));
 });
 
 test("remote, hybrid or on-site", () => {
   assert.equal(modeSaid({ remote: null, location: "Hybrid - Pune", title: "" }), "hybrid");
   assert.equal(modeSaid({ remote: "Remote (India)", location: null, title: "" }), "remote");
   assert.equal(modeSaid({ remote: null, location: null, title: "" }), null);
-  assert.equal(points({}, { modes: ["remote"] }), points({}, { modes: ["onsite"] }) - 20);
+  const pune = { location: "Pune, India (On-site)" };
+  assert.deepEqual([judge(pune, { modes: ["remote"] }).verdict, judge(pune, { modes: ["onsite"] }).verdict], ["out", "fit"]);
+  assert.equal(judge({}, { modes: ["remote"] }).verdict, "fit", "a place alone doesn't say it's at an office");
 });
 
 test("pay is compared in its own currency only", () => {
   const w: Partial<JobWishes> = { least: 2_000_000, leastPer: "year", currency: "INR" };
-  assert.ok(judge({ salary: "₹25 - 30 LPA" }, w).reasons.includes("+ Pays INR 2,000,000 a year or more"));
-  assert.ok(judge({ salary: "₹10 - 12 LPA" }, w).reasons.includes("− Pays less than INR 2,000,000 a year"));
-  assert.ok(!judge({ salary: "$40k - $50k" }, w).reasons.some((r) => /Pays/.test(r)));
-  assert.ok(!judge({}, w).reasons.some((r) => /Pays/.test(r)));
+  const pay = (o: Partial<JobRow>, x = w) => judged(o, x).parts.find((p) => p.id === "pay");
+  assert.equal(judge({ salary: "₹25 - 30 LPA" }, w).verdict, "fit");
+  const less = judge({ salary: "₹10 - 12 LPA" }, w);
+  assert.deepEqual([less.verdict, less.why], ["out", ["It pays less than INR 2,000,000 a year, the least you'd take."]]);
+  assert.equal(judge({ salary: "$40k - $50k" }, w).verdict, "fit", "dollars aren't turned into rupees");
+  assert.equal(judge({}, w).verdict, "fit");
+  assert.equal(pay({}), undefined, "it weighs nothing until you say so");
   // a dollar is the job's own country's
-  assert.ok(!judge({ salary: "$120k", location: "Toronto, Canada" }, { least: 100_000, currency: "USD" }).reasons.some((r) => /Pays/.test(r)));
+  assert.equal(judge({ salary: "$90k", location: "Toronto, Canada" }, { least: 100_000, currency: "USD", places: ["Canada"] }).verdict, "fit");
 });
 
 test("where you can take a job decides, not India", () => {
   const de: Partial<JobWishes> = { places: ["Germany"] };
-  assert.ok(judge({ location: "Berlin, Germany" }, de).reasons.includes("+ In a country you look in"));
-  assert.ok(points({ location: "Berlin, Germany" }, de) > points({ location: "Bengaluru, India" }, de));
-  assert.ok(judge({ location: null, remote: "Remote (US)" }, de).reasons.includes("− Remote, but not open to where you are"));
-  assert.ok(judge({ location: null, remote: "Remote (worldwide)" }, de).reasons.includes("+ Remote worldwide"));
-  assert.ok(judge({ location: null, remote: "Remote" }, de).reasons.includes("+ Remote (region not stated)"));
-  assert.ok(judge({ location: "Austin, TX", visa: "Visa sponsorship" }, de).reasons.includes("+ Onsite with visa / relocation"));
+  const say = (o: Partial<JobRow>, prefs?: Partial<Preferences>) => judge(o, de, prefs);
+  assert.ok(say({ location: "Berlin, Germany" }).reasons.includes("+ Open to people in Germany"));
+  assert.match(say({ location: "Bengaluru, India (On-site)" }).reasons.join(), /./);
+  assert.equal(say({ location: "Bengaluru, India (On-site)" }).verdict, "fit", "the profile says Pune: that's where this person lives");
+  assert.equal(say({ location: "Lyon, France (On-site)" }).verdict, "out");
+  assert.match(say({ location: null, remote: "Remote (US)" }).reasons[0], /^− Only open to people in US/);
+  assert.ok(say({ location: "Remote (worldwide)", remote: "Remote (worldwide)" }).reasons.some((r) => r.startsWith("+ Open to people anywhere")));
+  const unsaid = say({ location: "Remote", remote: "Remote" });
+  assert.equal(unsaid.verdict, "review");
+  assert.match(unsaid.reasons.at(-1)!, /^~ Check first: Remote, and the post doesn't say where you may be/);
+  assert.equal(say({ location: "Austin, TX (On-site)", text: "Visa sponsorship available." }).verdict, "fit", "you'd move with help with the visa");
+  assert.equal(say({ location: "Austin, TX (On-site)", text: "Visa sponsorship available." }, { relocate_ok: false }).verdict, "out");
 });
 
 const form = (o: Record<string, string | string[]>) => {
@@ -156,13 +184,14 @@ test("the list: by when it was posted, unknown times last, a role you leave out 
       ["In the last hour", "1 to 6 hours ago", "2 to 3 days ago", "Older than 3 days", "Posting time unknown"],
     );
 
-    assert.match(await actions.saveWishesAction(null, form({ titles: "React developer", exclude: "intern" })), /^Saved/);
+    assert.match(await actions.saveWishesAction(null, form({ titles: "React developer, Backend developer", exclude: "intern", places: "India" })), /^Saved/);
     jobs.clearJobCounts();
-    assert.deepEqual(ids(), [hour, two, dated, unknown], "left out");
-    assert.deepEqual(ids({ only: "out" }), [intern]);
-    assert.deepEqual(ids({ only: "wanted" }), [two]);
-    assert.equal(jobs.leftOutCount(), 1);
-    assert.equal(jobs.jobTabCounts().all, 4);
+    // the designer's job is another profession now that this person says what they look for
+    assert.deepEqual(ids(), [two, dated, unknown], "left out");
+    assert.deepEqual(ids({ only: "out" }), [intern, hour]);
+    assert.deepEqual(ids({ only: "wanted" }), [two, dated]);
+    assert.equal(jobs.leftOutCount(), 2);
+    assert.equal(jobs.jobTabCounts().all, 3);
     assert.equal(ids({ sort: "match" })[0], two, "best match first is still there");
   }));
 
@@ -185,7 +214,7 @@ test("nothing is written about a role you leave out, and one that waits to go is
     assert.equal(holdStaleEmails(), 1);
     const d = c.prepare("SELECT status, error FROM drafts WHERE job_id = ?").get(id) as { status: string; error: string };
     assert.equal(d.status, "draft");
-    assert.match(d.error, /a word you leave out/);
+    assert.match(d.error, /isn't for you by your preferences \(It has “engineer”, which you leave out\)/);
     c.prepare("DELETE FROM drafts WHERE job_id = ?").run(id);
     assert.ok(!nextCompaniesToDraft(10).includes(co), "the company's only role is left out");
   }));

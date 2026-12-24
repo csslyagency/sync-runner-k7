@@ -2,14 +2,13 @@ import { db, now, parseJson } from "./db";
 import { siteUrl } from "./hosted";
 import { getText } from "./http";
 import { boardsIn, fetchBoard, NOT_ROLE, place, readBoard, ROLE, type Provider } from "./ingest/ats";
-import { getProfile } from "./profile";
 import type { RunLogger } from "./runner";
 import { discoveryStale } from "./scheduler";
 import { getSecret, setSecret } from "./secrets";
-import { COMPANY_BOARDS } from "./freshness";
+import { COMPANY_BOARDS, whyOut } from "./freshness";
 import { deleteSetting, putSetting, setting } from "./settings";
-import { isLeftOut, wished } from "./wishes";
 import { Told } from "./told";
+import type { JobRow } from "./types";
 
 /**
  * Job alerts on Telegram, for the companies you watch (and, if you like, every new role
@@ -18,7 +17,9 @@ import { Told } from "./told";
  * - Companies you watch: added by a careers-page or job-board link, or by name (ColdDoor finds
  *   the board on Greenhouse, Lever, Ashby or Workable). Their boards are read in every hourly
  *   refresh (scripts/refresh-all.ts) and when you press Check now, with the same reader as the
- *   rest of ColdDoor (lib/ingest/ats.ts): software roles in India, remote, or with visa help.
+ *   rest of ColdDoor (lib/ingest/ats.ts).
+ * - Only roles that are for you by your preferences (lib/relevance/judge.ts) are sent; one to check
+ *   first is sent only for a company you watch, and says what to check.
  * - Each matching role is sent once (job_alerts); the same role in several cities is one alert.
  *   A board that fails three runs in a row gets one warning.
  * - Telegram: your own bot (made with @BotFather); its token is stored encrypted like your other
@@ -61,7 +62,7 @@ export const DEFAULT_ALERTS: AlertPrefs = {
   exclude: "",
   skipJunior: true,
   skipSenior: true,
-  places: "India, Remote",
+  places: "", // whether a role is open to you is decided before this (lib/relevance)
   minYears: 1,
   maxYears: 4,
   allowUnknown: true,
@@ -439,6 +440,8 @@ interface Candidate extends AlertJob {
   created_at: string;
   board: string | null;
   source: string;
+  verdict: JobRow["verdict"];
+  verdict_why: string | null;
 }
 
 const normTitle = (t: string | null) =>
@@ -462,8 +465,11 @@ function format(group: Candidate[], m: ReturnType<typeof matchJob>, watched: Set
     `Where: ${esc(where)}`,
     `Experience: ${esc(yearsLabel(m.years))}`,
     `Posted: ${esc(posted)} · ${esc(providerName(j.source))} · ${esc(why)}`,
+    j.verdict === "review" && whyOut(j) ? `Check first: ${esc(whyOut(j))}` : "",
     [apply ? `<a href="${esc(apply)}">Apply</a>` : "", `<a href="${siteUrl()}/jobs/${j.id}">Open in ColdDoor</a>`].filter(Boolean).join(" · "),
-  ].join("\n");
+  ]
+    .filter(Boolean)
+    .join("\n");
 }
 
 /** Sends the alerts that are due: new matching roles, and warnings about boards that keep failing. */
@@ -498,9 +504,9 @@ export async function runJobAlerts(log: RunLogger = () => {}): Promise<{ sent: n
   if (!where.length) return none;
   const rows = conn
     .prepare(
-      `SELECT j.id, j.title, j.location, j.remote, j.text, j.experience, j.url, j.apply_url, j.posted_at, j.created_at, j.board, j.source, j.company_id, c.name AS company
+      `SELECT j.id, j.title, j.location, j.remote, j.text, j.experience, j.url, j.apply_url, j.posted_at, j.created_at, j.board, j.source, j.company_id, j.verdict, j.verdict_why, c.name AS company
        FROM jobs j JOIN companies c ON c.id = j.company_id
-       WHERE j.closed_at IS NULL AND c.status != 'skipped' AND (${where.join(" OR ")})
+       WHERE j.closed_at IS NULL AND c.status != 'skipped' AND j.verdict IN ('fit', 'review') AND (${where.join(" OR ")})
          AND NOT EXISTS (SELECT 1 FROM job_alerts a WHERE a.job_id = j.id)
          AND NOT EXISTS (SELECT 1 FROM job_marks m WHERE m.job_id = j.id AND m.status IN ('hidden', 'applied'))
        ORDER BY julianday(j.posted_at) IS NULL, julianday(j.posted_at) DESC, j.created_at DESC LIMIT 2000`,
@@ -508,9 +514,9 @@ export async function runJobAlerts(log: RunLogger = () => {}): Promise<{ sent: n
     .all(...args) as Candidate[];
   // the same role in several cities is one alert
   const groups = new Map<string, { jobs: Candidate[]; m: ReturnType<typeof matchJob> }>();
-  const looks = wished(getProfile().preferences.wishes);
   for (const r of rows) {
-    if (looks && isLeftOut(r, r.company, looks)) continue; // a word you leave out, in Profile
+    // only about roles that are for you; one to check first, only from a company you watch, and it says so
+    if (r.verdict !== "fit" && !(r.verdict === "review" && r.board && keys.has(r.board))) continue;
     const m = matchJob(r, p);
     if (!m.ok) continue;
     const key = `${r.company_id}|${normTitle(r.title)}`;

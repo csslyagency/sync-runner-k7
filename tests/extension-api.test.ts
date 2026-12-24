@@ -444,6 +444,26 @@ test("submitting by itself: only with your switch on, once per job and role, and
   assert.ok((await claim(key, other, { auto: true })).ok);
 });
 
+test("submitting by itself: only a role that's for you, checked where it's asked, whatever list it came from", async () => {
+  const key = await connect(jobs);
+  const [out, review, unknown, saved] = at(jobs, () => {
+    m.settings.saveSettings({ auto_submit: true });
+    const ids = [opening({ verdict: "out" }), opening({ verdict: "review" }), opening({ verdict: null }), opening({ verdict: "review" })];
+    m.db.db().prepare("UPDATE jobs SET verdict_why = ? WHERE id = ?").run(JSON.stringify(["Only open to people in US."]), ids[0]);
+    m.db.db().prepare("INSERT INTO job_marks (job_id, status, updated_at) VALUES (?, 'saved', ?)").run(ids[3], new Date().toISOString());
+    return ids;
+  });
+  const no = await claim(key, out, { auto: true });
+  assert.deepEqual([no.ok, no.code], [false, "not-for-you"]);
+  assert.match(no.why, /Only open to people in US\. Nothing was sent/);
+  assert.equal((await claim(key, review, { auto: true })).code, "not-for-you");
+  assert.equal((await claim(key, unknown, { auto: true })).code, "not-for-you", "never compared: not taken for a yes");
+  assert.equal(at(jobs, () => m.attempts.lastAttempt(out)), null, "nothing is written down as pressed");
+  assert.ok((await claim(key, saved, { auto: true })).ok, "one to check that you saved is one you checked");
+  assert.ok((await claim(key, review)).ok, "your own click is yours");
+  at(jobs, () => m.settings.saveSettings({ auto_submit: false }));
+});
+
 test("only the site's own words make it applied; everything else waits for you", async () => {
   const key = await connect(jobs);
   const [a, b, c] = at(jobs, () => [opening(), opening(), opening()]);

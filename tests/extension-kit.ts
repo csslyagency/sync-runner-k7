@@ -169,8 +169,8 @@ export async function connect(t: Tenant, workspaces: Tenant[] = [t], permissions
   return r.body.key;
 }
 let n = 0;
-/** A made-up opening in Regular Jobs. */
-export function opening(o: { company?: string; title?: string; url?: string; score?: number; text?: string } = {}): number {
+/** A made-up opening in Regular Jobs. `verdict`: what came of comparing it with this person's preferences; one that's for them, unless said otherwise. */
+export function opening(o: { company?: string; title?: string; url?: string; score?: number; verdict?: "fit" | "review" | "out" | null; text?: string } = {}): number {
   const c = m.db.db();
   const t = iso(Date.now() - HOUR);
   const name = o.company ?? `Company ${++n}`;
@@ -178,8 +178,8 @@ export function opening(o: { company?: string; title?: string; url?: string; sco
   const co = had?.id ?? Number(c.prepare(`INSERT INTO companies ("key", name, best_score, created_at, updated_at) VALUES (?, ?, 80, ?, ?)`).run(name.toLowerCase(), name, t, t).lastInsertRowid);
   return Number(
     c
-      .prepare("INSERT INTO jobs (company_id, source, source_id, title, location, remote, url, apply_url, text, rule_score, created_at, posted_at) VALUES (?, 'greenhouse', ?, ?, 'Pune, India', 'Remote', ?, ?, ?, ?, ?, ?)")
-      .run(co, `s${++n}`, o.title ?? "Backend engineer", o.url ?? `https://boards.greenhouse.io/acme/jobs/${700000 + n}`, o.url ?? `https://boards.greenhouse.io/acme/jobs/${700000 + n}`, o.text ?? "Build Java services.", o.score ?? 80, t, t).lastInsertRowid,
+      .prepare("INSERT INTO jobs (company_id, source, source_id, title, location, remote, url, apply_url, text, rule_score, verdict, created_at, posted_at) VALUES (?, 'greenhouse', ?, ?, 'Pune, India', 'Remote', ?, ?, ?, ?, ?, ?, ?)")
+      .run(co, `s${++n}`, o.title ?? "Backend engineer", o.url ?? `https://boards.greenhouse.io/acme/jobs/${700000 + n}`, o.url ?? `https://boards.greenhouse.io/acme/jobs/${700000 + n}`, o.text ?? "Build Java services.", o.score ?? 80, o.verdict === undefined ? "fit" : o.verdict, t, t).lastInsertRowid,
   );
 }
 /** A made-up listing in a client-work workspace. */

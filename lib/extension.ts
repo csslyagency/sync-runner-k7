@@ -2,6 +2,7 @@ import { applyKit, aiReady, EXTENSION_WAIT_MS, type ApplyKit, type FormQuestion 
 import { cleanEvidence, lastAttempt, openPresses, settleAttempt, startAttempt, type Attempt, type AttemptEvidence, type OpenPress } from "./apply-attempts";
 import { db, now } from "./db";
 import { getFile } from "./files";
+import { mayAct, whyOut } from "./freshness";
 import { readsAsReceived } from "../extension/received.js";
 import { answerForm, forJob, writerName, writing, type FormAnswers } from "./form-answers";
 import { boardsIn } from "./ingest/ats";
@@ -12,6 +13,7 @@ import { getSettings, setting } from "./settings";
 import { experienceInAll, isCurrent, profileVersion } from "./skill-facts";
 import { currentTenant } from "./tenant";
 import { Told } from "./told";
+import type { JobRow } from "./types";
 
 /**
  * What the browser extension ("Apply helper") gets for a page in Regular Jobs: the values to fill, the
@@ -449,7 +451,7 @@ export interface Claimed {
   attempt?: number;
   why?: string;
   /** unconfirmed: pressed before, and nobody knows whether it arrived */
-  code?: "off" | "applied" | "twin" | "unconfirmed" | "not-here";
+  code?: "off" | "applied" | "twin" | "unconfirmed" | "not-here" | "not-for-you";
 }
 
 const day = (at: string) => new Date(at).toLocaleDateString("en-GB", { day: "numeric", month: "short", timeZone: "UTC" });
@@ -476,6 +478,9 @@ export function claimApplication(jobId: number, c: Claim): Claimed {
     const mark = extJob(jobId)?.mark;
     if (mark && mark !== "saved") return { ok: false, code: "applied", why: "You already applied to this one." };
     if (last?.state === "confirmed") return { ok: false, code: "applied", why: "This one was already submitted." };
+    // checked here, whatever list or tab it came from: only a role that's for you goes out unread
+    const fit = db().prepare("SELECT verdict, verdict_why FROM jobs WHERE id = ?").get(jobId) as Pick<JobRow, "verdict" | "verdict_why"> | undefined;
+    if (!fit || !mayAct({ ...fit, mark })) return { ok: false, code: "not-for-you", why: fit?.verdict === "out" ? `This role isn't for you by your preferences${whyOut(fit) ? `: ${whyOut(fit)}` : ""}. Nothing was sent.` : `Check this one yourself before it goes: ${fit && whyOut(fit) ? whyOut(fit) : "it hasn't been compared with your preferences yet"}.` };
     // the same role listed twice (two sources): sending one of them is enough
     const twin = db()
       .prepare(

@@ -11,6 +11,8 @@ import { keptFacts, matchOne, type Match } from "./match";
 import { earliestPosted, expiryMoved, keyOf, placesDiffer, prepareFound, prepareOne, type ListingKey, type Prepared } from "./prepare";
 import { getBusinessProfile } from "./profile";
 import { freelanceDb, putWorkSetting } from "./schema";
+import { packParts, unpackParts, type PartScore } from "../relevance/weights";
+import { prefsOf, type OpportunityPrefs } from "../relevance/prefs";
 import { getWorkSearch, meFrom, type Me } from "./search";
 import { myCountries } from "../places";
 
@@ -56,6 +58,8 @@ export interface Opportunity {
   canWhy: string[];
   missing: string[];
   sure: Match["sure"] | null;
+  /** what the score is made of (lib/relevance/weights.ts) */
+  parts: PartScore[];
   alsoOn: { source: string; url: string }[];
   status: OpportunityStatus;
   firstSeenAt: string;
@@ -94,6 +98,8 @@ interface Row {
   can_why: string | null;
   missing: string | null;
   sure: Match["sure"] | null;
+  fit_parts: string | null;
+  places: string | null;
 }
 
 const fromRow = (r: Row): Opportunity => ({
@@ -123,6 +129,7 @@ const fromRow = (r: Row): Opportunity => ({
   canWhy: parseJson<string[]>(r.can_why, []),
   missing: parseJson<string[]>(r.missing, []),
   sure: r.sure,
+  parts: unpackParts(r.fit_parts),
   alsoOn: parseJson<{ source: string; url: string }[]>(r.also_on, []),
   status: r.status,
   firstSeenAt: r.first_seen_at,
@@ -188,7 +195,7 @@ const FIND = `SELECT ${KNOWN} FROM json_each(?) AS k CROSS JOIN opportunities AS
 UNION ALL SELECT ${KNOWN} FROM json_each(?) AS k CROSS JOIN opportunities AS o WHERE o.fingerprint = k.value
 UNION ALL SELECT ${KNOWN} FROM json_each(?) AS k CROSS JOIN opportunities AS o WHERE o.link_key = k.value`;
 
-const FIELDS = ["source", "external_id", "url", "apply_url", "title", "client", "description", "posted_at", "expires_at", "employment", "tags", "location", "budget", "class", "confidence", "reason", "flags", "score", "score_why", "facts", "can", "can_why", "missing", "sure", "fingerprint", "link_key", "content_hash", "also_on"] as const;
+const FIELDS = ["source", "external_id", "url", "apply_url", "title", "client", "description", "posted_at", "expires_at", "employment", "tags", "location", "budget", "class", "confidence", "reason", "flags", "score", "score_why", "facts", "can", "can_why", "missing", "sure", "fit_parts", "places", "fingerprint", "link_key", "content_hash", "also_on"] as const;
 const ADD = `INSERT INTO opportunities (${FIELDS.join(", ")}, first_seen_at, updated_at)
 SELECT ${FIELDS.map((f) => `v->>'${f}'`).join(", ")}, ?, ? FROM (SELECT value AS v FROM json_each(?)) WHERE true
 ON CONFLICT (source, external_id) DO NOTHING`;
@@ -233,12 +240,17 @@ function findKnown(c: ReturnType<typeof conn>, items: Prepared[]): Known[] {
 const meaningful = (fp: string) => fp.replace(/\|/g, "").trim() !== "";
 
 /** You, as listings are compared with: what you look for and your profile. */
-export const whoIsLooking = (): Me => meFrom(getWorkSearch(), getBusinessProfile());
+export const whoIsLooking = (at = new Date()): Me => meFrom(getWorkSearch(), getBusinessProfile(), at, getWorkPrefs(), currentTenant()?.workspace?.mode ?? "combined");
 
-/** The columns that say how a listing suits you. */
-function judged(f: Pick<Found, "title" | "text" | "tags">, cls: OpportunityClass, facts: Facts, me: Me) {
-  const m = matchOne(f, cls, facts, me);
-  return { score: m.score, score_why: JSON.stringify(m.why), facts: JSON.stringify(keptFacts(facts, me)), can: m.can, can_why: JSON.stringify(m.canWhy), missing: JSON.stringify(m.missing), sure: m.sure };
+/** This workspace's own opportunity preferences, beside what it looks for (lib/relevance/prefs.ts). */
+export const getWorkPrefs = (): OpportunityPrefs => prefsOf(parseJson<unknown>(setting(PREFS_KEY), {}));
+export const saveWorkPrefs = (p: OpportunityPrefs): void => putWorkSetting(PREFS_KEY, JSON.stringify(p));
+const PREFS_KEY = "opportunity_prefs";
+
+/** The columns that say whether a listing is for you and how well it suits you. */
+function judged(f: Parameters<typeof matchOne>[0], cls: OpportunityClass, facts: Facts, me: Me, at = Date.now()) {
+  const m = matchOne(f, cls, facts, me, at);
+  return { fit_parts: packParts(m.parts), score: m.score, score_why: JSON.stringify(m.why), facts: JSON.stringify(keptFacts(facts, me)), can: m.can, can_why: JSON.stringify(m.canWhy), missing: JSON.stringify(m.missing), sure: m.sure };
 }
 
 /** What a row says of its listing: everything but where it came from and its dates. */
@@ -253,6 +265,7 @@ function listed(p: Prepared, me: Me, kind: OpportunityClass | null = null) {
     employment: f.employment,
     tags: JSON.stringify(f.tags),
     location: f.location,
+    places: f.places?.length ? JSON.stringify(f.places) : null,
     budget: f.budget ? JSON.stringify(f.budget) : null,
     class: p.cls,
     confidence: p.confidence,
@@ -266,7 +279,7 @@ function listed(p: Prepared, me: Me, kind: OpportunityClass | null = null) {
 }
 
 /** Bump when the rules for kinds, facts or fit change: a workspace's listings are then read again by them, once. */
-const RULES = "2";
+const RULES = "3";
 
 type Link = { source: string; url: string };
 /** An opening that's here or about to be, for spotting the same one from another source. */
@@ -412,14 +425,14 @@ export function rescoreOpportunities({ kinds = false, at = Date.now() }: { kinds
   const me = whoIsLooking();
   const past = new Date(at - 1).toISOString();
   const rows = c
-    .prepare("SELECT id, source, url, apply_url, title, description, employment, tags, location, budget, posted_at, expires_at, class, confidence, reason, flags, status, kind_set, score, score_why, facts, can, can_why, missing, sure FROM opportunities WHERE status <> 'dismissed'")
+    .prepare("SELECT id, source, url, apply_url, title, description, employment, tags, location, budget, posted_at, expires_at, class, confidence, reason, flags, status, kind_set, client, score, score_why, facts, can, can_why, missing, sure, fit_parts, places FROM opportunities WHERE status <> 'dismissed'")
     .all() as Row[];
-  const SAME = ["posted_at", "expires_at", "class", "confidence", "reason", "flags", "score", "score_why", "facts", "can", "can_why", "missing", "sure"] as const;
+  const SAME = ["posted_at", "expires_at", "class", "confidence", "reason", "flags", "score", "score_why", "facts", "can", "can_why", "missing", "sure", "fit_parts"] as const;
   const changed = rows.flatMap((r) => {
-    const f = { title: r.title, text: r.description, tags: parseJson<string[]>(r.tags, []), employment: r.employment, source: r.source, location: r.location, budget: parseJson<Budget | null>(r.budget, null), postedAt: r.posted_at, url: r.url, applyUrl: r.apply_url };
+    const f = { title: r.title, client: r.client, text: r.description, tags: parseJson<string[]>(r.tags, []), employment: r.employment, source: r.source, location: r.location, places: parseJson<string[] | undefined>(r.places, undefined), budget: parseJson<Budget | null>(r.budget, null), postedAt: r.posted_at, url: r.url, applyUrl: r.apply_url };
     const again = kinds && r.status === "new";
     const k = again ? classify(f) : { cls: r.class, confidence: r.confidence, reason: r.reason };
-    const next: Record<string, unknown> = { id: r.id, posted_at: kinds ? tidyPosted(r.posted_at) : r.posted_at, expires_at: again && !r.kind_set && !FREELANCE_CLASSES.includes(k.cls) ? past : r.expires_at, class: k.cls, confidence: k.confidence, reason: k.reason, flags: again ? JSON.stringify(riskFlags(f)) : r.flags, ...judged(f, r.kind_set ?? k.cls, factsOf(f), me) };
+    const next: Record<string, unknown> = { id: r.id, posted_at: kinds ? tidyPosted(r.posted_at) : r.posted_at, expires_at: again && !r.kind_set && !FREELANCE_CLASSES.includes(k.cls) ? past : r.expires_at, class: k.cls, confidence: k.confidence, reason: k.reason, flags: again ? JSON.stringify(riskFlags(f)) : r.flags, ...judged(f, r.kind_set ?? k.cls, factsOf(f), me, at) };
     return SAME.every((x) => next[x] === r[x]) ? [] : [next];
   });
   const set = SAME.map((x) => `${x} = j.v->>'${x}'`).join(", ");
@@ -531,8 +544,8 @@ export function setOpportunityKind(id: number, kind: OpportunityClass | null): v
   // an agency's project suits a business, not one person: whether it's open to you may change with it
   const o = getOpportunity(id);
   if (!o) return;
-  const j = judged({ title: o.title, text: o.description, tags: o.tags }, o.cls, factsOf({ title: o.title, text: o.description, location: o.location, budget: o.budget, postedAt: o.postedAt }), whoIsLooking());
-  c.prepare("UPDATE opportunities SET score = ?, score_why = ?, facts = ?, can = ?, can_why = ?, missing = ?, sure = ? WHERE id = ?").run(j.score, j.score_why, j.facts, j.can, j.can_why, j.missing, j.sure, id);
+  const j = judged({ title: o.title, client: o.client, text: o.description, tags: o.tags, postedAt: o.postedAt, applyUrl: o.applyUrl, url: o.url }, o.cls, o.facts ?? factsOf({ title: o.title, client: o.client, employment: o.employment, tags: o.tags, text: o.description, location: o.location, budget: o.budget, postedAt: o.postedAt }), whoIsLooking());
+  c.prepare("UPDATE opportunities SET score = ?, score_why = ?, facts = ?, can = ?, can_why = ?, missing = ?, sure = ?, fit_parts = ? WHERE id = ?").run(j.score, j.score_why, j.facts, j.can, j.can_why, j.missing, j.sure, j.fit_parts, id);
 }
 
 // ---------------------------------------------------------------- the Numbers page

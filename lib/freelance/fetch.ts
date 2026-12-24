@@ -32,6 +32,8 @@ export interface Found {
   employment: string;
   tags: string[];
   location: string;
+  /** every country or region the source lists it as open to, when it lists them apart ("Remote · 52 countries" names none) */
+  places?: string[];
   /** only when the post gives one; never estimated */
   budget: Budget | null;
 }

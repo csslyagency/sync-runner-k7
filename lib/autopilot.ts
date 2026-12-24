@@ -70,7 +70,7 @@ export async function runAutopilot(log: RunLogger): Promise<string> {
     let made = { waiting: 0, stopped: false };
     if (next.ids.length) {
       log(`Writing ${next.ids.length} new email${next.ids.length === 1 ? "" : "s"} with Gemini…`);
-      const r = await createDraftsDetailed(log, next.ids, { requireAi: auto || dry });
+      const r = await createDraftsDetailed(log, next.ids, { requireAi: auto || dry, auto: true });
       ({ message, ids: newIds } = r);
       made = r;
     }

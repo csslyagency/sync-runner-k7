@@ -117,7 +117,7 @@ export function keywordDemand(limit = 150): { rows: KeywordRow[]; jobsRead: numb
   const jobs = db()
     .prepare(
       `SELECT j.title, j.text FROM jobs j JOIN companies c ON c.id = j.company_id
-       WHERE j.closed_at IS NULL AND c.status != 'skipped' AND j.rule_score >= ?
+       WHERE j.closed_at IS NULL AND c.status != 'skipped' AND j.verdict = 'fit' AND j.rule_score >= ?
        ORDER BY j.rule_score DESC LIMIT ?`,
     )
     .all(Math.max(0, s.min_score - 5), limit) as { title: string | null; text: string | null }[];

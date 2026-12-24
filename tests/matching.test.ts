@@ -46,7 +46,10 @@ test("not open to you only when the post, or a limit of yours, says so", () => {
   const me = { places: ["India"], as: "individual" as const };
   assert.match(judge({ text: "Must be based in the US." }, me).canWhy[0], /Only open to people in/);
   assert.equal(judge({ text: "Work from anywhere in the world.", location: "Anywhere" }, me).can, "yes");
-  assert.equal(judge({ location: "Remote", text: "Fully remote." }, me).can, "yes", "remote with no country named isn't ruled out");
+  // since 24 Dec 2026 "remote" alone isn't taken as open to everybody: it's shown, and nothing is written about it unasked
+  const unsaid = judge({ location: "Remote", text: "Fully remote." }, me);
+  assert.equal(unsaid.can, "check", "remote with no country named isn't ruled out, and isn't taken for granted");
+  assert.match(unsaid.canWhy[0], /doesn't say where you may be/);
   assert.deepEqual([judge({ location: "Berlin", text: "On-site in our office." }, me).can, judge({ location: "Pune, India", text: "On-site in our office." }, me).can], ["no", "yes"]);
   assert.equal(judge({ location: "Pune, India", text: "On-site in our office." }, { ...me, remoteOnly: true }).can, "no");
   assert.equal(judge({ text: "Must have the right to work in the UK." }, me).can, "no");
@@ -83,7 +86,9 @@ test("a role you look for counts most, then your skills; years asked and skills 
   const other = judge({ title: "Accountant", text: "Books and tax." }, wants);
   assert.ok(same.score! >= 50 && other.score! < 25, `${same.score} and ${other.score}`);
   assert.match(same.why[0], /what you look for \(React developer\)/);
-  assert.match(other.why[0], /none of the roles/);
+  // another profession isn't a weaker match any more: it isn't one, and it says why
+  assert.equal(other.can, "no");
+  assert.match(other.why[0], /finance and accounting \(“Accountant”\), and you look for software work/);
   const more = judge({ title: "React Engineer", text: "React. 6+ years of experience. Experience with GraphQL and Kubernetes." }, wants);
   assert.ok(more.score! < same.score! && more.missing[0].startsWith("6+ years") && more.missing.includes("GraphQL") && more.missing.includes("Kubernetes"), JSON.stringify(more));
   assert.equal(more.can, "yes", "fewer years lowers the fit; it doesn't rule you out");

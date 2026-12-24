@@ -32,7 +32,7 @@ const REGIONS: Record<string, Country[]> = {
   "north america": NORTH_AMERICA, "north american": NORTH_AMERICA, americas: [...NORTH_AMERICA, ...CENTRAL_AMERICA, ...CARIBBEAN, ...SOUTH_AMERICA], "the americas": [...NORTH_AMERICA, ...CENTRAL_AMERICA, ...CARIBBEAN, ...SOUTH_AMERICA],
   latam: LATAM, "latin america": LATAM, "south america": SOUTH_AMERICA, "central america": CENTRAL_AMERICA, caribbean: CARIBBEAN,
   asia: [...SOUTH_ASIA, ...SOUTHEAST_ASIA, ...EAST_ASIA, ...MIDDLE_EAST, ...list("KZ UZ GE AM AZ")], apac: [...SOUTH_ASIA, ...SOUTHEAST_ASIA, ...EAST_ASIA, ...OCEANIA], "asia pacific": [...SOUTH_ASIA, ...SOUTHEAST_ASIA, ...EAST_ASIA, ...OCEANIA], "asia-pacific": [...SOUTH_ASIA, ...SOUTHEAST_ASIA, ...EAST_ASIA, ...OCEANIA],
-  "south asia": SOUTH_ASIA, "southeast asia": SOUTHEAST_ASIA, "south east asia": SOUTHEAST_ASIA, sea: SOUTHEAST_ASIA, "east asia": EAST_ASIA, oceania: OCEANIA, anz: ["AU", "NZ"], "uk & ireland": ["GB", "IE"], "uk and ireland": ["GB", "IE"], "us/canada": ["US", "CA"],
+  "south asia": SOUTH_ASIA, "southeast asia": SOUTHEAST_ASIA, "south east asia": SOUTHEAST_ASIA, sea: SOUTHEAST_ASIA, "east asia": EAST_ASIA, "northeast asia": EAST_ASIA, "north east asia": EAST_ASIA, "north asia": EAST_ASIA, oceania: OCEANIA, anz: ["AU", "NZ"], "uk & ireland": ["GB", "IE"], "uk and ireland": ["GB", "IE"], "us/canada": ["US", "CA"],
 };
 
 const ALIASES: Record<string, Country> = {
@@ -42,7 +42,7 @@ const ALIASES: Record<string, Country> = {
 
 /** Cities that turn up alone on job posts, with the country they're in. */
 const CITIES: Record<Country, string> = {
-  US: "new york|nyc|san francisco|sf|bay area|los angeles|seattle|austin|boston|chicago|denver|atlanta|miami|dallas|houston|san diego|san jose|palo alto|mountain view|menlo park|sunnyvale|philadelphia|portland|washington dc|washington, d.c.|brooklyn|raleigh|phoenix|nashville|salt lake city|minneapolis|detroit|pittsburgh|silicon valley|santa monica|irvine|charlotte|tampa|orlando|las vegas",
+  US: "washington|new york|nyc|san francisco|sf|bay area|los angeles|seattle|austin|boston|chicago|denver|atlanta|miami|dallas|houston|san diego|san jose|palo alto|mountain view|menlo park|sunnyvale|philadelphia|portland|washington dc|washington, d.c.|brooklyn|raleigh|phoenix|nashville|salt lake city|minneapolis|detroit|pittsburgh|silicon valley|santa monica|irvine|charlotte|tampa|orlando|las vegas",
   CA: "toronto|vancouver|montreal|montréal|ottawa|calgary|waterloo|edmonton|halifax|winnipeg|quebec city|mississauga|ontario|british columbia|quebec|québec|alberta|manitoba|saskatchewan|nova scotia|new brunswick|newfoundland|prince edward island", GB: "london|manchester|edinburgh|bristol|cambridge|oxford|leeds|birmingham|glasgow|belfast|liverpool|sheffield|nottingham|newcastle upon tyne|cardiff|leicester|brighton|yorkshire|west midlands", IE: "dublin|cork|galway",
   DE: "berlin|munich|münchen|hamburg|cologne|köln|frankfurt|stuttgart|düsseldorf|leipzig|dresden|hannover|hanover|nuremberg|nürnberg|bremen|dortmund|essen|münster|bavaria|bayern", FR: "paris|lyon|toulouse|marseille|bordeaux|lille|nantes", NL: "amsterdam|rotterdam|utrecht|eindhoven|the hague|den haag", BE: "brussels|bruxelles|antwerp|antwerpen|ghent|gent|leuven", LU: "luxembourg city",
   ES: "madrid|barcelona|valencia|málaga|malaga|seville|sevilla|bilbao|zaragoza", PT: "lisbon|lisboa|porto", IT: "milan|milano|rome|roma|turin|torino|bologna|florence|firenze|naples|napoli", CH: "zurich|zürich|geneva|lausanne|basel|bern", AT: "vienna|wien|graz", SE: "stockholm|gothenburg|malmö", NO: "oslo", DK: "copenhagen", FI: "helsinki",
@@ -166,6 +166,7 @@ export function placesIn(location: string): Places {
         if (!(last === "US" && code === "GE")) add([code], word);
         last = last ?? code;
       } else if (US_CODES.test(word)) add(["US"], word);
+      else if (CA_CODES.test(word) && parts.length > 1) add(["CA"], word);
       else {
         // words around a place: "United States remote", "Greater London"
         const inside = insideOf(word);

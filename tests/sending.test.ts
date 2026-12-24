@@ -75,18 +75,20 @@ beforeEach(async () => {
 const use = (o: Partial<Settings>) => settings.saveSettings(o);
 const BODY = "Hi, I saw your opening and would love to talk. I have built production apps in React and Node for two years, with payments and dashboards. Thanks, Test Person";
 let n = 0;
-function company(o: { score?: number; text?: string; email?: string | null; status?: string; postedHoursAgo?: number } = {}): { id: number; person: number | null; email: string | null } {
+/** `verdict`: what came of comparing its role with this person's preferences (lib/relevance/judge.ts); one that's for them, unless said otherwise. */
+function company(o: { score?: number; verdict?: "fit" | "review" | "out" | null; text?: string; email?: string | null; status?: string; postedHoursAgo?: number } = {}): { id: number; person: number | null; email: string | null } {
   const c = db();
   const at = iso(Date.now());
   const id = Number(c.prepare(`INSERT INTO companies ("key", name, best_score, created_at, updated_at) VALUES (?, ?, ?, ?, ?)`).run(`co-${++n}`, `Company ${n}`, o.score ?? 80, at, at).lastInsertRowid);
-  c.prepare("INSERT INTO jobs (company_id, source, source_id, title, remote, text, rule_score, created_at, posted_at) VALUES (?, 'hn', ?, 'React developer', 'Remote', ?, ?, ?, ?)").run(id, `job-${n}`, o.text ?? "Build our app.", o.score ?? 80, at, iso(Date.now() - (o.postedHoursAgo ?? 5) * HOUR));
+  c.prepare("INSERT INTO jobs (company_id, source, source_id, title, remote, text, rule_score, verdict, created_at, posted_at) VALUES (?, 'hn', ?, 'React developer', 'Remote', ?, ?, ?, ?, ?)").run(id, `job-${n}`, o.text ?? "Build our app.", o.score ?? 80, o.verdict === undefined ? "fit" : o.verdict, at, iso(Date.now() - (o.postedHoursAgo ?? 5) * HOUR));
   const email = o.email === undefined ? `founder${n}@co-${n}.example` : o.email;
   const person = email ? Number(c.prepare("INSERT INTO people (company_id, full_name, email, email_status, is_founder) VALUES (?, 'Jo Founder', ?, ?, 1)").run(id, email, o.status ?? "public").lastInsertRowid) : null;
   return { id, person, email };
 }
 function draft(o: Partial<DraftRow> = {}): number {
   const co = o.company_id ? { id: o.company_id, person: o.person_id ?? null, email: o.to_email ?? null } : company();
-  const row = { company_id: co.id, person_id: co.person, to_email: co.email, subject: "About the role", body: BODY, kind: "first", status: "scheduled", provider: "gmail", sent_at: iso(Date.now() - 60_000), created_at: iso(Date.now()), updated_at: iso(Date.now()), ...o };
+  const job = db().prepare("SELECT id FROM jobs WHERE company_id = ? ORDER BY id LIMIT 1").get(co.id) as { id: number } | undefined;
+  const row = { company_id: co.id, job_id: job?.id ?? null, person_id: co.person, to_email: co.email, subject: "About the role", body: BODY, kind: "first", status: "scheduled", provider: "gmail", sent_at: iso(Date.now() - 60_000), created_at: iso(Date.now()), updated_at: iso(Date.now()), ...o };
   const keys = Object.keys(row);
   return Number(db().prepare(`INSERT INTO drafts (${keys.join(", ")}) VALUES (${keys.map(() => "?").join(", ")})`).run(...Object.values(row)).lastInsertRowid);
 }
@@ -290,6 +292,79 @@ test("companies that can't be written to don't hide the ones behind them", () =>
     company({ score: 98, email: shared.toUpperCase() });
     assert.equal(drafts.nextCompanies(50, { sendableOnly: true }).ids.length, 6);
     assert.deepEqual(drafts.nextCompanies(0), { ids: [], used: 0, forYou: 0 });
+  }));
+
+// ---------------------------------------------------------------- only about roles that are for you
+
+const mark = (company: number, status: string | null) => {
+  const job = (db().prepare("SELECT id FROM jobs WHERE company_id = ?").get(company) as { id: number }).id;
+  if (status) db().prepare("INSERT OR REPLACE INTO job_marks (job_id, status, updated_at) VALUES (?, ?, ?)").run(job, status, iso(Date.now()));
+  return job;
+};
+const why = (company: number, reasons: string[]) => db().prepare("UPDATE jobs SET verdict_why = ? WHERE company_id = ?").run(JSON.stringify(reasons), company);
+
+test("nothing is written by itself about a role that isn't for you, that's to be checked first, or that was never compared", () =>
+  runAs(me, () => {
+    const fit = company({ score: 40 });
+    const review = company({ verdict: "review", score: 99 });
+    const out = company({ verdict: "out", score: 99 });
+    const unknown = company({ verdict: null, score: 99 });
+    const saved = company({ verdict: "review", score: 70 });
+    const savedOut = company({ verdict: "out", score: 99 });
+    mark(saved.id, "saved");
+    mark(savedOut.id, "saved");
+    // a high score from the AI for the company doesn't open the door either
+    db().prepare("UPDATE companies SET ai_score = 100 WHERE id IN (?, ?, ?)").run(review.id, out.id, unknown.id);
+    for (const sendableOnly of [true, false]) assert.deepEqual(drafts.nextCompanies(10, { sendableOnly }).ids.sort(), [fit.id, saved.id].sort(), "saving one you checked is your word; one that isn't for you stays away even then");
+  }));
+
+test("a company that just raised money and lists no role is written about, and waits for you; one whose roles aren't for you isn't", () =>
+  runAs(me, async () => {
+    const funded = (co: number) => db().prepare("UPDATE companies SET funded_at = ? WHERE id = ?").run(iso(Date.now() - DAY), co);
+    const bare = company();
+    db().prepare("DELETE FROM jobs WHERE company_id = ?").run(bare.id);
+    const closed = company({ verdict: "out" });
+    funded(bare.id);
+    funded(closed.id);
+    assert.deepEqual(drafts.nextCompanies(10, { sendableOnly: true }).ids, [bare.id]);
+    const id = draft({ company_id: bare.id, person_id: bare.person, to_email: bare.email, status: "draft", sent_at: null, provider: null, generated_by: "gemini:test" });
+    assert.deepEqual(await drafts.autoApprove([id], () => {}), []);
+    assert.match(row(id).error ?? "", /it lists no role/);
+    // …unless you said you want those too
+    settings.putSetting("opportunity_prefs", JSON.stringify({ unsure: true }));
+    db().prepare("UPDATE drafts SET error = NULL WHERE id = ?").run(id);
+    assert.deepEqual(await drafts.autoApprove([id], () => {}), [id]);
+    settings.deleteSetting("opportunity_prefs");
+  }));
+
+test("a draft you asked for about a role to check first waits for your yes, with what to check", () =>
+  runAs(me, async () => {
+    const co = company({ verdict: "review" });
+    why(co.id, ["Remote, and the post doesn't say where you may be."]);
+    const id = draft({ company_id: co.id, person_id: co.person, to_email: co.email, status: "draft", sent_at: null, provider: null, generated_by: "gemini:test" });
+    assert.deepEqual(await drafts.autoApprove([id], () => {}), []);
+    assert.equal(row(id).error, "Held for your review: check first: Remote, and the post doesn't say where you may be");
+    assert.equal(mailer.approveDrafts([id]), 1, "your own yes is enough");
+  }));
+
+test("emails planned before roles were checked: ones that aren't for you come back, ones to check too, once, and nothing is deleted", () =>
+  runAs(me, async () => {
+    const { holdStaleEmails } = await import("../lib/freshness");
+    settings.deleteSetting("fit_checked");
+    const make = (verdict: "fit" | "review" | "out") => { const co = company({ verdict, ...(verdict === "out" ? { score: -1 } : {}) }); why(co.id, verdict === "out" ? ["Only open to people in US."] : verdict === "review" ? ["It's an internship."] : []); return draft({ company_id: co.id, person_id: co.person, to_email: co.email, status: "approved", sent_at: null, provider: null }); };
+    const [fit, review, out] = [make("fit"), make("review"), make("out")];
+    assert.equal(holdStaleEmails(), 2);
+    assert.deepEqual([fit, review, out].map((id) => row(id).status), ["approved", "draft", "draft"]);
+    assert.match(row(out).error ?? "", /isn't for you by your preferences \(Only open to people in US\)/);
+    assert.match(row(review).error ?? "", /check first: It's an internship/);
+    assert.equal(row(review).body, BODY);
+    // you looked, and approve it: it isn't taken back again
+    mailer.approveDrafts([review]);
+    assert.equal(holdStaleEmails(), 0);
+    // from then on a role to check isn't approved by itself, so one that is was your doing
+    const later = make("review");
+    assert.equal(holdStaleEmails(), 0);
+    assert.equal(row(later).status, "approved");
   }));
 
 test("a mail server that doesn't answer holds an email for the next run, not for good", () =>

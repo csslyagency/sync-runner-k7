@@ -1,6 +1,5 @@
 export { dayOnly, freshness, FRESHNESS_LABEL, type Freshness } from "../bands";
 import type { Found } from "./fetch";
-import type { BusinessProfile } from "./profile";
 
 /**
  * What kind of work a listing is, how fresh, how risky and how well it fits, by rules a person can
@@ -339,37 +338,4 @@ export function fingerprint(f: Pick<Found, "title" | "client">): string {
       .replace(/[^a-z0-9]+/g, " ")
       .trim();
   return `${tidy(f.client)}|${tidy(f.title)}`;
-}
-
-const escape = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-const wordRes = new Map<string, RegExp>();
-/** A skill as a whole word ("Go" isn't "good", "C++" and "Node.js" work). Kept: a pass asks for the same few thousands of times. */
-function wordRe(w: string): RegExp {
-  let re = wordRes.get(w);
-  if (!re) {
-    if (wordRes.size > 5000) wordRes.clear();
-    wordRes.set(w, (re = new RegExp(`(^|[^a-z0-9+#.])${escape(w.toLowerCase())}($|[^a-z0-9+#])`, "i")));
-  }
-  return re;
-}
-
-/** How well it fits the business profile: points a person can follow, and why. */
-export function fit(f: Pick<Found, "title" | "text" | "tags">, p: Pick<BusinessProfile, "skills" | "services">): { score: number | null; why: string[] } {
-  const skills = [...new Set(p.skills.map((s) => s.trim()).filter((s) => s.length > 1))].slice(0, 60);
-  if (!skills.length) return { score: null, why: ["Add your skills to the business profile to rank these."] };
-  const title = f.title.toLowerCase();
-  const tags = f.tags.join(" | ").toLowerCase();
-  const text = f.text.toLowerCase();
-  const inTitle = skills.filter((s) => wordRe(s).test(title));
-  const inTags = skills.filter((s) => !inTitle.includes(s) && wordRe(s).test(tags));
-  const inText = skills.filter((s) => !inTitle.includes(s) && !inTags.includes(s) && wordRe(s).test(text));
-  const services = p.services.filter((s) => s.length > 3 && text.includes(s.toLowerCase()));
-  const score = Math.min(100, Math.min(45, inTitle.length * 25) + Math.min(25, inTags.length * 10) + Math.min(25, inText.length * 6) + Math.min(10, services.length * 10));
-  const why: string[] = [];
-  if (inTitle.length) why.push(`${inTitle.slice(0, 4).join(", ")} in the title`);
-  if (inTags.length) why.push(`${inTags.slice(0, 4).join(", ")} in its tags`);
-  if (inText.length) why.push(`${inText.slice(0, 5).join(", ")} in the description`);
-  if (services.length) why.push(`mentions ${services.slice(0, 2).join(", ")}`);
-  if (!why.length) why.push("none of your skills are mentioned");
-  return { score, why };
 }

@@ -137,12 +137,12 @@ export async function aiScoreAction(limit = 60): Promise<RunStart> {
   });
 }
 
-function startDrafts(companyIds: number[], useAi = true): number {
+function startDrafts(companyIds: number[], useAi = true, auto = false): number {
   if (!companyIds.length) throw new Told("Pick at least one company");
   // On Vercel one run must finish within 5 minutes: about 12 emails with their resumes.
   const ids = isHosted() ? companyIds.slice(0, 12) : companyIds;
   return startRun("draft", async (log) => {
-    const msg = await createDrafts(log, ids, { useAi });
+    const msg = await createDrafts(log, ids, { useAi, auto });
     return ids.length < companyIds.length ? `${msg}. Did the first ${ids.length} of ${companyIds.length}; run it again for the rest.` : msg;
   });
 }
@@ -156,7 +156,7 @@ export async function draftTopAction(count = 20): Promise<RunStart> {
     if (isHosted()) count = Math.min(count, 12);
     const ids = nextCompaniesToDraft(count);
     if (!ids.length) throw new Told("Every startup with a known email already has a draft. New ones arrive with the next update.");
-    return startDrafts(ids);
+    return startDrafts(ids, true, true);
   });
 }
 

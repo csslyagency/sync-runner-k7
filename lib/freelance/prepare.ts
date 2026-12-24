@@ -44,6 +44,7 @@ const tidy = (f: Found): Found => ({
   employment: safeText(f.employment),
   tags: f.tags.map(safeText),
   location: safeText(f.location),
+  ...(f.places?.length ? { places: f.places.map(safeText) } : {}),
 });
 
 const TRACKING = /^(utm_.*|ref|refid|referrer|referer|source|src|trk|trackingid|gclid|fbclid|msclkid|mc_[a-z]+|gh_src|lever-source.*|lever-origin|ashby_.*|via|campaign|_hs.*)$/i;
@@ -67,7 +68,7 @@ export function canonicalUrl(url: string | null): string | null {
 export function contentHash(f: Found): string {
   return crypto
     .createHash("sha1")
-    .update(JSON.stringify([f.url, f.applyUrl, f.title, f.client, f.text, f.employment, f.tags, f.location, f.budget && [f.budget.min, f.budget.max, f.budget.currency, f.budget.period]]))
+    .update(JSON.stringify([f.url, f.applyUrl, f.title, f.client, f.text, f.employment, f.tags, f.location, f.budget && [f.budget.min, f.budget.max, f.budget.currency, f.budget.period], ...(f.places?.length ? [f.places] : [])]))
     .digest("base64url");
 }
 

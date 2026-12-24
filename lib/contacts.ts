@@ -144,7 +144,8 @@ export function enrichmentCandidates(limit: number): CompanyRow[] {
                  EXISTS (SELECT 1 FROM people p WHERE p.company_id = c.id AND p.email_status IN ('none','guess'))
                  OR NOT EXISTS (SELECT 1 FROM people p WHERE p.company_id = c.id AND p.email_status IN ('public','site','verified'))
                )
-             ORDER BY COALESCE(c.ai_score, c.best_score, 0) DESC LIMIT ?`,
+             -- roles that are for you before ones to check first
+             ORDER BY EXISTS (SELECT 1 FROM jobs j WHERE j.company_id = c.id AND j.closed_at IS NULL AND j.verdict = 'fit') DESC, COALESCE(c.ai_score, c.best_score, 0) DESC LIMIT ?`,
     )
     .all(Math.max(0, getSettings().min_score - 10), limit) as CompanyRow[];
 }

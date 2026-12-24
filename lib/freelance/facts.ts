@@ -1,4 +1,5 @@
-import { limitsIn, placesIn, zoneIn, type Country } from "../places";
+import { placesIn, type Country } from "../places";
+import { readPost, type Reading } from "../relevance/read";
 import { ASKS_AGENCY, NO_CONTRACTORS, withoutRefusals } from "./classify";
 import type { Budget, Found } from "./fetch";
 
@@ -45,6 +46,8 @@ export interface Facts {
   /** it asks for a right to work, a citizenship or a clearance, as it says it */
   permit: string | null;
   permitIn: Country[];
+  /** its profession, who may take it and the words that say so (lib/relevance/read.ts) */
+  reading?: Reading;
 }
 
 /** As kept with a listing: also its pay by the hour in its own currency, and how many hours apart the working days are. */
@@ -365,7 +368,7 @@ const PERMITS: RegExp[] = [
   /\b(?:valid |existing )?(US|U\.S\.|UK|EU|UAE|Canadian|Australian|German|Swiss|British|American|Singapore|Indian|Irish|Dutch) (?:work (?:permit|visa|authori[sz]ation|rights)|citizens?(?:hip)?(?: only| required| or green card(?: holders?)?)?|residence visa)/u,
   /\b(US|U\.S\.|UK|EU|Canadian|Australian) (?:persons?|nationals?) only\b/u,
 ];
-const CLEARANCE = /\b(?:active |current |valid |an? ){0,4}(?:security clearance|secret clearance|top secret|ts\/sci|sc clear(?:ed|ance)|dv clear(?:ed|ance)|baseline clearance|nv1|public trust)\b/i;
+const CLEARANCE = /\b(?:active |current |valid |an? ){0,4}(?:security clearance|secret clearance|top secret|ts\/sci|sc clear(?:ed|ance)|dv clear(?:ed|ance)|baseline clearance|nv1|public trust(?= (?:clearance|required|requirements?|position|eligib)))\b/i;
 const NO_SPONSOR = /\b(?:no|not|cannot|can't|unable to|won't|will not|don't|do not|without) (?:able to )?(?:offer |provide |currently ){0,4}(?:visa )?sponsor(?:ship|ing)?\b/i;
 const ADJECTIVES: Record<string, string> = { canadian: "Canada", australian: "Australia", german: "Germany", swiss: "Switzerland", british: "UK", american: "US", indian: "India", irish: "Ireland", dutch: "Netherlands" };
 
@@ -384,31 +387,27 @@ export function permitIn(text: string): { said: string; in: Country[] } | null {
 }
 
 /** Everything above, for one listing. */
-export function factsOf(f: Pick<Found, "title" | "text" | "location" | "budget" | "postedAt"> & Partial<Pick<Found, "tags">>): Facts {
+export function factsOf(f: Pick<Found, "title" | "text" | "location" | "budget" | "postedAt"> & Partial<Pick<Found, "tags" | "client" | "employment" | "places">>): Facts {
   const text = `${f.title}\n${f.text}`;
   const tag = f.tags?.find((x) => /^(?:remote|hybrid)$/i.test(x.trim()));
-  const mode = modeOf(f.location, text) ?? (tag ? (tag.trim().toLowerCase() as WorkMode) : null);
+  const reading = readPost({ title: f.title, text: f.text, location: f.location, places: f.places, client: f.client, employment: f.employment, tags: f.tags });
+  if (reading.open.mode === null && tag) reading.open.mode = tag.trim().toLowerCase() as WorkMode;
+  const { open } = reading;
   const at = placesIn(f.location);
-  const limit = limitsIn(text);
-  const permit = permitIn(text);
-  // a location line is where you must be for on-site and hybrid work, and what a remote one is open to;
-  // the words of the post say more when they name a place too
-  const anyone = /\b(?:work from anywhere|anywhere in the world|worldwide|globally remote|open to (?:candidates|applicants|people) (?:from )?(?:anywhere|worldwide)|location does(?:n['’]?t| not) matter|from anywhere(?! (?:in|within|inside|across|on)\b)|any country is (?:fine|ok|welcome)|all countries (?:accepted|welcome)|where you live does(?:n['’]?t| not) matter|don['’]?t mind where you (?:live|are))\b/i.test(text);
-  const only = limit?.countries.length ? limit : at.countries.length && !at.anywhere && (!anyone || /\bonly\b/i.test(f.location)) ? at : null;
-  const zone = zoneIn(`${f.location}\n${text}`);
   const posted = Date.parse(f.postedAt ?? "");
   return {
-    mode,
+    mode: open.mode,
     pay: payOf(f.budget, text, at.countries.length === 1 && !/\bUSD\b|\bUS\$/.test(text) ? DOLLARS[at.countries[0]] : undefined),
     months: monthsIn(text, Number.isFinite(posted) ? posted : Date.now()),
     hours: hoursIn(text),
-    years: yearsIn(text),
-    anywhere: !only && (at.anywhere || anyone),
-    only: only?.countries ?? [],
-    onlySaid: only ? only.named.join(", ").slice(0, 80) : "",
-    zone: zone ? { from: zone.from, to: zone.to, overlap: zone.overlap, name: zone.name } : null,
-    who: whoIn(text),
-    permit: permit?.said ?? null,
-    permitIn: permit?.in ?? [],
+    years: reading.years,
+    anywhere: open.anywhere,
+    only: open.only,
+    onlySaid: open.onlySaid,
+    zone: open.zone,
+    who: open.who,
+    permit: open.permit,
+    permitIn: open.permitIn,
+    reading,
   };
 }

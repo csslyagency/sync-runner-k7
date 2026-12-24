@@ -41,6 +41,10 @@ const ADDED: Record<string, Record<string, string>> = {
     can_why: "TEXT",
     missing: "TEXT",
     sure: "TEXT",
+    // 24 Dec (one decision for every workspace, lib/relevance): what the score is made of, and every
+    // country a source lists it as open to
+    fit_parts: "TEXT",
+    places: "TEXT",
   },
   clients: { work: "TEXT", work_at: "TEXT" },
   // you said there's nothing to answer
@@ -279,7 +283,7 @@ function fillSends(c: ReturnType<typeof db>): void {
 }
 
 /** Bump when SCHEMA, ADDED or INDEXES change: a workspace that has this version skips the checks. */
-const FREELANCE_SCHEMA_VERSION = "8";
+const FREELANCE_SCHEMA_VERSION = "9";
 
 type Bag = { __flFreelanceReady?: boolean };
 

@@ -1,0 +1,139 @@
+import { homeDb } from "../accounts";
+import { db, parseJson } from "../db";
+import { COMPANY_BOARDS, LEFT_OUT } from "../freshness";
+import { hourly, payIn } from "../freelance/facts";
+import { countryCode, placesIn, type Country } from "../places";
+import { getProfile } from "../profile";
+import { putSetting, setting } from "../settings";
+import { currentTenant, multiUser } from "../tenant";
+import type { JobRow } from "../types";
+import { judge, type Judged } from "./judge";
+import { prefsOf, type OpportunityPrefs } from "./prefs";
+import { packReading, READING, readPost, unpackReading, type Reading } from "./read";
+import { regularSeeker, type Seeker } from "./seeker";
+
+/** Permanent jobs against the person whose account it is: lib/relevance's rules with this database's rows. */
+
+export const PREFS_KEY = "opportunity_prefs";
+export const getPrefs = (): OpportunityPrefs => prefsOf(parseJson<unknown>(setting(PREFS_KEY), {}));
+export const savePrefs = (p: OpportunityPrefs): void => putSetting(PREFS_KEY, JSON.stringify(p));
+
+/** Has this person a workspace of their own for contract work? Then a contract isn't a job for this one. */
+function contractsApart(): boolean {
+  const t = currentTenant();
+  if (!multiUser() || !t || t.userId <= 0) return false;
+  try {
+    return Boolean(homeDb().prepare("SELECT 1 FROM workspaces WHERE user_id = ? AND archived_at IS NULL AND COALESCE(mode, 'combined') IN ('contractor', 'combined') LIMIT 1").get(t.userId));
+  } catch {
+    return false; // no workspaces yet
+  }
+}
+
+/** Who is looking, from their preferences and profile. */
+export const whoLooks = (at = new Date()): Seeker => regularSeeker({ profile: getProfile(), prefs: getPrefs(), contractsApart: contractsApart(), at });
+
+type Post = Pick<JobRow, "title" | "location" | "remote" | "text" | "experience"> & { company_name?: string | null };
+export const readJob = (j: Post): Reading => readPost({ title: j.title ?? "", text: j.text ?? "", location: j.location ?? "", remote: j.remote, client: j.company_name ?? "", experience: j.experience });
+
+/**
+ * Reads every listing that hasn't been, or that changed since (each once: in the shared catalogue for
+ * everybody, or here for the few that didn't come from it). A thousand at a time, so their texts never
+ * fill the memory together.
+ */
+export function readJobs(): number {
+  const conn = db();
+  const next = conn.prepare(
+    `SELECT j.id, j.title, j.location, j.remote, j.text, j.experience, c.name AS company_name FROM jobs j JOIN companies c ON c.id = j.company_id
+     WHERE j.id > ? AND (j.reading_v IS NULL OR j.reading_v <> ?) ORDER BY j.id LIMIT 1000`,
+  );
+  const put = conn.prepare("UPDATE jobs SET reading = ?, reading_v = ? WHERE id = ?");
+  let done = 0;
+  for (let after = 0; ; ) {
+    const rows = next.all(after, READING) as (Post & { id: number })[];
+    if (!rows.length) return done;
+    conn.transaction(() => {
+      for (const r of rows) put.run(packReading(readJob(r)), READING, r.id);
+    })();
+    done += rows.length;
+    after = rows[rows.length - 1].id;
+  }
+}
+
+// ---------------------------------------------------------------- one job
+
+export interface JobContext {
+  companyName?: string;
+  /** the company's own country or town, as it's kept with it */
+  companyCountry?: string | null;
+  companyPlace?: string | null;
+  /** how many roles this company has on the remote boards at once */
+  boardRoles?: number;
+  /** somebody there can be written to */
+  reachable?: boolean;
+  /** the listing's words, when the person has words of their own to look for in it */
+  text?: string | null;
+}
+
+const BOARD = new Set(["himalayas", "remoteok", "remotive", "wwr"]);
+const STAFFING_NAME = /\b(careers|staffing|recruit(ing|ment|ers)?|talent|virtual|outsourc\w*|manpower|placements?|hr services|consultan(cy|ts?)|freelanc\w*|marketplace)\b/i;
+/** Whose dollar "$" is, from where the job is. */
+const DOLLARS: Record<Country, string> = { CA: "CAD", AU: "AUD", NZ: "NZD", SG: "SGD", HK: "HKD" };
+
+const hqCache = new Map<string, Country[]>();
+/** Where a company is from, by its own details. */
+export function hqOf(country: string | null | undefined, place: string | null | undefined): Country[] {
+  const key = `${country ?? ""}|${place ?? ""}`;
+  let hq = hqCache.get(key);
+  if (!hq) {
+    const code = countryCode(country ?? "");
+    hq = code ? [code] : placesIn(`${country ?? ""}, ${place ?? ""}`).countries.slice(0, 5);
+    if (hqCache.size > 20_000) hqCache.clear();
+    hqCache.set(key, hq);
+  }
+  return hq;
+}
+
+export type JobLike = Pick<JobRow, "title" | "location" | "source" | "salary" | "posted_at" | "contact_emails" | "apply_url" | "url">;
+
+/** Is this job for this person, and how well does it suit them? */
+export function judgeJob(job: JobLike, reading: Reading, me: Seeker, c: JobContext = {}, at = Date.now()): Judged {
+  const no: string[] = [];
+  const check: string[] = [];
+  let pay: { part: number; say: string } = { part: 0.5, say: job.salary ? `pays ${job.salary}`.slice(0, 80) : "names no pay" };
+  if (me.pay && job.salary) {
+    const { countries } = placesIn(job.location ?? "");
+    const p = payIn(`Salary: ${job.salary}`, countries.length === 1 ? (DOLLARS[countries[0]] ?? "USD") : "USD");
+    const top = p ? hourly(p.max ?? p.min, p.per) : null;
+    if (top !== null && p!.currency === me.pay.currency) {
+      if (top < me.pay.hour * 0.995) (pay = { part: 0, say: `pays less than ${me.pay.said}` }), no.push(`It pays less than ${me.pay.said}, the least you'd take.`);
+      else pay = { part: 1, say: `pays ${me.pay.said} or more` };
+    }
+  }
+  // staffing firms and talent marketplaces flood the remote boards with near-identical roles
+  if (c.companyName && STAFFING_NAME.test(c.companyName)) check.push("It looks like a staffing or recruiting firm.");
+  else if (BOARD.has(job.source) && (c.boardRoles ?? 0) >= 8) check.push(`${c.boardRoles} of its roles are on job boards at once, as staffing firms do.`);
+  const written = parseJson<string[]>(job.contact_emails, []).length > 0;
+  const channel = written || c.reachable ? "direct" : (COMPANY_BOARDS as readonly string[]).includes(job.source) ? "form" : job.apply_url || job.url ? "link" : "none";
+  return judge(
+    { title: job.title ?? "", company: c.companyName ?? "", reading, postedAt: job.posted_at, hq: hqOf(c.companyCountry, c.companyPlace), channel, text: c.text ?? undefined },
+    me,
+    { no, check, parts: { pay } },
+    at,
+  );
+}
+
+const first = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
+/** The same in the short lines lists show: "+" speaks for it, "−" against it, "~" is worth knowing. */
+export function reasonLines(j: Judged): string[] {
+  if (j.verdict === "out") return j.why.map((w) => `− ${w}`);
+  const lines: string[] = [];
+  if (j.suits.name) lines.push(j.suits.how === "same" ? `+ What you look for: ${j.suits.name}` : `+ Close to what you look for: ${j.suits.name}`);
+  if (j.skills.length) lines.push(`+ Stack overlap: ${j.skills.slice(0, 6).join(", ")}`);
+  for (const p of j.parts) if (p.id !== "work" && p.of > 0 && !(p.id === "place" && j.open.can !== "yes")) lines.push(`${p.part >= 0.7 ? "+" : p.part < 0.35 ? "−" : "~"} ${first(p.say)}`);
+  return [...lines, ...j.why.map((w) => `~ Check first: ${w}`)];
+}
+
+/** A role that's out has the score every list leaves out (lib/freshness.ts). */
+export const keptScore = (j: Judged): number => (j.verdict === "out" ? LEFT_OUT : j.score);
+
+export { unpackReading };

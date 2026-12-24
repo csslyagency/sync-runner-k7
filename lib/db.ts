@@ -122,7 +122,7 @@ CREATE INDEX IF NOT EXISTS idx_drafts_status ON drafts(status);
 type Conn = InstanceType<typeof Database>;
 
 // Bump when migrate() gains a step: hosted databases run it once, then skip the checks.
-const SCHEMA_VERSION = "19";
+const SCHEMA_VERSION = "20";
 type GlobalWithDb = typeof globalThis & {
   __founderlineDb?: Conn;
   __founderlineSyncedAt?: number;
@@ -316,6 +316,10 @@ function migrate(conn: Conn) {
            COALESCE(json_extract(a.content, '$.answers'), '[]'), json_extract(a.content, '$.proof'),
            COALESCE(json_extract(a.content, '$.at'), a.created_at), a.created_at, CASE json_extract(a.content, '$.state') WHEN 'submitted' THEN 'site' END
     FROM job_ai a WHERE a.kind = 'sent' AND json_valid(a.content) AND NOT EXISTS (SELECT 1 FROM apply_attempts t WHERE t.job_id = a.job_id)`);
+  // what each listing says of itself (its profession, who may take it), read once for everybody, and what
+  // came of comparing it with you: fits, to check, or left out, why, and the parts of its fit (lib/relevance)
+  addColumns(conn, "jobs", { reading: "TEXT", reading_v: "INTEGER", verdict: "TEXT", verdict_why: "TEXT", fit_parts: "TEXT" }, cols("jobs"));
+  conn.exec("CREATE INDEX IF NOT EXISTS idx_jobs_verdict ON jobs(closed_at, verdict, rule_score, posted_at, created_at, company_id, title)");
   // a running job stamps this every minute, so one whose server died is noticed in minutes (lib/runner.ts)
   if (!cols("runs").has("beat_at")) conn.exec("ALTER TABLE runs ADD COLUMN beat_at TEXT");
   conn.exec(`INSERT INTO settings ("key", value) VALUES ('schema_version', '${SCHEMA_VERSION}') ON CONFLICT("key") DO UPDATE SET value = excluded.value`);

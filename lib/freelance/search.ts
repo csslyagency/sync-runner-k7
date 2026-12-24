@@ -4,6 +4,7 @@ import { myCountries, offsetOf, type Country } from "../places";
 import { OTHER_ROLE_PRESETS, presetById, PROJECT_PRESETS, ROLE_PRESETS, tidyPresets } from "../roles";
 import { setting } from "../settings";
 import type { WorkspaceMode } from "../workspace-types";
+import { NO_PREFS, type OpportunityPrefs } from "../relevance/prefs";
 import type { Per } from "./facts";
 import type { BusinessProfile } from "./profile";
 import { putWorkSetting } from "./schema";
@@ -96,9 +97,14 @@ export interface Me {
   years: number | null;
   skills: string[];
   services: string[];
+  /** past projects of the profile, in its own words, to see which ones used the same skills */
+  past: string[];
+  /** the workspace's other preferences, and what it's for */
+  prefs: OpportunityPrefs;
+  mode: WorkspaceMode;
 }
 
-export function meFrom(s: WorkSearch, p: BusinessProfile, at = new Date()): Me {
+export function meFrom(s: WorkSearch, p: BusinessProfile, at = new Date(), prefs: OpportunityPrefs = NO_PREFS, mode: WorkspaceMode = "combined"): Me {
   return {
     roles: rolesOf(s),
     projects: projectsOf(s),
@@ -118,6 +124,9 @@ export function meFrom(s: WorkSearch, p: BusinessProfile, at = new Date()): Me {
     years: s.years,
     skills: p.skills,
     services: p.services,
+    past: [...p.portfolio, ...p.caseStudies].map((x) => `${x.title}. ${x.summary}`),
+    prefs,
+    mode,
   };
 }
 

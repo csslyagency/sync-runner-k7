@@ -1,6 +1,6 @@
-import { db, now } from "./db";
+import { db, now, parseJson } from "./db";
 import { pipelinePrefs } from "./pipeline";
-import { getSettings } from "./settings";
+import { getSettings, putSetting, setting } from "./settings";
 import type { RunLogger } from "./runner";
 import type { JobRow } from "./types";
 
@@ -45,13 +45,24 @@ export const COMPANY_BOARDS = [
   "careers",
 ] as const;
 
-type JobDates = Pick<JobRow, "source" | "posted_at" | "created_at" | "closed_at"> & Partial<Pick<JobRow, "rule_score">>;
+type JobDates = Pick<JobRow, "source" | "posted_at" | "created_at" | "closed_at"> & Partial<Pick<JobRow, "rule_score" | "verdict" | "verdict_why">>;
 
-/** The score of a role with a word you leave out (lib/score.ts): below every other, so lists can tell from the score alone. */
+/** The score of a role that isn't for you (lib/relevance/judge.ts): below every other, so lists can tell from the score alone. */
 export const LEFT_OUT = -1;
 export const isOut = (j: Partial<Pick<JobRow, "rule_score">>): boolean => (j.rule_score ?? 0) <= LEFT_OUT;
-/** SQL: not a role you leave out. */
+/** SQL: not a role that isn't for you. */
 export const wantedSql = (alias = "j"): string => `COALESCE(${alias}.rule_score, 0) > ${LEFT_OUT}`;
+/** Why it isn't for you, in its first reason; "" when nothing says. */
+export const whyOut = (j: Partial<Pick<JobRow, "verdict_why">>): string => (parseJson<string[]>(j.verdict_why ?? null, [])[0] ?? "").replace(/\.$/, "");
+
+/**
+ * What ColdDoor may act on by itself (write, approve, send, apply, alert): a role that passed every
+ * check, or one it couldn't be sure of that you saved, so you looked. One that isn't for you, never,
+ * whatever its score or its mark; one that wasn't compared yet waits until it is.
+ */
+export const mayAct = (j: Partial<Pick<JobRow, "verdict">> & { mark?: string | null }): boolean => j.verdict === "fit" || (j.verdict === "review" && j.mark === "saved");
+/** The same in SQL, for a jobs table under the given alias. */
+export const mayActSql = (alias = "j"): string => `(${alias}.verdict = 'fit' OR (${alias}.verdict = 'review' AND EXISTS (SELECT 1 FROM job_marks ok WHERE ok.job_id = ${alias}.id AND ok.status = 'saved')))`;
 
 export const freshDays = (source: string | null | undefined): number =>
   (COMPANY_BOARDS as readonly string[]).includes(source ?? "") ? BOARD_FRESH_DAYS : FRESH_DAYS;
@@ -109,7 +120,7 @@ export function freshJobSql(alias = "j"): string {
 /** Why an email about this role shouldn't go out now, or null if it's fine. */
 export function staleReason(j: JobDates, kind: "first" | "followup" = "first"): string | null {
   if (j.closed_at) return "the role is no longer listed, so it's probably filled";
-  if (isOut(j)) return "it has a word you leave out (Profile → What you look for)";
+  if (isOut(j)) return `it isn't for you by your preferences${whyOut(j) ? ` (${whyOut(j)})` : ""}`;
   const age = jobAgeDays(j);
   const limit = limitDays(j.source, kind);
   if (age !== null && age > limit)
@@ -118,6 +129,7 @@ export function staleReason(j: JobDates, kind: "first" | "followup" = "first"): 
 }
 
 export const HELD_PREFIX = "Held back before sending:";
+const CHECKED = "fit_checked";
 
 /**
  * Just before sending: approved and planned emails whose role has gone old or closed don't go
@@ -131,8 +143,8 @@ export function holdStaleEmails(log: RunLogger = () => {}): number {
   const soon = new Date(Date.now() + 15 * 60_000).toISOString();
   const rows = conn
     .prepare(
-      `SELECT d.id, d.kind, d.status, d.provider, d.provider_ref, d.sent_at, j.source, j.posted_at, j.created_at, j.closed_at, j.rule_score, c.name AS company
-       FROM drafts d JOIN jobs j ON j.id = d.job_id JOIN companies c ON c.id = d.company_id
+      `SELECT d.id, d.kind, d.status, d.provider, d.provider_ref, d.sent_at, j.source, j.posted_at, j.created_at, j.closed_at, j.rule_score, j.verdict, j.verdict_why, m.status AS mark, c.name AS company
+       FROM drafts d JOIN jobs j ON j.id = d.job_id JOIN companies c ON c.id = d.company_id LEFT JOIN job_marks m ON m.job_id = d.job_id
        WHERE d.status IN ('approved', 'scheduled') AND COALESCE(d.error, '') NOT LIKE ?`,
     )
     .all(`${HELD_PREFIX}%`) as (JobDates & {
@@ -142,11 +154,16 @@ export function holdStaleEmails(log: RunLogger = () => {}): number {
     provider: string | null;
     provider_ref: string | null;
     sent_at: string | null;
+    mark: string | null;
     company: string;
   })[];
   let held = 0;
+  // once, when roles began to be checked for being yours and open to you: a first email from before then about one
+  // that's to be checked first comes back too (since then such ones aren't approved by themselves, lib/drafts.ts)
+  const once = setting(CHECKED) !== "1";
+  if (once && rows.every((r) => r.verdict)) putSetting(CHECKED, "1");
   for (const r of rows) {
-    const why = staleReason(r, r.kind);
+    const why = staleReason(r, r.kind) ?? (once && r.kind === "first" && r.verdict === "review" && !mayAct(r) ? `check first: ${whyOut(r)}` : null);
     if (!why) continue;
     if (r.status === "scheduled" && r.provider === "brevo") continue; // waiting at Brevo: only Brevo can take it back
     if (r.status === "scheduled" && r.provider_ref === "gas" && (r.sent_at ?? "") <= soon) continue; // Google may be sending it now
