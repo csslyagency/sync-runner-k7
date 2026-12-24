@@ -42,13 +42,31 @@ function fingerprint(table: string, cols: string[], row: Row, without: string[] 
     .update(JSON.stringify(cols.filter((c) => !skip.includes(c)).map((c) => row[c] ?? null)))
     .digest("hex");
 }
+/** A request holds up to a hundred statements, and about a megabyte: one that carries many rows is heavy by itself. */
 const BATCH = 100;
+const BATCH_CHARS = 1_000_000;
+/** Rows a request brings back: a job carries its whole text. */
+const PAGE: Record<string, number> = { jobs: 1000 };
 
 type Row = Record<string, unknown>;
 type Conn = InstanceType<typeof Database>;
 
+const weight = (s: InStatement): number => (typeof s === "string" ? s.length : s.sql.length + Object.values(s.args ?? {}).reduce<number>((n, a) => n + (typeof a === "string" ? a.length : 8), 0));
 async function batched(client: Client, stmts: InStatement[]): Promise<void> {
-  for (let i = 0; i < stmts.length; i += BATCH) await client.batch(stmts.slice(i, i + BATCH), "write");
+  let part: InStatement[] = [];
+  let size = 0;
+  const send = async () => {
+    if (part.length) await client.batch(part, "write");
+    part = [];
+    size = 0;
+  };
+  for (const s of stmts) {
+    const n = weight(s);
+    if (part.length >= BATCH || size + n > BATCH_CHARS) await send();
+    part.push(s);
+    size += n;
+  }
+  await send();
 }
 
 type Columns = Map<string, Set<string>>;
@@ -87,10 +105,13 @@ export async function pullToWorkCopy(client: Client, work: Conn, log: (s: string
     const cols = columns(work, table, there);
     if (!cols.length) throw new Error(`the shared database has no table ${table}`);
     const rows: Row[] = [];
-    for (let offset = 0; ; offset += 2000) {
-      const res = await client.execute(`SELECT ${cols.map(q).join(", ")} FROM ${table} ORDER BY rowid LIMIT 2000 OFFSET ${offset}`);
-      for (const r of res.rows) rows.push(Object.fromEntries(cols.map((c, i) => [c, r[i] ?? null])));
-      if (res.rows.length < 2000) break;
+    const page = PAGE[table] ?? 2000;
+    for (let after = Number.MIN_SAFE_INTEGER; ; ) {
+      // on from the last row: with OFFSET each page would read every row before it once more
+      const res = await client.execute(`SELECT rowid AS "#", ${cols.map(q).join(", ")} FROM ${table} WHERE rowid > ${after} ORDER BY rowid LIMIT ${page}`);
+      for (const r of res.rows) rows.push(Object.fromEntries(cols.map((c, i) => [c, r[i + 1] ?? null])));
+      if (res.rows.length < page) break;
+      after = Number(res.rows[res.rows.length - 1][0]);
     }
     const insert = work.prepare(`INSERT OR REPLACE INTO ${table} (${cols.map(q).join(", ")}) VALUES (${cols.map(() => "?").join(", ")})`);
     work.exec("CREATE TABLE IF NOT EXISTS _pulled2 (tbl TEXT NOT NULL, id INTEGER NOT NULL, h TEXT NOT NULL, own TEXT NOT NULL, PRIMARY KEY (tbl, id))");

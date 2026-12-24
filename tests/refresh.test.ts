@@ -246,6 +246,44 @@ test("a listing that changed there meanwhile keeps its own words and waits to be
   assert.ok(j3.reading_v && j3.verdict);
 });
 
+test("thousands of jobs travel in requests of a modest size, and every one arrives once", async () => {
+  const { runAs } = await tenant;
+  const { db } = await dbm;
+  const { pullToWorkCopy, pushFromWorkCopy } = await import("../lib/sync");
+  const { createClient } = await import("@libsql/client");
+  const me = await personOf(1);
+  const text = "TypeScript code, written with care. ".repeat(20);
+  runAs(me, () => {
+    const c = db();
+    const company = (c.prepare("SELECT id FROM companies LIMIT 1").get() as { id: number }).id;
+    const add = c.prepare("INSERT INTO jobs (source, source_id, company_id, title, text, created_at) VALUES ('ashby', ?, ?, 'Engineer', ?, ?)");
+    c.transaction(() => { for (let i = 0; i < 2600; i++) add.run(`many-${i}`, company, text, iso(Date.now())); })();
+    c.exec("DELETE FROM jobs WHERE source_id LIKE 'many-%7'"); // numbers with gaps between them
+  });
+  const count = () => runAs(me, () => (db().prepare("SELECT COUNT(*) AS n FROM jobs").get() as { n: number }).n);
+  const n = count();
+  const real = createClient({ url: urls[1] });
+  const asked: number[] = [];
+  const sent: number[] = [];
+  const client = {
+    execute: async (s: Parameters<typeof real.execute>[0]) => { const r = await real.execute(s); if (/FROM jobs WHERE rowid/.test(JSON.stringify(s))) asked.push(r.rows.length); return r; },
+    batch: async (s: Parameters<typeof real.batch>[0], mode: "write") => { sent.push(JSON.stringify(s).length); return real.batch(s, mode); },
+  } as unknown as typeof real;
+  const local: Tenant = { ...me, localPath: path.join(dir, "work", "many.db") };
+  const work = runAs(local, () => db());
+  await pullToWorkCopy(client, work, () => {}, ["settings", "profile", "companies", "people", "jobs"]);
+  assert.deepEqual([asked.reduce((a, b) => a + b, 0), Math.max(...asked)], [n, 1000]);
+  assert.equal((work.prepare("SELECT COUNT(*) AS n FROM jobs").get() as { n: number }).n, n);
+  // everything about them is worked out anew, about 4 KB each: the whole of it is far more than one request
+  work.prepare("UPDATE jobs SET rule_reasons = ?").run(JSON.stringify(["x".repeat(4000)]));
+  await pushFromWorkCopy(client, work, iso(Date.now()), () => {});
+  assert.ok(sent.length >= 8 && Math.max(...sent) < 1_300_000, `${sent.length} requests, the largest ${Math.max(...sent)}`);
+  assert.equal(runAs(me, () => (db().prepare("SELECT COUNT(*) AS n FROM jobs WHERE source_id LIKE 'many-%' AND length(rule_reasons) > 4000").get() as { n: number }).n), 2340);
+  assert.equal(count(), n);
+  real.close();
+  runAs(me, () => db().exec("DELETE FROM jobs WHERE source_id LIKE 'many-%'"));
+});
+
 test("the public log names no company and no address", () => {
   assert.ok(!lines.some((l) => /Company j\d|example\.test|@/.test(l)), lines.join("\n"));
 });
