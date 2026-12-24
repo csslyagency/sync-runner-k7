@@ -200,8 +200,9 @@ export async function pushFromWorkCopy(client: Client, work: Conn, since: string
   // what the account's AI read may be newer there than in this copy: it stays, unless the listing itself changed
   const jMine = jCols.includes("ai_reading") ? ["ai_reading = CASE WHEN jobs.title IS excluded.title AND jobs.location IS excluded.location AND jobs.text IS excluded.text THEN jobs.ai_reading END"] : [];
   const jUpdate = [...jCols.filter((c) => c !== "id" && c !== "ai_reading").map((c) => `${q(c)} = excluded.${q(c)}`), ...jMine].join(", ");
-  for (const r of work.prepare(`SELECT ${jCols.map(q).join(", ")} FROM jobs WHERE closed_at IS NULL OR closed_at >= ?`).all(since) as Row[])
-    if (changed("jobs", jCols, r)) stmts.push(upsert("jobs", jCols, jUpdate, r));
+  // one that closed earlier is done with, but what was read in it since is kept with it: else every run would read it again
+  for (const r of work.prepare(`SELECT ${jCols.map(q).join(", ")} FROM jobs`).all() as Row[])
+    if (changed("jobs", jCols, r) && (r.closed_at === null || String(r.closed_at) >= since)) stmts.push(upsert("jobs", jCols, jUpdate, r));
 
   for (const [table, rows] of Object.entries(again)) {
     const cols = WORKED_OUT[table].filter((c) => there.get(table)?.has(c));

@@ -284,6 +284,28 @@ test("thousands of jobs travel in requests of a modest size, and every one arriv
   runAs(me, () => db().exec("DELETE FROM jobs WHERE source_id LIKE 'many-%'"));
 });
 
+test("jobs that closed before anybody read them are read once, for the company directory, and hold up no run after that", async () => {
+  const { runAs } = await tenant;
+  const { db } = await dbm;
+  const { readJobs } = await import("../lib/relevance/regular");
+  const [me, day] = [await personOf(0), iso(Date.now() - 3 * DAY)];
+  // as the version before readings left them
+  for (const t of [CATALOGUE(), ...(await Promise.all([0, 1, 2].map(personOf)))])
+    runAs(t, () => db().prepare("UPDATE jobs SET closed_at = ?, reading = NULL, reading_v = NULL, reading_of = NULL, verdict = NULL WHERE source_id IN ('j3', 'j4')").run(day));
+  // comparing everything again on the website opens none of them: nobody is shown a closed job as a match
+  assert.deepEqual([runAs(me, () => readJobs()), (await kept(me, "j3")).reading], [0, null]);
+  const first = await run({ collect: finds() });
+  assert.equal(first.jobs, 2, lines.join("\n"));
+  assert.ok((await kept(CATALOGUE(), "j3")).reading, "kept with it, there");
+  assert.deepEqual((await jobsOf(0)).filter((id) => id === "j3" || id === "j4"), [], "and it's still closed");
+  const next = await run({ collect: finds() });
+  assert.equal(next.jobs, 0, lines.join("\n"));
+  assert.ok(!lines.some((l) => /^Read what/.test(l)), lines.join("\n"));
+  // one that opens again is somebody's match again
+  await run({ collect: finds("j3") });
+  assert.deepEqual([(await jobsOf(0)).includes("j3"), Boolean((await kept(me, "j3")).verdict)], [true, true]);
+});
+
 test("the public log names no company and no address", () => {
   assert.ok(!lines.some((l) => /Company j\d|example\.test|@/.test(l)), lines.join("\n"));
 });

@@ -125,6 +125,26 @@ test("an empty or broken answer closes nothing", async () => {
   assert.deepEqual(jobs(), ["a"]);
 });
 
+test("Himalayas is asked for client work by people's titles and countries, and for the newest of everything while somebody hasn't said", async () => {
+  const { fromHimalayas } = await import("../lib/freelance/fetch");
+  answers["himalayas.app/jobs/api/search"] = (u) => ({ body: { jobs: [{ title: `Work ${u.searchParams.get("q") ?? "of any kind"}`, companyName: "H", guid: `https://himalayas.example.test/${u.search.length}-${u.searchParams.get("q") ?? ""}-${u.searchParams.get("employment_type")}`, employmentType: u.searchParams.get("employment_type"), pubDate: seconds(HOUR) }] } });
+  const ask = async (...people: ReturnType<typeof person>[]) => {
+    calls = [];
+    const found = await asking.collectingFor(asking.askOf(people), fromHimalayas);
+    return { found, asked: calls.map((c) => new URL(`https://${c.at}`).searchParams).map((p) => [p.get("q"), p.get("country") ?? (p.get("worldwide") ? "anywhere" : "any place"), p.get("employment_type")].join(" / ")) };
+  };
+  const [said, quiet] = [person(["Backend developer"]), person([], "")];
+  const one = await ask(said);
+  assert.ok(one.asked.includes("backend / anywhere / Contractor") && one.asked.includes("backend / IN / Part Time"), one.asked.join("\n"));
+  assert.ok(one.asked.every((x) => !x.startsWith(" /") && !x.includes("any place")), "nobody left it open");
+  // nobody has said anything: as it was always asked
+  const none = await ask(quiet);
+  assert.deepEqual(none.asked.sort(), [" / any place / Contractor", " / any place / Part Time", " / anywhere / Contractor", " / anywhere / Part Time"]);
+  assert.ok(none.found.length >= 2 && none.found.every((f) => f.title === "Work of any kind"));
+  const both = await ask(said, quiet);
+  assert.ok(both.asked.includes(" / any place / Contractor") && both.asked.includes("backend / IN / Contractor") && both.asked.length <= 28, both.asked.join("\n"));
+});
+
 test("Himalayas: a short look stops where the last one was and closes nothing; the daily one reads on and does", async () => {
   const list: [string, number][] = [["h1", HOUR], ["h2", 2 * HOUR], ["h3", 3 * DAY], ["h4", 4 * DAY], ["h5", 5 * DAY]];
   const id = (n: string) => `https://himalayas.example.test/${n}`;

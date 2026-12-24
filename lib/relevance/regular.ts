@@ -54,15 +54,16 @@ export const readJob = (j: Post): Reading => readPost({ title: j.title ?? "", te
 export const wordsIn = (t: string): string => ["title", "location", "remote", "experience", "text"].map((c) => `length(COALESCE(${t}.${c}, ''))`).join(" + ");
 
 /**
- * Reads every listing that hasn't been, or that changed since (each once: in the shared catalogue for
+ * Reads every open listing that hasn't been, or that changed since (each once: in the shared catalogue for
  * everybody, or here for the few that didn't come from it). A thousand at a time, so their texts never
- * fill the memory together. `max`: the website leaves a long queue to the next refresh.
+ * fill the memory together. `max`: the website leaves a long queue to the next refresh. `closed`: closed
+ * ones too, in the catalogue, where the company directory goes by them for two months more.
  */
-export function readJobs(max = Infinity): number {
+export function readJobs(max = Infinity, { closed = false }: { closed?: boolean } = {}): number {
   const conn = db();
   const next = conn.prepare(
     `SELECT j.id, j.source, j.title, j.location, j.remote, j.visa, j.text, j.experience, c.name AS company_name FROM jobs j JOIN companies c ON c.id = j.company_id
-     WHERE j.id > ? AND (j.reading_v IS NOT ? OR j.reading_of IS NOT ${wordsIn("j")}) ORDER BY j.id LIMIT 1000`,
+     WHERE j.id > ? ${closed ? "" : "AND j.closed_at IS NULL"} AND (j.reading_v IS NOT ? OR j.reading_of IS NOT ${wordsIn("j")}) ORDER BY j.id LIMIT 1000`,
   );
   const put = conn.prepare(`UPDATE jobs SET reading = ?, reading_v = ?, reading_of = ${wordsIn("jobs")} WHERE id = ?`);
   let done = 0;

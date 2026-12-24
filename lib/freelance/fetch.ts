@@ -191,13 +191,15 @@ const HIMALAYAS_ASKS = 28;
  * Contract and part-time work, newest first: for each title people look for, what's open worldwide and
  * what's open to their own countries (its documentation: one country a request, `ai_training=hide`
  * leaves out paid work on training data). Until 24 Dec 2026 it was asked once for the newest twenty of
- * every profession, and nearly all of those were somebody else's work.
+ * every profession, and nearly all of those were somebody else's work. That is still asked, beside the
+ * rest, while somebody hasn't said what they look for; and any place, while they haven't said where they are.
  */
 export async function fromHimalayas(): Promise<Found[]> {
   const a = asking();
   const out = new Map<string, Found>();
-  const scopes: Record<string, string>[] = [{ worldwide: "true" }, ...searchHomes(2).map((country) => ({ country }))];
-  const asks = searchWords(8).flatMap((q) => scopes.flatMap((scope) => ["Contractor", "Part Time"].map((employment_type) => ({ q, ...scope, employment_type }))));
+  const scopes: Record<string, string>[] = [{ worldwide: "true" }, ...(a.unplaced ? [{}] : []), ...searchHomes(2).map((country) => ({ country }))];
+  const titles: Record<string, string>[] = [...(a.unsaid ? [{}] : []), ...searchWords(8).map((q) => ({ q }))];
+  const asks = titles.flatMap((w) => scopes.flatMap((scope) => ["Contractor", "Part Time"].map((employment_type) => ({ ...w, ...scope, employment_type }))));
   for (const [n, ask] of asks.slice(0, HIMALAYAS_ASKS).entries()) {
     if (n) await pauseFor(1050);
     const params = new URLSearchParams({ ...ask, sort: "recent", page: "1", ...(a.training ? {} : { ai_training: "hide" }) });
