@@ -1,5 +1,10 @@
 import { recentJobSql, wantedSql } from "./freshness";
+import { isReason } from "./relevance/judge";
+import { unpackReading } from "./relevance/read";
+import { sortedFrom, type Sorted } from "./relevance/sorted";
+import { MODE, officeElsewhere, officeIn, remoteFor, VISA_HELP } from "./relevance/sql";
 import { db, now, parseJson } from "./db";
+import { COMPARED_AT } from "./score";
 import { putSetting, setting } from "./settings";
 import { ATS_SOURCE_LIST, BOARD_SOURCES } from "./sources";
 import type { JobRow } from "./types";
@@ -17,14 +22,17 @@ export type JobMark = "saved" | "applied" | "interview" | "offer" | "rejected" |
 export interface JobFilters {
   tab: JobTab;
   q: string;
-  where: string; // "", remote, india, bengaluru, hyderabad, pune, mumbai, delhi, chennai, abroad
+  where: string; // "", home (in your country), remote (open to it), abroad (at an office elsewhere), or an Indian city: bengaluru, hyderabad…
+  /** your countries, as codes, for those (none: India, as links from before said) */
+  home?: string[];
   mode: string; // "", remote, hybrid, onsite
   exp: number | null; // max years asked
   days: number | null; // posted within (fractions of a day work: 1/24 is the last hour)
   added: number | "latest" | null; // added to ColdDoor within, in days; "latest" = the newest refresh's batch
   min: number; // minimum match
   source: string; // "", hn, yc, boards, careers, <provider>
-  only?: "" | "wanted" | "visa" | "pay" | "out"; // the roles you look for; visa help offered; names its pay; the ones you leave out
+  only?: "" | "wanted" | "fit" | "check" | "visa" | "pay" | "out"; // the roles you look for; passed every check; to check first; visa help offered; names its pay; the ones that aren't for you
+  why?: string; // with "check" or "out": only those for this reason (lib/relevance/judge.ts, REASONS)
   sort: "match" | "new" | "added";
   page: number;
 }
@@ -51,6 +59,16 @@ export interface JobListRow {
   website: string | null;
   mark: JobMark | null;
   has_contact: number;
+  /** is it for them, why not or what to check, and what the fit is made of (lib/relevance) */
+  verdict: JobRow["verdict"];
+  verdict_why: string | null;
+  verdict_code: string | null;
+  fit_parts: string | null;
+  reading: string | null;
+  ai_reading?: string | null;
+  company_country: string | null;
+  company_place: string | null;
+  company_key: string;
 }
 
 const CITY: Record<string, string> = {
@@ -61,8 +79,6 @@ const CITY: Record<string, string> = {
   delhi: "(lower(j.location) LIKE '%delhi%' OR lower(j.location) LIKE '%gurgaon%' OR lower(j.location) LIKE '%gurugram%' OR lower(j.location) LIKE '%noida%')",
   chennai: "lower(j.location) LIKE '%chennai%'",
 };
-const INDIA_SQL =
-  "(lower(COALESCE(j.location,'')) GLOB '*india*' OR lower(COALESCE(j.location,'')) GLOB '*bengaluru*' OR lower(COALESCE(j.location,'')) GLOB '*bangalore*' OR lower(COALESCE(j.location,'')) GLOB '*hyderabad*' OR lower(COALESCE(j.location,'')) GLOB '*pune*' OR lower(COALESCE(j.location,'')) GLOB '*mumbai*' OR lower(COALESCE(j.location,'')) GLOB '*delhi*' OR lower(COALESCE(j.location,'')) GLOB '*gurgaon*' OR lower(COALESCE(j.location,'')) GLOB '*gurugram*' OR lower(COALESCE(j.location,'')) GLOB '*noida*' OR lower(COALESCE(j.location,'')) GLOB '*chennai*' OR lower(COALESCE(j.location,'')) GLOB '*kolkata*' OR lower(COALESCE(j.location,'')) GLOB '*ahmedabad*' OR lower(COALESCE(j.remote,'')) GLOB '*india*')";
 const quoted = (xs: string[]) => xs.map((x) => `'${x.replace(/'/g, "''")}'`).join(",");
 
 /**
@@ -87,20 +103,27 @@ function where(f: JobFilters): { sql: string; args: (string | number)[] } {
     parts.push(f.only === "out" ? `NOT ${wantedSql("j")}` : wantedSql("j"));
   }
   if (f.only === "wanted") parts.push("(j.rule_reasons LIKE '%+ What you look for%' OR j.rule_reasons LIKE '%+ Close to what you look for%')");
-  else if (f.only === "visa") parts.push("(lower(COALESCE(j.visa,'')) LIKE '%sponsor%' OR lower(COALESCE(j.visa,'')) LIKE '%relocation%') AND lower(j.visa) NOT LIKE '%no visa%'");
+  else if (f.only === "fit") parts.push("j.verdict = 'fit'");
+  else if (f.only === "check") parts.push("j.verdict = 'review'");
+  else if (f.only === "visa") parts.push(VISA_HELP);
   else if (f.only === "pay") parts.push("COALESCE(j.salary, '') <> ''");
+  if (f.why && isReason(f.why) && (f.only === "out" || f.only === "check")) {
+    parts.push("j.verdict_code = ?");
+    args.push(f.why);
+  }
   const q = f.q.trim().toLowerCase().replace(/[%_]/g, "");
   if (q) {
     parts.push("(lower(COALESCE(j.title,'')) LIKE ? OR lower(c.name) LIKE ? OR lower(COALESCE(c.one_liner,'')) LIKE ?)");
     args.push(`%${q}%`, `%${q}%`, `%${q}%`);
   }
-  if (f.where === "remote") parts.push("j.remote IS NOT NULL AND j.remote NOT IN ('Remote (US)','Remote (Europe)')");
-  else if (f.where === "india") parts.push(INDIA_SQL);
-  else if (f.where === "abroad") parts.push(`NOT ${INDIA_SQL} AND j.remote IS NULL`);
+  const home = f.where === "india" ? ["IN"] : (f.home ?? []);
+  if (f.where === "remote") parts.push(remoteFor(home));
+  else if (f.where === "home" || f.where === "india") parts.push(officeIn(home));
+  else if (f.where === "abroad") parts.push(officeElsewhere(home));
   else if (CITY[f.where]) parts.push(CITY[f.where]);
-  if (f.mode === "remote") parts.push("j.remote IS NOT NULL");
-  else if (f.mode === "hybrid") parts.push("j.remote IS NULL AND (lower(COALESCE(j.location,'')) LIKE '%hybrid%' OR lower(COALESCE(j.title,'')) LIKE '%hybrid%')");
-  else if (f.mode === "onsite") parts.push("j.remote IS NULL AND lower(COALESCE(j.location,'')) NOT LIKE '%hybrid%'");
+  // the same words the card shows (workMode below): one that doesn't say counts as on-site
+  if (f.mode === "remote" || f.mode === "hybrid") parts.push(`${MODE} = '${f.mode}'`);
+  else if (f.mode === "onsite") parts.push(`${MODE} IN ('onsite', '')`);
   if (f.exp !== null) {
     parts.push("(j.experience IS NULL OR CAST(j.experience AS INTEGER) <= ?)");
     args.push(f.exp);
@@ -133,11 +156,19 @@ function where(f: JobFilters): { sql: string; args: (string | number)[] } {
 
 export const JOBS_PAGE = 30;
 
-// Counting scans every matching job, and Turso bills rows scanned, so totals are cached briefly.
-type GlobalWithCounts = { __flJobCounts?: Map<string, { at: number; n: number }> };
+// Counting scans every matching job, and Turso bills rows scanned, so totals are cached briefly: until the
+// jobs are compared again (after you save your preferences, say), on whichever server that was.
+type GlobalWithCounts = { __flJobCounts?: Map<string, { at: number; n: number }>; __flSorted?: { at: number; s: Sorted }; __flCounted?: string };
 const COUNT_TTL_MS = 10 * 60_000;
+function counted(): GlobalWithCounts {
+  const kept = tenantBag<GlobalWithCounts>();
+  const compared = setting(COMPARED_AT) ?? "";
+  if (kept.__flCounted !== compared) clearJobCounts();
+  kept.__flCounted = compared;
+  return kept;
+}
 function cachedCount(key: string, compute: () => number): number {
-  const m = (tenantBag<GlobalWithCounts>().__flJobCounts ??= new Map());
+  const m = (counted().__flJobCounts ??= new Map());
   const hit = m.get(key);
   if (hit && Date.now() - hit.at < COUNT_TTL_MS) return hit.n;
   const n = compute();
@@ -145,7 +176,9 @@ function cachedCount(key: string, compute: () => number): number {
   return n;
 }
 export function clearJobCounts() {
-  tenantBag<GlobalWithCounts>().__flJobCounts?.clear();
+  const kept = tenantBag<GlobalWithCounts>();
+  kept.__flJobCounts?.clear();
+  delete kept.__flSorted;
 }
 
 /** By when it was posted, whichever source it's from; the better match when two were posted together; the ones that don't say come last, the latest found first. */
@@ -167,7 +200,7 @@ export function listJobs(f: JobFilters): { rows: JobListRow[]; total: number } {
          SELECT j.id FROM jobs j JOIN companies c ON c.id = j.company_id LEFT JOIN job_marks m ON m.job_id = j.id
          WHERE ${w.sql} ORDER BY ${order} LIMIT ? OFFSET ?)
        SELECT j.id, j.title, j.location, j.remote, j.visa, j.salary, j.experience, j.url, j.apply_url, j.posted_at, j.created_at,
-              j.rule_score, j.rule_reasons, j.source, c.id AS company_id, c.name AS company, c.one_liner, c.batch, c.website, m.status AS mark,
+              j.rule_score, j.rule_reasons, j.source, j.verdict, j.verdict_why, j.verdict_code, j.fit_parts, j.reading, j.ai_reading, c.country AS company_country, c.location AS company_place, c.id AS company_id, c."key" AS company_key, c.name AS company, c.one_liner, c.batch, c.website, m.status AS mark,
               EXISTS (SELECT 1 FROM people p WHERE p.company_id = c.id AND p.email IS NOT NULL) AS has_contact
        FROM page JOIN jobs j ON j.id = page.id JOIN companies c ON c.id = j.company_id LEFT JOIN job_marks m ON m.job_id = j.id
        ORDER BY ${order}`,
@@ -182,7 +215,17 @@ export function listJobs(f: JobFilters): { rows: JobListRow[]; total: number } {
   return { rows, total };
 }
 
-/** How many current roles your left-out words keep off the list. */
+/** How every open job came out (lib/relevance/judge.ts): counted from the index alone, and kept for a few minutes. */
+export function sortedJobs(): Sorted {
+  const kept = counted();
+  if (kept.__flSorted && Date.now() - kept.__flSorted.at < COUNT_TTL_MS) return kept.__flSorted.s;
+  const rows = db().prepare("SELECT verdict, verdict_code AS code, COUNT(*) AS n FROM jobs WHERE closed_at IS NULL GROUP BY 1, 2").all() as { verdict: string | null; code: string | null; n: number }[];
+  const s = sortedFrom(rows);
+  kept.__flSorted = { at: Date.now(), s };
+  return s;
+}
+
+/** How many current roles aren't for you by your preferences. */
 export const leftOutCount = (): number =>
   cachedCount("out", () => (db().prepare(`SELECT COUNT(*) AS n FROM jobs j JOIN companies c ON c.id = j.company_id WHERE j.closed_at IS NULL AND c.status != 'skipped' AND ${recentJobSql("j")} AND NOT ${wantedSql("j")}`).get() as { n: number }).n);
 
@@ -213,6 +256,8 @@ export interface JobDetail extends JobRow {
   website: string | null;
   batch: string | null;
   company_location: string | null;
+  company_country: string | null;
+  company_key: string;
   mark: JobMark | null;
   note: string | null;
   applied_at: string | null;
@@ -222,7 +267,7 @@ export function jobDetail(id: number): JobDetail | null {
   return (
     (db()
       .prepare(
-        `SELECT j.*, c.name AS company, c.one_liner, c.website, c.batch, c.location AS company_location,
+        `SELECT j.*, c.name AS company, c.one_liner, c.website, c.batch, c.location AS company_location, c.country AS company_country, c."key" AS company_key,
                 m.status AS mark, m.note, m.applied_at
          FROM jobs j JOIN companies c ON c.id = j.company_id LEFT JOIN job_marks m ON m.job_id = j.id WHERE j.id = ?`,
       )
@@ -266,7 +311,10 @@ export function whyAndSkills(reasons: string | null): { why: string[]; watch: st
   };
 }
 
-export function workMode(j: Pick<JobRow, "remote" | "location" | "title">): "Remote" | "Hybrid" | "On-site" {
+export function workMode(j: Pick<JobRow, "remote" | "location" | "title"> & { reading?: string | null }): "Remote" | "Hybrid" | "On-site" {
+  // what the listing says, where it was read (lib/relevance/read.ts)
+  const said = unpackReading(j.reading)?.open.mode;
+  if (said) return { remote: "Remote", hybrid: "Hybrid", onsite: "On-site" }[said] as "Remote" | "Hybrid" | "On-site";
   if (j.remote) return "Remote";
   if (/hybrid/i.test(`${j.location ?? ""} ${j.title ?? ""}`)) return "Hybrid";
   return "On-site";

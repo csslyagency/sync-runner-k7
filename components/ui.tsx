@@ -36,11 +36,13 @@ export type IconName =
   | "bell"
   | "briefcase"
   | "pulse"
+  | "sliders"
   | "alert";
 
 const PATHS: Record<IconName, string> = {
   menu: "M4 6h16M4 12h16M4 18h16",
   pulse: "M3 12h4l3-8 4 16 3-8h4",
+  sliders: "M4 7h9M17 7h3M4 17h3M11 17h9M15 9.5a2.5 2.5 0 1 0 0-5 2.5 2.5 0 0 0 0 5ZM9 19.5a2.5 2.5 0 1 0 0-5 2.5 2.5 0 0 0 0 5Z",
   alert: "M12 3.5 2.5 20h19L12 3.5ZM12 10v4.5M12 17.3h.01",
   chart: "M4 20h16M7 16v-5M12 16V6M17 16v-8",
   keyboard: "M3 6.5h18v11H3zM6.5 10h.01M10 10h.01M14 10h.01M17.5 10h.01M8 14h8",

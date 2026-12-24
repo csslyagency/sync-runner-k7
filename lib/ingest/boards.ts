@@ -1,5 +1,7 @@
 import { postedByThen } from "../bands";
-import { get, offTheHour } from "../freelance/fetch";
+import { get, jobicyList, offTheHour } from "../freelance/fetch";
+import { countryName } from "../places";
+import { asking, feedsFor, openLine, searchHomes, searchWords, wantsPlace, wantsTitle } from "../relevance/asking";
 import type { RunLogger } from "../runner";
 import { decodeEntities, stripTags, truncate } from "../text";
 import { now } from "../db";
@@ -10,14 +12,16 @@ import { BOARDS, BOARD_IDS, type BoardId } from "./names";
  * Remote job boards that publish a feed for this kind of use, each read no more often than it asks
  * (names.ts; what each allows, and where it says so: docs/sources.md). Every job links back to the
  * board's own page, as their terms ask.
- *   Himalayas       himalayas.app/jobs/api/search   (worldwide or India-open remote jobs)
+ *   Himalayas       himalayas.app/jobs/api/search   (remote jobs open worldwide, or to people's own countries)
  *   Remote OK       remoteok.com/api                (latest ~100 jobs)
  *   WWR             weworkremotely.com/categories/<category>.rss
- *   Jobicy          jobicy.com/api/v2/remote-jobs
+ *   Jobicy          jobicy.com/api/jobs
  *   Working Nomads  workingnomads.com/api/exposed_jobs
- *   Workable        jobs.workable.com/api/v1/jobs   (public job search, India + remote; robots allows /api)
+ *   Workable        jobs.workable.com/api/v1/jobs   (public job search, people's own countries + remote; robots allows /api)
  *   Arbeitnow       arbeitnow.com/api/job-board-api (EU-leaning; remote roles only)
  *   4 Day Week      4dayweek.io/api/v2/jobs
+ * Each is asked for the roles and countries of the people ColdDoor looks for, as far as its own search
+ * allows (lib/relevance/asking.ts); what nobody here could take isn't kept.
  * These name the company, rarely the founder. When we learn the company's website
  * (WWR prints it), the email search runs on that site like any other startup.
  *
@@ -26,8 +30,6 @@ import { BOARDS, BOARD_IDS, type BoardId } from "./names";
 
 const HOUR = 3_600_000;
 const DAY = 24 * HOUR;
-const ROLE = /\b(engineer|developer|programmer|swe|sde|full[\s-]?stack|front[\s-]?end|back[\s-]?end|web dev)/i;
-const NOT_ROLE = /\b(sales|account executive|recruiter|marketing|designer|support|customer success|writer|teacher|tutor|assistant|bookkeeper|accountant|virtual assistant)\b/i;
 
 /** Board dates come in several formats; never let one bad date abort a run. */
 function safeIso(s: string | null | undefined): string {
@@ -39,10 +41,10 @@ function safeIso(s: string | null | undefined): string {
   return new Date(0).toISOString(); // unknown date: treated as old and filtered out
 }
 
-/** Developer roles that aren't too old: what this list is for. */
+/** Work somebody here looks for (lib/relevance/asking.ts), and not too old. */
 function wanted(c: Candidate, maxAgeDays: number): boolean {
   if (!c.company || !c.title) return false;
-  if (!ROLE.test(c.title) || NOT_ROLE.test(c.title)) return false;
+  if (!wantsTitle(c.title)) return false;
   const age = (Date.now() - Date.parse(c.postedAt ?? "")) / DAY;
   return Number.isFinite(age) && age <= maxAgeDays;
 }
@@ -69,7 +71,9 @@ interface HimalayasJob {
   seniority?: string[];
 }
 
-const HIMALAYAS_QUERIES = ["full stack", "frontend", "backend", "software engineer", "react", "node", "typescript", "ai engineer"];
+/** The most words asked for, and the most countries beside "worldwide": a request a second is what it allows. */
+const HIMALAYAS_WORDS = 8;
+const HIMALAYAS_HOMES = 3;
 
 async function himalayas(look: Look): Promise<void> {
   const seen = new Set<string>();
@@ -78,14 +82,15 @@ async function himalayas(look: Look): Promise<void> {
   // kept: a role can turn up in their search hours after the date it carries
   const stop = look.since === null ? oldest : Math.max(oldest, look.since - 3 * HOUR);
   let reached = 0; // how far back every search got
-  for (const mode of ["worldwide", "india"] as const) {
-    for (const q of HIMALAYAS_QUERIES) {
-      // India has far more matches than the worldwide feed (1,300+ software roles), so read deeper there.
-      const pages = look.since !== null ? 3 : mode === "india" ? 25 : 8;
+  const training = asking().training;
+  for (const [n, home] of [null, ...searchHomes(HIMALAYAS_HOMES)].entries()) {
+    for (const q of searchWords(HIMALAYAS_WORDS)) {
+      // one country has far more matches than the worldwide list (1,300+ software roles in India), so read deeper there
+      const pages = look.since !== null ? 3 : n === 1 ? 25 : 8;
       let last = Infinity;
       let done = false;
       for (let page = 1; page <= pages && !done; page++) {
-        const params = new URLSearchParams({ q, sort: "recent", page: String(page), ...(mode === "india" ? { country: "IN" } : { worldwide: "true" }) });
+        const params = new URLSearchParams({ q, sort: "recent", page: String(page), ...(home ? { country: home } : { worldwide: "true" }), ...(training ? {} : { ai_training: "hide" }) });
         const url = `https://himalayas.app/jobs/api/search?${params}`;
         const jobs = (await (page === 1 ? json<{ jobs?: HimalayasJob[] }>(url) : nextPage<{ jobs?: HimalayasJob[] }>(url)))?.jobs ?? [];
         await pause(1050); // 60 requests a minute at most
@@ -97,7 +102,8 @@ async function himalayas(look: Look): Promise<void> {
           if (posted < oldest || seen.has(j.guid)) continue;
           seen.add(j.guid);
           const restr = j.locationRestrictions ?? [];
-          if (restr.length && !restr.some((r) => /india/i.test(r))) continue;
+          const place = wantsPlace({ location: restr.length ? "" : "Anywhere", places: restr, remoteFlag: true });
+          if (!place.keep) continue;
           look.add({
             source: "himalayas",
             sourceId: j.guid,
@@ -106,10 +112,10 @@ async function himalayas(look: Look): Promise<void> {
             url: j.guid,
             applyUrl: j.applicationLink ?? null, // Himalayas' terms: Apply buttons use applicationLink
             postedAt: new Date(posted).toISOString(),
-            remote: restr.length ? (restr.length === 1 ? "Remote (India/APAC)" : `Remote (${restr.length} countries incl. India)`) : "Remote (worldwide)",
-            location: restr.length ? truncate(restr.join(", "), 120) : "Anywhere",
+            remote: place.remote,
+            location: restr.length > 3 ? `${restr.length} countries` : restr.join(", ") || "Anywhere",
             salary: j.minSalary || j.maxSalary ? `${j.currency ?? ""} ${j.minSalary ?? ""}–${j.maxSalary ?? ""}`.trim() : null,
-            text: `${(j.seniority ?? []).length ? `Seniority: ${(j.seniority ?? []).join(", ")}\n\n` : ""}${stripTags(j.description ?? "")}`,
+            text: `${openLine(restr)}${(j.seniority ?? []).length ? `Seniority: ${(j.seniority ?? []).join(", ")}\n\n` : ""}${stripTags(j.description ?? "")}`,
             website: null,
           });
         }
@@ -139,12 +145,10 @@ async function remoteok(look: Look): Promise<void> {
   const jobs = (await json<RemoteOkJob[]>("https://remoteok.com/api")).slice(1); // first element is the API's legal notice
   coversDownTo(look, jobs.at(-1)?.date);
   jobs
-    .filter((j) => {
-      const loc = (j.location ?? "").trim();
-      return !loc || /worldwide|anywhere|global|^remote$|india|asia|apac/i.test(loc);
-    })
     .forEach((j) => {
       const loc = (j.location ?? "").trim();
+      const place = wantsPlace({ location: loc || "Anywhere", remoteFlag: true });
+      if (!place.keep) return;
       look.add({
         source: "remoteok",
         sourceId: String(j.id),
@@ -152,7 +156,7 @@ async function remoteok(look: Look): Promise<void> {
         title: j.position,
         url: j.url,
         postedAt: safeIso(j.date),
-        remote: /india|asia|apac/i.test(loc) ? "Remote (India/APAC)" : !loc || /worldwide|anywhere|global/i.test(loc) ? "Remote (worldwide)" : `Remote (${truncate(loc, 40)})`,
+        remote: place.remote,
         location: loc || "Anywhere",
         salary: j.salary_min || j.salary_max ? `USD ${j.salary_min || ""}–${j.salary_max || ""}` : null,
         text: `${stripTags(decodeEntities(j.description ?? ""))}${j.tags?.length ? `\n\nTags: ${j.tags.join(", ")}` : ""}`,
@@ -163,8 +167,6 @@ async function remoteok(look: Look): Promise<void> {
 
 // ---------------------------------------------------------------- We Work Remotely
 
-const WWR_CATEGORIES = ["remote-full-stack-programming-jobs", "remote-front-end-programming-jobs", "remote-back-end-programming-jobs"];
-
 function rssTag(item: string, name: string): string {
   const m = new RegExp(`<${name}>([\\s\\S]*?)</${name}>`).exec(item);
   return m ? decodeEntities(m[1].replace(/<!\[CDATA\[|\]\]>/g, "")).trim() : "";
@@ -172,14 +174,15 @@ function rssTag(item: string, name: string): string {
 
 async function wwr(look: Look): Promise<void> {
   let reached = 0;
-  for (const cat of WWR_CATEGORIES) {
+  for (const cat of feedsFor(asking())) {
     const rss = String(await get(`https://weworkremotely.com/categories/${cat}.rss`, "text"));
     await pause(500);
     const items = rss.match(/<item>[\s\S]*?<\/item>/g) ?? [];
     reached = Math.max(reached, Date.parse(rssTag(items.at(-1) ?? "", "pubDate")) || 0);
     for (const item of items) {
       const region = rssTag(item, "region");
-      if (region && !/anywhere|asia|india|apac/i.test(region)) continue; // "USA Only", "Europe Only" …
+      const place = wantsPlace({ location: region || "Anywhere", remoteFlag: true });
+      if (!place.keep) continue; // "USA Only", when nobody here is in the USA
       const title = rssTag(item, "title");
       const [company, ...rest] = title.split(": ");
       const descHtml = rssTag(item, "description");
@@ -192,7 +195,7 @@ async function wwr(look: Look): Promise<void> {
         title: rest.join(": ").trim() || title,
         url: link,
         postedAt: safeIso(rssTag(item, "pubDate")),
-        remote: /asia|india|apac/i.test(region) ? "Remote (India/APAC)" : "Remote (worldwide)",
+        remote: place.remote,
         location: region || "Anywhere",
         salary: null,
         text: stripTags(descHtml),
@@ -205,39 +208,27 @@ async function wwr(look: Look): Promise<void> {
 
 // ---------------------------------------------------------------- Jobicy
 
-interface JobicyJob {
-  id: number;
-  url: string;
-  jobTitle: string;
-  companyName: string;
-  jobGeo?: string;
-  jobLevel?: string;
-  jobDescription?: string;
-  jobExcerpt?: string;
-  pubDate: string;
-  annualSalaryMin?: number;
-  annualSalaryMax?: number;
-  salaryCurrency?: string;
-}
-
 async function jobicy(look: Look): Promise<void> {
   await offTheHour();
-  const jobs = (await json<{ jobs?: JobicyJob[] }>("https://jobicy.com/api/v2/remote-jobs?count=50&industry=dev")).jobs ?? [];
-  coversDownTo(look, jobs.length ? safeIso(jobs.at(-1)!.pubDate) : null);
-  for (const j of jobs.filter((x) => /anywhere|worldwide|apac|asia|india/i.test(x.jobGeo ?? "anywhere")))
+  const jobs = await jobicyList("full-time");
+  coversDownTo(look, jobs.at(-1)?.pubDate ? safeIso(jobs.at(-1)!.pubDate) : null);
+  for (const j of jobs) {
+    const place = wantsPlace({ location: j.jobGeo || "Anywhere", remoteFlag: true });
+    if (!place.keep || !j.url || !j.jobTitle || j.id === undefined) continue;
     look.add({
       source: "jobicy",
       sourceId: String(j.id),
       company: decodeEntities(j.companyName ?? ""),
-      title: decodeEntities(j.jobTitle ?? ""),
+      title: decodeEntities(j.jobTitle),
       url: j.url,
       postedAt: safeIso(j.pubDate),
-      remote: /apac|asia|india/i.test(j.jobGeo ?? "") ? "Remote (India/APAC)" : "Remote (worldwide)",
+      remote: place.remote,
       location: j.jobGeo || "Anywhere",
-      salary: j.annualSalaryMin || j.annualSalaryMax ? `${j.salaryCurrency ?? "USD"} ${j.annualSalaryMin ?? ""}–${j.annualSalaryMax ?? ""}` : null,
+      salary: j.salaryMin || j.salaryMax ? `${j.salaryCurrency ?? "USD"} ${j.salaryMin ?? ""}–${j.salaryMax ?? ""}${j.salaryPeriod ? ` ${j.salaryPeriod}` : ""}` : null,
       text: `${j.jobLevel ? `Level: ${j.jobLevel}\n\n` : ""}${stripTags(j.jobDescription ?? j.jobExcerpt ?? "")}`,
       website: null,
     });
+  }
 }
 
 // ---------------------------------------------------------------- Working Nomads
@@ -256,7 +247,9 @@ interface WorkingNomadsJob {
 async function workingNomads(look: Look): Promise<void> {
   const jobs = await json<WorkingNomadsJob[]>("https://www.workingnomads.com/api/exposed_jobs/");
   coversDownTo(look, jobs.at(-1)?.pub_date);
-  for (const j of jobs.filter((x) => /development|engineering|software/i.test(x.category_name ?? "") && (!x.location || /anywhere|worldwide|global|asia|apac|india/i.test(x.location))))
+  for (const j of jobs) {
+    const place = wantsPlace({ location: j.location || "Anywhere", remoteFlag: true });
+    if (!place.keep || !wantsTitle(j.title ?? "")) continue;
     look.add({
       source: "workingnomads",
       sourceId: j.url,
@@ -264,12 +257,13 @@ async function workingNomads(look: Look): Promise<void> {
       title: j.title,
       url: j.url,
       postedAt: safeIso(j.pub_date),
-      remote: /asia|apac|india/i.test(j.location ?? "") ? "Remote (India/APAC)" : "Remote (worldwide)",
+      remote: place.remote,
       location: j.location || "Anywhere",
       salary: null,
       text: `${stripTags(j.description ?? "")}${j.tags ? `\n\nTags: ${j.tags}` : ""}`,
       website: null,
     });
+  }
 }
 
 // ---------------------------------------------------------------- all boards
@@ -278,10 +272,9 @@ async function workingNomads(look: Look): Promise<void> {
  * Half of Workable's searches, in turn. It answers GitHub's machines about ten times and refuses the
  * rest, however slowly they ask (four runs on 23 Dec 2026), so a look asks nine times at most.
  */
-const WORKABLE = ["software engineer", "full stack developer", "frontend developer", "backend developer", "react developer", "node.js developer"];
-export const workableTurn = (at = Date.now()): string[] => WORKABLE.filter((_, i) => i % 2 === Math.floor(at / (BOARDS.workablejobs.everyMinutes * 60_000)) % 2);
+export const workableTurn = (at = Date.now()): string[] => asking().roles.slice(0, 6).filter((_, i, all) => all.length < 4 || i % 2 === Math.floor(at / (BOARDS.workablejobs.everyMinutes * 60_000)) % 2);
 
-/** Workable's public job search: software roles in India (two pages a query, in no date order) and remote (a handful). */
+/** Workable's public job search, in no date order: in people's own countries, and remote (a handful). Three pages a query. */
 async function workableJobs(look: Look): Promise<void> {
   type W = {
     nextPageToken?: string;
@@ -300,7 +293,8 @@ async function workableJobs(look: Look): Promise<void> {
   };
   const seen = new Set<string>();
   for (const query of workableTurn()) {
-    for (const [location, pages] of [["India", 2], ["Remote", 1]] as const) {
+    const [first, second] = searchHomes(2).map(countryName);
+    for (const [location, pages] of (first ? (second ? [[first, 1], [second, 1], ["Remote", 1]] : [[first, 2], ["Remote", 1]]) : [["Remote", 3]]) as [string, number][]) {
       let token: string | undefined;
       for (let page = 0; page < pages; page++) {
         const url = `https://jobs.workable.com/api/v1/jobs?query=${encodeURIComponent(query)}&location=${encodeURIComponent(location)}${token ? `&pageToken=${encodeURIComponent(token)}` : ""}`;
@@ -382,7 +376,7 @@ async function fourDayWeek(look: Look): Promise<void> {
     has_more?: boolean;
   };
   for (let page = 1; page <= 4; page++) {
-    const url = `https://4dayweek.io/api/v2/jobs?page=${page}`;
+    const url = `https://4dayweek.io/api/v2/jobs?page=${page}&limit=100${asking().fields.join() === "software" ? "&category=engineering" : ""}`;
     const d = await (page === 1 ? json<F>(url) : nextPage<F>(url));
     for (const j of d?.data ?? []) {
       const company = typeof j.company === "string" ? j.company : (j.company?.name ?? "");
@@ -428,7 +422,7 @@ export interface BoardRound {
   onRead?: (r: SourceOutcome) => void;
 }
 
-/** Reads these boards side by side (they're different sites) and keeps the developer roles. `read`: how many answered. */
+/** Reads these boards side by side (they're different sites) and keeps the work somebody here looks for. `read`: how many answered. */
 export async function collectBoards(log: RunLogger, { maxAgeDays = 30, only = BOARD_IDS, deep = true, lastRead = () => null, onRead }: BoardRound = {}): Promise<{ jobs: number; companies: number; withSite: number; read: number }> {
   const started = now();
   const ids = only.filter((id) => READERS[id]);
@@ -445,7 +439,7 @@ export async function collectBoards(log: RunLogger, { maxAgeDays = 30, only = BO
     }
     jobs += kept.length;
     const gone = closeGone(s, started);
-    log(s.outcome.count === null ? `${BOARDS[s.id].name}: failed (${s.outcome.error})${s.found.length ? ` after ${s.found.length} roles, ${kept.length} for developers` : ""}` : `${BOARDS[s.id].name}: ${s.found.length} remote roles read, ${kept.length} for developers${gone ? `, ${gone} closed` : ""}`);
+    log(s.outcome.count === null ? `${BOARDS[s.id].name}: failed (${s.outcome.error})${s.found.length ? ` after ${s.found.length} roles, ${kept.length} kept` : ""}` : `${BOARDS[s.id].name}: ${s.found.length} remote roles read, ${kept.length} kept${gone ? `, ${gone} closed` : ""}`);
   }
   for (const s of seen) onRead?.(s.outcome); // now that they're kept
   return { jobs, companies: companies.size, withSite, read: seen.filter((s) => s.outcome.count !== null).length };

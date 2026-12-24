@@ -1,30 +1,37 @@
-import { createClient, type Client } from "@libsql/client";
+import { createClient, type Client, type InStatement, type Row as Answer } from "@libsql/client";
 import fs from "node:fs";
 import path from "node:path";
 import { homeDb, listUsers, tenantOf, type UserRow } from "./accounts";
 import { boardKey, readWatched, recordBoardChecks, runJobAlerts, type WatchedBoard } from "./alerts";
 import { enrichCompanies, enrichmentCandidates } from "./contacts";
-import { db } from "./db";
+import { connectionLost, db } from "./db";
 import { domainCandidates, findDomains } from "./domains";
 import { refreshStartups, type SourceOutcome } from "./ingest";
-import { searchTitles } from "./ingest/apis";
 import { ALL_SOURCES, BOARDS, BOARD_IDS, SOURCE_EVERY, SOURCE_NAMES, ycPagesAllowed, type BoardId, type Source } from "./ingest/names";
 import { mergeDuplicateCompanies } from "./ingest/store";
 import { replayCatalog } from "./replay";
+import { askOf, collectingFor, forJobSearch } from "./relevance/asking";
+import { boardsWatchedByWorkspaces, workSeekers } from "./relevance/everybody";
+import { ASKED, PREFS_KEY, readJobs, seekerFrom, whoLooks } from "./relevance/regular";
+import { learnJobs } from "./relevance/results";
+import type { Seeker } from "./relevance/seeker";
+import { allFreelanceWorkspaces } from "./workspaces";
 import { pool, sleep } from "./runner";
 import { beginRun, dueNow, endRun, faultCode, LeaseLost, recordReads, sourceHealth, steady, takeLease, type Lease } from "./scheduler";
 import { rescoreAll } from "./score";
 import { getSecret } from "./secrets";
-import { setting } from "./settings";
+import { invalidateSettings, setting } from "./settings";
 import { changedRows, fingerprints, pullToWorkCopy, pushFromWorkCopy } from "./sync";
 import { runAs, type Tenant } from "./tenant";
-import type { Preferences } from "./types";
+import { noteCompanies } from "./companies/build";
+import { gatherNews } from "./companies/watch";
 
 /**
  * The scheduled refresh of the job search (scripts/refresh-all.ts, on GitHub's servers):
  *
  * 1. Jobs are found once, into the shared job catalogue (a local working copy of it). A source that
- *    fails is noted and rests; the others go on.
+ *    fails is noted and rests; the others go on. What each new listing says of itself (its profession,
+ *    who may take it) is read there too, so no account has to read its text again.
  * 2. Each person's database is pulled; what changed in the catalogue *since their own checkpoint* is
  *    copied in (matched by what each row is, never by row numbers) and their matches are scored.
  * 3. Contact emails are looked up once, in the catalogue, for everyone's best matches together (so
@@ -228,39 +235,54 @@ export async function refreshAll({ fast = false, sources: picked = [], emails: p
     fs.mkdirSync(path.dirname(work), { recursive: true });
     const catalogTenant: Tenant = { userId: 0, email: "catalog", name: "Job catalogue", role: "admin", dbUrl: CATALOG_URL, secretMaterial: "catalog", localPath: work };
     const master = runAs(catalogTenant, () => db());
-    pulled += await steady(() => pullToWorkCopy(catalog, master, log));
+    pulled += await steady(() => pullToWorkCopy(catalog, master, log, undefined, () => runAs({ ...catalogTenant, localPath: undefined }, () => void db())));
     users = listUsers().filter((u) => u.status === "active");
     const lent = lendKeys(users.find((u) => u.role === "admin"));
     // Job alerts: everyone's watched companies (one read per board, quick runs too), into the catalogue
     const watchedBoards = new Map<string, WatchedBoard>();
-    // …and the job titles they're after, when a job API is about to be searched (titles only, and never logged)
-    const titles: string[][] = [];
-    const searching = sources.includes("apis") && lent.some((k) => /^(?:ADZUNA|JOOBLE)/.test(k));
-    for (const u of users) {
+    // …and what everybody looks for and from where (lib/relevance/asking.ts): only that is asked of a source, and none of it is logged
+    const people: Seeker[] = [];
+    const addBoard = (board: string, name: string) => {
+      const [provider, ...rest] = board.split(":");
+      if (rest.length && !watchedBoards.has(board)) watchedBoards.set(board, { provider, slug: rest.join(":"), name } as WatchedBoard);
+    };
+    // three small questions to each account, several accounts side by side; one that doesn't answer isn't asked the rest
+    const answers = await pool(users, 6, async (u) => {
       const theirs = createClient({ url: u.db_url, authToken: GROUP });
-      try {
-        const rs = await theirs.execute("SELECT * FROM watched_boards");
-        for (const r of rs.rows) {
-          const b = r as unknown as WatchedBoard;
-          watchedBoards.set(boardKey(b), b);
-        }
-      } catch {
-        // no watch list in this account yet
-      }
-      if (searching)
+      let away = false;
+      const ask = async (q: InStatement): Promise<Answer[]> => {
+        if (away) return [];
         try {
-          const p = await theirs.execute("SELECT preferences_json FROM profile WHERE id = 1");
-          titles.push(searchTitles(JSON.parse(String(p.rows[0]?.[0] ?? "{}")) as Partial<Preferences>).slice(0, 3));
-        } catch {
-          // no profile yet
+          return (await theirs.execute(q)).rows;
+        } catch (err) {
+          away = connectionLost(err);
+          return []; // or their database hasn't got that table yet
         }
+      };
+      return {
+        boards: await ask("SELECT * FROM watched_boards"),
+        // the companies they picked in the directory (lib/companies/watch.ts), read as often
+        picked: await ask("SELECT board, name FROM watched_companies WHERE board IS NOT NULL"),
+        profile: (await ask({ sql: `SELECT headline, location, analysis_json, preferences_json, (SELECT value FROM settings WHERE "key" = ?) AS prefs FROM profile WHERE id = 1`, args: [PREFS_KEY] }))[0],
+      };
+    });
+    for (const t of answers) {
+      for (const r of t.boards) watchedBoards.set(boardKey(r as unknown as WatchedBoard), r as unknown as WatchedBoard);
+      for (const r of t.picked) addBoard(String(r[0]), String(r[1]));
+      const p = t.profile;
+      if (p) people.push(seekerFrom({ headline: p[0], location: p[1], analysis_json: p[2], preferences_json: p[3] }, p[4]));
     }
-    const roles = [0, 1, 2].flatMap((i) => titles.flatMap((t) => t[i] ?? [])); // everyone's first before anyone's second
+    // …and in the workspaces of client work: contract roles on companies' boards reach them from this same catalogue
+    if (allFreelanceWorkspaces().length) {
+      for (const p of await workSeekers()) if (p) people.push(p);
+      for (const b of await boardsWatchedByWorkspaces()) addBoard(b.board, b.name);
+    }
+    const sought = forJobSearch(askOf(people));
     const since = new Date().toISOString();
     const seq = Date.now(); // this run's place in the list of changes
     let summary: string;
     try {
-      summary = await runAs(catalogTenant, () => collect(log, sources, { catalog: true, onSource: (r) => void outcomes.push(r), boards, deep: full, lastRead: (id) => Date.parse(known.get(id)?.last_success_at ?? "") || null, roles }));
+      summary = await collectingFor(sought, () => runAs(catalogTenant, () => collect(log, sources, { catalog: true, onSource: (r) => void outcomes.push(r), boards, deep: full, lastRead: (id) => Date.parse(known.get(id)?.last_success_at ?? "") || null })));
     } finally {
       for (const env of lent) delete process.env[env];
     }
@@ -269,9 +291,12 @@ export async function refreshAll({ fast = false, sources: picked = [], emails: p
     counts.sources = told.filter((o) => o.count !== null).length;
     counts.failedSources = told.length - counts.sources;
     const watchResults = watchedBoards.size
-      ? await runAs(catalogTenant, () => readWatched([...watchedBoards.values()]))
+      ? await collectingFor(sought, () => runAs(catalogTenant, () => readWatched([...watchedBoards.values()])))
       : new Map<string, { status: number; total: number; kept: number }>();
     if (watchedBoards.size) log(`Watched companies: ${watchedBoards.size} boards read, ${[...watchResults.values()].filter((r) => r.status !== 200).length} didn't answer`);
+    // what each new or changed listing says of itself, read once here for every account (lib/relevance/read.ts)
+    const readNow = runAs(catalogTenant, () => readJobs());
+    if (readNow) log(`Read what ${readNow} new or changed listing${readNow === 1 ? " says of itself" : "s say of themselves"}`);
     const found1 = { companies: changedRows(master, "companies"), jobs: changedRows(master, "jobs"), people: changedRows(master, "people") };
     const after1 = { companies: fingerprints(master, "companies"), people: fingerprints(master, "people") };
     const companiesOf = () => new Map((master.prepare("SELECT * FROM companies").all() as Row[]).map((r) => [Number(r.id), r]));
@@ -293,6 +318,13 @@ export async function refreshAll({ fast = false, sources: picked = [], emails: p
       await ask("DELETE FROM catalog_changes WHERE seq < ?", [Date.now() - CHANGES_KEPT]);
       noteReads(outcomes); // only now: a source counts as read once its jobs are kept
       noted = true;
+      // what the changed listings say about how their companies hire (lib/companies): a help, never a reason for the jobs to wait
+      try {
+        const r = noteCompanies(master, [...new Set([...found1.jobs.map((j) => Number(j.company_id)), ...c])]);
+        if (r.added || r.changed) log(`Company directory: ${r.added} new, ${r.changed} changed${r.news ? `, ${r.news} changes worth telling` : ""}`);
+      } catch (err) {
+        log(`Company directory: not updated this time (${faultCode(err)})`);
+      }
     };
 
     const doAccounts = !fast || accountsDue || (found1.jobs.length > 0 && readsOk);
@@ -326,7 +358,7 @@ export async function refreshAll({ fast = false, sources: picked = [], emails: p
         const local: Tenant = { ...remote, localPath: path.join(path.dirname(work), `work-${u.db_name}.db`) };
         const client = createClient({ url: u.db_url, authToken: GROUP });
         const conn = runAs(local, () => db());
-        pulled += await steady(() => pullToWorkCopy(client, conn, () => {}, PERSONAL_TABLES));
+        pulled += await steady(() => pullToWorkCopy(client, conn, () => {}, PERSONAL_TABLES, () => runAs(remote, () => void db())));
         const behind = earlier.filter((c) => c.seq > from(u));
         const since24h = Date.parse(checkpoints.get(u.id)?.filled_at ?? "");
         const fill = !(Date.now() - since24h < DAY + (u.id % 12) * 0.25 * HOUR); // once a day, not everyone in the same run
@@ -403,11 +435,18 @@ export async function refreshAll({ fast = false, sources: picked = [], emails: p
     const handOver = async (w: Work, second: boolean): Promise<void> => {
       try {
         const conn = runAs(w.local, () => db());
+        const askedHere = () => (conn.prepare(ASKED).get() as { asked: string } | undefined)?.asked;
+        const askedThere = () => steady(async () => (await w.client.execute(ASKED)).rows[0]?.[0]);
+        // they may have changed what they look for since it was brought here: what goes back is compared by that
+        if ((await askedThere()) !== askedHere()) pulled += await steady(() => pullToWorkCopy(w.client, conn, () => {}, ["settings", "profile"]));
         runAs(w.local, () => {
+          invalidateSettings(); // read again, not remembered from a moment ago
           db().transaction(() => replayCatalog(found2, masterCompanies))();
           rescoreAll();
         });
         await steady(() => pushFromWorkCopy(w.client, conn, since, () => {}));
+        // …or while it went back: then it's all compared once more, over there
+        if ((await askedThere()) !== askedHere()) await steady(() => runAs(w.remote, () => (invalidateSettings(), void rescoreAll())));
         saveFeed(w.u.id, { cursor: seq, filled: w.filled, jobs: w.jobs });
         await steady(() => w.client.execute(`DELETE FROM settings WHERE "key" = 'stats_cache'`));
         // the refresh shows up in this person's own history (Dashboard, Matches, Settings)
@@ -431,7 +470,15 @@ export async function refreshAll({ fast = false, sources: picked = [], emails: p
         log(`${w.label}: failed (${faultCode(err)}); it catches up next time`);
         return;
       }
-      // job alerts on Telegram (after the jobs above are in this person's database)
+      // what's new at the companies they watch, then job alerts on Telegram (after the jobs above are in this person's database)
+      try {
+        runAs(w.remote, () => {
+          gatherNews(whoLooks().where.home);
+          learnJobs(); // from what they sent and what came back, twice a day; the next comparing uses it
+        });
+      } catch (err) {
+        log(`${w.label} company news and results: failed (${faultCode(err)})`);
+      }
       try {
         const alerts = await runAs(w.remote, async () => {
           recordBoardChecks(watchResults);

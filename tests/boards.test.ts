@@ -5,7 +5,11 @@ import { after, before, beforeEach, test } from "node:test";
 import type { SourceOutcome } from "../lib/ingest";
 import type { BoardId } from "../lib/ingest/names";
 import type { SourceHealth } from "../lib/scheduler";
+import { DEFAULT_PREFERENCES } from "../lib/profile";
+import { NO_PREFS } from "../lib/relevance/prefs";
+import { regularSeeker } from "../lib/relevance/seeker";
 import type { Tenant } from "../lib/tenant";
+import { NO_WISHES } from "../lib/wishes";
 import { DAY, HOUR, iso, throwawayAccounts } from "./helpers";
 
 // The remote job boards and job APIs, against made-up answers from a server on this computer.
@@ -39,12 +43,14 @@ let apis: typeof import("../lib/ingest/apis");
 let runAs: typeof import("../lib/tenant").runAs;
 let db: typeof import("../lib/db").db;
 let names: typeof import("../lib/ingest/names");
+let asking: typeof import("../lib/relevance/asking");
 before(async () => {
   await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
   process.env.COLDDOOR_FREELANCE_TEST_BASE = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
   boards = await import("../lib/ingest/boards");
   apis = await import("../lib/ingest/apis");
   names = await import("../lib/ingest/names");
+  asking = await import("../lib/relevance/asking");
   ({ runAs } = await import("../lib/tenant"));
   ({ db } = await import("../lib/db"));
 });
@@ -65,10 +71,13 @@ const himalayas = (jobs: [id: string, ago: number][]) => (u: URL): Answer => {
   const list = u.searchParams.get("worldwide") && u.searchParams.get("q") === "backend" ? jobs.slice((page - 1) * 2, page * 2) : [];
   return { body: { jobs: list.map(([id, t]) => ({ title: `Backend engineer ${id}`, companyName: `H ${id}`, guid: `https://himalayas.example.test/${id}`, applicationLink: `https://himalayas.example.test/${id}/apply`, pubDate: seconds(t), locationRestrictions: [] })) } };
 };
-const read = async (only: BoardId[], o: { deep?: boolean; last?: number | null } = {}) => {
+/** Somebody the sources are read for: a job title or more, and where they live. */
+const person = (titles: string[], location = "Pune, India", more: object = {}) => regularSeeker({ profile: { headline: "", location, analysis: null, preferences: { ...DEFAULT_PREFERENCES, wishes: { ...NO_WISHES, titles }, ...more } } as never, prefs: NO_PREFS });
+const ENGINEER = () => person(["Software engineer", "Full stack developer", "Frontend developer", "Backend developer", "React developer", "Node.js developer", "AI engineer", "Python developer"]);
+const read = async (only: BoardId[], o: { deep?: boolean; last?: number | null; for?: ReturnType<typeof person>[] } = {}) => {
   const outcomes: SourceOutcome[] = [];
   const lines: string[] = [];
-  const r = await runAs(catalogue, () => boards.collectBoards((l) => void lines.push(l), { only, deep: o.deep ?? true, lastRead: () => o.last ?? null, onRead: (x) => void outcomes.push(x) }));
+  const r = await asking.collectingFor(asking.askOf(o.for ?? [ENGINEER()]), () => runAs(catalogue, () => boards.collectBoards((l) => void lines.push(l), { only, deep: o.deep ?? true, lastRead: () => o.last ?? null, onRead: (x) => void outcomes.push(x) })));
   return { r, lines, outcomes: new Map(outcomes.map((x) => [x.source, x])) };
 };
 const jobs = (where = "closed_at IS NULL") => runAs(catalogue, () => (db().prepare(`SELECT source_id FROM jobs WHERE ${where} ORDER BY source_id`).all() as { source_id: string }[]).map((j) => j.source_id));
@@ -78,7 +87,7 @@ test("one board's fault is told and costs the others nothing", async () => {
     "remoteok.com/api": remoteOk(["r1", "Acme", HOUR]),
     "weworkremotely.com/": { status: 403, body: "no" },
     "www.workingnomads.com/api/exposed_jobs": { status: 429, headers: { "retry-after": "7200" }, body: "slow down" },
-    "jobicy.com/api/v2/remote-jobs": { body: "<html>not json" },
+    "jobicy.com/api/jobs": { body: "<html>not json" },
   };
   const { r, outcomes, lines } = await read(["remoteok", "wwr", "workingnomads", "jobicy"]);
   assert.deepEqual([r.jobs, r.read, jobs()], [1, 1, ["r1"]]);
@@ -147,8 +156,56 @@ test("Workable: nine requests a look at most, all its searches in two looks, and
   answers["jobs.workable.com/api/v1/jobs"] = () => (++n > 4 ? { status: 429, body: "slow down" } : { body: { jobs: [{ id: `w${n}`, title: `Backend engineer ${n}`, url: `https://jobs.example.test/w${n}`, created: ago(HOUR), workplace: "remote", location: { countryName: "India" }, company: { title: `W ${n}` }, description: "Build things" }] } });
   const { lines, outcomes } = await read(["workablejobs"]);
   assert.equal(outcomes.get("workablejobs")!.error, "rate_limited");
-  assert.ok(lines.includes("Workable job search: failed (rate_limited) after 4 roles, 4 for developers"), lines.join("\n"));
+  assert.ok(lines.includes("Workable job search: failed (rate_limited) after 4 roles, 4 kept"), lines.join("\n"));
   assert.deepEqual(jobs(), ["w1", "w2", "w3", "w4"]);
+});
+
+test("the boards are asked for what people here look for, in their countries, and nothing else is kept", async () => {
+  const wwr = (items: [title: string, region: string][]) => ({ body: `<rss>${items.map(([t, r], i) => `<item><title>Co ${i}: ${t}</title><region>${r}</region><link>https://wwr.example.test/${encodeURIComponent(t)}</link><pubDate>${new Date(Date.now() - HOUR).toUTCString()}</pubDate><description>&lt;p&gt;Made up.&lt;/p&gt;</description></item>`).join("")}</rss>` });
+  answers["weworkremotely.com/"] = wwr([["Backend Engineer", "Anywhere in the World"], ["React Developer", "USA Only"], ["Product Designer", "Anywhere in the World"], ["Copywriter", "Anywhere in the World"], ["Platform Engineer", "Asia Only"]]);
+  answers["himalayas.app/jobs/api/search"] = { body: { jobs: [] } };
+  answers["jobicy.com/api/jobs"] = { body: { jobs: [] } };
+  const kept = () => jobs().map((x) => decodeURIComponent(x.split("/").at(-1)!)).sort();
+  await read(["wwr", "himalayas", "jobicy"]);
+  assert.deepEqual(kept(), ["Backend Engineer", "Platform Engineer"], "nobody here is in the USA, and nobody designs or writes");
+  const at = (host: string) => calls.filter((c) => c.at.startsWith(host)).map((c) => new URL(`https://${c.at}`).searchParams);
+  const h = at("himalayas.app");
+  assert.deepEqual([...new Set(h.map((q) => q.get("country") ?? `worldwide=${q.get("worldwide")}`))], ["worldwide=true", "IN"]);
+  assert.ok(h.every((q) => q.get("ai_training") === "hide") && h.some((q) => q.get("q") === "react"));
+  assert.deepEqual([at("jobicy.com")[0].get("industry")!.split(",")[0], at("jobicy.com")[0].get("geo"), at("jobicy.com")[0].get("type")], ["engineering", "anywhere,apac", "full-time"]);
+  assert.ok(calls.some((c) => /remote-back-end-programming-jobs/.test(c.at)) && !calls.some((c) => /remote-design-jobs/.test(c.at)));
+
+  // a designer in Texas and that engineer: what either could take, each source read once for both
+  runAs(catalogue, () => db().exec("DELETE FROM jobs"));
+  calls = [];
+  await read(["wwr"], { for: [ENGINEER(), person(["Product designer"], "Austin, TX")] });
+  assert.deepEqual(kept(), ["Backend Engineer", "Platform Engineer", "Product Designer", "React Developer"]);
+  assert.ok(calls.some((c) => /remote-design-jobs/.test(c.at)));
+  // no name, no address, no preference ever reaches a source: titles and countries only
+  assert.ok(calls.every((c) => !/Pune|Austin|Test/.test(c.at)));
+});
+
+test("directors and principals are left where they are until somebody goes that far", () => {
+  const wants = (title: string, ...people: ReturnType<typeof person>[]) => asking.wantsTitle(title, asking.askOf(people));
+  for (const title of ["Principal Software Engineer", "Engineering Manager", "VP Engineering", "Staff Backend Engineer"]) {
+    assert.equal(wants(title, person(["Backend developer"], "India", { max_years_required: 4 })), false, title);
+    assert.equal(wants(title, person(["Backend developer"], "India", { max_years_required: 4 }), person(["Engineering manager"], "India")), true, title);
+  }
+  assert.equal(wants("Lead Backend Engineer", person(["Backend developer"], "India", { max_years_required: 4 })), true);
+  // the same words another trade's: none of these builds software
+  for (const title of ["Mechanical Engineer", "Mining Engineer", "Sales Engineer", "Audio Engineer", "Curriculum Developer"]) assert.equal(wants(title, ENGINEER()), false, title);
+  assert.equal(wants("Mechanical Engineer", person(["Mechanical engineer"])), true);
+});
+
+test("a long list of countries is kept whole, not cut to what a card shows", async () => {
+  const countries = ["Albania", "Algeria", "Angola", "Argentina", "Australia", "Austria", "Bahrain", "Bangladesh", "Belgium", "Brazil", "India", "Kenya", "Poland"];
+  answers["himalayas.app/jobs/api/search"] = (u) => ({ body: { jobs: u.searchParams.get("page") === "1" && u.searchParams.get("q") === "backend" && u.searchParams.get("worldwide") ? [{ title: "Backend engineer", companyName: "Acme", guid: "https://himalayas.example.test/long", pubDate: seconds(HOUR), locationRestrictions: countries, description: "Build things." }] : [] } });
+  await read(["himalayas"]);
+  const row = runAs(catalogue, () => db().prepare("SELECT location, remote, text FROM jobs").get()) as { location: string; remote: string; text: string };
+  assert.deepEqual([row.location, row.remote], ["13 countries", "Remote (13 countries)"]);
+  const { openOf } = await import("../lib/relevance/open");
+  const o = openOf({ title: "Backend engineer", text: row.text, location: row.location, remote: row.remote });
+  assert.ok(o.only.includes("IN") && o.only.includes("PL") && !o.only.includes("US"), o.only.join());
 });
 
 test("a fault half-way keeps what came before it, and closes nothing", async () => {
@@ -284,16 +341,19 @@ test("job APIs: the titles people are after, a small allowance, and no key in an
   process.env.ADZUNA_APP_KEY = "key-made-up-123";
   process.env.JOOBLE_API_KEY = "jooble-made-up-456";
   try {
-    assert.deepEqual(apis.apiQueries(["Golang", "Senior Data Engineer", "x", "me@example.test", "+971 501234567", "C++ <b>"]).slice(-3), ["golang developer", "senior data engineer", "c++ b developer"]);
+    // a job title and nothing else: no address, no number that could be somebody's
+    const odd = asking.askOf([person(["Golang developer", "Senior Data Engineer", "x", "me@example.test", "+971 501234567", "C++ developer <b>"])]);
+    assert.deepEqual(apis.apiQueries(odd).slice(0, 3), ["golang developer", "senior data engineer", "c++ developer b"]);
     const page = (n: number) => Array.from({ length: n }, (_, i) => ({ id: `${Math.random()}${i}`, title: `React developer ${i}`, description: "Remote", created: ago((i + 1) * HOUR), redirect_url: "https://adzuna.example.test/x", company: { display_name: `Co ${i}` }, location: { display_name: "Pune" } }));
     answers = { "api.adzuna.com/": { body: { results: page(50) } }, "jooble.org/api/": { status: 403, body: "" } };
     const lines: string[] = [];
     const outcomes: SourceOutcome[] = [];
-    const r = await runAs(catalogue, () => apis.collectApis((l) => void lines.push(l), { roles: ["Golang", "Rust", "Python", "Java"], onRead: (o) => void outcomes.push(o) }));
+    const sought = asking.askOf([person(["Golang developer", "Rust developer", "Python developer", "Java developer", "React developer", "Backend developer", "Frontend developer", "Full stack developer", "Node.js developer", "PHP developer", "Ruby developer", "AI engineer"])]);
+    const r = await asking.collectingFor(sought, () => runAs(catalogue, () => apis.collectApis((l) => void lines.push(l), { onRead: (o) => void outcomes.push(o) })));
     assert.deepEqual([r.keys, r.read], [2, 1]);
     const asked = calls.filter((c) => c.at.startsWith("api.adzuna.com"));
     assert.equal(asked.length, 20, "at most twenty searches a read, however many pages there are");
-    assert.ok(asked.some((c) => /what=golang/.test(c.at)));
+    assert.ok(asked.some((c) => /what=golang/.test(c.at)) && asked.every((c) => c.at.includes("/jobs/in/search/")), "in their own country");
     assert.deepEqual([calls.find((c) => c.at.startsWith("jooble.org"))!.method, JSON.parse(calls.find((c) => c.at.startsWith("jooble.org"))!.body).location], ["POST", "India"]);
     assert.equal(outcomes.find((o) => o.source === "jooble")!.error, "http_403");
     assert.ok(!/made-up/.test(JSON.stringify([lines, outcomes])));

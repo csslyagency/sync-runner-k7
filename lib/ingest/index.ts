@@ -3,6 +3,8 @@ import { db } from "../db";
 import { sourceCode } from "../freelance/fetch";
 import { ALL_SOURCES, SOURCE_NAMES, ycPagesAllowed, type BoardId, type Source } from "./names";
 import type { RunLogger } from "../runner";
+import { askOf, collectingFor, forJobSearch } from "../relevance/asking";
+import { whoLooks } from "../relevance/regular";
 import { rescoreAll } from "../score";
 import { getSettings } from "../settings";
 import { collectCompanyBoards, scanCompanySites } from "./ats";
@@ -27,15 +29,18 @@ export interface Collecting {
   /** read long lists all the way down, not just what's new */
   deep?: boolean;
   lastRead?: (id: BoardId) => number | null;
-  /** job titles people are after, for the job APIs' searches */
-  roles?: string[];
 }
 
 /**
  * Pull fresh postings, score them, then look for founder emails at the best matches. With `onSource`
  * (the scheduled refresh) one source's trouble doesn't stop the others: it's noted and they go on.
  */
-export async function refreshStartups(log: RunLogger, sources: Source[] = ALL_SOURCES, { catalog = false, onSource, boards, deep, lastRead, roles }: Collecting = {}): Promise<string> {
+export function refreshStartups(log: RunLogger, sources: Source[] = ALL_SOURCES, how: Collecting = {}): Promise<string> {
+  // with accounts, whoever runs the refresh says what everybody looks for (lib/refresh.ts); else it's this one person
+  return how.catalog ? collect(log, sources, how) : collectingFor(forJobSearch(askOf([whoLooks()])), () => collect(log, sources, how));
+}
+
+async function collect(log: RunLogger, sources: Source[], { catalog = false, onSource, boards, deep, lastRead }: Collecting): Promise<string> {
   const s = getSettings();
   const parts: string[] = [];
   let read = 0;
@@ -77,7 +82,7 @@ export async function refreshStartups(log: RunLogger, sources: Source[] = ALL_SO
   });
   await step("apis", async () => {
     // Free job APIs with India coverage; each runs only when you've added its free key in Settings.
-    const r = await collectApis(log, { maxAgeDays: Math.min(s.board_max_age_days, 14), only: boards, roles, onRead: onSource });
+    const r = await collectApis(log, { maxAgeDays: Math.min(s.board_max_age_days, 14), only: boards, onRead: onSource });
     if (r.keys) parts.push(`Job APIs: ${r.jobs} roles`);
     return r.read || !r.keys ? r.jobs : null;
   });

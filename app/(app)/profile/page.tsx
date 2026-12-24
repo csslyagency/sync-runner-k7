@@ -2,15 +2,15 @@ import { analyzeProfileAction, saveProfileAction } from "@/app/actions";
 import { RunButton } from "@/components/RunButton";
 import { SaveForm } from "@/components/SaveForm";
 import { SubmitButton } from "@/components/SubmitButton";
-import { PageHeader } from "@/components/ui";
+import Link from "@/components/Link";
+import { Icon, PageHeader } from "@/components/ui";
 import { AnswersForm } from "@/components/AnswersForm";
-import { JobWishesForm } from "@/components/JobWishesForm";
 import { SavedAnswersList, SkillsSection } from "@/components/FormFacts";
 import { aiReady } from "@/lib/ai";
 import { getAnswers } from "@/lib/jobs";
-import { DEFAULT_PREFERENCES, getProfile } from "@/lib/profile";
-import { placesSaid } from "@/lib/places";
-import { firstWishes, JOB_MODES, JOB_TYPES, WISH_PRESETS, wishesOf } from "@/lib/wishes";
+import { getProfile } from "@/lib/profile";
+import { OLD_DEFAULTS, ownWords } from "@/lib/relevance/seeker";
+import { sayWishes } from "@/lib/wishes";
 import { requireUser } from "@/lib/session";
 
 export const metadata = { title: "Profile" };
@@ -21,23 +21,17 @@ export default async function ProfilePage() {
   const ai = aiReady();
   const answers = getAnswers();
   const a = p.analysis;
-  const looks = p.preferences.wishes ? wishesOf(p.preferences.wishes) : firstWishes(p, DEFAULT_PREFERENCES);
-  const options = (from: Record<string, string>) => Object.entries(from).map(([id, label]) => ({ id, label }));
+  const said = sayWishes(p.preferences.wishes);
+  const skills = ownWords(p.preferences.skills, OLD_DEFAULTS.skills);
   return (
     <div className="space-y-6">
       <PageHeader eyebrow="Profile" title="Your profile" subtitle="Used for matching and for every email Gemini writes. Upload your LinkedIn or resume PDF on Best fit to see what to change." />
       <section id="looking-for" className="card scroll-mt-24 p-5 sm:p-6">
         <h2 className="font-semibold">What you look for</h2>
-        <p className="mt-1 mb-5 max-w-3xl text-sm text-muted">
-          Raises the roles that suit you and lowers the rest, with the reason on each. Nothing is hidden, except what you leave out isn&apos;t written about. ColdDoor&apos;s
-          list holds software roles that are remote, in India or with visa help; other professions only turn up where such a company posts them.
-        </p>
-        <JobWishesForm
-          w={looks}
-          choices={{ presets: WISH_PRESETS, modes: options(JOB_MODES), types: options(JOB_TYPES) }}
-          places={placesSaid(looks.places)}
-          saved={Boolean(p.preferences.wishes)}
-        />
+        <p className="mt-1 max-w-3xl text-sm text-muted">{said ? said : "Not said yet, so jobs are compared with this profile."}</p>
+        <Link href="/preferences" className="btn mt-4">
+          <Icon name="sliders" className="h-4 w-4" /> Opportunity preferences
+        </Link>
       </section>
       <section id="answers" className="card scroll-mt-24 p-5 sm:p-6">
         <h2 className="font-semibold">Answers for application forms</h2>
@@ -81,29 +75,14 @@ export default async function ProfilePage() {
           <textarea name="proof_points" defaultValue={p.proof_points} className="input min-h-[14rem] sm:text-sm" />
         </label>
 
-        <fieldset className="grid grid-cols-1 gap-3 rounded-2xl border border-line p-4 sm:grid-cols-2">
-          <legend className="px-1 text-sm font-semibold">Matching</legend>
-          <label>
-            <span className="label">Your stack (raises a match)</span>
-            <textarea name="skills" defaultValue={p.preferences.skills.join(", ")} className="input min-h-[5rem] sm:text-[14px]" />
-          </label>
-          <label>
-            <span className="label">Words in a post that count against it</span>
-            <textarea name="avoid" defaultValue={p.preferences.avoid.join(", ")} className="input min-h-[4rem] sm:text-[14px]" />
-          </label>
-          <label>
-            <span className="label">Highest &ldquo;years of experience&rdquo; ask you&apos;ll go for</span>
-            <input type="number" name="max_years_required" min={0} max={15} defaultValue={p.preferences.max_years_required} className="input" />
-          </label>
-          <div className="flex flex-col justify-end gap-2 text-sm">
-            <label className="flex items-center gap-2">
-              <input type="checkbox" name="remote_ok" defaultChecked={p.preferences.remote_ok} className="accent-[#5b42f3]" /> Remote roles
-            </label>
-            <label className="flex items-center gap-2">
-              <input type="checkbox" name="relocate_ok" defaultChecked={p.preferences.relocate_ok} className="accent-[#5b42f3]" /> Relocate abroad with visa sponsorship
-            </label>
-          </div>
-        </fieldset>
+        <label className="block">
+          <span className="label">Your skills (a listing that asks for them fits you better)</span>
+          <textarea name="skills" defaultValue={skills.join(", ")} className="input min-h-[5rem] sm:text-[14px]" />
+          <span className="mt-1 block text-xs text-muted">
+            {skills.length ? "" : a?.skills?.length ? `Until you write some, the ones in your read-out count: ${a.skills.slice(0, 8).join(", ")}${a.skills.length > 8 ? "…" : ""}. ` : ""}
+            Where you&apos;d work, on what terms and what to leave out is in Opportunity preferences.
+          </span>
+        </label>
         <SubmitButton label="Save and re-score" />
       </SaveForm>
 

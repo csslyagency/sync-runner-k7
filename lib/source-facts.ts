@@ -438,8 +438,10 @@ export interface SourceInfo {
   everyMinutes?: number;
   /** what else a reader should know */
   note?: string;
+  /** holds nothing but this kind of work: only read while somebody looks for it (lib/relevance/fields.ts) */
+  only?: "ai_training";
 }
-export const source = (id: FactsId, status: SourceStatus, offers: string, more: Pick<SourceInfo, "everyMinutes" | "note"> = {}): SourceInfo => ({ id, name: WHO[id][0], site: WHO[id][1], status, offers, ...more });
+export const source = (id: FactsId, status: SourceStatus, offers: string, more: Pick<SourceInfo, "everyMinutes" | "note" | "only"> = {}): SourceInfo => ({ id, name: WHO[id][0], site: WHO[id][1], status, offers, ...more });
 export const factsOf = (id: FactsId): Facts => FACTS[id];
 export const nameOf = (id: FactsId): string => WHO[id][0];
 

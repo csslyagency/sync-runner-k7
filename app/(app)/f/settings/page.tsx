@@ -15,7 +15,9 @@ import { identity, mailboxes, type Mailbox } from "@/lib/freelance/mailbox";
 import { hasPreviews } from "@/lib/freelance/replies";
 import { KEEP_CHOICES, readingView } from "@/lib/freelance/reply-settings";
 import { hasResume, workFile } from "@/lib/freelance/work-file";
-import { collectedKinds } from "@/lib/freelance/store";
+import { PreferencesCard } from "@/components/PreferencesCard";
+import { getWorkSearch, saySearch } from "@/lib/freelance/search";
+import { collectedKinds, sortedWork } from "@/lib/freelance/store";
 import Link from "@/components/Link";
 import { WorkspacePage } from "@/components/WorkspacePage";
 import { ArchiveWorkspace, KindsForm, WorkspaceModeForm, WorkspaceNameForm } from "@/components/WorkspaceSettings";
@@ -67,6 +69,8 @@ export default async function WorkspaceSettingsPage({ searchParams }: { searchPa
           <WorkspaceNameForm id={w.id} name={w.name} />
         </section>
       )}
+
+      <PreferencesCard href={`${baseOf(w.mode)}/searches`} said={saySearch(getWorkSearch())} of={sortedWork()} />
 
       <section id="purpose" className="card scroll-mt-24 space-y-5 p-5 sm:p-6">
         {saved === "mode" && (

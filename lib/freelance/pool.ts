@@ -45,6 +45,8 @@ export const POOL_DAYS = 32;
 export interface SourceRead {
   source: string;
   found: Found[];
+  /** how many the source gave, when what's nobody's here was dropped before this */
+  seen?: number;
   /** ids the source itself says are closed; a listing that's only missing from a read may just be further down */
   closed?: string[];
 }
@@ -83,7 +85,7 @@ export function pourIn(c: PoolConn, reads: SourceRead[], seq: number, at = Date.
   const move: Record<string, unknown>[] = [];
   const gone: [string, string][] = [];
   for (const read of reads) {
-    const n: Poured = { read: read.found.length, added: 0, changed: 0, closed: 0 };
+    const n: Poured = { read: read.seen ?? read.found.length, added: 0, changed: 0, closed: 0 };
     out.set(read.source, n);
     const seen = new Set<string>();
     for (const raw of read.found) {

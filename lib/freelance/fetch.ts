@@ -5,6 +5,7 @@
  */
 
 import { readBody, UA } from "../http";
+import { asking, feedsFor, industriesFor, jobicyPlaces, searchHomes, searchWords } from "../relevance/asking";
 
 export interface Budget {
   min: number | null;
@@ -32,6 +33,8 @@ export interface Found {
   employment: string;
   tags: string[];
   location: string;
+  /** every country or region the source lists it as open to, when it lists them apart ("Remote · 52 countries" names none) */
+  places?: string[];
   /** only when the post gives one; never estimated */
   budget: Budget | null;
 }
@@ -91,6 +94,9 @@ export async function get(url: string, kind: "json" | "text", { body, timeoutMs 
   if (!whole) throw new SourceError(`${host} sent more than ColdDoor reads`, "format");
   return kind === "json" ? JSON.parse(text) : text;
 }
+
+/** Between two requests to the same site (none when tests stand in for it). */
+const pauseFor = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, process.env.COLDDOOR_FREELANCE_TEST_BASE ? 0 : ms));
 
 /** Jobicy asks automated readers to keep off the start of the hour: waits until its first minute is over. */
 export async function offTheHour(at = new Date()): Promise<void> {
@@ -178,14 +184,29 @@ interface HimalayasJob {
   expiryDate?: number;
 }
 
+/** The most searches a read makes of Himalayas for client work: about half a minute, one a second. */
+const HIMALAYAS_ASKS = 28;
+
+/**
+ * Contract and part-time work, newest first: for each title people look for, what's open worldwide and
+ * what's open to their own countries (its documentation: one country a request, `ai_training=hide`
+ * leaves out paid work on training data). Until 24 Dec 2026 it was asked once for the newest twenty of
+ * every profession, and nearly all of those were somebody else's work.
+ */
 export async function fromHimalayas(): Promise<Found[]> {
-  const out: Found[] = [];
-  for (const type of ["Contractor", "Part Time"]) {
-    const data = (await get(`https://himalayas.app/jobs/api/search?employment_type=${encodeURIComponent(type)}&sort=recent&page=1`, "json")) as { jobs?: HimalayasJob[] };
+  const a = asking();
+  const out = new Map<string, Found>();
+  const scopes: Record<string, string>[] = [{ worldwide: "true" }, ...searchHomes(2).map((country) => ({ country }))];
+  const asks = searchWords(8).flatMap((q) => scopes.flatMap((scope) => ["Contractor", "Part Time"].map((employment_type) => ({ q, ...scope, employment_type }))));
+  for (const [n, ask] of asks.slice(0, HIMALAYAS_ASKS).entries()) {
+    if (n) await pauseFor(1050);
+    const params = new URLSearchParams({ ...ask, sort: "recent", page: "1", ...(a.training ? {} : { ai_training: "hide" }) });
+    const data = (await get(`https://himalayas.app/jobs/api/search?${params}`, "json")) as { jobs?: HimalayasJob[] };
     for (const j of data.jobs ?? []) {
       const url = httpUrl(j.guid);
-      if (!url || !j.title) continue;
-      out.push({
+      if (!url || !j.title || out.has(url)) continue;
+      const places = (j.locationRestrictions ?? []).filter((x) => typeof x === "string" && x.trim());
+      out.set(url, {
         source: "himalayas",
         externalId: url,
         url,
@@ -195,19 +216,20 @@ export async function fromHimalayas(): Promise<Found[]> {
         text: plainText(`${j.excerpt ?? ""}\n\n${j.description ?? ""}`),
         postedAt: iso(j.pubDate),
         expiresAt: iso(j.expiryDate),
-        employment: j.employmentType ?? type,
+        employment: j.employmentType ?? ask.employment_type,
         tags: words(j.categories),
-        location: (j.locationRestrictions ?? []).join(", ") || "Anywhere",
+        location: places.length > 3 ? `Remote · ${places.length} countries` : places.join(", ") || "Anywhere",
+        ...(places.length > 3 ? { places } : {}),
         budget: budget(j.minSalary, j.maxSalary, j.currency, j.salaryPeriod),
       });
     }
   }
-  return out;
+  return [...out.values()];
 }
 
 // ---------------------------------------------------------------- Jobicy
 
-interface JobicyJob {
+export interface JobicyJob {
   id?: number | string;
   url?: string;
   jobTitle?: string;
@@ -215,6 +237,7 @@ interface JobicyJob {
   jobIndustry?: string[];
   jobType?: string[];
   jobGeo?: string;
+  jobLevel?: string;
   jobExcerpt?: string;
   jobDescription?: string;
   pubDate?: string;
@@ -225,10 +248,17 @@ interface JobicyJob {
   salaryPeriod?: string;
 }
 
+/** One request to Jobicy's API: the newest hundred of this kind, in the categories and places of the people ColdDoor looks for. */
+export async function jobicyList(type: "contract" | "full-time" | "part-time"): Promise<JobicyJob[]> {
+  const a = asking();
+  const places = jobicyPlaces(a);
+  const params = new URLSearchParams({ count: "100", type, ...(a.fields.length ? { industry: industriesFor(a).join(",") } : {}), ...(places ? { geo: places.join(",") } : {}) });
+  return ((await get(`https://jobicy.com/api/jobs?${params}`, "json")) as { jobs?: JobicyJob[] }).jobs ?? [];
+}
+
 export async function fromJobicy(): Promise<Found[]> {
   await offTheHour();
-  const data = (await get("https://jobicy.com/api/jobs?count=100&type=contract", "json")) as { jobs?: JobicyJob[] };
-  return (data.jobs ?? []).flatMap((j) => {
+  return (await jobicyList("contract")).flatMap((j) => {
     const url = httpUrl(j.url);
     if (!url || !j.jobTitle || j.id === undefined) return [];
     return [
@@ -302,8 +332,18 @@ const tag = (item: string, name: string) => {
   return m ? decodeEntities(m[1].replace(/<!\[CDATA\[([\s\S]*?)\]\]>/g, "$1")).trim() : "";
 };
 
+/** Its feeds of the categories people here look for; the one of everything only while somebody hasn't said. */
 export async function fromWeWorkRemotely(): Promise<Found[]> {
-  const xml = String(await get("https://weworkremotely.com/remote-jobs.rss", "text"));
+  const a = asking();
+  const feeds = [...(a.unsaid || !a.fields.length ? ["remote-jobs"] : []), ...feedsFor(a).map((f) => `categories/${f}`)];
+  const out = new Map<string, Found>();
+  for (const [n, feed] of feeds.entries()) {
+    if (n) await pauseFor(500);
+    for (const f of parseWeWorkRemotely(String(await get(`https://weworkremotely.com/${feed}.rss`, "text")))) if (!out.has(f.externalId)) out.set(f.externalId, f);
+  }
+  return [...out.values()];
+}
+export function parseWeWorkRemotely(xml: string): Found[] {
   return [...xml.matchAll(/<item>([\s\S]*?)<\/item>/g)].flatMap(([, item]) => {
     const url = httpUrl(tag(item, "link") || tag(item, "guid"));
     const full = tag(item, "title");

@@ -134,7 +134,7 @@ test("a member can't press the owner's buttons", async () => {
 
 /** What each button takes, read from its own code: its types and names, in order. */
 function takes(): Map<string, { page: boolean; inputs: { name: string; type: string }[] }> {
-  const FILES = { impl: "lib/actions-impl.ts", ai: "lib/ai-settings.ts", ws: "lib/workspace-actions.ts", freelance: "lib/freelance/actions.ts" };
+  const FILES = { impl: "lib/actions-impl.ts", ai: "lib/ai-settings.ts", ws: "lib/workspace-actions.ts", freelance: "lib/freelance/actions.ts", companies: "lib/companies/actions.ts" };
   const code = Object.fromEntries(Object.entries(FILES).map(([k, f]) => [k, fs.readFileSync(f, "utf8")]));
   const list = (src: string, from: number) => {
     // up to the bracket that closes the list, split where a comma isn't inside anything
@@ -150,7 +150,7 @@ function takes(): Map<string, { page: boolean; inputs: { name: string; type: str
   };
   const out: ReturnType<typeof takes> = new Map();
   for (const [, name, own, body] of fs.readFileSync("app/actions.ts", "utf8").matchAll(/export async function (\w+)\(([^]*?)\) \{\n([^]*?)\n\}/g)) {
-    const [, file, fn] = /\b(impl|ai|ws|freelance)\.(\w+)\(/.exec(body) ?? assert.fail(`${name}: what does it run?`);
+    const [, file, fn] = /\b(impl|ai|ws|freelance|companies)\.(\w+)\(/.exec(body) ?? assert.fail(`${name}: what does it run?`);
     const at = new RegExp(`export async function ${fn}(<\\w+>)?\\(`).exec(code[file]) ?? assert.fail(`${fn} isn't in ${FILES[file as "impl"]}`);
     const inputs = list(code[file], at.index + at[0].length).map((p) => ({ name: /^\w+/.exec(p)![0], type: (/^\w+\??: (.*?)( = .*)?$/.exec(p)?.[1] ?? "").trim() }));
     out.set(name, { page: /^page: number/.test(own), inputs });

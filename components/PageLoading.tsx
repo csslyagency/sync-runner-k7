@@ -3,14 +3,17 @@ import Matches from "@/app/(app)/(home)/outline";
 import Account from "@/app/(app)/account/outline";
 import Admin from "@/app/(app)/admin/outline";
 import Alerts from "@/app/(app)/alerts/outline";
+import Companies from "@/app/(app)/companies/outline";
 import Daily from "@/app/(app)/daily/outline";
 import Dashboard from "@/app/(app)/dashboard/outline";
 import Fit from "@/app/(app)/fit/outline";
 import Guides from "@/app/(app)/guides/outline";
 import Health from "@/app/(app)/health/outline";
+import HighFit from "@/app/(app)/high-fit/outline";
 import Job from "@/app/(app)/jobs/[id]/outline";
 import Jobs from "@/app/(app)/jobs/outline";
 import Outbox from "@/app/(app)/outbox/outline";
+import Preferences from "@/app/(app)/preferences/outline";
 import Profile from "@/app/(app)/profile/outline";
 import Replies from "@/app/(app)/replies/outline";
 import Settings from "@/app/(app)/settings/outline";
@@ -35,13 +38,13 @@ import WorkSettings from "@/app/(app)/f/settings/outline";
 import WorkSources from "@/app/(app)/f/sources/outline";
 
 const PAGES: Record<string, ComponentType> = {
-  "/": Matches, "/account": Account, "/admin": Admin, "/alerts": Alerts, "/daily": Daily, "/dashboard": Dashboard, "/fit": Fit, "/guides": Guides, "/health": Health,
-  "/jobs": Jobs, "/outbox": Outbox, "/profile": Profile, "/replies": Replies, "/settings": Settings, "/sources": Sources, "/startups": Startups, "/welcome": Welcome,
+  "/": Matches, "/account": Account, "/admin": Admin, "/alerts": Alerts, "/companies": Companies, "/daily": Daily, "/dashboard": Dashboard, "/fit": Fit, "/guides": Guides, "/health": Health, "/high-fit": HighFit,
+  "/jobs": Jobs, "/numbers": WorkNumbers, "/outbox": Outbox, "/preferences": Preferences, "/profile": Profile, "/replies": Replies, "/settings": Settings, "/sources": Sources, "/startups": Startups, "/welcome": Welcome,
 };
 
 /** Contractor and Freelance (/c and /f): the same pages, so the same outlines. */
 const WORK_PAGES: Record<string, ComponentType> = {
-  "": WorkOverview, "/automation": WorkAutomation, "/clients": WorkClients, "/health": Health, "/numbers": WorkNumbers, "/opportunities": WorkOpportunities, "/outbox": WorkOutbox, "/profile": WorkProfile, "/proposals": WorkProposals,
+  "": WorkOverview, "/automation": WorkAutomation, "/clients": WorkClients, "/companies": Companies, "/health": Health, "/high-fit": HighFit, "/numbers": WorkNumbers, "/opportunities": WorkOpportunities, "/outbox": WorkOutbox, "/profile": WorkProfile, "/proposals": WorkProposals,
   "/replies": WorkReplies, "/review": WorkReview, "/searches": WorkSearches, "/settings": WorkSettings, "/sources": WorkSources,
 };
 

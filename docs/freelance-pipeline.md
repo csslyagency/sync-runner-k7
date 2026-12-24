@@ -15,7 +15,10 @@ rest of a workspace's listings wait for each source's next read, up to 12 hours 
 
 `scripts/freelance-pass.ts` → `lib/freelance/pass.ts`, in two halves:
 
-1. **Sources → pool.** Each source that's due is read once, four at a time, and compared with the
+1. **Sources → pool.** Each source that's due is asked for what the workspaces look for, put together:
+   their titles, professions and countries, with the source's own filters where it has any
+   (`lib/relevance/asking.ts`). What comes back that's nobody's kind of work, or closed to everybody
+   here, isn't kept. It's read once, four at a time, and compared with the
    *shared pool* (`lib/freelance/pool.ts`, table `freelance_pool` next to the job catalogue). Only
    listings that are new, changed, extended or taken down get a new sequence number (`seq`).
 2. **Pool → workspaces.** Each workspace remembers the last `seq` it was given
@@ -27,6 +30,9 @@ ten requests: one question finds everything it already has (by source and id, by
 by application page), the differences are worked out in memory, and each write is one statement that
 carries up to 250 rows as JSON (`lib/batch.ts`). Every text goes through `safeText` first: half an
 emoji makes the libsql driver stop the whole process.
+
+Whom a listing is for is decided when it arrives in a workspace, by that workspace's own preferences
+([matching.md](matching.md)). What the listing says of itself was read once, for the pool.
 
 What stays true:
 
@@ -45,6 +51,7 @@ What stays true:
 |---|---|
 | A source fails | One more try after a second or two; then it rests 15 minutes, doubling up to 6 hours. `Retry-After` is respected; without one, a source that refuses rests at least its usual interval. The others go on. |
 | A database connection drops | Reads are asked once more on a new connection; a delivery, which is safe to repeat, up to three times. |
+| A workspace doesn't answer when it's asked what it looks for | The sources are asked for what everybody last looked for, so nothing of its is dropped and the others aren't sent everything there is. |
 | A workspace can't be reached | It's asked once more after the others. Then it keeps its checkpoint, rests 10 minutes or more, and catches up later. |
 | Two runs at once | The second leaves: `leases` allows one at a time. A killed run's lease runs out after five minutes. |
 | Out of time (10 minutes) | No new workspace is started; those left go first next time. |
@@ -66,6 +73,15 @@ new version's times were measured with the delay in place, on its final code (23
 | All ten sources, 691 new each | 10,701 | 44.6 min | 214 | 58 s |
 | All sources again, nothing new | 3,618 | 15.1 min | 72 | 20 s |
 | Nothing due (the usual 20-minute run) | – | – | 28 | 8 s |
+
+Since the shared matching rules (measured again on 24 December, the same way), each workspace is also asked
+what it looks for and what it watches, and its listings' fit follows their age:
+
+| Run, five workspaces | 23 December | With the shared rules |
+|---|---|---|
+| All ten sources, everything new | 214 requests, 58 s, 691 listings each | 319 requests, 91 s, 236 listings each: the rest is nobody's work |
+| All sources again, nothing new | 72 requests, 20 s | 103 requests, 31 s |
+| Nothing due (the usual 20-minute run) | 28 requests, 8 s | 28 requests, 8 s |
 
 - Rows written when nothing is new: 1,767 before, 29 now. The free plan allows 10 million a month;
   hourly runs of the old version were heading for about 1.3 million.

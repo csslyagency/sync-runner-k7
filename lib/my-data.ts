@@ -22,6 +22,9 @@ const BOTH: Record<string, string> = {
   submitted_forms: "SELECT * FROM apply_attempts ORDER BY id",
   ai_use: "SELECT * FROM ai_usage ORDER BY id",
   ai_settings_changed: "SELECT * FROM ai_changes ORDER BY id",
+  companies_picked_to_watch: `SELECT * FROM watched_companies ORDER BY "key"`,
+  company_lists: "SELECT id, name, rule, added_at FROM watch_lists ORDER BY id",
+  company_news: "SELECT * FROM company_news ORDER BY id",
 };
 
 /** The listings something of yours hangs on. */

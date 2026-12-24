@@ -10,6 +10,8 @@ import {
   truncate,
 } from "../text";
 import { db, now } from "../db";
+import { remoteLabel } from "../relevance/asking";
+import { openOf, visaLabel } from "../relevance/open";
 import { closeUnseen, upsertCompany, upsertJob, upsertPerson } from "./store";
 
 /**
@@ -39,37 +41,6 @@ const ROLE_RE =
 const SALARY_RE = /([$€£₹]\s?\d)|(\d+\s?[kK]\b)|\b(salary|equity|lpa|lakh|ote|comp(ensation)?)\b/i;
 const REMOTE_RE = /\b(remote|onsite|on-site|on site|hybrid|in[-\s]office|in[-\s]person|wfh|distributed)\b/i;
 const URL_RE = /(https?:\/\/\S+|www\.\S+|\b[a-z0-9-]+\.(com|io|ai|co|dev|app|org|net|so|xyz|tech|sh|inc|health|bio|fm|us|uk|de|in)\b\/?\S*)/i;
-
-function classifyRemote(header: string, body: string): string | null {
-  const h = header.toLowerCase();
-  const b = body.slice(0, 4000);
-  const isRemote =
-    /\bremote\b|\bdistributed\b|\bwfh\b|\banywhere\b/.test(h) ||
-    /\b(fully remote|remote[- ]first|100% remote|remote[- ]friendly|work remotely|remote (position|role|team|ok))\b/i.test(b);
-  const isHybrid = /\bhybrid\b/.test(h);
-  const isOnsite = /\bonsite\b|\bon-site\b|\bon site\b|\bin[-\s]office\b|\bin[-\s]person\b/.test(h);
-  if (!isRemote) return isHybrid ? "Hybrid" : isOnsite ? "Onsite" : null;
-  // Only look at the header and sentences that talk about remote work, so that
-  // "customers worldwide" or "join us" do not decide where you can work from.
-  const remoteSentences = (b.match(/[^.\n]*\b(remote|remotely|anywhere|time ?zones?|distributed)\b[^.\n]*/gi) ?? []).join(" ");
-  const scopeText = `${header} ${remoteSentences}`;
-  let scope = "";
-  if (/\b(worldwide|anywhere|global(ly)?|any time ?zone|all time ?zones|international(ly)?|any country)\b/i.test(scopeText)) scope = "worldwide";
-  else if (/\b(India|APAC|Asia|IST)\b/.test(scopeText)) scope = "India/APAC";
-  else if (/\b(US|U\.S\.|USA|United States|EST|PST|CST|ET|PT)\b/.test(scopeText)) scope = "US";
-  else if (/\b(EU|Europe|European|UK|EMEA|CET|GMT)\b/.test(scopeText)) scope = "Europe";
-  else if (/\b(Canada|Americas|LATAM|North America|South America|Mexico|Brazil)\b/i.test(scopeText)) scope = "Americas";
-  const base = isOnsite || isHybrid ? "Remote or onsite" : "Remote";
-  return scope ? `${base} (${scope})` : base;
-}
-
-export function classifyVisa(header: string, body: string): string | null {
-  const all = `${header}\n${body}`;
-  if (/\b(no visa|not (able to )?sponsor|cannot sponsor|can't sponsor|unable to sponsor|without (visa )?sponsorship|no sponsorship|must (already )?have (the )?right to work)\b/i.test(all))
-    return "No visa sponsorship";
-  if (/\bvisa\b|\bsponsor(ship|s)?\b.*\bvisas?\b|\brelocation (assistance|support|package|help)\b|\bwe (will )?relocate\b/i.test(all)) return "Visa/relocation mentioned";
-  return null;
-}
 
 export function experienceAsk(text: string): string | null {
   let max = 0;
@@ -183,8 +154,8 @@ export function parseHnPost(html: string): ParsedHnPost | null {
     batch,
     title: roles.length ? truncate(roles.join(" / "), 200) : "Engineering roles (see post)",
     location: locs.length ? truncate(locs.join(" | "), 160) : null,
-    remote: classifyRemote(header, text),
-    visa: classifyVisa(header, text),
+    remote: remoteLabel(openOf({ title: roles.join(" / "), text, location: locs.join(" | ") })),
+    visa: visaLabel(text, header),
     salary,
     experience: experienceAsk(text),
     website,

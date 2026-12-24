@@ -1,6 +1,6 @@
 import { jobsInTheAir } from "./apply-attempts";
 import { db, parseJson } from "./db";
-import { isOut, maxJobAgeDays, wantedSql } from "./freshness";
+import { maxJobAgeDays } from "./freshness";
 import type { JobMark } from "./jobs";
 import { guessTimeZone } from "./mailer";
 import { getProfile } from "./profile";
@@ -80,7 +80,7 @@ interface Stored {
   ids: number[];
 }
 
-/** Picks up to n roles to apply to: saved first, then best match; fresh, one per company, never a company you applied to. */
+/** Picks up to n roles to apply to: saved first, then the best of those that passed every check; fresh, one per company, never a company you applied to. */
 function pick(n: number, except: Set<number>): number[] {
   if (n <= 0) return [];
   const rows = db()
@@ -89,7 +89,7 @@ function pick(n: number, except: Set<number>): number[] {
       `WITH best AS (
          SELECT j.id FROM jobs j JOIN companies c ON c.id = j.company_id LEFT JOIN job_marks m ON m.job_id = j.id
          WHERE j.closed_at IS NULL AND c.status != 'skipped'
-           AND (m.status = 'saved' OR (m.status IS NULL AND ${wantedSql("j")}))
+           AND (m.status = 'saved' OR (m.status IS NULL AND j.verdict = 'fit'))
            AND julianday(COALESCE(j.posted_at, j.created_at)) > julianday('now', CASE WHEN m.status = 'saved' THEN '-30 days' ELSE ? END)
            AND j.company_id NOT IN (SELECT j2.company_id FROM job_marks m2 JOIN jobs j2 ON j2.id = m2.job_id WHERE m2.status IN ('applied','interview','offer','rejected'))
          ORDER BY m.status = 'saved' DESC, COALESCE(j.rule_score, 0) DESC, COALESCE(j.posted_at, j.created_at) DESC
@@ -120,23 +120,23 @@ function load(ids: number[]): ApplyItem[] {
   const placeholders = ids.map(() => "?").join(",");
   const rows = db()
     .prepare(
-      `SELECT j.id, COALESCE(j.title, 'Role') AS title, c.name AS company, c.id AS company_id, j.rule_score AS score,
+      `SELECT j.id, COALESCE(j.title, 'Role') AS title, c.name AS company, c.id AS company_id, j.rule_score AS score, j.verdict,
               COALESCE(j.apply_url, j.url) AS apply, COALESCE(j.remote, j.location) AS place, m.status AS mark, j.closed_at,
               julianday('now') - julianday(COALESCE(j.posted_at, j.created_at)) AS age
        FROM jobs j JOIN companies c ON c.id = j.company_id LEFT JOIN job_marks m ON m.job_id = j.id
        WHERE j.id IN (${placeholders})`,
     )
-    .all(...ids) as (ApplyItem & { closed_at: string | null; age: number | null })[];
+    .all(...ids) as (ApplyItem & { closed_at: string | null; age: number | null; verdict: string | null })[];
   const inTheAir = jobsInTheAir();
   const byId = new Map(rows.map((r) => [r.id, { ...r, open: inTheAir.has(r.id) }]));
   const maxAge = maxJobAgeDays();
-  // what you applied to stays with its tick; one that went past your age limit since it was picked goes, and so does one you now leave out
+  // what you applied to stays with its tick; one that went past your age limit since it was picked goes, and so does one that turned out not to be for you
   const yours = (r: ApplyItem) => Boolean(r.mark && r.mark !== "saved" && r.mark !== "hidden");
-  const tooOld = (r: { age: number | null; mark: JobMark | null; score: number | null }) => r.mark !== "saved" && (Boolean(maxAge && r.age !== null && r.age > maxAge) || isOut({ rule_score: r.score }));
+  const tooOld = (r: { age: number | null; mark: JobMark | null; verdict: string | null }) => r.mark !== "saved" && (Boolean(maxAge && r.age !== null && r.age > maxAge) || r.verdict !== "fit");
   return ids
     .map((id) => byId.get(id))
-    .filter((r): r is ApplyItem & { closed_at: string | null; age: number | null } => Boolean(r) && r!.mark !== "hidden" && (!r!.closed_at || yours(r!)) && (yours(r!) || !tooOld(r!)))
-    .map(({ closed_at: _closed, age: _age, ...r }) => r);
+    .filter((r): r is ApplyItem & { closed_at: string | null; age: number | null; verdict: string | null } => Boolean(r) && r!.mark !== "hidden" && (!r!.closed_at || yours(r!)) && (yours(r!) || !tooOld(r!)))
+    .map(({ closed_at: _closed, age: _age, verdict: _verdict, ...r }) => r);
 }
 
 export interface ApplyToday {

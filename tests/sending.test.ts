@@ -75,18 +75,20 @@ beforeEach(async () => {
 const use = (o: Partial<Settings>) => settings.saveSettings(o);
 const BODY = "Hi, I saw your opening and would love to talk. I have built production apps in React and Node for two years, with payments and dashboards. Thanks, Test Person";
 let n = 0;
-function company(o: { score?: number; text?: string; email?: string | null; status?: string; postedHoursAgo?: number } = {}): { id: number; person: number | null; email: string | null } {
+/** `verdict`: what came of comparing its role with this person's preferences (lib/relevance/judge.ts); one that's for them, unless said otherwise. */
+function company(o: { score?: number; verdict?: "fit" | "review" | "out" | null; text?: string; email?: string | null; status?: string; postedHoursAgo?: number } = {}): { id: number; person: number | null; email: string | null } {
   const c = db();
   const at = iso(Date.now());
   const id = Number(c.prepare(`INSERT INTO companies ("key", name, best_score, created_at, updated_at) VALUES (?, ?, ?, ?, ?)`).run(`co-${++n}`, `Company ${n}`, o.score ?? 80, at, at).lastInsertRowid);
-  c.prepare("INSERT INTO jobs (company_id, source, source_id, title, remote, text, rule_score, created_at, posted_at) VALUES (?, 'hn', ?, 'React developer', 'Remote', ?, ?, ?, ?)").run(id, `job-${n}`, o.text ?? "Build our app.", o.score ?? 80, at, iso(Date.now() - (o.postedHoursAgo ?? 5) * HOUR));
+  c.prepare("INSERT INTO jobs (company_id, source, source_id, title, remote, text, rule_score, verdict, created_at, posted_at) VALUES (?, 'hn', ?, 'React developer', 'Remote', ?, ?, ?, ?, ?)").run(id, `job-${n}`, o.text ?? "Build our app.", o.score ?? 80, o.verdict === undefined ? "fit" : o.verdict, at, iso(Date.now() - (o.postedHoursAgo ?? 5) * HOUR));
   const email = o.email === undefined ? `founder${n}@co-${n}.example` : o.email;
   const person = email ? Number(c.prepare("INSERT INTO people (company_id, full_name, email, email_status, is_founder) VALUES (?, 'Jo Founder', ?, ?, 1)").run(id, email, o.status ?? "public").lastInsertRowid) : null;
   return { id, person, email };
 }
 function draft(o: Partial<DraftRow> = {}): number {
   const co = o.company_id ? { id: o.company_id, person: o.person_id ?? null, email: o.to_email ?? null } : company();
-  const row = { company_id: co.id, person_id: co.person, to_email: co.email, subject: "About the role", body: BODY, kind: "first", status: "scheduled", provider: "gmail", sent_at: iso(Date.now() - 60_000), created_at: iso(Date.now()), updated_at: iso(Date.now()), ...o };
+  const job = db().prepare("SELECT id FROM jobs WHERE company_id = ? ORDER BY id LIMIT 1").get(co.id) as { id: number } | undefined;
+  const row = { company_id: co.id, job_id: job?.id ?? null, person_id: co.person, to_email: co.email, subject: "About the role", body: BODY, kind: "first", status: "scheduled", provider: "gmail", sent_at: iso(Date.now() - 60_000), created_at: iso(Date.now()), updated_at: iso(Date.now()), ...o };
   const keys = Object.keys(row);
   return Number(db().prepare(`INSERT INTO drafts (${keys.join(", ")}) VALUES (${keys.map(() => "?").join(", ")})`).run(...Object.values(row)).lastInsertRowid);
 }
@@ -290,6 +292,191 @@ test("companies that can't be written to don't hide the ones behind them", () =>
     company({ score: 98, email: shared.toUpperCase() });
     assert.equal(drafts.nextCompanies(50, { sendableOnly: true }).ids.length, 6);
     assert.deepEqual(drafts.nextCompanies(0), { ids: [], used: 0, forYou: 0 });
+  }));
+
+// ---------------------------------------------------------------- only about roles that are for you
+
+const mark = (company: number, status: string | null) => {
+  const job = (db().prepare("SELECT id FROM jobs WHERE company_id = ?").get(company) as { id: number }).id;
+  if (status) db().prepare("INSERT OR REPLACE INTO job_marks (job_id, status, updated_at) VALUES (?, ?, ?)").run(job, status, iso(Date.now()));
+  return job;
+};
+const why = (company: number, reasons: string[]) => db().prepare("UPDATE jobs SET verdict_why = ? WHERE company_id = ?").run(JSON.stringify(reasons), company);
+
+test("nothing is written by itself about a role that isn't for you, that's to be checked first, or that was never compared", () =>
+  runAs(me, () => {
+    const fit = company({ score: 40 });
+    const review = company({ verdict: "review", score: 99 });
+    const out = company({ verdict: "out", score: 99 });
+    const unknown = company({ verdict: null, score: 99 });
+    const saved = company({ verdict: "review", score: 70 });
+    const savedOut = company({ verdict: "out", score: 99 });
+    mark(saved.id, "saved");
+    mark(savedOut.id, "saved");
+    // a high score from the AI for the company doesn't open the door either
+    db().prepare("UPDATE companies SET ai_score = 100 WHERE id IN (?, ?, ?)").run(review.id, out.id, unknown.id);
+    for (const sendableOnly of [true, false]) assert.deepEqual(drafts.nextCompanies(10, { sendableOnly }).ids.sort(), [fit.id, saved.id].sort(), "saving one you checked is your word; one that isn't for you stays away even then");
+  }));
+
+test("a company that just raised money and lists no role is written about, and waits for you; one whose roles aren't for you isn't", () =>
+  runAs(me, async () => {
+    const funded = (co: number) => db().prepare("UPDATE companies SET funded_at = ? WHERE id = ?").run(iso(Date.now() - DAY), co);
+    const bare = company();
+    db().prepare("DELETE FROM jobs WHERE company_id = ?").run(bare.id);
+    const closed = company({ verdict: "out" });
+    funded(bare.id);
+    funded(closed.id);
+    assert.deepEqual(drafts.nextCompanies(10, { sendableOnly: true }).ids, [bare.id]);
+    const id = draft({ company_id: bare.id, person_id: bare.person, to_email: bare.email, status: "draft", sent_at: null, provider: null, generated_by: "gemini:test" });
+    assert.deepEqual(await drafts.autoApprove([id], () => {}), []);
+    assert.match(row(id).error ?? "", /it lists no role/);
+    // …unless you said you want those too
+    settings.putSetting("opportunity_prefs", JSON.stringify({ unsure: true }));
+    db().prepare("UPDATE drafts SET error = NULL WHERE id = ?").run(id);
+    assert.deepEqual(await drafts.autoApprove([id], () => {}), [id]);
+    settings.deleteSetting("opportunity_prefs");
+  }));
+
+test("a draft you asked for about a role to check first waits for your yes, with what to check", () =>
+  runAs(me, async () => {
+    const co = company({ verdict: "review" });
+    why(co.id, ["Remote, and the post doesn't say where you may be."]);
+    const id = draft({ company_id: co.id, person_id: co.person, to_email: co.email, status: "draft", sent_at: null, provider: null, generated_by: "gemini:test" });
+    assert.deepEqual(await drafts.autoApprove([id], () => {}), []);
+    assert.equal(row(id).error, "Held for your review: check first: Remote, and the post doesn't say where you may be");
+    assert.equal(mailer.approveDrafts([id]), 1, "your own yes is enough");
+  }));
+
+const about = (verdict: "fit" | "review" | "out" | null, o: Partial<DraftRow> = {}): number => {
+  const co = company({ verdict, ...(verdict === "out" ? { score: -1 } : {}) });
+  why(co.id, verdict === "out" ? ["Only open to people in US."] : verdict === "review" ? ["It's an internship."] : []);
+  return draft({ company_id: co.id, person_id: co.person, to_email: co.email, status: "approved", sent_at: null, provider: null, ...o });
+};
+const hold = async () => (await import("../lib/freshness")).holdStaleEmails();
+/** What became of comparing its role again: the listing changed, or what they look for did. */
+const becomes = (id: number, verdict: "fit" | "review" | "out" | null) => db().prepare("UPDATE jobs SET verdict = ?, rule_score = ?, verdict_why = ? WHERE id = ?").run(verdict, verdict === "out" ? -1 : 80, JSON.stringify(verdict === "review" ? ["It doesn't say who may apply."] : []), row(id).job_id);
+
+test("emails approved before roles were checked: ones that aren't for you come back, ones to check too, and nothing is deleted", () =>
+  runAs(me, async () => {
+    const [fit, review, out] = [about("fit"), about("review"), about("out")];
+    assert.equal(await hold(), 2);
+    assert.deepEqual([fit, review, out].map((id) => row(id).status), ["approved", "draft", "draft"]);
+    assert.match(row(out).error ?? "", /isn't for you by your preferences \(Only open to people in US\)/);
+    assert.match(row(review).error ?? "", /check first: It's an internship/);
+    assert.equal(row(review).body, BODY);
+    // you looked, and approve it: it isn't taken back again
+    mailer.approveDrafts([review]);
+    assert.equal(await hold(), 0);
+    // one to check that you approve yourself goes at once
+    const mine = about("review", { status: "draft" });
+    mailer.approveDrafts([mine]);
+    assert.equal(await hold(), 0);
+    assert.deepEqual([row(mine).status, row(mine).approved_by], ["approved", "you"]);
+  }));
+
+test("what ColdDoor approved itself has to pass again before it goes; what you approved again stays approved, however often it's planned", () =>
+  runAs(me, async () => {
+    const id = about("fit", { status: "draft", generated_by: "gemini:test" });
+    assert.deepEqual(await drafts.autoApprove([id], () => {}), [id]);
+    assert.equal(row(id).approved_by, "auto");
+    assert.equal(await hold(), 0);
+    becomes(id, "review");
+    assert.equal(await hold(), 1);
+    assert.match(row(id).error ?? "", /^Held back before sending: check first: It doesn't say who may apply/);
+    assert.ok(row(id).held_at);
+    assert.deepEqual(await drafts.autoApprove([id], () => {}), [], "it doesn't approve that one again");
+    // your yes, and planning wipes the note: it's still your yes
+    mailer.approveDrafts([id]);
+    await mailer.scheduleApproved(() => {});
+    assert.deepEqual([row(id).status, row(id).error], ["scheduled", null]);
+    assert.equal(await hold(), 0);
+    await mailer.scheduleApproved(() => {});
+    assert.equal(row(id).status, "scheduled");
+    // an old role you approved again after it was held back
+    const old = about("fit");
+    db().prepare("UPDATE jobs SET posted_at = ? WHERE id = ?").run(iso(Date.now() - 90 * DAY), row(old).job_id);
+    assert.equal(await hold(), 1);
+    mailer.approveDrafts([old]);
+    await mailer.scheduleApproved(() => {});
+    assert.equal(await hold(), 0);
+    assert.equal(row(old).status, "scheduled");
+  }));
+
+test("a role that isn't compared yet: ColdDoor's own approval waits for it, yours doesn't", () =>
+  runAs(me, async () => {
+    const [auto, mine] = [about(null, { approved_by: "auto" }), about(null, { approved_by: "you" })];
+    const planned = about(null, { approved_by: "auto", status: "scheduled", provider: "gmail", sent_at: soon() });
+    assert.equal(await hold(), 0, "nothing is given back for it");
+    assert.deepEqual([row(planned).status, row(planned).sent_at, row(planned).error], ["approved", null, null]);
+    await mailer.scheduleApproved(() => {});
+    assert.deepEqual([auto, mine, planned].map((id) => row(id).status), ["approved", "scheduled", "approved"]);
+    becomes(auto, "fit");
+    becomes(planned, "review");
+    await mailer.scheduleApproved(() => {});
+    assert.deepEqual([auto, mine, planned].map((id) => row(id).status), ["scheduled", "scheduled", "draft"]);
+  }));
+
+test("an email about no role goes by what the company lists, on the day it goes", () =>
+  runAs(me, async () => {
+    const co = company();
+    const id = draft({ company_id: co.id, person_id: co.person, to_email: co.email, status: "approved", sent_at: null, provider: null, approved_by: "auto" });
+    db().prepare("UPDATE drafts SET job_id = NULL WHERE id = ?").run(id);
+    assert.equal(await hold(), 0, "a role there is for you");
+    db().prepare("UPDATE jobs SET verdict = 'out', rule_score = -1 WHERE company_id = ?").run(co.id);
+    assert.equal(await hold(), 1);
+    assert.match(row(id).error ?? "", /none of the roles it lists is for you/);
+    mailer.approveDrafts([id]);
+    assert.equal(await hold(), 0, "your yes");
+  }));
+
+test("paused, or without a key for the AI: what was planned before is still looked at, and taken back from Google", () =>
+  runAs(me, async () => {
+    const { runAutopilot } = await import("../lib/autopilot");
+    const g = googleStandIn();
+    const planned = () => about("fit", { approved_by: "auto", status: "scheduled", provider: "gmail", provider_ref: "gas", sent_at: soon() });
+    for (const paused of [true, false]) {
+      use({ automation_paused: paused });
+      const [stays, goes] = [planned(), planned()];
+      for (const id of [stays, goes]) g.queue.set(String(id), { to: "x" });
+      becomes(goes, "out");
+      assert.match(await runAutopilot(() => {}), paused ? /^Paused/ : /Gemini isn't connected/);
+      assert.deepEqual([row(stays).status, row(goes).status], ["scheduled", "draft"]);
+      assert.deepEqual([g.queue.has(String(stays)), g.queue.has(String(goes))], [true, false]);
+      g.queue.clear();
+      db().exec("DELETE FROM drafts");
+    }
+  }));
+
+test("an email that waits at Brevo is asked back there first; one Brevo doesn't give back is left as it is", () =>
+  runAs(me, async () => {
+    secrets.setSecret("brevo_api_key", "xkeysib-test");
+    settings.putSetting("brevo_senders", JSON.stringify([{ id: 1, name: "Me", email: ME, active: true }]));
+    use({ send_via: "brevo", sender_email: ME });
+    const asked: string[] = [];
+    let gives = true;
+    globalThis.fetch = (async (url: string, init?: { method?: string }) => {
+      if (init?.method === "DELETE") {
+        asked.push(decodeURIComponent(String(url).split("/smtp/email/")[1]));
+        return gives ? new Response(null, { status: 204 }) : new Response(JSON.stringify({ message: "already sent", code: "bad_request" }), { status: 400 });
+      }
+      return new Response(JSON.stringify({ events: [] }));
+    }) as typeof fetch;
+    const planned = (ref: string) => about("fit", { approved_by: "auto", status: "scheduled", provider: "brevo", provider_ref: ref, sent_at: soon() });
+    const [stays, goes] = [planned("batch-stays"), planned("batch-goes")];
+    becomes(goes, "review");
+    assert.equal(await mailer.lastLook(), 1);
+    assert.deepEqual([asked, row(stays).status, row(goes).status], [["batch-goes"], "scheduled", "draft"]);
+    gives = false;
+    becomes(stays, "out");
+    const lines: string[] = [];
+    assert.equal(await mailer.lastLook((l) => lines.push(l)), 0);
+    assert.deepEqual([row(stays).status, row(stays).provider_ref], ["scheduled", "batch-stays"], "what really happens to it is what's written here");
+    assert.match(lines.join(), /couldn't be taken back/);
+    // one that has just gone out isn't asked back
+    asked.length = 0;
+    db().prepare("UPDATE drafts SET sent_at = ? WHERE id = ?").run(iso(Date.now() - 60_000), stays);
+    assert.equal(await mailer.lastLook(), 0);
+    assert.deepEqual([asked, row(stays).status], [[], "scheduled"]);
   }));
 
 test("a mail server that doesn't answer holds an email for the next run, not for good", () =>

@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import path from "node:path";
 import { before, test } from "node:test";
 import type { RefreshOptions } from "../lib/refresh";
+import type { Tenant } from "../lib/tenant";
 import { DAY, HOUR, iso, throwawayAccounts } from "./helpers";
 
 // The scheduled refresh over three made-up accounts, with made-up jobs instead of real sources.
@@ -130,6 +131,151 @@ test("one source's trouble doesn't stop the others", async () => {
   assert.deepEqual([last.status, last.finished_at !== null], ["failed", true]);
 });
 
+test("what a listing says of itself is read once, in the catalogue; new rules send only what's worked out from it", async () => {
+  await run({ collect: finds("r1") });
+  const { listUsers, tenantOf } = await accounts;
+  const { runAs } = await tenant;
+  const { db } = await dbm;
+  const { READING } = await import("../lib/relevance/read");
+  const person = tenantOf({ ...listUsers()[0], db_url: urls[0] });
+  const catalogue = { userId: 0, email: "c", name: "c", role: "admin" as const, dbUrl: process.env.FOUNDERLINE_CATALOG_DB_URL!, secretMaterial: "c" };
+  const row = (sql = "SELECT reading, reading_v, verdict, text FROM jobs WHERE source_id = 'r1'") => db().prepare(sql).get() as { reading: string; reading_v: number; verdict: string | null; text: string };
+  const there = runAs(catalogue, () => row());
+  assert.equal(there.reading_v, READING);
+  assert.equal(there.verdict, null, "the catalogue is nobody's: it compares nothing");
+  const mine = runAs(person, () => row());
+  assert.deepEqual([mine.reading, mine.reading_v], [there.reading, READING]);
+  assert.ok(mine.verdict, "compared for its owner");
+  // a new version of the rules: every listing is read again, and only that travels
+  for (const t of [catalogue, person]) runAs(t, () => db().prepare("UPDATE jobs SET reading = NULL, reading_v = 0, verdict = NULL").run());
+  await run({ collect: finds("r1") });
+  assert.match(lines.join("\n"), /Read what \d+ new or changed listings say of themselves/);
+  assert.match(lines.join("\n"), /\d+ rows only compared again/);
+  const again = runAs(person, () => row());
+  assert.deepEqual([again.reading, again.reading_v, Boolean(again.verdict), again.text], [there.reading, READING, true, there.text]);
+});
+
+// ---------------------------------------------------------------- the first run after a release, and a way back
+
+const CATALOGUE = () => ({ userId: 0, email: "c", name: "c", role: "admin" as const, dbUrl: process.env.FOUNDERLINE_CATALOG_DB_URL!, secretMaterial: "c" });
+const personOf = async (i: number) => {
+  const { listUsers, tenantOf } = await accounts;
+  return tenantOf({ ...listUsers()[i], db_url: urls[i] });
+};
+/** The job as it's kept in one database. */
+const kept = async (t: Tenant, id: string) => {
+  const { db } = await dbm;
+  return (await tenant).runAs(t, () => db().prepare("SELECT title, text, reading, reading_v, verdict, verdict_code FROM jobs WHERE source_id = ?").get(id)) as { title: string; text: string; reading: string | null; reading_v: number | null; verdict: string | null; verdict_code: string | null };
+};
+
+/** Something that happens while everybody's copy is with the refresh, right before they go back. */
+const beforeItGoesBack = (then: () => void) => (line: string) => {
+  lines.push(line);
+  if (/^Emails: looked up/.test(line)) then();
+};
+
+test("a catalogue and an account nobody opened since the release are brought up to date before anything is read from them", async () => {
+  const { runAs } = await tenant;
+  const { db, forgetConnection } = await dbm;
+  const [catalogue, third] = [CATALOGUE(), await personOf(2)];
+  for (const t of [catalogue, third]) {
+    // as the version before this one left it
+    runAs(t, () => {
+      db().exec("DROP INDEX idx_jobs_verdict; DROP INDEX idx_jobs_counted; DROP TABLE watched_companies;");
+      for (const c of ["reading", "reading_v", "reading_of", "verdict", "verdict_why", "verdict_code", "fit_parts", "ai_reading", "access", "from_country"]) db().exec(`ALTER TABLE jobs DROP COLUMN ${c}`);
+      db().exec(`UPDATE settings SET value = '20' WHERE "key" = 'schema_version'`);
+    });
+    forgetConnection(t);
+    (globalThis as unknown as { __flSchemaOk: Set<string> }).__flSchemaOk.delete(t.dbUrl); // a new process has checked nothing yet
+  }
+  const r = await run({ collect: finds("u1") });
+  assert.deepEqual([r.status, r.accounts.updated], ["done", 3], lines.join("\n"));
+  for (const t of [catalogue, third]) assert.ok((await kept(t, "u1")).reading, t.name);
+  assert.ok((await kept(third, "u1")).verdict, "compared for its owner");
+  const old = await kept(third, "j1");
+  assert.ok(old.reading && old.verdict && old.text === (await kept(catalogue, "j1")).text, "and so are the jobs from before, with nothing of theirs lost");
+});
+
+test("a listing changed by a version that knows nothing of readings is read again", async () => {
+  const { runAs } = await tenant;
+  const { db } = await dbm;
+  const before = await kept(CATALOGUE(), "u1");
+  runAs(CATALOGUE(), () => db().prepare("UPDATE jobs SET text = 'You must live in Canada. TypeScript code.' WHERE source_id = 'u1'").run()); // it leaves the reading as it was
+  await run({ collect: finds() });
+  const after = await kept(CATALOGUE(), "u1");
+  assert.notEqual(after.reading, before.reading);
+  assert.match(after.reading!, /CA/);
+  assert.equal((await kept(await personOf(0), "u1")).reading, after.reading, "for everybody");
+});
+
+test("preferences changed while the refresh is at work are the ones its jobs are compared by", async () => {
+  const { runAs } = await tenant;
+  const { db } = await dbm;
+  const { getPrefs, savePrefs } = await import("../lib/relevance/regular");
+  const me = await personOf(0);
+  const leaveOut = (...leaveWords: string[]) => runAs(me, () => savePrefs({ ...getPrefs(), leaveWords }));
+  leaveOut("sales");
+  await run({ collect: finds("p0") });
+  assert.notEqual((await kept(me, "p0")).verdict, "out");
+  // while their copy is with the refresh, before it goes back
+  await run({ collect: finds("p1"), log: beforeItGoesBack(() => leaveOut("engineer")) });
+  assert.deepEqual([(await kept(me, "p1")).verdict, (await kept(me, "p0")).verdict], ["out", "out"], "engineers' jobs are left out now, the new one too");
+  // …and while it's going back: the new job's arrival changes them
+  leaveOut("sales");
+  runAs(me, () => {
+    const changed = JSON.stringify({ ...getPrefs(), leaveWords: ["engineer"] }).replace(/'/g, "''");
+    db().exec(`CREATE TRIGGER meanwhile AFTER INSERT ON jobs BEGIN UPDATE settings SET value = '${changed}' WHERE "key" = 'opportunity_prefs'; END`);
+  });
+  await run({ collect: finds("p2") });
+  runAs(me, () => db().exec("DROP TRIGGER meanwhile"));
+  assert.deepEqual(runAs(me, () => getPrefs().leaveWords), ["engineer"]);
+  assert.equal((await kept(me, "p2")).verdict, "out");
+  leaveOut();
+});
+
+test("a listing that changed there meanwhile keeps its own words and waits to be read; the others get what was worked out", async () => {
+  const { runAs } = await tenant;
+  const { db } = await dbm;
+  const me = await personOf(1);
+  runAs(me, () => db().prepare("UPDATE jobs SET rule_reasons = NULL WHERE source_id IN ('j1', 'j3')").run()); // so both have something to be sent
+  const now = "Only for residents of Canada. TypeScript code, written with care.";
+  const change = () => runAs(me, () => void db().prepare("UPDATE jobs SET text = ?, reading_v = NULL, verdict = NULL WHERE source_id = 'j1'").run(now)); // as "Check now" leaves it
+  await run({ collect: finds(), log: beforeItGoesBack(change) });
+  const [j1, j3] = [await kept(me, "j1"), await kept(me, "j3")];
+  assert.deepEqual([j1.text, j1.reading_v, j1.verdict], [now, null, null]);
+  assert.ok(j3.reading_v && j3.verdict);
+});
+
 test("the public log names no company and no address", () => {
   assert.ok(!lines.some((l) => /Company j\d|example\.test|@/.test(l)), lines.join("\n"));
+});
+
+test("the company directory fills from the same run, the boards of watched companies are read every time, and it says so in counts only", async () => {
+  const { runAs } = await tenant;
+  const { listUsers, tenantOf } = await accounts;
+  const watch = await import("../lib/companies/watch");
+  const { findCompanies, NO_FILTER } = await import("../lib/companies/book");
+  const { upsertCompany, upsertJob } = await store;
+  const abroad: Collect = async () => {
+    const company_id = upsertCompany({ name: "Wide", website: "https://wide.example.test", domain: "wide.example.test", country: "United States" });
+    upsertJob({ source: "ashby", source_id: "w1", company_id, title: "Software Engineer", location: "Worldwide", url: "https://wide.example.test/job", text: "Work from anywhere in the world. TypeScript code.", posted_at: iso(Date.now() - HOUR), board: "ashby:wide" });
+    return "Made-up: 1 job";
+  };
+  await run({ collect: abroad });
+  const [c] = findCompanies({ ...NO_FILTER, takes: "", q: "wide" }, [], null).rows;
+  assert.deepEqual([c.name, c.hq, c.takes, c.board], ["Wide", "US", ["*"], "ashby:wide"]);
+  assert.ok(lines.some((l) => /^Company directory: \d+ new, \d+ changed/.test(l)), lines.join("\n"));
+  assert.ok(!lines.some((l) => /Wide/.test(l)), "never a company's name in the public log");
+
+  runAs(tenantOf({ ...listUsers()[0], db_url: urls[0] }), () => watch.watchCompany("wide.example.test"));
+  const asked: string[] = [];
+  const real = globalThis.fetch;
+  globalThis.fetch = (async (u: string | URL) => (asked.push(String(u)), new Response("{}", { status: 404 }))) as typeof fetch;
+  try {
+    await run({ collect: finds() });
+  } finally {
+    globalThis.fetch = real;
+  }
+  assert.ok(asked.some((u) => /ashby/.test(u) && /wide/.test(u)), asked.join());
+  assert.ok(lines.some((l) => /^Watched companies: 1 boards read/.test(l)), lines.join("\n"));
 });

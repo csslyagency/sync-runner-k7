@@ -1,3 +1,4 @@
+import type { PeriodDays } from "../relevance/numbers-page";
 import { pipelineSummary } from "./crm";
 import { sentLog, WENT_SQL } from "./replies";
 import { AGES, countedFrom, listingNumbers, type AgeId } from "./store";
@@ -7,12 +8,6 @@ import { AGES, countedFrom, listingNumbers, type AgeId } from "./store";
  * listings are, what became of the ones that came in, what was sent and answered, and which source it
  * came from. Counts only, nothing estimated.
  */
-export const PERIODS = [
-  { days: 30, label: "30 days" },
-  { days: 90, label: "90 days" },
-  { days: 365, label: "12 months" },
-] as const;
-export type PeriodDays = (typeof PERIODS)[number]["days"];
 
 export interface SourceLine {
   source: string;

@@ -6,8 +6,10 @@ import { isHosted } from "../hosted";
 import { getText } from "../http";
 import { pool, sleep, type RunLogger } from "../runner";
 import { decodeEntities, stripTags, truncate } from "../text";
-import { boardsIn, NOT_ROLE, parseDate, place, readBoard, ROLE, type Provider } from "./ats";
-import { classifyVisa, experienceAsk } from "./hn";
+import { wantsPlace, wantsTitle } from "../relevance/asking";
+import { visaLabel } from "../relevance/open";
+import { boardsIn, parseDate, readBoard, type Provider } from "./ats";
+import { experienceAsk } from "./hn";
 import { robotsAllows } from "../robots";
 import { upsertCompany, upsertJob } from "./store";
 
@@ -328,7 +330,7 @@ async function refreshVcSitemaps(log: RunLogger): Promise<void> {
         const p = JOB_PATH.exec(loc);
         if (!p) continue;
         const words = p[3].replace(/-/g, " ");
-        if (!ROLE.test(words) || NOT_ROLE.test(words)) continue;
+        if (!wantsTitle(words)) continue;
         rows.push([decodeEntities(loc), b.host, p[1], new Date(Date.parse(lastmod)).toISOString(), started]);
       }
       st.transaction(() => {
@@ -461,13 +463,13 @@ async function readVcJobs(log: RunLogger, maxPages: number, maxAgeDays: number):
       const remoteFlag = job.workMode === "remote" || /\bremote\b/i.test(where) ? true : null;
       const posted = getroDate(job.postedAt);
       const fresh = !posted || (Date.now() - Date.parse(posted)) / DAY <= maxAgeDays;
-      const p = place({ location: where, remoteFlag, text });
+      const p = wantsPlace({ title, location: where, remoteFlag, text });
       const pageHost = hostOf(job.url ?? "");
       // the company's own site, its Notion page, or the VC board itself (startups post there directly);
       // not LinkedIn / Indeed links, and not a buyer's careers site for a company bought long ago
       const ownPage =
         !!pageHost && (pageHost === host || (!!domain && (registrable(pageHost) === registrable(domain) || /\.notion\.(site|so)$/.test(pageHost))));
-      if (!ROLE.test(title) || NOT_ROLE.test(title) || !p.keep || !fresh || !org.name || !ownPage) {
+      if (!wantsTitle(title) || !p.keep || !fresh || !org.name || !ownPage) {
         closeStored();
         setRead.run(now(), "skipped", null, q.url);
         continue;
@@ -480,7 +482,7 @@ async function readVcJobs(log: RunLogger, maxPages: number, maxAgeDays: number):
         title: truncate(title, 200),
         location: truncate(where, 160) || null,
         remote: p.remote,
-        visa: classifyVisa("", text),
+        visa: visaLabel(text),
         salary: null,
         experience: experienceAsk(text),
         url: job.url || q.url,

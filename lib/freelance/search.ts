@@ -1,9 +1,11 @@
+import type { Learned } from "../relevance/learning";
 import { parseJson } from "../db";
 import { line, lines, number } from "../form-text";
-import { myCountries, offsetOf, type Country } from "../places";
+import { countryName, myCountries, offsetOf, type Country } from "../places";
 import { OTHER_ROLE_PRESETS, presetById, PROJECT_PRESETS, ROLE_PRESETS, tidyPresets } from "../roles";
 import { setting } from "../settings";
 import type { WorkspaceMode } from "../workspace-types";
+import { NO_PREFS, type OpportunityPrefs } from "../relevance/prefs";
 import type { Per } from "./facts";
 import type { BusinessProfile } from "./profile";
 import { putWorkSetting } from "./schema";
@@ -61,6 +63,19 @@ export function saveWorkSearch(s: WorkSearch): void {
 /** Has its owner said anything about what they want yet? */
 export const searchIsSet = (s: WorkSearch): boolean => JSON.stringify({ ...s, currency: "", as: "both", leastPer: "hour" }) !== JSON.stringify(EMPTY_SEARCH);
 
+/** "React developer, MVP builds · from India · USD 40 an hour or more", for Settings. */
+export function saySearch(s: WorkSearch): string {
+  const looks = [...rolesOf(s), ...projectsOf(s).map((id) => presetById(id)?.label ?? id)];
+  const { countries } = myCountries(s.places);
+  return [
+    looks.length > 4 ? `${looks.slice(0, 4).join(", ")} and ${looks.length - 4} more` : looks.join(", "),
+    countries.length ? `from ${countries.length > 3 ? `${countries.length} countries` : countries.map(countryName).join(", ")}` : "",
+    s.least && s.currency ? `${s.currency} ${s.least.toLocaleString("en")} ${/^h/.test(s.leastPer) ? "an" : "a"} ${s.leastPer} or more` : "",
+  ]
+    .filter(Boolean)
+    .join(" · ");
+}
+
 /** The presets offered in a workspace of this kind. */
 export const presetGroups = (mode: WorkspaceMode): { title: string; presets: { id: string; label: string }[] }[] => [
   ...(mode === "contractor" ? [] : [{ title: "Projects", presets: PROJECT_PRESETS.map(({ id, label }) => ({ id, label })) }]),
@@ -96,9 +111,16 @@ export interface Me {
   years: number | null;
   skills: string[];
   services: string[];
+  /** past projects of the profile, in its own words, to see which ones used the same skills */
+  past: string[];
+  /** the workspace's other preferences, and what it's for */
+  prefs: OpportunityPrefs;
+  mode: WorkspaceMode;
+  /** what this workspace's own results showed (lib/relevance/learning.ts) */
+  learned?: Learned | null;
 }
 
-export function meFrom(s: WorkSearch, p: BusinessProfile, at = new Date()): Me {
+export function meFrom(s: WorkSearch, p: BusinessProfile, at = new Date(), prefs: OpportunityPrefs = NO_PREFS, mode: WorkspaceMode = "combined"): Me {
   return {
     roles: rolesOf(s),
     projects: projectsOf(s),
@@ -118,6 +140,9 @@ export function meFrom(s: WorkSearch, p: BusinessProfile, at = new Date()): Me {
     years: s.years,
     skills: p.skills,
     services: p.services,
+    past: [...p.portfolio, ...p.caseStudies].map((x) => `${x.title}. ${x.summary}`),
+    prefs,
+    mode,
   };
 }
 

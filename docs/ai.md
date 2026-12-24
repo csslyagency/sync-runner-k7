@@ -67,6 +67,21 @@ Offered: Opus 5.5 (default), Opus 5.6, Sonnet 5.5, Sonnet 5.6, Haiku 5.5. The 5.
 as 5.5 and haven't been tried against the real service from here. Opus 5.6 needs an Anthropic
 organisation with the normal 30-day data retention.
 
+## Listings the rules can't place
+
+Off until *Ask my AI about unclear listings* is on in Opportunity preferences (each workspace has its
+own switch, key and count). At most 12 a day, each once, asked of Gemini's small model; Claude only when
+it's connected as the paid backup, within its limits. What's sent: the listing (up to 7,000 characters),
+the titles looked for and the country. Never a name, an address, an employer or a résumé.
+
+The answer has a fixed shape: profession, corners, duties, employment, skills, years, who may apply and
+where, a right to work, terms for people abroad, agencies, how close it is, whether it's open to the
+person, how sure it is, reasons, and for each point the listing's own words. `lib/relevance/ai-reading.ts`
+then keeps only points whose words really are in the listing and are about that point, from an answer
+that is at least 70% sure; its opinion of how close it is, or whether the person may take it, decides
+nothing. What the rules read themselves always stands. The rest is dropped, and a listing isn't asked
+about again until it changes.
+
 ## Templates
 
 One for each kind of text, because what's right in one would be wrong in another. The version goes up
@@ -74,13 +89,14 @@ when the words change in a way that matters.
 
 | Template | Version | For |
 | --- | --- | --- |
-| `PERSONAL_APPLICATION` | 2 | a first email to a company (Regular Jobs) |
+| `PERSONAL_APPLICATION` | 3 | a first email to a company (Regular Jobs) |
 | `PERSONAL_FOLLOW_UP` | 2 | the one follow-up |
-| `CONTRACTOR_APPLICATION` | 2 | a contractor's application |
-| `FREELANCE_PROPOSAL`, `MIXED_PROPOSAL` | 2 | a freelancer's or agency's proposal; a workspace of both kinds |
-| `formAnswersTemplate` | 1 | questions on an application form |
+| `CONTRACTOR_APPLICATION` | 3 | a contractor's application |
+| `FREELANCE_PROPOSAL`, `MIXED_PROPOSAL` | 3 | a freelancer's or agency's proposal; a workspace of both kinds |
+| `formAnswersTemplate` | 3 | questions on an application form |
 | `matchTemplate` | 2 | how well roles fit (scores) |
-| `REPLY_KIND` | 1 | what kind of reply came back (off until switched on) |
+| `REPLY_KIND`, `WORK_REPLY_KIND` | 1 | what kind of reply came back (off until switched on) |
+| `LISTING` | 1 | the few listings the rules can't place, when switched on in Opportunity preferences |
 | `FUNDING_NEWS` | 1 | rounds raised, from headlines |
 
 Two rules are in all of them: only facts from the person's own profile, and whatever other people wrote

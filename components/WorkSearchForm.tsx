@@ -3,8 +3,10 @@
 import { useRef } from "react";
 import { saveWorkSearchAction } from "@/app/actions";
 import type { WorkSearch } from "@/lib/freelance/search";
+import type { OpportunityPrefs } from "@/lib/relevance/prefs";
 import { Field, PillChecks } from "./Field";
 import { KeepForm } from "./KeepForm";
+import { AbroadFields, ExperienceFields, FitFields, LeaveOutFields, MatchingFields, SearchFields, Section, type PreferenceChoices } from "./PreferenceFields";
 import { Select } from "./Select";
 import { Spinner } from "./ui";
 import { useInBrowser } from "./useInBrowser";
@@ -32,8 +34,8 @@ function MyZone({ field }: { field: React.RefObject<HTMLInputElement | null> }) 
   );
 }
 
-/** What a workspace of client work looks for: everything optional, and nothing here is ever sent to a job site except the role names. */
-export function WorkSearchForm({ s, groups, zones, currency, places }: { s: WorkSearch; groups: { title: string; presets: { id: string; label: string }[] }[]; zones: string[]; currency: string; places: { from: string; allowed: string } }) {
+/** Opportunity preferences of a workspace of client work: everything optional, and nothing here is ever sent to a job site except the role names. */
+export function WorkSearchForm({ s, p, more, groups, zones, currency, places }: { s: WorkSearch; p: OpportunityPrefs; more: PreferenceChoices; groups: { title: string; presets: { id: string; label: string }[] }[]; zones: string[]; currency: string; places: { from: string; allowed: string } }) {
   const here = useHere();
   const one = here.mode === "contractor";
   const [message, action, pending] = useAnswer(saveWorkSearchAction.bind(null, here.id));
@@ -41,28 +43,20 @@ export function WorkSearchForm({ s, groups, zones, currency, places }: { s: Work
   return (
     <KeepForm action={action} saved={!pending && Boolean(message?.startsWith("Saved"))} className="space-y-6">
       <input type="hidden" name="presetsShown" value="1" />
-      <section className="card space-y-5 p-5 sm:p-6">
-        <div>
-          <h2 className="font-semibold">{one ? "Roles" : "Projects and roles"}</h2>
-          <p className="mt-1 text-sm text-muted">Listings that match come first when two were posted at the same time, and score higher. Nothing is hidden for not matching.</p>
-        </div>
+      <Section id="work" title={one ? "What you look for: roles" : "What you look for: projects and roles"} says="These decide which listings are your kind of work. Another profession is left out, with the reason, however new it is or well it pays.">
         {groups.map((g) => (
           <PillChecks key={g.title} legend={g.title} name="preset" options={g.presets} on={s.presets} />
         ))}
-        <div className="grid gap-4 sm:grid-cols-2">
-          <Field label="Other titles, for any profession" hint="One per line: Physiotherapist, Arabic translator, Solidity developer…">
-            <textarea name="titles" rows={3} defaultValue={s.titles.join("\n")} className="input" />
-          </Field>
-          <Field label="Leave out" hint="One per line. A listing with one of these in its title or tags isn't shown.">
-            <textarea name="exclude" rows={3} defaultValue={s.exclude.join("\n")} className="input" />
-          </Field>
-        </div>
-      </section>
+        <Field label="Other titles, for any profession" hint="One per line: Physiotherapist, Arabic translator, Solidity developer…">
+          <textarea name="titles" rows={3} defaultValue={s.titles.join("\n")} className="input" />
+        </Field>
+        <MatchingFields p={p} c={more} />
+      </Section>
 
       <section className="card space-y-4 p-5 sm:p-6">
         <div>
           <h2 className="font-semibold">Where and when you work</h2>
-          <p className="mt-1 text-sm text-muted">Used to tell which listings are open to you. When a post doesn&apos;t say, it isn&apos;t ruled out.</p>
+          <p className="mt-1 text-sm text-muted">Decides which listings are open to you. One that says it isn&apos;t is never written to; one that doesn&apos;t say waits under “Check first”.</p>
         </div>
         <div className="grid gap-4 sm:grid-cols-2">
           <Field label="Countries you work from" hint={places.from ? `Read as: ${places.from}.` : "Separated by commas: India, United Kingdom, Europe…"}>
@@ -88,6 +82,24 @@ export function WorkSearchForm({ s, groups, zones, currency, places }: { s: Work
           Remote work only
         </label>
       </section>
+
+      <Section id="abroad" title="Clients in other countries" says="ColdDoor reads from each listing whether it works with people in other countries, and on what terms, and keeps the words that say so.">
+        <AbroadFields p={p} c={more}>
+          <Field label="Would you move for a contract?">
+            <Select name="relocate" defaultValue={p.relocate || "no"} className="input">
+              {more.relocate.map((o) => (
+                <option key={o.id} value={o.id}>
+                  {o.label}
+                </option>
+              ))}
+            </Select>
+          </Field>
+        </AbroadFields>
+      </Section>
+
+      <Section id="experience" title="Experience and skills" says="Your own skills and services are in your profile.">
+        <ExperienceFields p={p} c={more} years={{ max: p.maxYears, hint: "One asking for more waits under “Check first”. Empty: your own years below only move the fit." }} />
+      </Section>
 
       <section className="card space-y-4 p-5 sm:p-6">
         <div>
@@ -134,6 +146,21 @@ export function WorkSearchForm({ s, groups, zones, currency, places }: { s: Work
           </Field>
         </div>
       </section>
+
+      <Section id="leave-out" title="What you leave out" says="This holds whatever you picked above.">
+        <Field label="Titles, tags and clients" hint="One per line. A listing with one of these in its title, its tags or its client's name is left out.">
+          <textarea name="exclude" rows={2} defaultValue={s.exclude.join("\n")} className="input" />
+        </Field>
+        <LeaveOutFields p={p} c={more} words={p.leaveWords} />
+      </Section>
+
+      <Section id="searches" title="Searches" says="For the sites ColdDoor may not read (the links below), and for Google for Jobs when you have a key.">
+        <SearchFields p={p} c={more} />
+      </Section>
+
+      <Section id="fit" title="The fit">
+        <FitFields p={p} c={more} />
+      </Section>
 
       <div className="flex flex-wrap items-center gap-3">
         <button className="btn btn-primary" disabled={pending} aria-busy={pending || undefined}>

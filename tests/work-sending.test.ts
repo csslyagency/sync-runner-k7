@@ -34,6 +34,7 @@ const m = {} as {
   mailbox: typeof import("../lib/freelance/mailbox");
   outbox: typeof import("../lib/freelance/outbox");
   sends: typeof import("../lib/freelance/sends");
+  search: typeof import("../lib/freelance/search");
   list: typeof import("../lib/freelance/outbox-list");
   auto: typeof import("../lib/freelance/automation");
   work: typeof import("../lib/freelance/work-settings");
@@ -61,6 +62,7 @@ before(async () => {
   m.outbox = await import("../lib/freelance/outbox");
   m.sends = await import("../lib/freelance/sends");
   m.list = await import("../lib/freelance/outbox-list");
+  m.search = await import("../lib/freelance/search");
   m.auto = await import("../lib/freelance/automation");
   m.work = await import("../lib/freelance/work-settings");
   m.pass = await import("../lib/freelance/work-pass");
@@ -111,6 +113,7 @@ beforeEach(() => {
       Object.assign(m.tenant.tenantBag(), { __flExhausted: undefined, __flLastCall: undefined });
       m.settings.saveSettings({ gemini_tier: "paid", gemini_monthly_usd: 5 }); // the free plan spaces calls 12 seconds apart
       m.profile.saveBusinessProfile({ ...m.profile.EMPTY_PROFILE, displayName: "Test Person", description: "Web apps with React and Node.", services: ["Web apps"], skills: ["React", "Node"], experience: "Booking app with React and Node.", portfolio: [{ title: "Booking app", url: "", summary: "React and Node" }], signature: "Test Person" });
+      m.search.saveWorkSearch({ ...m.search.EMPTY_SEARCH, places: ["India"] }); // nothing goes by itself before it's known where they work from
     });
 });
 
@@ -124,7 +127,7 @@ function post(o: Partial<Parameters<typeof listing>[0]> & { score?: number; can?
   const contract = m.tenant.currentTenant()!.workspace!.mode === "contractor";
   m.store.takeFound([listing({ employment: contract ? "Contract" : "Freelance", externalId: id, title: `React dashboard ${n}`, client: `Client ${n}`, url: `https://news.example.test/${id}`, text: `${ASKS} work@client-${n}.example.`, postedAt: iso(Date.now() - 2 * HOUR), ...rest })]);
   const row = m.schema.freelanceDb().prepare("SELECT id FROM opportunities ORDER BY id DESC LIMIT 1").get() as { id: number };
-  m.schema.freelanceDb().prepare("UPDATE opportunities SET can = ?, sure = ?, score = ?, can_why = '[]', flags = '[]', class = 'contract' WHERE id = ?").run(can, sure, score, row.id);
+  m.schema.freelanceDb().prepare("UPDATE opportunities SET can = ?, sure = ?, score = ?, fit_parts = NULL, can_why = '[]', flags = '[]', class = 'contract' WHERE id = ?").run(can, sure, score, row.id);
   return row.id;
 }
 /** A draft for it, as if written and edited. */
@@ -442,6 +445,51 @@ test("by itself: a plain listing is written, checked, planned and sent once", as
   assert.equal(smtp.got.length, 1);
   assert.equal(at(free, () => (m.schema.freelanceDb().prepare("SELECT COUNT(*) AS n FROM proposals").get() as { n: number }).n), 0, "the other workspace is untouched");
 });
+
+test("by itself: a listing nobody knows is open to you, or that stopped being for you, isn't written to and doesn't go", () =>
+  at(con, async () => {
+    use("personal");
+    m.settings.deleteSetting("work_search"); // where this person works from isn't known
+    const a = m.work.tidyAutomation({ mode: "auto", minScore: 60, maxAgeHours: 72 });
+    const id = post();
+    assert.deepEqual(m.auto.candidates(a).map((o) => o.id), []);
+    m.search.saveWorkSearch({ ...m.search.EMPTY_SEARCH, places: ["India"] });
+    assert.deepEqual(m.auto.candidates(a).map((o) => o.id), [id]);
+    // planned by the version before listings were checked: one that isn't for you comes back, once, with why
+    const [yes, no] = [draft(post()), draft(post())];
+    for (const p of [yes, no]) await m.outbox.approve(p, { when: "later" });
+    m.schema.freelanceDb().prepare("UPDATE opportunities SET can = 'no', can_why = ? WHERE id = (SELECT opportunity_id FROM proposals WHERE id = ?)").run(JSON.stringify(["Only open to people in US."]), no);
+    m.settings.deleteSetting("fit_checked");
+    const r = await m.outbox.sendDue({ gapMs: () => 0 });
+    assert.equal(r.back, 1);
+    assert.deepEqual([m.sends.liveSend(yes)?.state, m.sends.liveSend(no) ?? null], ["scheduled", null]);
+    const back = m.proposals.getProposal(no)!;
+    assert.equal(back.status, "draft");
+    assert.match(back.held ?? "", /isn't for you by your preferences: Only open to people in US/);
+    // you read that, and approve it all the same: it's your word, and it isn't taken back again
+    await m.outbox.approve(no, { when: "later" });
+    assert.equal((await m.outbox.sendDue({ gapMs: () => 0 })).back, 0);
+    assert.equal(smtp.got.length, 0);
+  }));
+
+test("after an update, looking at the Automation page compares nothing again; the scheduled turn does", () =>
+  at(con, async () => {
+    use("personal");
+    m.search.saveWorkSearch({ ...m.search.EMPTY_SEARCH, places: ["India"] });
+    const { automationView } = await import("../lib/freelance/automation-view");
+    const every = () => JSON.stringify(m.schema.freelanceDb().prepare("SELECT * FROM opportunities ORDER BY id").all());
+    post();
+    m.schema.putWorkSetting("match_rules", "2"); // sorted by the version before
+    const before = every();
+    const page = automationView();
+    assert.deepEqual([page.comparing, page.fits.total], [true, 0], "it says so, and offers nothing sorted by old rules");
+    assert.equal(every(), before, "a look changes nothing");
+    await m.pass.workPass({ gapMs: () => 0, fresh: [con.workspace!.id] });
+    assert.equal(automationView().comparing, true, "automation is off: nothing needs comparing for it");
+    auto({ mode: "draft" });
+    await m.pass.workPass({ gapMs: () => 0, fresh: [con.workspace!.id] });
+    assert.equal(automationView().comparing, false, "the turn did it, before choosing anything");
+  }));
 
 test("by itself: anything that isn't plain is left for you, with the reason", () =>
   at(con, async () => {

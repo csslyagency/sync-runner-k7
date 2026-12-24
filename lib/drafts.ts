@@ -12,7 +12,8 @@ import { buildTailoredPdf, loadResume, resumeAvailable } from "./resume";
 import { firstName } from "./text";
 import { bouncedAddress } from "./delivery";
 import { postAsks } from "./post-asks";
-import { freshJobSql, isFreshJob, wantedSql } from "./freshness";
+import { freshJobSql, hiresYouSql, isFreshJob, mayAct, mayActSql, wantedSql, whyNotUnread } from "./freshness";
+import { getPrefs } from "./relevance/regular";
 import { pipelinePrefs, priorityLabel, priorityRank, priorityRankSql } from "./pipeline";
 import { checkEmail, NO_ANSWER, NO_ANSWER_COSTS } from "./email-check";
 import { approveDrafts } from "./mailer";
@@ -40,10 +41,10 @@ export function pickRecipient(people: PersonRow[]): PersonRow | null {
  * None when every role is old or closed: the email is then about the company itself (recent
  * funding), never about a stale role.
  */
-type Dated = Pick<JobRow, "source" | "posted_at" | "created_at" | "closed_at" | "rule_score">;
+type Dated = Pick<JobRow, "source" | "posted_at" | "created_at" | "closed_at" | "rule_score"> & Partial<Pick<JobRow, "verdict">> & { mark?: string | null };
 
-export function bestJob<J extends Dated>(jobs: J[], minScore = getSettings().min_score): J | null {
-  const fresh = jobs.filter((j) => isFreshJob(j));
+export function bestJob<J extends Dated>(jobs: J[], minScore = getSettings().min_score, { auto = false }: { auto?: boolean } = {}): J | null {
+  const fresh = jobs.filter((j) => isFreshJob(j) && (!auto || mayAct(j)));
   const good = fresh.filter((j) => (j.rule_score ?? 0) >= minScore);
   const pool = good.length ? good : fresh;
   const key = (j: J) => [priorityRank(good.length ? j.posted_at : null), -(j.rule_score ?? 0)];
@@ -59,7 +60,9 @@ export function companyBundle(companyId: number) {
   const company = conn.prepare("SELECT * FROM companies WHERE id = ?").get(companyId) as CompanyRow | undefined;
   if (!company) return null;
   // live openings first, so a draft is never written about a role that has closed
-  const jobs = conn.prepare("SELECT * FROM jobs WHERE company_id = ? ORDER BY (closed_at IS NOT NULL), rule_score DESC, id").all(companyId) as JobRow[];
+  const jobs = conn
+    .prepare("SELECT j.*, m.status AS mark FROM jobs j LEFT JOIN job_marks m ON m.job_id = j.id WHERE j.company_id = ? ORDER BY (j.closed_at IS NOT NULL), j.rule_score DESC, j.id")
+    .all(companyId) as (JobRow & { mark: string | null })[];
   const people = conn.prepare("SELECT * FROM people WHERE company_id = ? ORDER BY is_founder DESC, id").all(companyId) as PersonRow[];
   const drafts = conn.prepare("SELECT * FROM drafts WHERE company_id = ? ORDER BY id DESC").all(companyId) as DraftRow[];
   return { company, jobs, people, drafts };
@@ -165,11 +168,12 @@ export async function tailorDrafts(log: RunLogger, ids?: number[]): Promise<stri
  * requireAi (the autopilot in automatic mode, where nothing is read before it goes out): never the
  * template. Gemini gets a second try after a short wait ("high demand" 503s pass), else that company
  * waits for the next run; once both models' free quota is used up, writing stops for the day.
+ * auto: ColdDoor picked the companies, so only about roles it may act on by itself (lib/freshness.ts).
  */
 export async function createDraftsDetailed(
   log: RunLogger,
   companyIds: number[],
-  { useAi, requireAi = false }: { useAi?: boolean; requireAi?: boolean } = {},
+  { useAi, requireAi = false, auto = false }: { useAi?: boolean; requireAi?: boolean; auto?: boolean } = {},
 ): Promise<{ message: string; ids: number[]; waiting: number; stopped: boolean }> {
   const p = getProfile();
   const s = getSettings();
@@ -212,7 +216,7 @@ export async function createDraftsDetailed(
     }
     const person = pickRecipient(usable);
     if (person?.email) claimed.add(mailboxKey(person.email));
-    const job = bestJob(b.jobs);
+    const job = bestJob(b.jobs, s.min_score, { auto });
     let draft: { subject: string; body: string };
     let by = "template";
     let note: string | null = null; // what to look at before it goes
@@ -289,7 +293,7 @@ export async function createDraftsDetailed(
   };
 }
 
-export async function createDrafts(log: RunLogger, companyIds: number[], opts: { useAi?: boolean } = {}): Promise<string> {
+export async function createDrafts(log: RunLogger, companyIds: number[], opts: { useAi?: boolean; auto?: boolean } = {}): Promise<string> {
   const { message, ids } = await createDraftsDetailed(log, companyIds, opts);
   const approved = await autoApprove(ids, log);
   return approved.length ? `${message}; ${approved.length} approved automatically` : message;
@@ -339,13 +343,14 @@ export function nextCompanies(count: number, { sendableOnly = false }: { sendabl
                        AND (u.status IN ('draft','approved','scheduled','sending','sent','replied','interview','closed') OR u.provider_ref LIKE 'gas:%')))
          AND (
            (c.best_score IS NOT NULL AND EXISTS (SELECT 1 FROM jobs j WHERE j.company_id = c.id AND ${freshJobSql("j")}
-              AND (j.rule_score >= ? OR c.ai_score >= ?)))
-           OR (c.funded_at IS NOT NULL AND julianday(c.funded_at) > julianday('now', '-60 days'))
+              AND ${mayActSql("j")} AND (j.rule_score >= ? OR c.ai_score >= ?)))
+           -- just raised money: also with nothing recent for you, but not when every role it lists isn't for you
+           OR (c.funded_at IS NOT NULL AND julianday(c.funded_at) > julianday('now', '-60 days') AND ${hiresYouSql("c.id")} <> 'no')
          )
        -- latest jobs first: the freshest eligible role's band, then the better match (lib/pipeline.ts)
        ORDER BY COALESCE((SELECT MIN(${priorityRankSql("j")}) FROM jobs j WHERE j.company_id = c.id AND ${freshJobSql("j")}
-                            AND (j.rule_score >= ? OR c.ai_score >= ?)), ${UNKNOWN_FUNDED}),
-                COALESCE(c.ai_score, (SELECT MAX(j.rule_score) FROM jobs j WHERE j.company_id = c.id AND ${freshJobSql("j")}), c.best_score, 55) DESC, c.id
+                            AND ${mayActSql("j")} AND (j.rule_score >= ? OR c.ai_score >= ?)), ${UNKNOWN_FUNDED}),
+                COALESCE(c.ai_score, (SELECT MAX(j.rule_score) FROM jobs j WHERE j.company_id = c.id AND ${freshJobSql("j")} AND ${mayActSql("j")}), c.best_score, 55) DESC, c.id
        LIMIT ${LOOK_THROUGH}`,
     )
     .all(...(sendableOnly ? trusted : []), s.min_score, s.min_score, s.min_score, s.min_score) as { id: number }[];
@@ -397,11 +402,11 @@ function postsAsking(companyIds: number[], minScore: number): Set<number> {
   const conn = db();
   const jobs = conn
     .prepare(
-      `SELECT id, company_id, source, posted_at, created_at, closed_at, rule_score FROM jobs
-       WHERE company_id IN (${companyIds.map(() => "?").join(",")}) AND closed_at IS NULL ORDER BY rule_score DESC, id`,
+      `SELECT j.id, j.company_id, j.source, j.posted_at, j.created_at, j.closed_at, j.rule_score, j.verdict, m.status AS mark FROM jobs j LEFT JOIN job_marks m ON m.job_id = j.id
+       WHERE j.company_id IN (${companyIds.map(() => "?").join(",")}) AND j.closed_at IS NULL ORDER BY j.rule_score DESC, j.id`,
     )
     .all(...companyIds) as (Dated & { id: number; company_id: number })[];
-  const best = [...groupBy(jobs, (j) => j.company_id).values()].map((list) => bestJob(list, minScore)).filter((j) => j !== null);
+  const best = [...groupBy(jobs, (j) => j.company_id).values()].map((list) => bestJob(list, minScore, { auto: true })).filter((j) => j !== null);
   if (!best.length) return new Set();
   const texts = conn.prepare(`SELECT company_id, text FROM jobs WHERE id IN (${best.map(() => "?").join(",")})`).all(...best.map((j) => j.id)) as { company_id: number; text: string | null }[];
   return new Set(
@@ -446,12 +451,14 @@ export async function autoApprove(newIds: number[], log: RunLogger, { dryRun = f
   if (!ids.length) return [];
   const rows = db()
     .prepare(
-      `SELECT d.id, d.body, d.error, d.to_email, d.created_at, p.email_status, c.name AS company, j.posted_at
-       FROM drafts d LEFT JOIN people p ON p.id = d.person_id JOIN companies c ON c.id = d.company_id LEFT JOIN jobs j ON j.id = d.job_id
+      `SELECT d.id, d.body, d.error, d.to_email, d.created_at, d.job_id, p.email_status, c.name AS company, j.posted_at, j.verdict, j.verdict_why, m.status AS mark, ${hiresYouSql("d.company_id")} AS hires_you
+       FROM drafts d LEFT JOIN people p ON p.id = d.person_id JOIN companies c ON c.id = d.company_id LEFT JOIN jobs j ON j.id = d.job_id LEFT JOIN job_marks m ON m.job_id = d.job_id
        WHERE d.status = 'draft' AND d.id IN (${ids.map(() => "?").join(",")})
        ORDER BY ${priorityRankSql("j")}, d.id`,
     )
-    .all(...ids) as { id: number; body: string; error: string | null; to_email: string | null; created_at: string; email_status: string | null; company: string; posted_at: string | null }[];
+    .all(...ids) as { id: number; body: string; error: string | null; to_email: string | null; created_at: string; job_id: number | null; email_status: string | null; company: string; posted_at: string | null; verdict: JobRow["verdict"]; verdict_why: string | null; mark: string | null; hires_you: "yes" | "no" | "unsaid" }[];
+  // nothing goes out unread about a role ColdDoor isn't sure is for you, or to a company that says nothing of whom it hires
+  const { unsure } = getPrefs();
   for (const r of rows) if (needsCheck(r.error)) log(`  ${r.company}: waits for you. ${r.error}`);
   const basic = rows.filter(
     (r) => r.to_email && !needsCheck(r.error) && !/\[ADD:/.test(r.body) && (["public", "site", "verified"].includes(r.email_status ?? "") || (r.email_status === "guess" && s.allow_guessed)),
@@ -462,6 +469,14 @@ export async function autoApprove(newIds: number[], log: RunLogger, { dryRun = f
   let held = rows.filter((r) => needsCheck(r.error)).length;
   let later = 0;
   for (const r of basic) {
+    const not = whyNotUnread(r, unsure);
+    if (not) {
+      held++;
+      const why = `Held for your review: ${not}`;
+      if (!dryRun) db().prepare("UPDATE drafts SET error = ?, updated_at = ? WHERE id = ? AND status = 'draft'").run(why, now(), r.id);
+      log(`  ${r.company}: ${why}`);
+      continue;
+    }
     if (p.verifyEmails) {
       const v = await checkEmail(r.to_email, r.email_status);
       if (v.sendable && v.unanswered && v.confidence < p.minConfidence && v.confidence + NO_ANSWER_COSTS >= p.minConfidence && Date.now() - Date.parse(r.created_at) < ASK_AGAIN_MS) {
@@ -482,7 +497,7 @@ export async function autoApprove(newIds: number[], log: RunLogger, { dryRun = f
     for (const r of ok) log(`  Dry run, would send: ${r.company} → ${r.to_email} (${priorityLabel(priorityRank(r.posted_at, p), p)})`);
     return ok.map((r) => r.id);
   }
-  approveDrafts(ok.map((r) => r.id));
+  approveDrafts(ok.map((r) => r.id), ["draft"], "auto");
   if (held) noteDay({ held });
   if (later) log(`  ${later} wait for their mail server to answer; the next run asks again`);
   const leftOver = ok.filter((r) => !newIds.includes(r.id)).length;
@@ -582,7 +597,7 @@ export async function createDueFollowups(
     const f = db().prepare("SELECT body, to_email, error FROM drafts WHERE id = ?").get(id) as { body: string; to_email: string | null; error: string | null };
     if (needsCheck(f.error)) log(`  ${d.company_name}: the follow-up waits for you. ${f.error}`);
     else if (approve && f.to_email && !/\[ADD:/.test(f.body) && !bouncedAddress(f.to_email)) {
-      approved += approveDrafts([id]);
+      approved += approveDrafts([id], ["draft"], "auto");
     }
   }
   return { written, approved };

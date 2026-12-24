@@ -32,9 +32,11 @@ import type { Source } from "@/lib/ingest/names";
 import { approveDrafts, cancelScheduled, recallPlanned, startSendQueue, stopSending } from "@/lib/mailer";
 import { stopForAll } from "@/lib/stop";
 import { settleByHand, settleUnsure } from "@/lib/send-state";
-import { DEFAULT_PREFERENCES, getProfile, saveProfile } from "@/lib/profile";
+import { getProfile, NO_YEARS_LIMIT, saveProfile } from "@/lib/profile";
 import { startRun, pool } from "@/lib/runner";
 import { wishesFromForm } from "@/lib/wishes";
+import { prefsFromForm } from "@/lib/relevance/prefs";
+import { getPrefs, savePrefs } from "@/lib/relevance/regular";
 import { rescoreAll } from "@/lib/score";
 import { runScheduledNow, setHourly, setSchedule } from "@/lib/schedule";
 import { isHosted } from "@/lib/hosted";
@@ -137,12 +139,12 @@ export async function aiScoreAction(limit = 60): Promise<RunStart> {
   });
 }
 
-function startDrafts(companyIds: number[], useAi = true): number {
+function startDrafts(companyIds: number[], useAi = true, auto = false): number {
   if (!companyIds.length) throw new Told("Pick at least one company");
   // On Vercel one run must finish within 5 minutes: about 12 emails with their resumes.
   const ids = isHosted() ? companyIds.slice(0, 12) : companyIds;
   return startRun("draft", async (log) => {
-    const msg = await createDrafts(log, ids, { useAi });
+    const msg = await createDrafts(log, ids, { useAi, auto });
     return ids.length < companyIds.length ? `${msg}. Did the first ${ids.length} of ${companyIds.length}; run it again for the rest.` : msg;
   });
 }
@@ -156,7 +158,7 @@ export async function draftTopAction(count = 20): Promise<RunStart> {
     if (isHosted()) count = Math.min(count, 12);
     const ids = nextCompaniesToDraft(count);
     if (!ids.length) throw new Told("Every startup with a known email already has a draft. New ones arrive with the next update.");
-    return startDrafts(ids);
+    return startDrafts(ids, true, true);
   });
 }
 
@@ -346,7 +348,7 @@ export async function updateDraftAction(
   const changed = conn
     .prepare(
       `UPDATE drafts SET subject = COALESCE(?, subject), body = COALESCE(?, body), to_email = COALESCE(?, to_email),
-       to_name = COALESCE(?, to_name), error = NULL, updated_at = ? WHERE id = ? AND status IN ('draft','approved','failed','skipped')`,
+       to_name = COALESCE(?, to_name), error = NULL, approved_by = CASE WHEN status = 'approved' THEN 'you' ELSE approved_by END, updated_at = ? WHERE id = ? AND status IN ('draft','approved','failed','skipped')`,
     )
     .run(patch.subject ?? null, patch.body ?? null, patch.to_email?.trim().toLowerCase() ?? null, patch.to_name ?? null, now(), id).changes;
   if (!changed) throw new Told("It's just being planned or sent, so it wasn't changed. Cancel it first to edit it.");
@@ -455,12 +457,8 @@ function lines(v: FormDataEntryValue | null): string[] {
 export async function saveProfileAction(form: FormData): Promise<void> {
   const p = getProfile();
   const prefs: Preferences = {
-    ...p.preferences, // what this form doesn't hold (role words, places, what you look for) stays as it is
+    ...p.preferences, // what this form doesn't hold (what you look for, where, on what terms: Opportunity preferences) stays as it is
     skills: lines(form.get("skills")),
-    remote_ok: form.get("remote_ok") === "on",
-    relocate_ok: form.get("relocate_ok") === "on",
-    avoid: lines(form.get("avoid")),
-    max_years_required: Number(form.get("max_years_required") || DEFAULT_PREFERENCES.max_years_required),
   };
   saveProfile({
     ...p,
@@ -473,21 +471,37 @@ export async function saveProfileAction(form: FormData): Promise<void> {
     headline: String(form.get("headline") ?? "").trim(),
     raw_text: String(form.get("raw_text") ?? ""),
     proof_points: String(form.get("proof_points") ?? ""),
-    preferences: { ...prefs, skills: prefs.skills.length ? prefs.skills : DEFAULT_PREFERENCES.skills },
+    preferences: prefs,
   });
   rescoreAll();
   refreshAll();
 }
 
-/** "What you look for" in Regular Jobs: saved apart from the rest of the profile, then every role is compared again. */
+/** Opportunity preferences of Regular Jobs: saved apart from the rest of the profile, then every role is compared again. */
 export async function saveWishesAction(_prev: string | null, form: FormData): Promise<string> {
   const r = wishesFromForm(form);
   if ("error" in r) return r.error;
+  const more = prefsFromForm(form, getPrefs());
+  if ("error" in more) return more.error;
   const p = getProfile();
-  saveProfile({ ...p, preferences: { ...p.preferences, wishes: r.wishes } });
-  rescoreAll();
+  const { prefs } = more;
+  saveProfile({
+    ...p,
+    preferences: {
+      ...p.preferences,
+      wishes: r.wishes,
+      // where the rest of ColdDoor reads the same things (what emails say you're open to, the years you go for)
+      ...(form.has("mode_match") ? { remote_ok: !r.wishes.modes.length || r.wishes.modes.includes("remote") } : {}),
+      ...(form.has("relocate") ? { relocate_ok: prefs.relocate === "sponsored" || prefs.relocate === "ask" } : {}),
+      ...(form.has("maxYears") ? { max_years_required: prefs.maxYears ?? NO_YEARS_LIMIT } : {}),
+      // the words that used to count against a role are among the ones left out now
+      ...(form.has("leaveWords") ? { avoid: [] } : {}),
+    },
+  });
+  savePrefs({ ...prefs, maxYears: null });
+  const n = rescoreAll();
   refreshAll();
-  return ["Saved. Every role was compared again.", ...r.notes].join(" ");
+  return [`Saved. Every role was compared again: ${n.for.fit.toLocaleString("en")} for you, ${n.for.review.toLocaleString("en")} to check first, ${n.for.out.toLocaleString("en")} not.`, n.waiting ? `${n.waiting.toLocaleString("en")} more are compared with the next update.` : "", ...r.notes, ...more.notes].filter(Boolean).join(" ");
 }
 
 /**

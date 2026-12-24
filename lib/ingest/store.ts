@@ -303,7 +303,10 @@ export function upsertJob(input: JobInput): number {
          company_id = excluded.company_id, title = excluded.title, location = excluded.location, remote = excluded.remote,
          visa = excluded.visa, salary = excluded.salary, experience = excluded.experience, url = excluded.url,
          apply_url = excluded.apply_url, text = COALESCE(excluded.text, jobs.text), posted_at = COALESCE(jobs.posted_at, excluded.posted_at),
-         contact_emails = excluded.contact_emails, poster = excluded.poster`,
+         contact_emails = excluded.contact_emails, poster = excluded.poster,
+         reading_v = CASE WHEN jobs.title IS excluded.title AND jobs.location IS excluded.location AND jobs.remote IS excluded.remote AND jobs.experience IS excluded.experience AND (jobs.source <> 'yc' OR jobs.visa IS excluded.visa)
+           AND (excluded.text IS NULL OR jobs.text IS excluded.text) THEN jobs.reading_v END,
+         ai_reading = CASE WHEN jobs.title IS excluded.title AND jobs.location IS excluded.location AND (excluded.text IS NULL OR jobs.text IS excluded.text) THEN jobs.ai_reading END`,
     )
     .run(row);
   return (conn.prepare("SELECT id FROM jobs WHERE source = ? AND source_id = ?").get(j.source, j.source_id) as { id: number }).id;

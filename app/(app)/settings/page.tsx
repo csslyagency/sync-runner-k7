@@ -28,6 +28,10 @@ import { SubmitButton } from "@/components/SubmitButton";
 import { PendingButton } from "@/components/PendingButton";
 import { Card, Dot, Icon, PageHeader } from "@/components/ui";
 import { PipelineForm } from "@/components/PipelineForm";
+import { PreferencesCard } from "@/components/PreferencesCard";
+import { sortedJobs } from "@/lib/jobs";
+import { getProfile } from "@/lib/profile";
+import { sayWishes } from "@/lib/wishes";
 import { CapacityPanel } from "@/components/CapacityPanel";
 import { sendingCapacity } from "@/lib/capacity";
 import { pipelinePrefs } from "@/lib/pipeline";
@@ -96,6 +100,7 @@ export default async function SettingsPage() {
     <div className="space-y-6">
       <PageHeader eyebrow="Settings" title="Connections and sending" subtitle="Connect Gemini to write personal emails, and Gmail (or Brevo) to send them. Your keys are stored encrypted in your own database." />
       {me && <WorkspaceSwitch me={me} />}
+      <PreferencesCard href="/preferences" said={sayWishes(getProfile().preferences.wishes)} of={sortedJobs()} />
 
       <div id="connections" className="grid scroll-mt-24 grid-cols-1 gap-4 lg:grid-cols-2">
         <AiSettings does="Writes every email, ranks startups and reads your profile.">

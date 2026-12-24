@@ -1,5 +1,5 @@
-import { homeDb, tursoUsage } from "./accounts";
-import { db } from "./db";
+import { appSetting, homeDb, tursoUsage } from "./accounts";
+import { db, parseJson } from "./db";
 import { draftSql } from "./draft-sql";
 import { ALL_SOURCES, BOARDS, BOARD_IDS, SOURCE_EVERY, SOURCE_NAMES } from "./ingest/names";
 import type { AutoMode } from "./freelance/auto-modes";
@@ -127,7 +127,8 @@ export function nextJobsRun(): string | null {
 
 // ---------------------------------------------------------------- sources
 
-export type SourceState = "ok" | "late" | "resting" | "never";
+/** idle: nobody looks for the only kind of work it has, so it isn't read */
+export type SourceState = "ok" | "late" | "resting" | "never" | "idle";
 export interface SourceLine {
   id: string;
   name: string;
@@ -161,7 +162,10 @@ export function inWords(code: string | null): string {
   )[code] ?? "failed";
 }
 
-export function sourceLines(list: { id: string; name: string; everyMinutes: number }[], health: Map<string, SourceHealth>, at = Date.now()): SourceLine[] {
+/** Shared sources nobody needs right now (lib/freelance/pass.ts writes it down). */
+const unneeded = (): Set<string> => new Set(parseJson<string[]>(appSetting("freelance_unneeded", ""), []));
+
+export function sourceLines(list: { id: string; name: string; everyMinutes: number }[], health: Map<string, SourceHealth>, at = Date.now(), idle = new Set<string>()): SourceLine[] {
   return list.map((s) => {
     const h = health.get(s.id);
     const every = h?.every_minutes ?? s.everyMinutes;
@@ -173,8 +177,8 @@ export function sourceLines(list: { id: string; name: string; everyMinutes: numb
       id: s.id,
       name: s.name,
       everyMinutes: every,
-      state: failing ? "resting" : !good ? "never" : late ? "late" : "ok",
-      problem: failing ? `${inWords(h!.last_error)}${h!.failures > 1 ? `, ${h!.failures} times in a row` : ""}` : null,
+      state: idle.has(s.id) ? "idle" : failing ? "resting" : !good ? "never" : late ? "late" : "ok",
+      problem: idle.has(s.id) ? null : failing ? `${inWords(h!.last_error)}${h!.failures > 1 ? `, ${h!.failures} times in a row` : ""}` : null,
       lastGoodAt: good,
       nextDueAt: h?.next_due_at ?? null,
       ms: h?.last_ms ?? null,
@@ -198,7 +202,7 @@ export function sourceStates(area: "jobs" | "freelance"): Map<FactsId, SourceLin
   return new Map(
     (area === "jobs" ? JOB_SOURCES : integratedSources()).flatMap((s) => {
       const id = (area === "jobs" && HEALTH_ID[s.id]) || s.id;
-      return s.everyMinutes && known.has(id) ? [[s.id, sourceLines([{ id, name: s.name, everyMinutes: s.everyMinutes }], known)[0]] as const] : [];
+      return s.everyMinutes && known.has(id) ? [[s.id, sourceLines([{ id, name: s.name, everyMinutes: s.everyMinutes }], known, Date.now(), area === "freelance" ? unneeded() : undefined)[0]] as const] : [];
     }),
   );
 }
@@ -236,7 +240,7 @@ export async function healthReport(me: Tenant): Promise<HealthReport> {
   const stages: StageName[] = owner ? (free ? ["freelance", "jobs", "autopilot"] : ["jobs", "autopilot", "freelance"]) : [own];
   const known = sourceHealth(free ? "freelance" : "jobs");
   const sources = free
-    ? sourceLines(integratedSources().map((s) => ({ id: s.id, name: s.name, everyMinutes: s.everyMinutes ?? 60 })), known)
+    ? sourceLines(integratedSources().map((s) => ({ id: s.id, name: s.name, everyMinutes: s.everyMinutes ?? 60 })), known, undefined, unneeded())
     : sourceLines(jobSources(known), known);
   const feed = (
     free

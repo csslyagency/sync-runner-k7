@@ -37,17 +37,19 @@ export function replayCatalog(master: { companies: Row[]; jobs: Row[]; people: R
   for (const c of master.companies) if (localCompany(c.id)) out.companies++;
 
   const job = conn.prepare(
-    `INSERT INTO jobs (source, source_id, company_id, title, location, remote, visa, salary, experience, url, apply_url, text, posted_at, contact_emails, poster, created_at, board, last_seen_at, closed_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    `INSERT INTO jobs (source, source_id, company_id, title, location, remote, visa, salary, experience, url, apply_url, text, posted_at, contact_emails, poster, created_at, board, last_seen_at, closed_at, reading, reading_v, reading_of)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
      ON CONFLICT(source, source_id) DO UPDATE SET company_id = excluded.company_id, title = excluded.title, location = excluded.location, remote = excluded.remote,
        visa = excluded.visa, salary = excluded.salary, experience = excluded.experience, url = excluded.url, apply_url = excluded.apply_url, text = excluded.text,
        posted_at = excluded.posted_at, contact_emails = excluded.contact_emails, poster = excluded.poster, board = excluded.board,
-       last_seen_at = excluded.last_seen_at, closed_at = excluded.closed_at`,
+       last_seen_at = excluded.last_seen_at, closed_at = excluded.closed_at,
+       reading = excluded.reading, reading_v = excluded.reading_v, reading_of = excluded.reading_of,
+       ai_reading = CASE WHEN jobs.title IS excluded.title AND jobs.location IS excluded.location AND jobs.text IS excluded.text THEN jobs.ai_reading END`, // what their AI read in it goes when the listing changes
   );
   for (const j of master.jobs) {
     const cid = localCompany(j.company_id);
     if (!cid) continue;
-    job.run(j.source, j.source_id, cid, j.title, j.location, j.remote, j.visa, j.salary, j.experience, j.url, j.apply_url, j.text, j.posted_at, j.contact_emails, j.poster, j.created_at, j.board ?? null, j.last_seen_at ?? null, j.closed_at ?? null);
+    job.run(j.source, j.source_id, cid, j.title, j.location, j.remote, j.visa, j.salary, j.experience, j.url, j.apply_url, j.text, j.posted_at, j.contact_emails, j.poster, j.created_at, j.board ?? null, j.last_seen_at ?? null, j.closed_at ?? null, j.reading ?? null, j.reading_v ?? null, j.reading_of ?? null);
     out.jobs++;
   }
 

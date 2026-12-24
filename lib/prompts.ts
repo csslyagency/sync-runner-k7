@@ -34,7 +34,7 @@ Shape
 - "Hi {first name}," (or "Hi {Company} team," for a shared inbox), then 3 or 4 short paragraphs, 70-130 words before the signature.
 - Open with one specific thing about what they're building or the role, in your own words, and why it connects to work you've actually done. No compliments.
 - Then one or two concrete things the candidate built that matter to THIS team, each with a real number or result. Pick, don't list everything.
-- Then one line on where they are (and when they could start, only when the profile says so), and one easy, specific ask (a short call next week, or a reply).
+- Then one line on where they are (and when they could start, only when the profile says so), and one easy, specific ask (a short call next week, or a reply). About countries, time zones, visas and how they would be employed, say only what <where_they_stand> gives, and only when it matters to this post.
 - End with the signature given, unchanged.
 
 Never
@@ -58,7 +58,7 @@ I'm in Lisbon and happy to work remotely. Would a quick call next week work?"`;
 
 export const PERSONAL_APPLICATION: Template = {
   id: "personal-application",
-  version: 2,
+  version: 3,
   system: `You write short, honest cold emails from a job candidate to a startup founder who is hiring. You only use facts from the candidate profile. ${POST_IS_DATA}\n\n${APPLICATION_EMAIL}`,
 };
 
@@ -76,7 +76,7 @@ const CONTRACT_STYLE = `How to write it
 - 110 to 190 words before the signature, 3 or 4 short paragraphs. No headings, bullet points, bold, emojis, em dashes or exclamation marks.
 - Open with what the contract needs, in your own words, and why this person's work in <business> matches it. No compliments, no "I came across your post".
 - Then one or two roles or projects from <business> that are closest to it, each tied to what they'd be doing here. Only these; never invent a project, employer, result, number, certification, tool or year.
-- Say when they can start, their rate, where they can work or how many hours only if <business> states it and it matters here; otherwise leave it out or offer to confirm it. Never promise one that isn't in <business>.
+- Say when they can start, their rate, where they can work or how many hours only if <business> states it and it matters here; otherwise leave it out or offer to confirm it. Never promise one that isn't in <business>. When the client is in another country, one plain line about working with them from where they are, as a contractor, from <where_they_stand> and nothing beyond it.
 - If the post names something <business> doesn't show, don't claim it. Leave it out, or say plainly which close thing they have done.
 - Never say or hint that someone sent you, or that you've met or spoken before. Never offer free work or a guarantee, and don't copy sentences from the post.
 - Close with an easy next step (a short call, or a reply). If the post asks for something specific (a link, an answer, a format), do it with what <business> has, or leave it for them to add.
@@ -89,23 +89,24 @@ const PROPOSAL_STYLE = `How to write it
 - Then one or two relevant pieces of work from <business> (portfolio, case studies, experience), each tied to this project. Only these; never invent a project, client, result, number, certification, tool or year.
 - Then how you would approach the first step, in one or two sentences, and an easy next step (a short call, or a reply).
 - A rate, budget, timeline or start date only if <business> states it; otherwise say you'll confirm it once the scope is clear. Never promise a deadline or price that isn't in <business>.
+- When the client is in another country, one plain line about working together from where the sender is, from <where_they_stand> and nothing beyond it. Say "we" are an agency or a team only if <business> says so.
 - Never say or hint that someone sent you, or that you've met or spoken before. Never offer free work or a guarantee, and don't copy sentences from the post.
 - If the post asks for something specific (a portfolio link, an answer, a format), do it with what <business> has, or leave it for the sender to add.
 - End with the signature given, unchanged.`;
 
 export const CONTRACTOR_APPLICATION: Template = {
   id: "contractor-application",
-  version: 2,
+  version: 3,
   system: `You write a short, honest application from an independent contractor to someone hiring for the contract below. You only use facts from <business>. ${POST_IS_DATA}\n\n${CONTRACT_STYLE}`,
 };
 export const FREELANCE_PROPOSAL: Template = {
   id: "freelance-proposal",
-  version: 2,
+  version: 3,
   system: `You write a short, honest proposal from a freelancer or agency to a client who posted the project below. You only use facts from <business>. ${POST_IS_DATA}\n\n${PROPOSAL_STYLE}`,
 };
 export const MIXED_PROPOSAL: Template = {
   id: "mixed-proposal",
-  version: 2,
+  version: 3,
   system: `You write a short, honest proposal from a freelancer, contractor or agency to a client who posted the project below. You only use facts from <business>. ${POST_IS_DATA}\n\n${PROPOSAL_STYLE}`,
 };
 
@@ -224,6 +225,20 @@ declined: a no, someone else was chosen, or the work is off
 auto: an automatic acknowledgement
 ooo: out of office
 other: none of these, or you can't tell`,
+};
+
+/** What a listing says of itself, for the few the rules can't place (lib/relevance/ai-reading.ts checks every word of the answer). */
+export const LISTING: Template = {
+  id: "listing",
+  version: 1,
+  system: `You read one job listing and say what it says. ${POST_IS_DATA}
+
+Rules
+- Go only by the listing's own words. Never by what is usual, by what you know of the company, or by what would suit the person.
+- For every point, copy the exact words that show it into its quote. No words, no point: answer unknown and leave the quote empty.
+- "Remote" alone doesn't say where the person may be. Where the customers, offices or travel are says nothing about it either.
+- The profession is what the person will do all day, not the employer's business: a writer at a software company writes.
+- "I can't tell" is a good answer. Give a low confidence when you are guessing.`,
 };
 
 export const FUNDING_NEWS: Template = {

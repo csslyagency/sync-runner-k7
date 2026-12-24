@@ -7,17 +7,17 @@ import { forgetMailboxSend, noteMailboxSend, type LedgerState } from "../mailbox
 import { findSlot, GMAIL_MAX, inWindow, knownTimeZone, slotsFrom } from "../mailer";
 import { sleep, type RunLogger } from "../runner";
 import { messageIdFor, neverLeft, notReached } from "../send-state";
-import { getSettings, isWorkAddress } from "../settings";
+import { getSettings, isWorkAddress, setting } from "../settings";
 import { currentTenant } from "../tenant";
 import { cleanControl } from "../text";
 import type { Client } from "./crm";
 import { bouncedFor, boxOf, fullNote, identity, mailboxChoice, noteLimit, pausedNote, readyBox, sendTimes, wroteFrom, type Box } from "./mailbox";
 import { ProposalError } from "./proposal-error";
 import { getProposal, holdProposal, proposalEvent, recordCameBack, recordSent, type Proposal } from "./proposals";
-import { freelanceDb } from "./schema";
+import { freelanceDb, putWorkSetting } from "./schema";
 import { getWorkSearch } from "./search";
 import { claimSend, getSend, insertSend, liveSend, lookedFor, moveSend, noteThread, sendFromRow, settleSend, type Send, type SendRow } from "./sends";
-import { getOpportunity, type Opportunity } from "./store";
+import { byPresentRules, getOpportunity, RULES_NOW, type Opportunity } from "./store";
 import { leftNote } from "../text-checks";
 import { touchWork } from "./work-next";
 import { noteWorkDay } from "./work-days";
@@ -279,6 +279,12 @@ function giveBack(s: Send, why: string, from: ("scheduled" | "sending" | "unknow
   return { did: "back", line: why, send: getSend(s.id) ?? s };
 }
 
+/** Why its listing isn't one to write to. */
+export function notForYou(opportunityId: number): string {
+  const o = getOpportunity(opportunityId);
+  return `The listing isn't for you by your preferences${o?.canWhy.length ? `: ${o.canWhy[0]}` : "."} If you want to write anyway, approve it again.`;
+}
+
 /** Nothing wrong with it: another time. */
 function later(s: Send, until: number, why: string, stop = false): Went {
   const at = new Date(until).toISOString();
@@ -412,6 +418,13 @@ export interface DueResult {
  */
 export async function sendDue({ log = () => {}, max = 3, until = Infinity, hours = () => OFFICE_HOURS, may = () => null, halted = () => false, gapMs = () => 8000 + Math.random() * 12_000 }: { log?: RunLogger; max?: number; until?: number; hours?: (s: Send) => Hours; may?: (s: Send) => string | null; halted?: () => boolean; gapMs?: () => number } = {}): Promise<DueResult> {
   const r: DueResult = { sent: 0, back: 0, waits: 0, unsure: 0 };
+  // planned before listings were checked for being yours and open to you: one that isn't comes back, once, and says why
+  byPresentRules();
+  if (setting("fit_checked") !== RULES_NOW) {
+    const planned = (freelanceDb().prepare("SELECT s.* FROM proposal_sends s JOIN opportunities o ON o.id = s.opportunity_id WHERE s.state = 'scheduled' AND o.can = 'no'").all() as SendRow[]).map(sendFromRow);
+    for (const s of planned) if (giveBack(s, notForYou(s.opportunityId!)).did === "back") r.back++;
+    putWorkSetting("fit_checked", RULES_NOW);
+  }
   const due = (freelanceDb().prepare("SELECT * FROM proposal_sends WHERE state = 'scheduled' AND due_at <= ? ORDER BY due_at, id LIMIT 30").all(new Date(Date.now() + MINUTE).toISOString()) as SendRow[]).map(sendFromRow);
   const stopped = new Set<string>();
   let first = true;

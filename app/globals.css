@@ -398,6 +398,47 @@ h3 {
     margin-bottom: 0.375rem;
   }
 
+  /* ---------- why a listing fits, and its facts: on every card of a list, eight lines and more, so the
+     styles are written once here and not on each line (a page of forty cards was 890 KB) */
+  .fit-why li {
+    display: grid;
+    grid-template-columns: 4.5rem 1fr;
+    column-gap: 0.75rem;
+  }
+  .fit-why b {
+    font-weight: 500;
+    color: var(--color-ink);
+  }
+  .fit-why span {
+    color: var(--color-muted);
+  }
+  .fit-why span:first-child {
+    font-variant-numeric: tabular-nums;
+  }
+  .fit-why span:last-child {
+    grid-column-start: 2;
+  }
+  @media (min-width: 40rem) {
+    .fit-why li {
+      grid-template-columns: 4.5rem 9rem 1fr;
+    }
+    .fit-why span:last-child {
+      grid-column-start: 3;
+    }
+  }
+  .fit-facts > div {
+    min-width: 0;
+  }
+  .fit-facts dt {
+    font-size: 0.75rem;
+    line-height: 1rem;
+    color: var(--color-muted);
+  }
+  .fit-facts dd {
+    overflow-wrap: break-word;
+    color: var(--color-ink);
+  }
+
   /* ---------- chips: one size everywhere */
   .chip {
     display: inline-flex;

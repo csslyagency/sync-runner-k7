@@ -4,9 +4,13 @@ import { JobCard } from "@/components/JobCard";
 import { Select } from "@/components/Select";
 import { EmptyState, Icon, PageHeader, Pills } from "@/components/ui";
 import { inBands } from "@/lib/bands";
-import { jobTabCounts, JOBS_PAGE, leftOutCount, listJobs, sourceBreakdown, type JobFilters, type JobTab } from "@/lib/jobs";
+import { jobTabCounts, JOBS_PAGE, leftOutCount, listJobs, sortedJobs, sourceBreakdown, type JobFilters, type JobTab } from "@/lib/jobs";
 import { pipelinePrefs } from "@/lib/pipeline";
+import { countryName, type Country } from "@/lib/places";
 import { getProfile } from "@/lib/profile";
+import { viewOfJob } from "@/lib/relevance/fit-facts";
+import { REASONS } from "@/lib/relevance/judge";
+import { whoLooks } from "@/lib/relevance/regular";
 import { ATS_SOURCE_LIST, BOARD_SOURCES, sourceLabel } from "@/lib/sources";
 import { requireUser } from "@/lib/session";
 import { sayWishes, wishesOf, wishRoles } from "@/lib/wishes";
@@ -15,18 +19,24 @@ export const metadata = { title: "Jobs" };
 
 type SP = Record<string, string | undefined>;
 
-const WHERE = [
-  ["", "Location: any"],
-  ["india", "India (any city)"],
-  ["remote", "Remote, open to India"],
+const INDIAN_CITIES = [
   ["bengaluru", "Bengaluru"],
   ["hyderabad", "Hyderabad"],
   ["pune", "Pune"],
   ["mumbai", "Mumbai"],
   ["delhi", "Delhi NCR"],
   ["chennai", "Chennai"],
-  ["abroad", "Abroad (on-site)"],
 ];
+/** Places to pick from, around where this person is. */
+const whereOptions = (home: Country[]) => {
+  const here = home.length ? home.slice(0, 2).map(countryName).join(" or ") : "";
+  return [
+    ["", "Location: any"],
+    ...(here ? [["home", `In ${here}`], ["remote", `Remote, open to ${here}`]] : []),
+    ...(home.includes("IN") ? INDIAN_CITIES : []),
+    ...(here ? [["abroad", "At an office elsewhere"]] : []),
+  ];
+};
 const MODE = [
   ["", "Work mode: any"],
   ["remote", "Remote"],
@@ -65,19 +75,21 @@ const MIN = [
 
 const HEADING = { new: "Every open role, newest first", match: "Every open role, best match first", added: "Every open role, latest found first" };
 
-function parse(sp: SP, listBy: "new" | "match"): JobFilters {
+function parse(sp: SP, listBy: "new" | "match", home: Country[]): JobFilters {
   const tab = (["all", "saved", "applied"].includes(sp.tab ?? "") ? sp.tab : "all") as JobTab;
   return {
     tab,
     q: sp.q ?? "",
-    where: sp.where ?? "",
+    where: sp.where === "india" ? "home" : (sp.where ?? ""),
+    home: sp.where === "india" ? ["IN"] : home,
+    why: sp.why ?? "",
     mode: sp.mode ?? "",
     exp: sp.exp !== undefined && sp.exp !== "" ? Number(sp.exp) : null,
     days: sp.days && Number(sp.days) > 0 ? Number(sp.days) : null,
     added: sp.added === "latest" ? "latest" : sp.added && Number(sp.added) > 0 ? Number(sp.added) : null,
     min: Number(sp.min ?? 0) || 0,
     source: sp.source ?? "",
-    only: (["wanted", "visa", "pay", "out"] as const).find((o) => o === sp.only) ?? "",
+    only: (["wanted", "fit", "check", "visa", "pay", "out"] as const).find((o) => o === sp.only) ?? "",
     sort: (["new", "match", "added"] as const).find((o) => o === sp.sort) ?? listBy,
     page: Math.max(1, Number(sp.p) || 1),
   };
@@ -101,11 +113,14 @@ function Choice({ name, value, options }: { name: string; value: string; options
 export default async function JobsPage({ searchParams }: { searchParams: Promise<SP> }) {
   await requireUser(); // this person's own data only
   const sp = await searchParams;
-  const f = parse(sp, pipelinePrefs().listBy);
+  const me = whoLooks();
+  const home = [...new Set([...me.where.home, ...me.where.allowed])];
+  const f = parse(sp, pipelinePrefs().listBy, home);
   const { rows, total } = listJobs(f);
   const looks = wishesOf(getProfile().preferences.wishes);
   const said = sayWishes(looks);
-  const out = looks.exclude.length ? leftOutCount() : 0;
+  const out = leftOutCount();
+  const sorted = f.only === "out" || f.only === "check" ? sortedJobs() : null;
   const counts = jobTabCounts();
   const bySource = sourceBreakdown();
   const group = (list: string[]) => bySource.filter((x) => list.includes(x.source)).reduce((a, x) => a + x.n, 0);
@@ -144,14 +159,14 @@ export default async function JobsPage({ searchParams }: { searchParams: Promise
         {said ? (
           <>
             You look for <span className="font-medium text-ink">{said}</span> ·{" "}
-            <Link href="/profile#looking-for" className="font-medium text-brand-700 underline underline-offset-4">
+            <Link href="/preferences" className="font-medium text-brand-700 underline underline-offset-4">
               Change
             </Link>
           </>
         ) : (
           <>
             Say which roles, places and pay you look for, and the matches follow:{" "}
-            <Link href="/profile#looking-for" className="font-medium text-brand-700 underline underline-offset-4">
+            <Link href="/preferences" className="font-medium text-brand-700 underline underline-offset-4">
               What you look for
             </Link>
           </>
@@ -161,7 +176,7 @@ export default async function JobsPage({ searchParams }: { searchParams: Promise
             {" "}
             ·{" "}
             <Link href={keep({ tab: "all", only: "out" })} className="underline underline-offset-4 hover:text-ink">
-              {out.toLocaleString()} left out
+              {out.toLocaleString()} not for you, and why
             </Link>
           </>
         )}
@@ -205,7 +220,7 @@ export default async function JobsPage({ searchParams }: { searchParams: Promise
           <input name="q" type="search" aria-label="Search job titles and companies" defaultValue={f.q} placeholder="Search job titles and companies…" className="input pl-10" />
         </div>
         <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
-          <Choice name="where" value={f.where} options={WHERE} />
+          <Choice name="where" value={f.where} options={whereOptions(home)} />
           <Choice name="mode" value={f.mode} options={MODE} />
           <Choice name="exp" value={f.exp === null ? "" : String(f.exp)} options={EXP} />
           <Choice name="days" value={f.days ? String(f.days) : ""} options={DAYS} />
@@ -217,10 +232,12 @@ export default async function JobsPage({ searchParams }: { searchParams: Promise
             value={f.only ?? ""}
             options={[
               ["", "Every role"],
-              ...(wishRoles(looks).length || f.only === "wanted" ? [["wanted", "Only the roles you look for"]] : []),
+              ["fit", "Passed every check"],
+              ["check", "To check first"],
+              ...(wishRoles(looks).length || f.only === "wanted" ? [["wanted", "Only the titles you look for"]] : []),
               ["visa", "Offers visa or relocation help"],
               ["pay", "Says what it pays"],
-              ...(looks.exclude.length || f.only === "out" ? [["out", "The ones you leave out"]] : []),
+              ["out", "The ones that aren't for you"],
             ]}
           />
         </div>
@@ -244,6 +261,22 @@ export default async function JobsPage({ searchParams }: { searchParams: Promise
         </div>
       </FilterForm>
 
+      {sorted && f.only === "out" && sorted.why.length > 1 && (
+        <nav className="flex flex-wrap items-center gap-2 text-sm" aria-label="Why they aren't for you">
+          <span className="text-muted">Because:</span>
+          {[{ code: "", label: "Any reason" }, ...sorted.why.map((x) => ({ code: x.code as string, label: REASONS[x.code] }))].map((x) => (
+            <Link
+              key={x.code}
+              href={keep({ why: x.code })}
+              aria-current={(f.why ?? "") === x.code ? "true" : undefined}
+              className={`rounded-full border px-3 py-1 transition ${(f.why ?? "") === x.code ? "border-brand-200 bg-brand-50 font-medium text-brand-700" : "border-line bg-white text-muted hover:text-ink"}`}
+            >
+              {x.label}
+            </Link>
+          ))}
+        </nav>
+      )}
+
       {rows.length === 0 ? (
         <EmptyState icon="search" title={f.tab === "all" ? "No roles match these filters" : f.tab === "saved" ? "Nothing saved yet" : "Nothing marked as applied yet"}>
           {f.tab === "all" ? "Try a wider location or an older date range." : "Use Save or Mark applied on any job."}
@@ -254,7 +287,7 @@ export default async function JobsPage({ searchParams }: { searchParams: Promise
             {g.title && <h2 className="pt-1 text-[13px] font-semibold uppercase tracking-wide text-muted">{g.title}</h2>}
             <div className="grid grid-cols-1 gap-3">
               {g.rows.map((j) => (
-                <JobCard key={j.id} j={j} />
+                <JobCard key={j.id} j={j} view={viewOfJob(j, me)} />
               ))}
             </div>
           </section>

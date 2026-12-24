@@ -1,3 +1,4 @@
+import { CompanyNewsCard } from "@/components/CompanyNewsCard";
 import { DidItArrive } from "@/components/DidItArrive";
 import Link from "@/components/Link";
 import { WorkspacePage } from "@/components/WorkspacePage";
@@ -100,6 +101,7 @@ export default async function WorkspaceOverview({ searchParams }: { searchParams
         </section>
       )}
       <DidItArrive items={openWorkPresses()} />
+      <CompanyNewsCard href={`${at}/companies`} />
       {(waits.ready > 0 || waits.planned > 0 || waits.unsure > 0 || auto.mode !== "off" || auto.stoppedAt) && (
         <section className="card flex flex-wrap items-center gap-x-4 gap-y-3 p-5">
           <div className="min-w-0 flex-1 basis-72">

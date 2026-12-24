@@ -1,3 +1,4 @@
+import { AtThisCompany } from "@/components/AtThisCompany";
 import Link from "@/components/Link";
 import { notFound } from "next/navigation";
 import { draftAction, findEmailsAction } from "@/app/actions";
@@ -69,6 +70,8 @@ export default async function StartupPage({ params }: { params: Promise<{ id: st
           <SkipButton id={company.id} skipped={company.status === "skipped"} />
         </div>
       </Card>
+
+      <AtThisCompany company={company.key} />
 
       {(company.ai_reason || reasons.length > 0) && (
         <Card className="p-5 sm:p-6">

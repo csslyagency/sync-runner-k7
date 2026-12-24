@@ -108,6 +108,37 @@ CREATE TABLE IF NOT EXISTS password_resets (
   sends INTEGER NOT NULL DEFAULT 0,
   window_start TEXT
 );
+-- companies that hire in other countries, by what their own public listings say (lib/companies): each
+-- point with its words, the listing and the day it was last seen; and what changed. Nothing about users.
+CREATE TABLE IF NOT EXISTS company_book (
+  "key" TEXT PRIMARY KEY,
+  name TEXT NOT NULL,
+  domain TEXT,
+  website TEXT,
+  board TEXT,
+  one_liner TEXT,
+  hq TEXT,
+  stage TEXT,
+  tags TEXT NOT NULL DEFAULT ',',
+  takes TEXT NOT NULL DEFAULT ',',
+  open INTEGER NOT NULL DEFAULT 0,
+  facts TEXT NOT NULL,
+  work_facts TEXT,
+  last_seen TEXT,
+  added_at TEXT NOT NULL,
+  changed_at TEXT,
+  written_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS company_book_name ON company_book (lower(name));
+CREATE TABLE IF NOT EXISTS company_changes (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  "key" TEXT NOT NULL,
+  what TEXT NOT NULL,
+  quote TEXT,
+  url TEXT,
+  at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS company_changes_key ON company_changes ("key", id);
 -- the scheduled work (lib/scheduler.ts): who is working, when each source was read and is due again,
 -- how far each workspace has been given the shared listings, and a short history for the Health page.
 -- Counts, times and short codes only: nothing personal.

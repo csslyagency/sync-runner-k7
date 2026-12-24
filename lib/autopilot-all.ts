@@ -2,6 +2,7 @@ import { homeDb, listUsers, tenantOf, type UserRow } from "./accounts";
 import { runAutopilot } from "./autopilot";
 import { getRun, pool, sleep, startRun, type RunLogger } from "./runner";
 import { beginRun, endRun, faultCode, LeaseLost, takeLease } from "./scheduler";
+import { askUnclear } from "./relevance/ask-unclear";
 import { runAs, type Tenant } from "./tenant";
 
 /**
@@ -79,6 +80,9 @@ export async function autopilotAll({ log = () => {}, budgetMs = 25 * 60_000, wai
       const label = `Account #${u.id} autopilot`;
       const at = new Date().toISOString();
       try {
+        // the few listings the rules can't place, for whoever wants them asked about (off unless switched on)
+        const read = await runAs(tenantOf(u), () => askUnclear({ until: Math.min(Date.now() + 2 * 60_000, begun + budgetMs) })).catch(() => 0);
+        if (read) log(`${label}: ${read} unclear listing${read === 1 ? "" : "s"} read by their AI`);
         const ended = await waited(tenantOf(u), work, waitMs);
         if (ended === "running") {
           r.left++;

@@ -58,8 +58,11 @@ function tagWords(...lists: unknown[]): string[] {
 
 const REMOTE_PLACE = /^(remote( job| only)?|fully remote|100% remote|anywhere|worldwide|work from home|home ?office|remote möglich)$/i;
 
-/** "Remote · India", "Hybrid · Berlin", "Remote · 52 countries": how the work is done, then where (three places at most). */
-function where(how: string, places: unknown[], many = "countries"): string {
+/**
+ * "Remote · India", "Hybrid · Berlin", "Remote · 52 countries": how the work is done, then where (three
+ * places at most), with the whole list beside it when it's longer: who may apply is read from that.
+ */
+function where(how: string, places: unknown[], many = "countries"): Pick<Found, "location" | "places"> {
   let mode = how;
   const ps: string[] = [];
   const keys = new Set<string>();
@@ -85,7 +88,7 @@ function where(how: string, places: unknown[], many = "countries"): string {
     keys.add(key);
     ps.push(s);
   }
-  return [mode, ps.length > 3 ? `${ps.length} ${many}` : ps.join(", ")].filter(Boolean).join(" · ");
+  return { location: [mode, ps.length > 3 ? `${ps.length} ${many}` : ps.join(", ")].filter(Boolean).join(" · "), ...(ps.length > 3 ? { places: ps.slice(0, 250) } : {}) };
 }
 
 let regionNames: Intl.DisplayNames | null = null;
@@ -216,7 +219,7 @@ export function parseAiTrainer(body: unknown, now = Date.now()): Found[] {
         expiresAt: keptUntil(now, 72, iso(j.application_deadline)),
         employment: kindOf(label) ?? "Freelance", // every listing there is gig work (no label today)
         tags: tagWords(j.required_skills, j.domain, j.domains, j.search_tags, j.languages),
-        location: where("", [...strings(j.geographic_restrictions), ...strings(j.eligible_countries), j.location]),
+        ...where("", [...strings(j.geographic_restrictions), ...strings(j.eligible_countries), j.location]),
         budget: /task|label|item/i.test(unit) ? perTask(pay) : pay,
       },
     ];
@@ -323,7 +326,7 @@ export function parseOpenTrain(body: unknown, now = Date.now()): Found[] {
         expiresAt: keptUntil(now, 26, iso(j.validThrough)),
         employment,
         tags: tagWords(j.skills, j.domains, j.category),
-        location: where("Remote", strings(j.countries).map(countryName)), // all its work is remote
+        ...where("Remote", strings(j.countries).map(countryName)), // all its work is remote
         budget: openTrainPay(j.pay),
       },
     ];
@@ -398,7 +401,7 @@ export function parseRemoteJobs(body: unknown): Found[] {
         expiresAt: null,
         employment,
         tags: tagWords(facts.required_skills, facts.preferred_skills, facts.mentioned_skills, record(j.category).name),
-        location: where(ARRANGEMENT[String(record(j.location_normalization).work_arrangement ?? "")] ?? "", parts.length > 3 ? parts : [loc]),
+        ...where(ARRANGEMENT[String(record(j.location_normalization).work_arrangement ?? "")] ?? "", parts.length > 3 ? parts : [loc]),
         budget: budget(j.salary_min, j.salary_max, j.salary_currency, j.salary_period),
       },
     ];
@@ -471,7 +474,7 @@ export function parseFourDayWeek(body: unknown): Found[] {
     if (!employment) return [];
     // the primary place first; one place as "City, Country", several by city (or country)
     const places = [...items<FourDayWeekPlace>(j.locations)].sort((a, b) => Number(!!b.is_primary) - Number(!!a.is_primary));
-    const shown = places.length === 1 ? [[places[0].city, places[0].country].filter(Boolean).join(", ")] : places.map((p) => p.city || p.country);
+    const shown = places.length === 1 || places.length > 3 ? places.map((p) => [p.city, p.country].filter(Boolean).join(", ")) : places.map((p) => p.city || p.country);
     return [
       {
         source: "fourdayweek",
@@ -485,7 +488,7 @@ export function parseFourDayWeek(body: unknown): Found[] {
         expiresAt: iso(j.expires_at),
         employment,
         tags: tagWords(names(j.stack), names(j.tools), names(j.skills), j.role, j.category),
-        location: where(ARRANGEMENT[String(j.work_arrangement ?? "").toLowerCase()] ?? "", shown, places.some((p) => p.city) ? "locations" : "countries"),
+        ...where(ARRANGEMENT[String(j.work_arrangement ?? "").toLowerCase()] ?? "", shown, places.some((p) => p.city) ? "locations" : "countries"),
         budget: budget(cents(j.salary_min), cents(j.salary_max), j.salary_currency, j.salary_period),
       },
     ];

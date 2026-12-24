@@ -69,7 +69,7 @@ The rules it follows: official feeds and APIs only, no more often than each asks
 
 ### Company job boards
 
-- **Regular Jobs** (Read automatically): Software roles on about 47,000 companies' own careers pages: in India, remote, or with visa help. A slice every hour: pages with roles about daily, quiet ones every two weeks.
+- **Regular Jobs** (Read automatically): Roles like yours on about 47,000 companies' own careers pages: in your country, remote, or with visa help. A slice every hour: pages with roles about daily, quiet ones every two weeks.
 - **Client work** (Read automatically): Contract, freelance and part-time roles on companies' own careers pages, when the page labels them so or their title says it.
 - **How:** Each company's own public careers feed or page, on the hiring systems listed below. Found through Stapply's open directory (CC0), companies' own sites and job posts.
 - **Access:** None
@@ -97,8 +97,8 @@ The rules it follows: official feeds and APIs only, no more often than each asks
 
 ### Himalayas
 
-- **Regular Jobs** (Read automatically): Remote software roles, worldwide and India.
-- **Client work** (Read automatically): Remote contractor and part-time roles.
+- **Regular Jobs** (Read automatically): Remote roles like yours, open worldwide or to your country.
+- **Client work** (Read automatically): Remote contractor and part-time roles, searched by your titles: open worldwide or to your countries.
 - **How:** Its public jobs API
 - **Access:** None
 - **Cost:** Free
@@ -111,8 +111,8 @@ The rules it follows: official feeds and APIs only, no more often than each asks
 
 ### Jobicy
 
-- **Regular Jobs** (Read automatically): Remote engineering roles.
-- **Client work** (Read automatically): Remote contract roles.
+- **Regular Jobs** (Read automatically): Remote roles, from your field's categories and your part of the world.
+- **Client work** (Read automatically): Remote contract roles, in your field's categories and your part of the world.
 - **How:** Its public jobs API: the last 7 days, about 3 hours late
 - **Access:** None
 - **Cost:** Free (a paid key for direct application links exists; not used)
@@ -125,7 +125,7 @@ The rules it follows: official feeds and APIs only, no more often than each asks
 
 ### Remote OK
 
-- **Regular Jobs** (Read automatically): Remote software roles.
+- **Regular Jobs** (Read automatically): Remote roles like yours.
 - **Client work** (Read automatically): Remote roles; a few are contract or part-time.
 - **How:** Its public API (the terms are the feed's first entry)
 - **Access:** None
@@ -139,7 +139,7 @@ The rules it follows: official feeds and APIs only, no more often than each asks
 
 ### We Work Remotely
 
-- **Regular Jobs** (Read automatically): Remote programming roles.
+- **Regular Jobs** (Read automatically): Remote roles, from the categories of your field.
 - **Client work** (Read automatically): Remote roles; about a fifth are contract.
 - **How:** Its public RSS feeds (its API is for partners only)
 - **Access:** None
@@ -153,7 +153,7 @@ The rules it follows: official feeds and APIs only, no more often than each asks
 
 ### Working Nomads
 
-- **Regular Jobs** (Read automatically): Remote development roles.
+- **Regular Jobs** (Read automatically): Remote roles like yours.
 - **How:** Its public feed. No terms for it could be read (its terms page is gone); its robots.txt allows everything.
 - **Access:** None
 - **Cost:** Free
@@ -166,7 +166,7 @@ The rules it follows: official feeds and APIs only, no more often than each asks
 
 ### Workable job search
 
-- **Regular Jobs** (Read automatically): Software roles in India and remote.
+- **Regular Jobs** (Read automatically): Roles like yours, remote and in your country.
 - **How:** Its public job search. Its terms don't mention programs; robots.txt allows the address read.
 - **Access:** None
 - **Cost:** Free
@@ -193,7 +193,7 @@ The rules it follows: official feeds and APIs only, no more often than each asks
 
 ### 4 Day Week
 
-- **Regular Jobs** (Read automatically): Remote engineering roles with shorter weeks.
+- **Regular Jobs** (Read automatically): Remote roles with shorter weeks.
 - **Client work** (Read automatically): Contract, freelance and part-time roles at companies with shorter weeks.
 - **How:** Its public jobs API
 - **Access:** None
@@ -207,7 +207,7 @@ The rules it follows: official feeds and APIs only, no more often than each asks
 
 ### OpenTrain AI
 
-- **Client work** (Read automatically): Paid AI-training and data work: remote, contract and part-time.
+- **Client work** (Read automatically): Paid AI-training and data work: remote, contract and part-time. Only read while somebody looks for AI-training work (Opportunity preferences → Other fields).
 - **How:** Its public jobs API, the newest 100
 - **Access:** None
 - **Cost:** Free, for commercial sites too
@@ -220,7 +220,7 @@ The rules it follows: official feeds and APIs only, no more often than each asks
 
 ### AI Trainer (aitrainer.work)
 
-- **Client work** (Read automatically): AI-training gigs (coding, writing, expert review, languages) gathered from 20+ platforms.
+- **Client work** (Read automatically): AI-training gigs (coding, writing, expert review, languages) gathered from 20+ platforms. Only read while somebody looks for AI-training work (Opportunity preferences → Other fields).
 - **How:** Its open data
 - **Access:** None
 - **Cost:** Free
@@ -246,7 +246,7 @@ The rules it follows: official feeds and APIs only, no more often than each asks
 
 ### Venture firms' job boards
 
-- **Regular Jobs** (Read automatically): Engineering roles at startups backed by ten venture firms.
+- **Regular Jobs** (Read automatically): Roles like yours at startups backed by ten venture firms.
 - **How:** Venture firms' public portfolio job boards, through their sitemaps. Getro, which runs them, doesn't let its terms be read by a program, so they're unconfirmed; the boards' robots.txt allows the pages at one a second.
 - **Access:** None
 - **Cost:** Free
@@ -285,7 +285,7 @@ The rules it follows: official feeds and APIs only, no more often than each asks
 
 ### Adzuna
 
-- **Regular Jobs** (Needs their permission): India listings from many sites. A key works, but whoever adds it must agree the licence with Adzuna first.
+- **Regular Jobs** (Needs their permission): Listings from many sites, in your country. A key works, but whoever adds it must agree the licence with Adzuna first.
 - **How:** Its official API
 - **Access:** Your own free key
 - **Cost:** Free for a personal search or a public, free site. Showing its listings behind a sign-in, as ColdDoor does, needs Adzuna's commercial licence.
@@ -298,7 +298,7 @@ The rules it follows: official feeds and APIs only, no more often than each asks
 
 ### Jooble
 
-- **Regular Jobs** (Needs your credentials): India listings from many sites.
+- **Regular Jobs** (Needs your credentials): Listings from many sites, in your country.
 - **How:** Its official API. Its site itself may not be read by programs.
 - **Access:** Your own free key, sent by Jooble on request
 - **Cost:** Free

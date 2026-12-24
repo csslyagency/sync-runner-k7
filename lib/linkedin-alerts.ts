@@ -1,3 +1,4 @@
+import { judgeJob, readJob, whoLooks } from "./relevance/regular";
 import { db, now } from "./db";
 
 /**
@@ -92,18 +93,27 @@ export interface InboxJob {
   url: string;
   seen_at: string;
   status: string | null;
+  /** why it isn't for you, or what to check first; from its title and place, which is all an alert says */
+  out: string | null;
+  check: string | null;
 }
 
-/** LinkedIn alert jobs from the last `days` days, newest first (hidden ones left out). */
+/** LinkedIn alert jobs from the last `days` days, newest first (hidden ones left out), each compared with what you look for. */
 export function inboxJobs(days = 14): InboxJob[] {
   try {
-    return db()
+    const rows = db()
       .prepare(
         `SELECT id, title, company, location, url, seen_at, status FROM inbox_jobs
          WHERE source = 'linkedin-alert' AND COALESCE(status, '') != 'hidden' AND julianday(seen_at) > julianday('now', ?)
          ORDER BY seen_at DESC, id DESC LIMIT 200`,
       )
-      .all(`-${days} days`) as InboxJob[];
+      .all(`-${days} days`) as Omit<InboxJob, "out" | "check">[];
+    if (!rows.length) return [];
+    const me = whoLooks();
+    return rows.map((r) => {
+      const d = judgeJob({ title: r.title, location: r.location, source: "careers", salary: null, posted_at: null, contact_emails: null, apply_url: null, url: r.url }, readJob({ title: r.title, location: r.location, remote: null, text: "", experience: null, company_name: r.company }), me, { companyName: r.company ?? "" });
+      return { ...r, out: r.status ? null : d.verdict === "out" ? d.why[0] : null, check: d.verdict === "review" ? d.why[0] : null };
+    });
   } catch {
     return []; // before the table exists
   }

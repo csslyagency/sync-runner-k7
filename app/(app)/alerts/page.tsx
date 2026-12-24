@@ -3,6 +3,7 @@ import { AlertFilters, TelegramConnect, WatchAdd } from "@/components/AlertsForm
 import { LocalTime, ServerButton } from "@/components/Connections";
 import { Card, PageHeader } from "@/components/ui";
 import { alertPrefs, boardKey, listWatched, providerName, recentAlerts, telegramStatus, type WatchedBoard } from "@/lib/alerts";
+import { boardPage } from "@/lib/board-page";
 import { db } from "@/lib/db";
 import { requireUser } from "@/lib/session";
 
@@ -11,25 +12,7 @@ export const metadata = { title: "Job alerts" };
 export const dynamic = "force-dynamic";
 
 /** The board's own page, to check it's the right company. */
-function boardUrl(b: WatchedBoard): string | null {
-  const s = encodeURIComponent(b.slug);
-  switch (b.provider) {
-    case "greenhouse":
-      return `https://job-boards.greenhouse.io/${s}`;
-    case "lever":
-      return `https://jobs.lever.co/${s}`;
-    case "ashby":
-      return `https://jobs.ashbyhq.com/${s}`;
-    case "workable":
-      return `https://apply.workable.com/${s}`;
-    case "workday": {
-      const [tenant, shard, site] = b.slug.split("|");
-      return tenant && shard && site ? `https://${tenant}.${shard}.myworkdayjobs.com/${site}` : b.url;
-    }
-    default:
-      return b.url;
-  }
-}
+const boardUrl = (b: WatchedBoard): string | null => boardPage(b.provider, b.slug) ?? b.url;
 
 export default async function AlertsPage() {
   await requireUser();
@@ -69,7 +52,7 @@ export default async function AlertsPage() {
           <h2 className="font-semibold">Companies you watch</h2>
           <p className="mt-1 text-sm text-muted">
             Paste a careers page or job board link, or type the company&apos;s name: ColdDoor finds its board on Greenhouse, Lever, Ashby, Workday, Workable and
-            more. Their software roles in India, remote or with visa help are checked each time it looks for jobs.
+            more. The ones that are your kind of work and open to you are checked each time it looks for jobs.
           </p>
           <div className="mt-4">
             <WatchAdd />

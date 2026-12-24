@@ -2,7 +2,11 @@ import Link from "@/components/Link";
 import { notFound } from "next/navigation";
 import { JobActions, OutcomeButtons } from "@/components/JobActions";
 import { ApplyKitPanel, CopyLine, PrepPanel } from "@/components/JobAi";
+import { AtThisCompany } from "@/components/AtThisCompany";
+import { Badges, FitFacts, Verdict, WhyFit } from "@/components/Fit";
 import { MatchPill } from "@/components/JobCard";
+import { viewOfJob } from "@/lib/relevance/fit-facts";
+import { whoLooks } from "@/lib/relevance/regular";
 import { SourceCredit } from "@/components/SourceCredit";
 import { TailorPreview } from "@/components/TailorPreview";
 import { Avatar, Card, Icon } from "@/components/ui";
@@ -43,6 +47,7 @@ export default async function JobPage({ params }: { params: Promise<{ id: string
   const posted = daysAgo(j.posted_at ?? j.created_at);
   const mode = workMode(j);
   const place = j.remote && j.remote !== mode ? j.remote : j.location; // the listing's own words on where
+  const view = viewOfJob({ ...j, id: j.id, company: j.company, has_contact: contact ? 1 : 0, website: j.website, batch: j.batch, company_country: j.company_country, company_place: j.company_location, verdict: j.verdict, verdict_why: j.verdict_why ?? null, verdict_code: j.verdict_code ?? null, fit_parts: j.fit_parts ?? null, reading: j.reading ?? null, ai_reading: j.ai_reading ?? null }, whoLooks());
   const lines: [string, string][] = [
     ["Name", p.name],
     ["Email", p.email],
@@ -98,10 +103,21 @@ export default async function JobPage({ params }: { params: Promise<{ id: string
         <OutcomeButtons jobId={j.id} mark={j.mark} />
       </Card>
 
-      {(why.length > 0 || skills.length > 0 || watch.length > 0) && (
+      {(view.facts.length > 0 || why.length > 0 || skills.length > 0 || watch.length > 0) && (
         <Card className="p-5 sm:p-6">
-          <h2 className="font-semibold">Why it matches</h2>
-          <ul className="mt-3 grid grid-cols-1 gap-1.5 text-sm sm:grid-cols-2">
+          <h2 className="font-semibold">{view.verdict === "out" ? "Why it isn't for you" : view.verdict === "review" ? "What to check, and why it matches" : "Why it matches"}</h2>
+          <Badges list={view.badges} />
+          <Verdict verdict={view.verdict} why={view.why} />
+          <FitFacts facts={view.facts} />
+          {view.verdict !== "out" && <WhyFit score={j.rule_score} parts={view.parts} badges={view.badges} />}
+          <p className="mt-3 text-xs text-muted">
+            Not right?{" "}
+            <Link href="/preferences" className="font-medium text-brand-700 underline underline-offset-4">
+              Change what you look for
+            </Link>
+            , or save the job: one you saved counts as checked, unless it says it&apos;s closed to you.
+          </p>
+          {view.verdict !== "out" && <ul className="mt-3 grid grid-cols-1 gap-1.5 text-sm sm:grid-cols-2">
             {why.map((r) => (
               <li key={r} className="flex gap-2">
                 <Icon name="check" className="mt-0.5 h-4 w-4 shrink-0 text-emerald-500" />
@@ -114,7 +130,7 @@ export default async function JobPage({ params }: { params: Promise<{ id: string
                 {r}
               </li>
             ))}
-          </ul>
+          </ul>}
           {skills.length > 0 && (
             <div className="mt-3 flex flex-wrap items-center gap-1.5">
               <span className="text-xs font-medium text-muted">Skills you match</span>
@@ -127,6 +143,8 @@ export default async function JobPage({ params }: { params: Promise<{ id: string
           )}
         </Card>
       )}
+
+      <AtThisCompany company={j.company_key} />
 
       <div className="grid grid-cols-1 gap-5 lg:grid-cols-2">
         <Card className="p-5 sm:p-6">

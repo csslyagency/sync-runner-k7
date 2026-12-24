@@ -2,6 +2,8 @@ import { db, now, parseJson } from "./db";
 import { draftSql, INTERVIEWS } from "./draft-sql";
 import { dueFollowups, pickRecipient } from "./drafts";
 import { wantedSql } from "./freshness";
+import { whoLooks } from "./relevance/regular";
+import { officeIn, remoteFor, VISA_HELP } from "./relevance/sql";
 import { attachmentPlan } from "./resume-versions";
 import { ATS_SOURCE_LIST, BOARD_SOURCES } from "./sources";
 import { deleteSetting, getSettings, putSetting, setting } from "./settings";
@@ -25,11 +27,10 @@ export interface MatchView {
   draft: Pick<DraftRow, "id" | "status"> | null;
 }
 
-export type MatchFilter = "best" | "new" | "remote" | "india" | "visa" | "email" | "yc" | "hn" | "boards" | "companyboards" | "funded" | "all";
+export type MatchFilter = "best" | "new" | "remote" | "home" | "visa" | "email" | "yc" | "hn" | "boards" | "companyboards" | "funded" | "all";
 
 const list = (xs: string[]) => xs.map((x) => `'${x.replace(/'/g, "''")}'`).join(",");
 const OPEN = `j.company_id = c.id AND j.closed_at IS NULL AND ${wantedSql("j")}`;
-const TOP = (col: string) => `(SELECT j.${col} FROM jobs j WHERE ${OPEN} ORDER BY j.rule_score DESC, j.id LIMIT 1)`;
 const HAS_JOB = (cond: string) => `EXISTS (SELECT 1 FROM jobs j WHERE ${OPEN} AND ${cond})`;
 const SCORE = "COALESCE(c.ai_score, c.best_score)";
 
@@ -47,16 +48,14 @@ function where(filter: MatchFilter, q: string, minScore: number): { sql: string;
       parts.push(`${SCORE} >= ?`, HAS_JOB("julianday(j.created_at) > julianday('now', '-1 day')"));
       args.push(minScore - 10);
       break;
-    case "remote": {
-      const r = `lower(COALESCE(${TOP("remote")}, ''))`;
-      parts.push(`${r} LIKE '%remote%'`, `${r} NOT LIKE '%(us)%'`, `${r} NOT LIKE '%(europe)%'`, `${r} NOT LIKE '%(americas)%'`);
+    case "remote":
+      parts.push(HAS_JOB(remoteFor(whoLooks().where.home)));
       break;
-    }
-    case "india":
-      parts.push(`COALESCE(${TOP("rule_reasons")}, '') GLOB '*India*'`);
+    case "home":
+      parts.push(HAS_JOB(officeIn(whoLooks().where.home)));
       break;
     case "visa":
-      parts.push(HAS_JOB("(lower(j.visa) LIKE '%visa/relocation%' OR lower(j.visa) LIKE '%will sponsor%' OR lower(j.visa) LIKE '%not required%')"));
+      parts.push(HAS_JOB(VISA_HELP));
       break;
     case "email":
       parts.push("EXISTS (SELECT 1 FROM people p WHERE p.company_id = c.id AND p.email_status IN ('public','site','verified'))");

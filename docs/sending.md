@@ -18,7 +18,7 @@ never reached.
 | --- | --- |
 | New emails a day (`auto_drafts_per_day`, 30) | **The limit on normal weekdays.** Used up by the first run of the day; every later run said "already written" |
 | The AI's free quota | Refused almost everything on two days |
-| Companies ready for a first email | Ran out on three days: a role from the last weeks, a trusted address, nobody written to there yet |
+| Companies ready for a first email | Ran out on three days: a role from the last weeks, a trusted address, nobody written to there yet. Since then the role also has to be for you, so this ends more days than before |
 | Weekends | Next to nothing goes out to places whose working days are known |
 | 100 in any 24 hours | Never reached |
 | Google's sender (up to 4 emails every 10 minutes) | Never the limit: 24 an hour |
@@ -84,7 +84,40 @@ refuses because of the account (key, credits, too many calls), the emails keep t
 - Bounces in the last 7 days. Brevo: 3, or more than 8% once 10 went out. Your Gmail: 3 that are also
   more than 5%, or more than 8% once 10 went out. Switching automation back on starts the count anew.
 - Gmail's own limit notice: 24 hours.
-- You: Pause on the autopilot card.
+- You: Pause on the autopilot card. Nothing new is written or planned. What was planned before still goes at
+  its time, and every run still looks whether it should ([below](#which-roles-it-writes-about-by-itself));
+  *take back* on the card stops those too.
+
+## Which roles it writes about by itself
+
+Only about a role that's *for you* by your preferences ([matching.md](matching.md)), or one to check
+first that you saved, so you looked at it. That's asked three times: when a company is picked, when its
+email is approved, and just before it leaves. Whatever fails waits for you, with the reason; a role that
+hasn't been compared with your preferences yet waits until it is.
+
+The last look (`lib/freshness.ts`, `lastLook` in `lib/mailer.ts`) goes by whose yes an email has, which is
+written down with it:
+
+| Approved by | Comes back to *To review* when |
+| --- | --- |
+| ColdDoor | its role closed, is too old, isn't for you, or is now one to check first; or it names no role and what the company lists no longer shows that it hires you |
+| you | its role closed, is too old, or isn't for you by your preferences. Approve it again and it goes: you looked |
+| nobody knows (approved before that was written down) | as if ColdDoor had |
+
+It happens on every run, also while the autopilot is paused or no AI is connected, and wherever the email
+waits: here, at Google (told at once) or at Brevo (asked to give it back; if Brevo can't, it stays *Scheduled*,
+because it will go out). One that Google sends within 15 minutes is left alone.
+
+A company that just raised money and lists no role at all may be written to as before, but its email
+waits for your OK, because nothing says whom it hires. A company whose every open role isn't for you
+isn't written to, however fresh its money is.
+
+The switch *Also write by itself when a listing doesn't say who may apply* in Preferences lets two kinds
+go without your look: a remote role that names no place at all, and that company without a role. A role
+that names a town elsewhere, or says it's closed to you, never goes by it.
+
+So on some days fewer companies are ready than new emails are allowed. What you write yourself, to
+anybody, is up to you.
 
 ## Which addresses are used
 

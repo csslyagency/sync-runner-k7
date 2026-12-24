@@ -8,8 +8,14 @@ import { closedOnCompanyBoards, READERS, sourceCode, SourceError } from "./fetch
 import { JSearchError, jsearchDue, readJSearch } from "./jsearch";
 import { drawSince, newestSeq, pourIn, preparePool, tidyPool, type Delivery, type PoolConn, type Poured, type SourceRead } from "./pool";
 import { prepareFound, type Prepared } from "./prepare";
+import { askOf, collectingFor, forSomebody, type Asking } from "../relevance/asking";
+import { soughtByWorkspaces } from "../relevance/everybody";
+import { noteClients } from "../companies/build";
+import { gatherNews } from "../companies/watch";
+import { seekerOf } from "./match";
 import { integratedSources, type SourceInfo } from "./sources";
-import { takePrepared, type Taken } from "./store";
+import { learnWork } from "./results";
+import { rescoreOpportunities, takePrepared, whoIsLooking, type Taken } from "./store";
 
 /**
  * The scheduled freelance pass (scripts/freelance-pass.ts), in two halves that don't wait for each
@@ -137,6 +143,12 @@ async function give(w: Space, d: Delivery, now: () => number): Promise<{ taken: 
     }
   }
   const taken = await steady(() => runAs(tenant, () => takePrepared([...d.items, ...own], { at: now(), closed: d.closed })), lost);
+  // what's new at the companies this workspace watches, and twice a day what its own results show; its listings are in either way
+  const after = () => {
+    gatherNews(seekerOf(whoIsLooking()).where.home);
+    if (learnWork(now())) rescoreOpportunities({ at: now() });
+  };
+  await steady(() => runAs(tenant, after), lost).catch(() => undefined);
   return { taken, note };
 }
 
@@ -181,18 +193,25 @@ export async function freelancePass({ log = () => {}, budgetMs = 10 * 60_000, tr
   try {
     // -------------------------------------------------- 1. sources → pool
     const health = sourceHealth("freelance");
-    const due = integratedSources().filter((s) => isDue(health.get(s.id), now()));
+    const ready = integratedSources().filter((s) => isDue(health.get(s.id), now()));
+    // what everybody looks for and from where (lib/relevance/asking.ts): the sources are asked for that, and what's
+    // nobody's here isn't kept
+    const sought: Asking = ready.length ? await soughtByWorkspaces(spaces) : askOf([]);
+    const needed = (s: SourceInfo) => !s.only || sought.unsaid || sought.training || sought.fields.includes(s.only);
+    const due = ready.filter(needed);
+    if (ready.length) setAppSettings([["freelance_unneeded", JSON.stringify(integratedSources().filter((s) => !needed(s)).map((s) => s.id))]]);
     if (!due.length) log(`Freelance: no shared source due yet (${spaces.length} workspace${spaces.length === 1 ? "" : "s"} waiting).`);
     const results: ReadResult[] = [];
     const reads: SourceRead[] = [];
-    await pool(due, 4, async (s) => {
+    await collectingFor(sought, () => pool(due, 4, async (s) => {
       const startedAt = now();
       const base = { source: s.id, everyMinutes: s.everyMinutes ?? 60, startedAt };
       try {
         const read = await readSource(s);
-        reads.push(read);
+        const found = read.found.filter((f) => forSomebody(f, sought));
+        reads.push({ ...read, found, seen: read.found.length });
         results.push({ ...base, ms: now() - startedAt, count: read.found.length });
-        log(`Freelance: ${s.name}: ${read.found.length} listings`);
+        log(`Freelance: ${s.name}: ${read.found.length} listings${found.length < read.found.length ? `, ${found.length} that may be for somebody here` : ""}`);
       } catch (err) {
         const code = sourceCode(err);
         // the catalogue's copy comes with the job refresh: nobody's fault, and it's due again next time
@@ -205,7 +224,7 @@ export async function freelancePass({ log = () => {}, budgetMs = 10 * 60_000, tr
         results.push({ ...base, ms: now() - startedAt, count: null, error: code, retryAfterMs: err instanceof SourceError ? err.retryAfterMs : null });
         r.sources.failed++;
       }
-    });
+    }));
     r.sources.read = reads.length;
     lease.check();
 
@@ -226,6 +245,11 @@ export async function freelancePass({ log = () => {}, budgetMs = 10 * 60_000, tr
       const t = new Date(now()).toISOString();
       setAppSettings(reads.map((x) => [`freelance_read:${x.source}`, t])); // what the previous version goes by, should it come back
       log(`Freelance: pool: ${r.listings.added} new, ${r.listings.changed} changed, ${r.listings.closed} taken down, of ${r.listings.read} read`);
+      try {
+        noteClients(reads.flatMap((x) => x.found), now()); // who takes contractors, freelancers or agencies from abroad
+      } catch (err) {
+        log(`Freelance: company directory not updated this time (${faultCode(err)})`);
+      }
     }
 
     // -------------------------------------------------- 2. pool → workspaces

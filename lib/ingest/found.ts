@@ -3,7 +3,8 @@ import { get, SourceError, sourceCode, type SourceCode } from "../freelance/fetc
 import { sleep, type RunLogger } from "../runner";
 import { domainOf, extractEmails, isCompanyHost, isPersonalDomain, truncate } from "../text";
 import type { JobSource } from "../types";
-import { classifyVisa, experienceAsk } from "./hn";
+import { visaLabel } from "../relevance/open";
+import { experienceAsk } from "./hn";
 import type { BoardId, Source } from "./names";
 import { closeUnseen, upsertCompany, upsertJob } from "./store";
 
@@ -119,7 +120,7 @@ export function keepRole(c: Candidate, maxText = 6000): boolean {
     title: truncate(c.title, 200),
     location: c.location || null,
     remote: c.remote,
-    visa: classifyVisa("", c.text),
+    visa: visaLabel(c.text),
     salary: c.salary,
     experience: experienceAsk(c.text),
     url: c.url,

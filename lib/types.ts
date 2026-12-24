@@ -162,6 +162,14 @@ export interface JobRow {
   poster: string | null;
   rule_score: number | null;
   rule_reasons: string | null;
+  reading?: string | null; // what it says of itself (lib/relevance/read.ts)
+  ai_reading?: string | null; // what this account's AI found where the rules couldn't tell (lib/relevance/ai-reading.ts)
+  reading_v?: number | null; // by which version of the rules it was read; null: not yet, or it changed since
+  reading_of?: number | null; // how long the words were that it was read from (lib/relevance/regular.ts)
+  verdict?: "fit" | "review" | "out" | null; // is it for you (lib/relevance/judge.ts); null: not compared yet
+  verdict_why?: string | null; // why it's out, or what to check
+  verdict_code?: string | null; // what kind of reason that is (lib/relevance/judge.ts, REASONS)
+  fit_parts?: string | null; // the parts of its fit
   created_at: string; // first time we saw it
   board: string | null;
   last_seen_at: string | null;
@@ -204,6 +212,8 @@ export interface DraftRow {
   claim?: string | null; // the process that has it in hand while it's being sent (lib/send-state.ts)
   claimed_at?: string | null;
   outcome?: string | null; // "unknown": handed over, but no answer came back
+  approved_by?: "you" | "auto" | null; // whose yes it goes by; null: from before that was written down
+  held_at?: string | null; // when it was last held back before sending (lib/freshness.ts)
   created_at: string;
   updated_at: string;
 }

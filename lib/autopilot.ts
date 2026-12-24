@@ -6,7 +6,7 @@ import { gmailReady, linkedInAlertEmails, syncReplies } from "./gmail";
 import { parseLinkedInAlert, saveAlertJobs } from "./linkedin-alerts";
 import { gasReady, syncGoogle } from "./gas";
 import { syncDeliveries } from "./delivery";
-import { recallPlanned, scheduleApproved, sendBlockers, sendDueGmail, sendingProvider } from "./mailer";
+import { lastLook, recallPlanned, scheduleApproved, sendBlockers, sendDueGmail, sendingProvider } from "./mailer";
 import type { RunLogger } from "./runner";
 import { noteDay } from "./send-days";
 import { settleUnsure } from "./send-state";
@@ -40,10 +40,12 @@ export async function runAutopilot(log: RunLogger): Promise<string> {
   }
   let s = getSettings(); // read after the Gmail check: a run of bounces there pauses everything
   if (s.automation_paused) {
+    await lastLook(log); // what was planned before still goes, unless its role has closed or stopped being yours
     noteDay({ runs: 1, paused: 1 });
     return `Paused (${s.automation_note || "by you"}): nothing written or scheduled${replies.note ? `; ${replies.note}` : ""}`;
   }
   if (!aiReady()) {
+    await lastLook(log);
     noteDay({ runs: 1, ai_stopped: 1 });
     return "Gemini isn't connected, so no emails were written";
   }
@@ -70,7 +72,7 @@ export async function runAutopilot(log: RunLogger): Promise<string> {
     let made = { waiting: 0, stopped: false };
     if (next.ids.length) {
       log(`Writing ${next.ids.length} new email${next.ids.length === 1 ? "" : "s"} with Gemini…`);
-      const r = await createDraftsDetailed(log, next.ids, { requireAi: auto || dry });
+      const r = await createDraftsDetailed(log, next.ids, { requireAi: auto || dry, auto: true });
       ({ message, ids: newIds } = r);
       made = r;
     }
