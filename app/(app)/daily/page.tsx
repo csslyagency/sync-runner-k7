@@ -26,7 +26,7 @@ export default async function DailyPage() {
   const remoteOnly = looks.modes.length === 1 && looks.modes[0] === "remote";
   const own = jobSiteList(roles, places[0] ?? null, remoteOnly);
   const change = (
-    <Link href="/profile#looking-for" className="font-medium text-brand-600 hover:underline">
+    <Link href="/preferences" className="font-medium text-brand-600 hover:underline">
       What you look for
     </Link>
   );

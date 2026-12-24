@@ -130,6 +130,30 @@ test("one source's trouble doesn't stop the others", async () => {
   assert.deepEqual([last.status, last.finished_at !== null], ["failed", true]);
 });
 
+test("what a listing says of itself is read once, in the catalogue; new rules send only what's worked out from it", async () => {
+  await run({ collect: finds("r1") });
+  const { listUsers, tenantOf } = await accounts;
+  const { runAs } = await tenant;
+  const { db } = await dbm;
+  const { READING } = await import("../lib/relevance/read");
+  const person = tenantOf({ ...listUsers()[0], db_url: urls[0] });
+  const catalogue = { userId: 0, email: "c", name: "c", role: "admin" as const, dbUrl: process.env.FOUNDERLINE_CATALOG_DB_URL!, secretMaterial: "c" };
+  const row = (sql = "SELECT reading, reading_v, verdict, text FROM jobs WHERE source_id = 'r1'") => db().prepare(sql).get() as { reading: string; reading_v: number; verdict: string | null; text: string };
+  const there = runAs(catalogue, () => row());
+  assert.equal(there.reading_v, READING);
+  assert.equal(there.verdict, null, "the catalogue is nobody's: it compares nothing");
+  const mine = runAs(person, () => row());
+  assert.deepEqual([mine.reading, mine.reading_v], [there.reading, READING]);
+  assert.ok(mine.verdict, "compared for its owner");
+  // a new version of the rules: every listing is read again, and only that travels
+  for (const t of [catalogue, person]) runAs(t, () => db().prepare("UPDATE jobs SET reading = NULL, reading_v = 0, verdict = NULL").run());
+  await run({ collect: finds("r1") });
+  assert.match(lines.join("\n"), /Read what \d+ new or changed listings say of themselves/);
+  assert.match(lines.join("\n"), /\d+ rows only compared again/);
+  const again = runAs(person, () => row());
+  assert.deepEqual([again.reading, again.reading_v, Boolean(again.verdict), again.text], [there.reading, READING, true, there.text]);
+});
+
 test("the public log names no company and no address", () => {
   assert.ok(!lines.some((l) => /Company j\d|example\.test|@/.test(l)), lines.join("\n"));
 });

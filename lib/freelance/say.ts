@@ -30,3 +30,8 @@ export function sayFacts(f: Facts): string[] {
 
 /** The beginning of a post, for a card: on one line, so an empty line doesn't use up its three. */
 export const opening = (text: string): string => text.slice(0, 700).replace(/\s+/g, " ").trim().slice(0, 480);
+
+/** A listing as its card needs it: only the beginning of its text, and without what the server read of it. */
+export function forCard<T extends { description: string; facts: (Facts & { reading?: unknown }) | null }>(o: T): T {
+  return { ...o, description: opening(o.description), facts: o.facts && { ...o.facts, reading: undefined } };
+}

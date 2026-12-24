@@ -11,6 +11,7 @@ import { searchTitles } from "./ingest/apis";
 import { ALL_SOURCES, BOARDS, BOARD_IDS, SOURCE_EVERY, SOURCE_NAMES, ycPagesAllowed, type BoardId, type Source } from "./ingest/names";
 import { mergeDuplicateCompanies } from "./ingest/store";
 import { replayCatalog } from "./replay";
+import { readJobs } from "./relevance/regular";
 import { pool, sleep } from "./runner";
 import { beginRun, dueNow, endRun, faultCode, LeaseLost, recordReads, sourceHealth, steady, takeLease, type Lease } from "./scheduler";
 import { rescoreAll } from "./score";
@@ -24,7 +25,8 @@ import type { Preferences } from "./types";
  * The scheduled refresh of the job search (scripts/refresh-all.ts, on GitHub's servers):
  *
  * 1. Jobs are found once, into the shared job catalogue (a local working copy of it). A source that
- *    fails is noted and rests; the others go on.
+ *    fails is noted and rests; the others go on. What each new listing says of itself (its profession,
+ *    who may take it) is read there too, so no account has to read its text again.
  * 2. Each person's database is pulled; what changed in the catalogue *since their own checkpoint* is
  *    copied in (matched by what each row is, never by row numbers) and their matches are scored.
  * 3. Contact emails are looked up once, in the catalogue, for everyone's best matches together (so
@@ -272,6 +274,9 @@ export async function refreshAll({ fast = false, sources: picked = [], emails: p
       ? await runAs(catalogTenant, () => readWatched([...watchedBoards.values()]))
       : new Map<string, { status: number; total: number; kept: number }>();
     if (watchedBoards.size) log(`Watched companies: ${watchedBoards.size} boards read, ${[...watchResults.values()].filter((r) => r.status !== 200).length} didn't answer`);
+    // what each new or changed listing says of itself, read once here for every account (lib/relevance/read.ts)
+    const readNow = runAs(catalogTenant, () => readJobs());
+    if (readNow) log(`Read what ${readNow} new or changed listing${readNow === 1 ? " says of itself" : "s say of themselves"}`);
     const found1 = { companies: changedRows(master, "companies"), jobs: changedRows(master, "jobs"), people: changedRows(master, "people") };
     const after1 = { companies: fingerprints(master, "companies"), people: fingerprints(master, "people") };
     const companiesOf = () => new Map((master.prepare("SELECT * FROM companies").all() as Row[]).map((r) => [Number(r.id), r]));

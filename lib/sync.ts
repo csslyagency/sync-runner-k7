@@ -1,6 +1,7 @@
 import type { Client, InStatement } from "@libsql/client";
 import crypto from "node:crypto";
 import Database from "libsql";
+import { jsonChunks } from "./batch";
 
 /**
  * The daily refresh against the shared Turso database, done fast:
@@ -24,9 +25,15 @@ const PULL_TABLES = ["settings", "profile", "companies", "people", "jobs", "sour
 /** Columns that change on every visit without meaning anything changed. */
 const VOLATILE: Record<string, string[]> = { jobs: ["last_seen_at"], companies: ["updated_at"], people: [] };
 const FINGERPRINTED = Object.keys(VOLATILE);
+/**
+ * Columns ColdDoor works out itself (what a listing says of itself, how it suits its owner). When
+ * nothing else of a row changed, only these are sent, many rows to a statement: a new version of the
+ * rules touches every job, and sending each one's whole text again would take minutes a database.
+ */
+const WORKED_OUT: Record<string, string[]> = { jobs: ["reading", "reading_v", "rule_score", "rule_reasons", "verdict", "verdict_why", "verdict_code", "fit_parts"], companies: ["best_score"], people: [] };
 
-function fingerprint(table: string, cols: string[], row: Row): string {
-  const skip = VOLATILE[table] ?? [];
+function fingerprint(table: string, cols: string[], row: Row, without: string[] = []): string {
+  const skip = [...(VOLATILE[table] ?? []), ...without];
   return crypto
     .createHash("sha1")
     .update(JSON.stringify(cols.filter((c) => !skip.includes(c)).map((c) => row[c] ?? null)))
@@ -70,14 +77,14 @@ export async function pullToWorkCopy(client: Client, work: Conn, log: (s: string
       if (res.rows.length < 2000) break;
     }
     const insert = work.prepare(`INSERT OR REPLACE INTO ${table} (${cols.map(q).join(", ")}) VALUES (${cols.map(() => "?").join(", ")})`);
-    work.exec("CREATE TABLE IF NOT EXISTS _pulled (tbl TEXT NOT NULL, id INTEGER NOT NULL, h TEXT NOT NULL, PRIMARY KEY (tbl, id))");
-    const remember = work.prepare("INSERT OR REPLACE INTO _pulled (tbl, id, h) VALUES (?, ?, ?)");
+    work.exec("CREATE TABLE IF NOT EXISTS _pulled2 (tbl TEXT NOT NULL, id INTEGER NOT NULL, h TEXT NOT NULL, own TEXT NOT NULL, PRIMARY KEY (tbl, id))");
+    const remember = work.prepare("INSERT OR REPLACE INTO _pulled2 (tbl, id, h, own) VALUES (?, ?, ?, ?)");
     work.transaction(() => {
       work.prepare(`DELETE FROM ${table}`).run();
-      work.prepare("DELETE FROM _pulled WHERE tbl = ?").run(table);
+      work.prepare("DELETE FROM _pulled2 WHERE tbl = ?").run(table);
       for (const r of rows) {
         insert.run(...cols.map((c) => r[c] as never));
-        if (FINGERPRINTED.includes(table) && r.id !== null && r.id !== undefined) remember.run(table, Number(r.id), fingerprint(table, cols, r));
+        if (FINGERPRINTED.includes(table) && r.id !== null && r.id !== undefined) remember.run(table, Number(r.id), fingerprint(table, cols, r), fingerprint(table, cols, r, WORKED_OUT[table]));
       }
     })();
     total += rows.length;
@@ -106,14 +113,22 @@ export async function pushFromWorkCopy(client: Client, work: Conn, since: string
   const started = Date.now();
   await loadRemoteColumns(client);
   const stmts: InStatement[] = [];
-  const hasPulled = (work.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = '_pulled'").get() as unknown) !== undefined;
-  const pulled = new Map<string, string>();
-  if (hasPulled) for (const r of work.prepare("SELECT tbl, id, h FROM _pulled").all() as { tbl: string; id: number; h: string }[]) pulled.set(`${r.tbl}:${r.id}`, r.h);
+  const hasPulled = (work.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = '_pulled2'").get() as unknown) !== undefined;
+  const pulled = new Map<string, { h: string; own: string }>();
+  if (hasPulled) for (const r of work.prepare("SELECT tbl, id, h, own FROM _pulled2").all() as { tbl: string; id: number; h: string; own: string }[]) pulled.set(`${r.tbl}:${r.id}`, r);
   let unchanged = 0;
+  /** rows of which only what ColdDoor works out changed */
+  const again: Record<string, Row[]> = {};
+  let light = 0;
   const changed = (table: string, cols: string[], row: Row) => {
     const before = pulled.get(`${table}:${row.id}`);
-    if (before && before === fingerprint(table, cols, row)) {
+    if (before && before.h === fingerprint(table, cols, row)) {
       unchanged++;
+      return false;
+    }
+    if (before && WORKED_OUT[table].length && before.own === fingerprint(table, cols, row, WORKED_OUT[table])) {
+      (again[table] ??= []).push(row);
+      light++;
       return false;
     }
     return true;
@@ -149,13 +164,20 @@ export async function pushFromWorkCopy(client: Client, work: Conn, since: string
   for (const r of work.prepare(`SELECT ${jCols.map(q).join(", ")} FROM jobs WHERE closed_at IS NULL OR closed_at >= ?`).all(since) as Row[])
     if (changed("jobs", jCols, r)) stmts.push(upsert("jobs", jCols, jUpdate, r));
 
+  for (const [table, rows] of Object.entries(again)) {
+    const cols = WORKED_OUT[table].filter((c) => (remoteColumns?.get(table) ?? new Set(WORKED_OUT[table])).has(c));
+    const set = cols.map((c) => `${q(c)} = x.v->>'${c}'`).join(", ");
+    for (const part of jsonChunks(rows.map((r) => ({ id: r.id, ...Object.fromEntries(cols.map((c) => [c, r[c] ?? null])) })), { maxRows: 500 }))
+      stmts.push({ sql: `UPDATE ${table} SET ${set} FROM (SELECT value AS v FROM json_each(?)) AS x WHERE ${table}.id = x.v->>'id'`, args: [part] });
+  }
+
   // what was checked this time (sites, boards, YC pages)
   const sCols = columns(work, "source_checks");
   for (const r of work.prepare(`SELECT ${sCols.map(q).join(", ")} FROM source_checks WHERE checked_at >= ?`).all(since) as Row[])
     stmts.push({ sql: `INSERT OR REPLACE INTO source_checks (${sCols.map(q).join(", ")}) VALUES (${sCols.map(() => "?").join(", ")})`, args: sCols.map((c) => (r[c] ?? null) as never) });
 
   await batched(client, stmts);
-  log(`Pushed ${stmts.length} changes to the shared database in ${Math.round((Date.now() - started) / 1000)} s (${unchanged} unchanged rows skipped)`);
+  log(`Pushed ${stmts.length} changes to the shared database in ${Math.round((Date.now() - started) / 1000)} s (${light ? `${light} rows only compared again, ` : ""}${unchanged} unchanged rows skipped)`);
   return stmts.length;
 }
 
@@ -169,7 +191,7 @@ export function changedRows(work: Conn, table: "companies" | "jobs" | "people", 
   let base = since;
   if (!base) {
     base = new Map<number, string>();
-    for (const r of work.prepare("SELECT id, h FROM _pulled WHERE tbl = ?").all(table) as { id: number; h: string }[]) base.set(r.id, r.h);
+    for (const r of work.prepare("SELECT id, h FROM _pulled2 WHERE tbl = ?").all(table) as { id: number; h: string }[]) base.set(r.id, r.h);
   }
   return (work.prepare(`SELECT ${cols.map(q).join(", ")} FROM ${table}`).all() as Row[]).filter((r) => base.get(Number(r.id)) !== fingerprint(table, cols, r));
 }

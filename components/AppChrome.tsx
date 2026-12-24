@@ -19,6 +19,7 @@ import { MenuContext, WhoContext } from "./workspace-here";
 /** letter: after "g" on the keyboard (components/Shortcuts.tsx), different for each page of a menu. */
 const NAV: { href: string; label: string; short: string; icon: IconName; letter: string }[] = [
   { href: "/dashboard", label: "Dashboard", short: "Home", icon: "chart" as const, letter: "d" },
+  { href: "/high-fit", label: "High-fit jobs", short: "High fit", icon: "check" as const, letter: "i" },
   { href: "/", label: "Matches", short: "Matches", icon: "target" as const, letter: "m" },
   { href: "/jobs", label: "Jobs", short: "Jobs", icon: "file" as const, letter: "j" },
   { href: "/startups", label: "All startups", short: "Startups", icon: "list" as const, letter: "t" },
@@ -27,6 +28,7 @@ const NAV: { href: string; label: string; short: string; icon: IconName; letter:
   { href: "/alerts", label: "Job alerts", short: "Alerts", icon: "bell" as const, letter: "a" },
   { href: "/fit", label: "Best fit", short: "Best fit", icon: "sparkles" as const, letter: "b" },
   { href: "/daily", label: "Daily searches", short: "Daily", icon: "search" as const, letter: "y" },
+  { href: "/preferences", label: "Preferences", short: "Preferences", icon: "sliders" as const, letter: "p" },
   { href: "/profile", label: "Profile", short: "Profile", icon: "user" as const, letter: "f" },
   { href: "/guides", label: "Guides", short: "Guides", icon: "book" as const, letter: "g" },
   { href: "/settings", label: "Settings", short: "Settings", icon: "settings" as const, letter: "s" },
@@ -55,6 +57,7 @@ function workMenu(mode: WorkspaceMode): Menu {
   return {
     nav: [
       { href: at, label: "Overview", short: "Overview", icon: "chart", letter: "v" },
+      { href: `${at}/high-fit`, label: "High-fit work", short: "High fit", icon: "check", letter: "i" },
       { href: `${at}/opportunities`, label: "Opportunities", short: "Work", icon: "briefcase", letter: "w" },
       { href: `${at}/proposals`, label: w.Pieces, short: w.Pieces, icon: "file", letter: mode === "contractor" ? "a" : "p" },
       { href: `${at}/outbox`, label: "Outbox", short: "Outbox", icon: "send", letter: "o" },
@@ -62,7 +65,7 @@ function workMenu(mode: WorkspaceMode): Menu {
       { href: `${at}/clients`, label: "Clients", short: "Clients", icon: "list", letter: "c" },
       { href: `${at}/numbers`, label: "Numbers", short: "Numbers", icon: "trend", letter: "n" },
       { href: `${at}/automation`, label: "Automation", short: "Automation", icon: "bolt", letter: "m" },
-      { href: `${at}/searches`, label: "What you look for", short: "Searches", icon: "search", letter: "l" },
+      { href: `${at}/searches`, label: "Preferences", short: "Preferences", icon: "sliders", letter: "l" },
       { href: `${at}/sources`, label: "Job sources", short: "Sources", icon: "globe", letter: "j" },
       { href: `${at}/profile`, label: w.profile, short: "Profile", icon: "user", letter: "f" },
       { href: `${at}/settings`, label: "Settings", short: "Settings", icon: "settings", letter: "s" },

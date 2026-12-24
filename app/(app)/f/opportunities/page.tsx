@@ -7,11 +7,14 @@ import { WorkspacePage } from "@/components/WorkspacePage";
 import { inBands } from "@/lib/bands";
 import { CLASS_LABEL, FREELANCE_CLASSES, type OpportunityClass } from "@/lib/freelance/classify";
 import { WORK_LABEL, type Belongs } from "@/lib/freelance/kinds";
-import { opening } from "@/lib/freelance/say";
+import { seekerOf } from "@/lib/freelance/match";
+import { forCard } from "@/lib/freelance/say";
 import { getWorkSearch } from "@/lib/freelance/search";
 import { integratedSources, SOURCES } from "@/lib/freelance/sources";
-import { BY_HAND, LENGTHS, listOpportunities, opportunityCounts, PAGE_SIZE, type OpportunityFilter } from "@/lib/freelance/store";
+import { BY_HAND, LENGTHS, listOpportunities, opportunityCounts, PAGE_SIZE, sortedWork, whoIsLooking, type OpportunityFilter } from "@/lib/freelance/store";
 import { myCountries } from "@/lib/places";
+import { viewOfWork } from "@/lib/relevance/fit-facts";
+import { isReason, REASONS } from "@/lib/relevance/judge";
 import { requireFreelance } from "@/lib/session";
 import { baseOf, MODES } from "@/lib/workspace-types";
 
@@ -29,7 +32,7 @@ const WORKS: Belongs["work"][] = ["contractor", "freelance", "unclear"];
 /** How recently they were posted, newest first; a time that isn't known comes last. */
 /** What the filter panel holds, as it's written in the address. */
 const PANEL = ["q", "mode", "place", "pay", "per", "cur", "length", "hours", "apart"] as const;
-const FIELDS = ["view", "cls", "source", "age", "work", "other", "sort", "can", ...PANEL] as const;
+const FIELDS = ["view", "cls", "source", "age", "work", "other", "sort", "can", "why", ...PANEL] as const;
 type Search = Partial<Record<(typeof FIELDS)[number] | "page" | "add", string>>;
 const DEFAULTS: Search = { view: "open", age: "fresh", per: "hour", page: "1" };
 
@@ -65,7 +68,8 @@ export default async function OpportunitiesPage({ searchParams }: { searchParams
     work: w.mode === "combined" && WORKS.includes(sp.work as Belongs["work"]) ? (sp.work as Belongs["work"]) : "",
     other: sp.other === "1" && counts.other > 0,
     sort: sp.sort === "fit" ? "fit" : "new",
-    can: sp.can === "no" || sp.can === "all" ? sp.can : "",
+    can: (["no", "all", "yes", "check"] as const).find((c) => c === sp.can) ?? "",
+    why: isReason(sp.why) && (sp.can === "no" || sp.can === "check") ? sp.why : "",
     q: typed("q", 80),
     mode: sp.mode === "remote" || sp.mode === "hybrid" || sp.mode === "onsite" ? sp.mode : "",
     place: place === "anyone" || myCountries([place]).countries.length ? place : "",
@@ -75,7 +79,7 @@ export default async function OpportunitiesPage({ searchParams }: { searchParams
     apart: num(sp.apart, 12),
   };
   const now: Search = {
-    view: f.view, cls: f.cls, source: f.source, age: f.age, work: f.work, other: f.other ? "1" : "", sort: f.sort === "fit" ? "fit" : "", can: f.can,
+    view: f.view, cls: f.cls, source: f.source, age: f.age, work: f.work, other: f.other ? "1" : "", sort: f.sort === "fit" ? "fit" : "", can: f.can, why: f.why,
     q: f.q, mode: f.mode, place: f.place, cur, pay: cur && f.pay?.amount ? String(f.pay.amount) : "", per: cur ? per : "", length: f.length, hours: f.hours ? String(f.hours) : "", apart: f.apart ? String(f.apart) : "",
   };
   const filtered = PANEL.filter((k) => k !== "per" && now[k]).length;
@@ -91,7 +95,9 @@ export default async function OpportunitiesPage({ searchParams }: { searchParams
   // newest first is told in bands; "best fit first" is one list
   const groups: { title: string | null; rows: typeof rows }[] = f.view === "open" && f.sort === "new" ? inBands(rows, (o) => o.postedAt) : [{ title: null, rows }];
   const pill = (on: boolean) => `rounded-full border px-3 py-1 text-sm transition ${on ? "border-brand-200 bg-brand-50 font-medium text-brand-700" : "border-line bg-white text-muted hover:text-ink"}`;
-  const work = counts.byWork[f.view === "open" ? "new" : f.view];
+  const work = counts.byWork[f.view === "open" || f.view === "live" ? "new" : f.view];
+  const seeker = seekerOf(whoIsLooking());
+  const sorted = f.can === "no" || f.can === "check" ? sortedWork() : null;
   const what = w.mode === "contractor" ? "Contract, fixed-term, part-time and consulting work" : w.mode === "freelance" ? "Freelance projects, agency work and retainers" : "Contract, freelance, part-time and consulting work";
   return (
     <WorkspacePage
@@ -166,7 +172,7 @@ export default async function OpportunitiesPage({ searchParams }: { searchParams
             {filtered > 0 && <span className="chip ml-2 border-brand-200 bg-brand-50 text-brand-700">{filtered} on</span>}
           </summary>
           <FilterForm now={{ ...Object.fromEntries(PANEL.map((k) => [k, now[k] ?? ""])), per }} action={`${at}/opportunities`} className="grid gap-4 border-t border-line p-4 sm:grid-cols-2 sm:p-5 lg:grid-cols-4">
-            {(["view", "cls", "source", "age", "work", "other", "sort", "can"] as const).filter((k) => now[k] && now[k] !== DEFAULTS[k]).map((k) => (
+            {(["view", "cls", "source", "age", "work", "other", "sort", "can", "why"] as const).filter((k) => now[k] && now[k] !== DEFAULTS[k]).map((k) => (
               <input key={k} type="hidden" name={k} value={now[k]} />
             ))}
             <label className="block sm:col-span-2">
@@ -261,18 +267,31 @@ export default async function OpportunitiesPage({ searchParams }: { searchParams
           </Link>
         </span>
         {f.view === "open" && !f.other && (counts.notOpen > 0 || f.can) && (
-          <Link href={href({ can: f.can ? "" : "no", page: "1", ...(f.can ? {} : { age: "all" }) })} className="ml-auto font-medium text-brand-700 underline underline-offset-4">
-            {f.can ? "Back to the ones open to you" : `${counts.notOpen.toLocaleString("en")} not open to you, and why`}
+          <Link href={href({ can: f.can ? "" : "no", why: "", page: "1", ...(f.can ? {} : { age: "all" }) })} className="ml-auto font-medium text-brand-700 underline underline-offset-4">
+            {f.can ? "Back to the ones that may be for you" : `${counts.notOpen.toLocaleString("en")} not for you, and why`}
           </Link>
         )}
       </div>
+      {f.view === "open" && f.can === "no" && sorted && sorted.why.length > 1 && (
+        <nav className="flex flex-wrap items-center gap-2 text-sm" aria-label="Why they aren't for you">
+          <span className="text-muted">Because:</span>
+          <Link href={href({ why: "", page: "1" })} className={pill(!f.why)}>
+            Any reason
+          </Link>
+          {sorted.why.map((x) => (
+            <Link key={x.code} href={href({ why: x.code, page: "1" })} className={pill(f.why === x.code)}>
+              {REASONS[x.code]}
+            </Link>
+          ))}
+        </nav>
+      )}
       {rows.length ? (
         groups.map((g) => (
           <section key={g.title ?? "all"} className="space-y-3" aria-label={g.title ?? undefined}>
             {g.title && <h2 className="pt-1 text-[13px] font-semibold uppercase tracking-wide text-muted">{g.title}</h2>}
             <ul className="space-y-3">
               {g.rows.map((o) => (
-                <OpportunityCard key={o.id} o={{ ...o, description: opening(o.description) }} />
+                <OpportunityCard key={o.id} o={forCard(o)} view={viewOfWork(o, seeker)} />
               ))}
             </ul>
           </section>

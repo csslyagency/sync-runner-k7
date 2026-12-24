@@ -401,20 +401,23 @@ export interface Openness {
   good: string[];
   /** how well the place suits, 0 to 1 */
   part: number;
+  /** what kind of reason that is (lib/relevance/judge.ts, REASONS) */
+  code: "place" | "permit" | "unsaid";
 }
 
 const list = (xs: Country[]): string => (xs.length > 3 ? `${xs.slice(0, 3).map(countryName).join(", ")} and ${xs.length - 3} more` : xs.map(countryName).join(" or "));
 
 /** May this person take it? "No" only when the post says so; what it leaves open is for them to check. */
 export function openFor(o: OpenTo, me: Where): Openness {
-  const r = byPlace(o, me);
+  const got = byPlace(o, me);
+  const r: Openness = { ...got, code: got.code ?? (got.can === "check" ? "unsaid" : "place") };
   // open where you are, and it asks for a clearance without saying whose
-  if (r.can === "yes" && o.permit && !o.permitIn.length && /clear|nv1|trust|secret|baseline/i.test(o.permit)) return { can: "check", why: [`It asks for a clearance (“${o.permit}”).`], good: r.good, part: 0.3 };
+  if (r.can === "yes" && o.permit && !o.permitIn.length && /clear|nv1|trust|secret|baseline/i.test(o.permit)) return { can: "check", why: [`It asks for a clearance (“${o.permit}”).`], good: r.good, part: 0.3, code: "permit" };
   return r;
 }
-function byPlace(o: OpenTo, me: Where): Openness {
+function byPlace(o: OpenTo, me: Where): Omit<Openness, "code"> & { code?: Openness["code"] } {
   const mine = [...new Set([...me.home, ...me.allowed])];
-  const out = (why: string): Openness => ({ can: "no", why: [why], good: [], part: 0 });
+  const out = (why: string, code: Openness["code"] = "place") => ({ can: "no" as const, why: [why], good: [], part: 0, code });
   if (!mine.length) return { can: "yes", why: [], good: [], part: 0.5 }; // you haven't said where you are
   const where = o.onlySaid || list(o.only);
   const there = o.only.some((c) => mine.includes(c));
@@ -423,8 +426,8 @@ function byPlace(o: OpenTo, me: Where): Openness {
 
   // a passport or a right to work somewhere you don't have it, unless the role is open where you are
   const barred = o.permitIn.length > 0 && !o.permitIn.some((c) => mine.includes(c));
-  if (o.citizens && barred) return out(`It asks for citizenship or a clearance (“${o.permit}”).`);
-  if (barred && !there && !move && !(o.anywhere && o.mode === "remote")) return out(`It asks for the right to work there (“${o.permit}”).`);
+  if (o.citizens && barred) return out(`It asks for citizenship or a clearance (“${o.permit}”).`, "permit");
+  if (barred && !there && !move && !(o.anywhere && o.mode === "remote")) return out(`It asks for the right to work there (“${o.permit}”).`, "permit");
 
   if (o.mode === "onsite" || o.mode === "hybrid") {
     const kind = o.mode === "hybrid" ? "Partly at an office" : "On site";

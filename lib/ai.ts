@@ -1,4 +1,5 @@
 // The Gemini SDK is loaded on first use, so pages that only ask "is Gemini connected?" stay light.
+import { OLD_DEFAULTS, ownWords } from "./relevance/seeker";
 import type { GenerateContentConfig, GoogleGenAI } from "@google/genai";
 import { asData, checkNotes, humanize, POST_IS_DATA, postAsks, scrubTraps } from "./post-asks";
 import { z } from "zod";
@@ -689,7 +690,7 @@ function seekerOf(p: Profile): Seeker {
     country: home ? countryName(home) : "",
     remote: p.preferences.remote_ok,
     relocate: p.preferences.relocate_ok,
-    skills: p.analysis?.skills?.length ? p.analysis.skills : p.preferences.skills,
+    skills: p.analysis?.skills?.length ? p.analysis.skills : ownWords(p.preferences.skills, OLD_DEFAULTS.skills), // never the list everybody once began with
     roles: wishRoles(w),
     exclude: w.exclude,
   };

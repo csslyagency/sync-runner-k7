@@ -5,51 +5,14 @@ import { saveSettings } from "./settings";
 import { multiUser } from "./tenant";
 import type { Preferences, Profile, ProfileAnalysis, Settings } from "./types";
 
-export const DEFAULT_PREFERENCES: Preferences = {
-  roles: [
-    "full stack",
-    "full-stack",
-    "fullstack",
-    "frontend",
-    "front-end",
-    "front end",
-    "backend",
-    "back-end",
-    "software engineer",
-    "product engineer",
-    "founding engineer",
-    "ai engineer",
-    "web developer",
-    "developer",
-  ],
-  skills: [
-    "typescript",
-    "javascript",
-    "react",
-    "next.js",
-    "nextjs",
-    "node",
-    "postgres",
-    "supabase",
-    "python",
-    "llm",
-    "ai",
-    "claude",
-    "openai",
-    "stripe",
-    "payments",
-    "e-commerce",
-    "ecommerce",
-    "graphql",
-    "tailwind",
-    "docker",
-  ],
-  locations: ["remote", "worldwide", "anywhere", "global", "india", "bengaluru", "bangalore", "apac", "asia"],
-  remote_ok: true,
-  relocate_ok: true,
-  avoid: ["security clearance", "clearance required", "us citizen", "u.s. citizen", "citizenship required", "ts/sci", "green card"],
-  max_years_required: 4,
-};
+/** The most years somebody goes for, when they never said: no limit. */
+export const NO_YEARS_LIMIT = 40;
+/**
+ * A new account starts with nothing assumed about anyone: no profession, no skills, no country. (Until
+ * 24 Dec 2026 everybody began with one developer's words, OLD_DEFAULTS in lib/relevance/seeker.ts;
+ * accounts from then still have them saved, and they count as "never said".)
+ */
+export const DEFAULT_PREFERENCES: Preferences = { roles: [], skills: [], locations: [], remote_ok: true, relocate_ok: false, avoid: [], max_years_required: NO_YEARS_LIMIT };
 
 const EMPTY: Profile = {
   name: "",

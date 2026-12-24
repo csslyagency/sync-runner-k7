@@ -143,6 +143,8 @@ export interface Suits {
   name: string | null;
   how: "same" | "close" | "related" | "near" | "unclear" | "other";
   why: string;
+  /** what kind of reason that is (lib/relevance/judge.ts, REASONS) */
+  code: "profession" | "corner" | "training" | "unclear";
 }
 
 const looksFor = (aim: Aim): string => (aim.primary ? sayWork({ field: aim.primary, areas: [] }) : "another kind of work");
@@ -150,28 +152,29 @@ const looksFor = (aim: Aim): string => (aim.primary ? sayWork({ field: aim.prima
 /** Is this listing's work theirs? Another profession is "no" whatever else speaks for it. */
 export function suits(post: { title: string; text?: string }, work: Work, aim: Aim): Suits {
   const named = aim.titles.length || aim.projects.length ? roleFor(post.title, post.text ?? "", aim.titles, aim.projects) : null;
-  if (aim.from === "none" || !aim.primary) return { can: "yes", part: named ? 0.8 : 0.5, name: named?.name ?? null, how: "unclear", why: "" };
+  if (aim.from === "none" || !aim.primary) return { can: "yes", part: named ? 0.8 : 0.5, name: named?.name ?? null, how: "unclear", why: "", code: "unclear" };
   const software = aim.fields.includes("software");
   const wants = new Set(aim.areas);
   const quote = work.said ? ` (“${work.said}”)` : "";
 
   // paid to teach an AI: for whoever asked for it; for people who code, theirs to decide on
   if (work.field === "ai_training" && !aim.fields.includes("ai_training")) {
-    if (software && work.areas.length && work.areas.some((x) => wants.has(x))) return { can: "check", part: 0.4, name: null, how: "near", why: "It's paid work on training data for AI, for people who code: nothing is built." };
-    return { can: "no", part: 0, name: null, how: "other", why: `It's AI training or data labelling work${quote}, and you look for ${looksFor(aim)}.` };
+    if (software && work.areas.length && work.areas.some((x) => wants.has(x))) return { can: "check", part: 0.4, name: null, how: "near", why: "It's paid work on training data for AI, for people who code: nothing is built.", code: "training" };
+    return { can: "no", part: 0, name: null, how: "other", why: `It's AI training or data labelling work${quote}, and you look for ${looksFor(aim)}.`, code: "training" };
   }
 
   // nothing says what the work is
   if (work.sure < 0.5) {
-    if (software && work.field === "software") return { can: "check", part: 0.45, name: null, how: "unclear", why: "It doesn't say which roles are open: look at the post." };
-    if (software && work.builds < 3 && !work.thin) return { can: "no", part: 0, name: null, how: "other", why: "Nothing in it says it's software work." };
-    if (named && named.how !== "text") return { can: "yes", part: named.how === "same" ? 0.95 : 0.8, name: named.name, how: named.how, why: "" };
-    return { can: "check", part: 0.35, name: named?.name ?? null, how: "unclear", why: "It isn't clear what kind of work it is." };
+    if (software && work.field === "software") return { can: "check", part: 0.45, name: null, how: "unclear", why: "It doesn't say which roles are open: look at the post.", code: "unclear" };
+    if (software && work.builds < 3 && !work.thin) return { can: "no", part: 0, name: null, how: "other", why: "Nothing in it says it's software work.", code: "profession" };
+    if (named && named.how !== "text") return { can: "yes", part: named.how === "same" ? 0.95 : 0.8, name: named.name, how: named.how, why: "", code: "unclear" };
+    return { can: "check", part: 0.35, name: named?.name ?? null, how: "unclear", why: "It isn't clear what kind of work it is.", code: "unclear" };
   }
 
-  let best: Suits = { can: "no", part: 0, name: null, how: "other", why: `It's ${sayWork(work)}${quote}, and you look for ${looksFor(aim)}.` };
+  let best: Suits = { can: "no", part: 0, name: null, how: "other", why: `It's ${sayWork(work)}${quote}, and you look for ${looksFor(aim)}.`, code: "profession" };
   let nearer = false; // another corner of their own field says more than another field does
-  const better = (s: Suits) => {
+  const better = (x: Omit<Suits, "code"> & { code?: Suits["code"] }) => {
+    const s: Suits = { code: "corner", ...x };
     const rank = { no: 0, check: 1, yes: 2 };
     if (rank[s.can] > rank[best.can] || (rank[s.can] === rank[best.can] && (s.part > best.part || (s.can === "no" && !nearer)))) best = s;
     if (s.can === "no") nearer = true;
@@ -199,7 +202,7 @@ export function suits(post: { title: string; text?: string }, work: Work, aim: A
     else better({ can: "yes", part: 0.5, name: null, how: "related", why: "" });
   }
   // told from the text alone, or from a category: worth a look before anything is written
-  if (best.can === "yes" && work.sure < 0.65 && best.how !== "same") return { ...best, can: "check", part: Math.min(best.part, 0.55), why: "It isn't clear from the title what kind of work it is." };
+  if (best.can === "yes" && work.sure < 0.65 && best.how !== "same") return { ...best, can: "check", part: Math.min(best.part, 0.55), why: "It isn't clear from the title what kind of work it is.", code: "unclear" };
   return best;
 }
 

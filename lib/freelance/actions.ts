@@ -14,7 +14,8 @@ import { touchWork } from "./work-next";
 import { liveSend } from "./sends";
 import { FILE_MAX_MB } from "./file-limit";
 import { copyResume, FILE_MAX, removeWorkFile, saveWorkFile } from "./work-file";
-import { addListing, collectedKinds, getOpportunity, rescoreOpportunities, setCollectedKinds, setOpportunityKind, setOpportunityStatus, takeFound, type OpportunityStatus } from "./store";
+import { prefsFromForm } from "../relevance/prefs";
+import { addListing, collectedKinds, getOpportunity, getWorkPrefs, rescoreOpportunities, saveWorkPrefs, setCollectedKinds, setOpportunityKind, setOpportunityStatus, sortedWork, takeFound, type OpportunityStatus } from "./store";
 import { httpUrl, plainText } from "./fetch";
 import { getWorkSearch, saveWorkSearch, searchFromForm } from "./search";
 import { JSearchError, jsearchUsage, readJSearch, saveJSearchSettings } from "./jsearch";
@@ -48,10 +49,14 @@ export async function saveBusinessProfileAction(_prev: string | null, form: Form
 export async function saveWorkSearchAction(_prev: string | null, form: FormData): Promise<string> {
   const r = searchFromForm(form, getWorkSearch());
   if ("error" in r) return r.error;
+  const more = prefsFromForm(form, getWorkPrefs());
+  if ("error" in more) return more.error;
   saveWorkSearch(r.search);
+  saveWorkPrefs(more.prefs);
   const n = rescoreOpportunities();
+  const s = sortedWork();
   refresh();
-  return ["Saved.", n ? `The ${n.toLocaleString("en")} ${n === 1 ? "listing" : "listings"} here ${n === 1 ? "was" : "were"} compared again.` : "", ...r.notes].filter(Boolean).join(" ");
+  return ["Saved.", n ? `The ${n.toLocaleString("en")} ${n === 1 ? "listing" : "listings"} here ${n === 1 ? "was" : "were"} compared again: ${s.fit.toLocaleString("en")} for you, ${s.review.toLocaleString("en")} to check first, ${s.out.toLocaleString("en")} not.` : "", ...r.notes, ...more.notes].filter(Boolean).join(" ");
 }
 
 /** A listing you found yourself: only what you pasted is kept, and its link is never opened. */

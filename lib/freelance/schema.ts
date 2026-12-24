@@ -44,6 +44,7 @@ const ADDED: Record<string, Record<string, string>> = {
     // 24 Dec (one decision for every workspace, lib/relevance): what the score is made of, and every
     // country a source lists it as open to
     fit_parts: "TEXT",
+    why_code: "TEXT",
     places: "TEXT",
   },
   clients: { work: "TEXT", work_at: "TEXT" },

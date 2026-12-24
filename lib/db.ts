@@ -318,8 +318,8 @@ function migrate(conn: Conn) {
     FROM job_ai a WHERE a.kind = 'sent' AND json_valid(a.content) AND NOT EXISTS (SELECT 1 FROM apply_attempts t WHERE t.job_id = a.job_id)`);
   // what each listing says of itself (its profession, who may take it), read once for everybody, and what
   // came of comparing it with you: fits, to check, or left out, why, and the parts of its fit (lib/relevance)
-  addColumns(conn, "jobs", { reading: "TEXT", reading_v: "INTEGER", verdict: "TEXT", verdict_why: "TEXT", fit_parts: "TEXT" }, cols("jobs"));
-  conn.exec("CREATE INDEX IF NOT EXISTS idx_jobs_verdict ON jobs(closed_at, verdict, rule_score, posted_at, created_at, company_id, title)");
+  addColumns(conn, "jobs", { reading: "TEXT", reading_v: "INTEGER", verdict: "TEXT", verdict_why: "TEXT", verdict_code: "TEXT", fit_parts: "TEXT" }, cols("jobs"));
+  conn.exec("CREATE INDEX IF NOT EXISTS idx_jobs_verdict ON jobs(closed_at, verdict, verdict_code, rule_score, posted_at, created_at, company_id, title)");
   // a running job stamps this every minute, so one whose server died is noticed in minutes (lib/runner.ts)
   if (!cols("runs").has("beat_at")) conn.exec("ALTER TABLE runs ADD COLUMN beat_at TEXT");
   conn.exec(`INSERT INTO settings ("key", value) VALUES ('schema_version', '${SCHEMA_VERSION}') ON CONFLICT("key") DO UPDATE SET value = excluded.value`);

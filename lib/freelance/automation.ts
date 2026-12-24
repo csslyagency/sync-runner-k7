@@ -10,14 +10,15 @@ import { asksBeyond, haveFrom } from "./asks";
 import { AUTO_MODES, isAutoMode } from "./auto-modes";
 import { channelFor } from "./channel";
 import { boxOf, chosenBy, mailboxChoice, readyBox, type Box } from "./mailbox";
-import { approve, fileFor, inTheWay, lookInSent, OFFICE_HOURS, planTime, sendDue, takeBack, type Hours } from "./outbox";
+import { approve, fileFor, inTheWay, lookInSent, notForYou, OFFICE_HOURS, planTime, sendDue, takeBack, type Hours } from "./outbox";
 import { getBusinessProfile } from "./profile";
 import { ProposalError } from "./proposal-error";
 import { getProposal, holdProposal, writeProposal, writingGaps, type Proposal } from "./proposals";
 import { readDue } from "./replies";
 import { freelanceDb } from "./schema";
 import { insertSend, type Send } from "./sends";
-import { getOpportunity, type Opportunity } from "./store";
+import { getWorkSearch } from "./search";
+import { byPresentRules, getOpportunity, type Opportunity } from "./store";
 import { leftNote } from "../text-checks";
 import { noteWorkDay, today } from "./work-days";
 import { workFile } from "./work-file";
@@ -174,10 +175,13 @@ function goingOn(t: number, trial: boolean): number {
 
 /** Listings good enough to write to: yours to take, fresh, and nothing written for them yet. Best first, then newest. */
 export function candidates(a: Automation, limit = 60, at = Date.now()): Opportunity[] {
+  byPresentRules(at);
+  // until you've said where you work from, only a listing open to people anywhere is known to be open to you
+  const placed = getWorkSearch().places.length > 0;
   const rows = freelanceDb()
     .prepare(
       `SELECT o.id FROM opportunities o
-        WHERE o.status IN ('new', 'saved') AND o.closed_at IS NULL AND o.can = 'yes' AND o.sure IN ('high', 'medium') AND o.score >= ?
+        WHERE o.status IN ('new', 'saved') AND o.closed_at IS NULL AND o.can = 'yes' ${placed ? "" : "AND o.facts->>'$.anywhere' = 1 "}AND o.sure IN ('high', 'medium') AND o.score >= ?
           AND o.posted_at >= ? AND o.posted_at <= ? AND (o.expires_at IS NULL OR o.expires_at > ?)
           AND NOT EXISTS (SELECT 1 FROM proposals p WHERE p.opportunity_id = o.id)
         ORDER BY o.score / 10 DESC, o.posted_at DESC, o.id LIMIT ?`,
@@ -256,7 +260,9 @@ async function turn(log: RunLogger, until: number, gapMs?: () => number): Promis
 
   const box = a.mode === "auto" ? allowedBox(a) : null;
   const own = typeof box === "object" && box ? null : a.mode === "auto" ? (box as string) : "Sending by itself was switched off before this went.";
-  const d = await sendDue({ log, until, gapMs, hours: (s: Send) => (s.auto ? hoursOf(a) : OFFICE_HOURS), may: (s: Send) => (s.auto ? own : null), halted });
+  // one it planned by itself goes only while its listing is still for you: preferences and posts change
+  const still = (s: Send) => (s.opportunityId && getOpportunity(s.opportunityId)?.can !== "yes" ? notForYou(s.opportunityId) : null);
+  const d = await sendDue({ log, until, gapMs, hours: (s: Send) => (s.auto ? hoursOf(a) : OFFICE_HOURS), may: (s: Send) => (s.auto ? (own ?? still(s)) : null), halted });
   Object.assign(r, { sent: d.sent, back: d.back, unsure: d.unsure });
 
   let idle = true;

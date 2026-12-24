@@ -5,14 +5,18 @@ import { WorkspacePage } from "@/components/WorkspacePage";
 import { asRole } from "@/lib/freelance/jsearch";
 import { getBusinessProfile } from "@/lib/freelance/profile";
 import { getWorkSearch, presetGroups, projectsOf, rolesOf, searchIsSet } from "@/lib/freelance/search";
+import { SortedOut } from "@/components/SortedOut";
+import { seekerOf } from "@/lib/freelance/match";
+import { getWorkPrefs, sortedWork, whoIsLooking } from "@/lib/freelance/store";
 import { placesSaid } from "@/lib/places";
+import { preferenceChoices } from "@/lib/relevance/choices";
 import { allLinks, phrasesFor } from "@/lib/search-links";
 import { requireFreelance } from "@/lib/session";
 import { baseOf } from "@/lib/workspace-types";
 
-export const metadata = { title: "What you look for" };
+export const metadata = { title: "Opportunity preferences" };
 
-/** What this workspace looks for, and the same searches on sites ColdDoor may not read, to open yourself. */
+/** What decides which listings are for this workspace, and the same searches on sites ColdDoor may not read, to open yourself. */
 export default async function SearchesPage() {
   const w = (await requireFreelance()).workspace;
   const at = baseOf(w.mode);
@@ -20,6 +24,7 @@ export default async function SearchesPage() {
   const saved = getWorkSearch();
   // a contractor's profile already says where they may work: a start for the form, saved only when you press Save
   const s = searchIsSet(saved) || w.mode !== "contractor" ? saved : { ...saved, allowed: profile.countries };
+  const prefs = getWorkPrefs();
   const roles = rolesOf(s);
   const projects = projectsOf(s);
   const fromProfile = !roles.length && !projects.length;
@@ -27,9 +32,12 @@ export default async function SearchesPage() {
   const phrases = phrasesFor(w.mode);
   const links = allLinks(named, projects, { mode: w.mode, phrases, place: s.places[0] ?? "", remoteOnly: s.remoteOnly });
   return (
-    <WorkspacePage w={w} title="What you look for" subtitle="Everything here is optional. It decides what comes first, what's marked as not open to you, and the searches below.">
+    <WorkspacePage w={w} title="Opportunity preferences" subtitle="What decides which listings are for this workspace: in the lists, and in everything ColdDoor writes by itself. Everything is optional, and your other workspaces have their own.">
+      <SortedOut s={sortedWork()} fit={`${at}/high-fit`} review={`${at}/high-fit#check`} out={`${at}/opportunities?can=no`} what="listing here" />
       <WorkSearchForm
         s={s}
+        p={prefs}
+        more={preferenceChoices(seekerOf(whoIsLooking()), prefs, w.mode)}
         groups={presetGroups(w.mode)}
         zones={Intl.supportedValuesOf("timeZone")}
         currency={profile.currency}

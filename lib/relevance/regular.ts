@@ -7,7 +7,7 @@ import { getProfile } from "../profile";
 import { putSetting, setting } from "../settings";
 import { currentTenant, multiUser } from "../tenant";
 import type { JobRow } from "../types";
-import { judge, type Judged } from "./judge";
+import { judge, type Judged, type Said } from "./judge";
 import { prefsOf, type OpportunityPrefs } from "./prefs";
 import { packReading, READING, readPost, unpackReading, type Reading } from "./read";
 import { regularSeeker, type Seeker } from "./seeker";
@@ -38,9 +38,9 @@ export const readJob = (j: Post): Reading => readPost({ title: j.title ?? "", te
 /**
  * Reads every listing that hasn't been, or that changed since (each once: in the shared catalogue for
  * everybody, or here for the few that didn't come from it). A thousand at a time, so their texts never
- * fill the memory together.
+ * fill the memory together. `max`: the website leaves a long queue to the next refresh.
  */
-export function readJobs(): number {
+export function readJobs(max = Infinity): number {
   const conn = db();
   const next = conn.prepare(
     `SELECT j.id, j.title, j.location, j.remote, j.text, j.experience, c.name AS company_name FROM jobs j JOIN companies c ON c.id = j.company_id
@@ -50,7 +50,7 @@ export function readJobs(): number {
   let done = 0;
   for (let after = 0; ; ) {
     const rows = next.all(after, READING) as (Post & { id: number })[];
-    if (!rows.length) return done;
+    if (!rows.length || done >= max) return done;
     conn.transaction(() => {
       for (const r of rows) put.run(packReading(readJob(r)), READING, r.id);
     })();
@@ -97,21 +97,21 @@ export type JobLike = Pick<JobRow, "title" | "location" | "source" | "salary" | 
 
 /** Is this job for this person, and how well does it suit them? */
 export function judgeJob(job: JobLike, reading: Reading, me: Seeker, c: JobContext = {}, at = Date.now()): Judged {
-  const no: string[] = [];
-  const check: string[] = [];
+  const no: Said[] = [];
+  const check: Said[] = [];
   let pay: { part: number; say: string } = { part: 0.5, say: job.salary ? `pays ${job.salary}`.slice(0, 80) : "names no pay" };
   if (me.pay && job.salary) {
     const { countries } = placesIn(job.location ?? "");
     const p = payIn(`Salary: ${job.salary}`, countries.length === 1 ? (DOLLARS[countries[0]] ?? "USD") : "USD");
     const top = p ? hourly(p.max ?? p.min, p.per) : null;
     if (top !== null && p!.currency === me.pay.currency) {
-      if (top < me.pay.hour * 0.995) (pay = { part: 0, say: `pays less than ${me.pay.said}` }), no.push(`It pays less than ${me.pay.said}, the least you'd take.`);
+      if (top < me.pay.hour * 0.995) (pay = { part: 0, say: `pays less than ${me.pay.said}` }), no.push({ code: "pay", text: `It pays less than ${me.pay.said}, the least you'd take.` });
       else pay = { part: 1, say: `pays ${me.pay.said} or more` };
     }
   }
   // staffing firms and talent marketplaces flood the remote boards with near-identical roles
-  if (c.companyName && STAFFING_NAME.test(c.companyName)) check.push("It looks like a staffing or recruiting firm.");
-  else if (BOARD.has(job.source) && (c.boardRoles ?? 0) >= 8) check.push(`${c.boardRoles} of its roles are on job boards at once, as staffing firms do.`);
+  if (c.companyName && STAFFING_NAME.test(c.companyName)) check.push({ code: "middleman", text: "It looks like a staffing or recruiting firm." });
+  else if (BOARD.has(job.source) && (c.boardRoles ?? 0) >= 8) check.push({ code: "middleman", text: `${c.boardRoles} of its roles are on job boards at once, as staffing firms do.` });
   const written = parseJson<string[]>(job.contact_emails, []).length > 0;
   const channel = written || c.reachable ? "direct" : (COMPANY_BOARDS as readonly string[]).includes(job.source) ? "form" : job.apply_url || job.url ? "link" : "none";
   return judge(

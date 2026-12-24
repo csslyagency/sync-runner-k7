@@ -166,6 +166,7 @@ export interface JobRow {
   reading_v?: number | null; // by which version of the rules it was read; null: not yet, or it changed since
   verdict?: "fit" | "review" | "out" | null; // is it for you (lib/relevance/judge.ts); null: not compared yet
   verdict_why?: string | null; // why it's out, or what to check
+  verdict_code?: string | null; // what kind of reason that is (lib/relevance/judge.ts, REASONS)
   fit_parts?: string | null; // the parts of its fit
   created_at: string; // first time we saw it
   board: string | null;

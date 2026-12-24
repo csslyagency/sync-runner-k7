@@ -21,6 +21,33 @@ import { PART_IDS, total, type Part, type PartScore } from "./weights";
 
 export type Verdict = "fit" | "review" | "out";
 
+/** Every reason there is for leaving a listing out or checking it first, for counts and filters. */
+export const REASONS = {
+  left_out: "Has something you leave out",
+  profession: "Another profession",
+  corner: "Another corner of your field",
+  training: "AI-training work",
+  unclear: "Can't tell what work it is",
+  place: "Not open to where you are",
+  permit: "Asks for a right to work or a clearance",
+  unsaid: "Doesn't say who may apply",
+  kind: "Another kind of employment",
+  mode: "Not where you'd work",
+  hours: "Working hours too far from yours",
+  pay: "Pay",
+  terms: "Terms",
+  level: "Years or level",
+  skills: "None of the skills you require",
+  middleman: "Recruiter or staffing firm",
+  least: "Under your lowest fit",
+} as const;
+export type Reason = keyof typeof REASONS;
+export const isReason = (x: unknown): x is Reason => typeof x === "string" && Object.hasOwn(REASONS, x);
+export interface Said {
+  code: Reason;
+  text: string;
+}
+
 export interface Candidate {
   title: string;
   company: string;
@@ -36,14 +63,15 @@ export interface Candidate {
 }
 /** What only one kind of workspace knows: its limits on pay, hours and terms. */
 export interface Extra {
-  no?: string[];
-  check?: string[];
+  no?: Said[];
+  check?: Said[];
   parts?: Partial<Record<Part, { part: number; say: string }>>;
 }
 export interface Judged {
   verdict: Verdict;
-  /** why it's out, or what to check */
+  /** why it's out, or what to check; `code` is the first one's */
   why: string[];
+  code: Reason | null;
   score: number;
   parts: PartScore[];
   /** which of their titles or projects it answers to */
@@ -54,7 +82,7 @@ export interface Judged {
 }
 
 const FRESH: Record<Exclude<Freshness, "old">, number> = { critical: 1, very_high: 1, high: 1, normal: 0.85, low: 0.7, optional: 0.55, unknown: 0.3 };
-function freshPart(postedAt: string | null, at: number): { part: number; say: string } {
+export function freshPart(postedAt: string | null, at: number): { part: number; say: string } {
   const f = freshness(postedAt, at);
   if (f !== "old") return { part: FRESH[f], say: f === "unknown" ? "nobody says when it was posted" : f === "critical" || f === "very_high" || f === "high" ? "posted in the last few hours" : f === "normal" ? "posted in the last day" : f === "low" ? "posted 1 to 2 days ago" : "posted 2 to 3 days ago" };
   const days = (at - Date.parse(postedAt!)) / 86_400_000;
@@ -122,47 +150,49 @@ export function hasWord(text: string, word: string): boolean {
 
 export function judge(c: Candidate, me: Seeker, extra: Extra = {}, at = Date.now()): Judged {
   const { reading: r } = c;
-  const no: string[] = [];
-  const check: string[] = [];
+  const no: Said[] = [];
+  const check: Said[] = [];
+  const out = (code: Reason, text: string) => void no.push({ code, text });
+  const ask = (code: Reason, text: string) => void check.push({ code, text });
 
   // ---- what they leave out holds in every mode
   const word = leftOut([c.title, c.company, ...(c.tags ?? [])], me.leaveOut);
-  if (word) no.push(`It has “${word}”, which you leave out.`);
+  if (word) out("left_out", `It has “${word}”, which you leave out.`);
   const inside = me.leaveWords.find((w) => hasWord(`${c.title}\n${c.text ?? ""}`, w));
-  if (inside && !word) no.push(`It says “${inside}”, which you leave out.`);
+  if (inside && !word) out("left_out", `It says “${inside}”, which you leave out.`);
   const trade = r.industries.find((x) => me.leaveIndustries.includes(x));
-  if (trade) no.push(`${INDUSTRIES[trade]}: an industry you leave out.`);
+  if (trade) out("left_out", `${INDUSTRIES[trade]}: an industry you leave out.`);
 
   // ---- their profession, then whether they may take it
   const s = suits({ title: c.title, text: c.text ?? "" }, r.work, me.aim);
-  if (s.can === "no") no.push(s.why);
-  else if (s.can === "check") check.push(s.why);
+  if (s.can === "no") out(s.code, s.why);
+  else if (s.can === "check") ask(s.code, s.why);
   const o = openFor(r.open, me.where);
-  if (o.can === "no") no.push(...o.why);
-  else if (o.can === "check" && !(me.unsure && r.open.mode === "remote" && !r.open.permit)) check.push(...o.why);
+  if (o.can === "no") for (const w of o.why) out(o.code, w);
+  else if (o.can === "check" && !(me.unsure && r.open.mode === "remote" && !r.open.permit)) for (const w of o.why) ask(o.code, w);
 
   // ---- how they want to work
-  if (r.kinds.length && r.kinds.every((k) => k === "contract") && me.contractsApart && !me.kinds.has("contract")) no.push("It's contract work: your Contractor workspace is for that.");
-  else if (me.kinds.size && r.kinds.length && !r.kinds.some((k) => me.kinds.has(k))) no.push(`${JOB_TYPES[r.kinds[0]]}, which you don't look for.`);
-  else if (me.mode === null && !me.kinds.size && r.kinds.length && r.kinds.every((k) => k === "contract")) check.push("It's contract work, not a permanent job.");
-  if (me.modes.size && r.open.mode && !me.modes.has(r.open.mode)) no.push(me.mode === null ? `${JOB_MODES[r.open.mode]}, which you don't look for.` : `${r.open.mode === "hybrid" ? "Partly at an office" : "On site"}${r.open.onlySaid ? ` (${r.open.onlySaid})` : ""}, and you look for remote work only.`);
+  if (r.kinds.length && r.kinds.every((k) => k === "contract") && me.contractsApart && !me.kinds.has("contract")) out("kind", "It's contract work: your Contractor workspace is for that.");
+  else if (me.kinds.size && r.kinds.length && !r.kinds.some((k) => me.kinds.has(k))) out("kind", `${JOB_TYPES[r.kinds[0]]}, which you don't look for.`);
+  else if (me.mode === null && !me.kinds.size && r.kinds.length && r.kinds.every((k) => k === "contract")) ask("kind", "It's contract work, not a permanent job.");
+  if (me.modes.size && r.open.mode && !me.modes.has(r.open.mode)) out("mode", me.mode === null ? `${JOB_MODES[r.open.mode]}, which you don't look for.` : `${r.open.mode === "hybrid" ? "Partly at an office" : "On site"}${r.open.onlySaid ? ` (${r.open.onlySaid})` : ""}, and you look for remote work only.`);
   const far = r.open.zone && me.where.offset !== null ? hoursApart(me.where.offset, r.open.zone) : null;
   // "4 hours of overlap": an eight-hour day moved by up to four hours still shares four
   const over = far === null ? null : r.open.zone!.overlap !== null ? Math.max(0, far - (8 - r.open.zone!.overlap)) : far;
-  if (over !== null && me.apart !== null && over > me.apart) no.push(`It works ${r.open.zone!.name}, ${Math.round(far! * 10) / 10} hours from yours.`);
+  if (over !== null && me.apart !== null && over > me.apart) out("hours", `It works ${r.open.zone!.name}, ${Math.round(far! * 10) / 10} hours from yours.`);
 
   // ---- the parts of the fit
   const mine = r.skills.filter((x) => me.skills.has(x));
   const own = c.text ? me.own.filter((x) => hasWord(c.text!, x)) : [];
   const skills = [...mine, ...own];
   const named = (x: string) => r.skills.includes(x) || (c.text ? hasWord(`${c.title}\n${c.text}`, x) : false);
-  if (me.required.length && !me.required.some(named)) check.push(`It names none of the skills you require (${me.required.slice(0, 4).join(", ")}).`);
+  if (me.required.length && !me.required.some(named)) ask("skills", `It names none of the skills you require (${me.required.slice(0, 4).join(", ")}).`);
   const wanted = me.preferred.filter(named);
   const share = !me.skills.size && !me.own.length ? null : !r.skills.length && !own.length ? null : Math.min(1, skills.length / Math.max(2, Math.min(6, r.skills.length + own.length)));
   const work = Math.min(1, s.part * (share === null ? 0.9 : 0.62 + 0.38 * share) + Math.min(0.12, wanted.length * 0.04) + (r.industries.some((x) => me.industries.includes(x)) ? 0.06 : 0));
   const e = experience(r, me);
-  if (e.far && (me.strictYears || r.level === "intern")) check.push(e.far);
-  if (me.mode === null && r.middleman) check.push(`It looks like a recruiter's post (“${r.middleman}”).`);
+  if (e.far && (me.strictYears || r.level === "intern")) ask("level", e.far);
+  if (me.mode === null && r.middleman) ask("middleman", `It looks like a recruiter's post (“${r.middleman}”).`);
   check.push(...(extra.check ?? []));
   no.push(...(extra.no ?? []));
 
@@ -183,6 +213,6 @@ export function judge(c: Candidate, me: Seeker, extra: Extra = {}, at = Date.now
   const parts: PartScore[] = PART_IDS.filter((id) => me.weights[id] > 0).map((id) => ({ id, of: me.weights[id], part: got[id]?.part ?? 0.5, say: got[id]?.say ?? "the listing doesn't say" }));
   // another profession never ranks beside your own, however new it is or well it pays
   const score = s.can === "no" ? Math.min(20, total(parts)) : total(parts);
-  if (!no.length && me.least !== null && score < me.least) no.push(`Its fit (${score}) is under the ${me.least} you set.`);
-  return { verdict: no.length ? "out" : check.length ? "review" : "fit", why: no.length ? no : check, score, parts, suits: s, open: o, skills };
+  if (!no.length && me.least !== null && score < me.least) out("least", `Its fit (${score}) is under the ${me.least} you set.`);
+  return { verdict: no.length ? "out" : check.length ? "review" : "fit", why: (no.length ? no : check).map((x) => x.text), code: (no.length ? no : check)[0]?.code ?? null, score, parts, suits: s, open: o, skills };
 }

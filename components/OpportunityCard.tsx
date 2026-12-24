@@ -7,7 +7,9 @@ import { WORK_CHIP, WORK_LABEL } from "@/lib/freelance/kinds";
 import { sayFacts, sayPay } from "@/lib/freelance/say";
 import { SOURCE_NAME } from "@/lib/freelance/source-names";
 import type { Opportunity } from "@/lib/freelance/store";
+import type { FitView } from "@/lib/relevance/fit-facts";
 import { FillWithColdDoor } from "./FillWithColdDoor";
+import { Badges, FitFacts, Verdict, WhyFit } from "./Fit";
 import { Icon, Spinner } from "./ui";
 import { useHere } from "./workspace-here";
 import { usePress } from "./press";
@@ -34,17 +36,6 @@ function siteName(url: string | null): string | null {
   } catch {
     return null;
   }
-}
-
-/** What stands in the way, or what to check before you write: said in the post, or a limit you set. */
-function Openness({ o }: { o: Opportunity }) {
-  if (!o.canWhy.length || (o.can !== "no" && o.can !== "check")) return null;
-  const no = o.can === "no";
-  return (
-    <p className={`mt-2 text-sm ${no ? "text-red-700" : "text-amber-800"}`}>
-      <span className="font-medium">{no ? "Not open to you:" : "Check first:"}</span> {o.canWhy.join(" ")}
-    </p>
-  );
 }
 
 const TONE: Record<string, string> = {
@@ -79,8 +70,8 @@ function KindChip({ o }: { o: Opportunity }) {
   );
 }
 
-/** One listing: the source's own link (each source asks for it), what kind of work, why it fits. `description` is only its beginning (lib/freelance/say.ts, opening). */
-export function OpportunityCard({ o }: { o: Opportunity }) {
+/** One listing: the source's own link (each source asks for it), what kind of work, whether it's for you and why it fits (`view`, lib/relevance/fit-facts.ts). `description` is only its beginning (lib/freelance/say.ts, opening). */
+export function OpportunityCard({ o, view, detailed = false }: { o: Opportunity; view: FitView; detailed?: boolean }) {
   const here = useHere();
   const [problem, setProblem] = useState<string | null>(null);
   const [pending, press] = usePress(setProblem);
@@ -124,11 +115,14 @@ export function OpportunityCard({ o }: { o: Opportunity }) {
           <p className="mt-0.5 text-sm text-muted">{[o.client, o.location].filter(Boolean).join(" · ")}</p>
           {deal.length > 0 && <p className="mt-1 text-sm font-medium text-ink/90">{deal.join(" · ")}</p>}
           {o.description && <p className="mt-2 line-clamp-3 text-sm text-ink/80">{o.description}</p>}
-          <Openness o={o} />
+          <Badges list={view.badges} />
+          <Verdict verdict={view.verdict} why={view.why} />
           <p className="mt-2 text-xs text-faint">
-            {o.kindSet ? o.belongs.why : o.reason} {o.scoreWhy.length ? `Fit: ${o.scoreWhy.join("; ")}.` : ""}
+            {o.kindSet ? o.belongs.why : o.reason} {o.scoreWhy.length && view.verdict !== "out" ? `Fit: ${o.scoreWhy.join("; ")}.` : ""}
             {o.missing.length > 0 && ` Asks for, and not in your profile: ${o.missing.join(", ")}.`}
           </p>
+          {detailed && <FitFacts facts={view.facts} />}
+          {view.verdict !== "out" && <WhyFit score={o.score} parts={view.parts} badges={view.badges} />}
         </div>
       </div>
       <div className="mt-3 flex flex-wrap items-center gap-2">

@@ -62,6 +62,7 @@ export const OLD_DEFAULTS = {
   locations: ["remote", "worldwide", "anywhere", "global", "india", "bengaluru", "bangalore", "apac", "asia"],
   avoid: ["security clearance", "clearance required", "us citizen", "u.s. citizen", "citizenship required", "ts/sci", "green card"],
 };
+const NO_LIMIT = 40; // lib/profile.ts, NO_YEARS_LIMIT
 const same = (a: string[], b: string[]) => a.length === b.length && a.every((x, i) => x.toLowerCase() === b[i]);
 /** Their own words, or none when they're only what was filled in. */
 export const ownWords = (words: string[] | undefined, usual: string[]): string[] => (!words || same(words, usual) ? [] : words);
@@ -132,7 +133,9 @@ export function regularSeeker({ profile, prefs, contractsApart = false, at = new
   const titles = [...new Set([...wishRoles(wishes), ...(wishRoles(wishes).length ? [] : ownWords(p.roles, OLD_DEFAULTS.roles))])];
   const mine = [...ownWords(p.skills, OLD_DEFAULTS.skills), ...(profile.analysis?.skills ?? [])];
   const aim = aimOf({ mode: prefs.mode, field: prefs.field, also: prefs.also, titles, related: prefs.related, held: [profile.headline.split(/\s[|·•–—-]\s|\bat\b|@/)[0], ...(profile.analysis?.target_roles ?? [])].filter(Boolean), skills: mine });
-  const maxYears = prefs.maxYears ?? p.max_years_required ?? null;
+  const known = profile.analysis?.years_experience ?? null;
+  // what they said, else a little over what their résumé shows, else no limit
+  const maxYears = prefs.maxYears ?? (p.max_years_required < NO_LIMIT ? p.max_years_required : known !== null ? Math.ceil(known) + 2 : null);
   const hour = hourly(wishes.least, wishes.leastPer);
   return {
     mode: null,
@@ -147,9 +150,9 @@ export function regularSeeker({ profile, prefs, contractsApart = false, at = new
     industries: prefs.industries,
     minYears: prefs.minYears,
     maxYears,
-    strictYears: true,
+    strictYears: maxYears !== null,
     levels: prefs.levels,
-    top: topLevel(maxYears, titles, prefs.levels),
+    top: maxYears === null && !prefs.levels.length ? 5 : topLevel(maxYears, titles, prefs.levels),
     countries: myCountries(prefs.countries).countries,
     hq: prefs.hq,
     kinds: new Set(wishes.types),

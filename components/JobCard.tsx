@@ -2,6 +2,8 @@ import Link from "@/components/Link";
 import type { JobListRow } from "@/lib/jobs";
 import { whyAndSkills, workMode } from "@/lib/jobs";
 import { daysAgo, truncate } from "@/lib/text";
+import type { FitView } from "@/lib/relevance/fit-facts";
+import { Badges, FitFacts, Verdict, WhyFit } from "./Fit";
 import { JobActions } from "./JobActions";
 import { SourceCredit } from "./SourceCredit";
 import { Avatar, Icon } from "./ui";
@@ -21,7 +23,7 @@ function ago(iso: string | null): string {
 }
 
 export function MatchPill({ score }: { score: number | null }) {
-  if ((score ?? 0) < 0) return <span className="chip shrink-0">You leave this out</span>;
+  if ((score ?? 0) < 0) return <span className="chip shrink-0">Not for you</span>;
   const s = Math.max(0, Math.min(100, score ?? 0));
   const best = s >= 80;
   const cls = s >= 80 ? "bg-emerald-50 text-emerald-700 border-emerald-200" : s >= 60 ? "bg-amber-50 text-amber-700 border-amber-200" : "bg-stone-100 text-stone-600 border-stone-200";
@@ -32,7 +34,8 @@ export function MatchPill({ score }: { score: number | null }) {
   );
 }
 
-export function JobCard({ j }: { j: JobListRow }) {
+/** `view`: how it was judged (lib/relevance/fit-facts.ts); `detailed`: with the facts side by side, as the High-fit page shows it. */
+export function JobCard({ j, view, detailed = false }: { j: JobListRow; view?: FitView; detailed?: boolean }) {
   const { why, watch, skills } = whyAndSkills(j.rule_reasons);
   const apply = j.apply_url || j.url;
   return (
@@ -74,7 +77,9 @@ export function JobCard({ j }: { j: JobListRow }) {
         <SourceCredit source={j.source} />
       </div>
 
-      {(why.length > 0 || watch.length > 0) && (
+      {view && <Badges list={view.badges} />}
+      {view && <Verdict verdict={view.verdict} why={view.why} />}
+      {view?.verdict !== "out" && (why.length > 0 || watch.length > 0) && (
         <p className="mt-2.5 text-sm leading-relaxed text-ink/85">
           {why.slice(0, 3).join(" · ")}
           {watch.length > 0 && <span className="text-muted"> · Watch out: {watch.slice(0, 2).join(" · ")}</span>}
@@ -90,6 +95,9 @@ export function JobCard({ j }: { j: JobListRow }) {
           ))}
         </div>
       )}
+
+      {view && detailed && <FitFacts facts={view.facts} />}
+      {view && view.verdict !== "out" && <WhyFit score={j.rule_score} parts={view.parts} badges={view.badges} />}
 
       <div className="mt-4 space-y-2 sm:flex sm:flex-wrap sm:items-center sm:gap-2 sm:space-y-0">
         <div className="grid grid-cols-2 gap-2 sm:contents">
