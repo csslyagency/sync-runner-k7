@@ -126,9 +126,11 @@ function newRoles(picked: Map<string, string>, listed: Map<string, string>, name
  */
 export function gatherNews(home: Country[]): number {
   const conn = db();
+  // most watch nothing yet, and every question is a trip to a database far away: one settles it
+  const some = conn.prepare("SELECT EXISTS (SELECT 1 FROM watched_companies) OR EXISTS (SELECT 1 FROM watch_lists) AS some").get() as { some: number };
+  if (!Number(some.some)) return 0;
   const picked = watchedCompanies();
   const lists = watchLists();
-  if (!picked.length && !lists.length) return 0;
   const items: Item[] = [];
   const names = new Map(picked.map((c) => [c.key, c.name]));
   const listed = new Map<string, string>();

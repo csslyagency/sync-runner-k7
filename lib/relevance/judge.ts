@@ -180,7 +180,14 @@ export function judge(c: Candidate, me: Seeker, extra: Extra = {}, at = Date.now
   else if (o.can === "check" && !(me.unsure && r.open.mode === "remote" && !r.open.permit && !r.open.town)) for (const w of o.why) ask(o.code, w);
 
   // ---- how they want to work
-  if (r.kinds.length && r.kinds.every((k) => k === "contract") && me.contractsApart && !me.kinds.has("contract")) out("kind", "It's contract work: your Contractor workspace is for that.");
+  // "Full-time. Outside the US you'd join as an independent contractor": employment for its own country only
+  const t = r.open.tags;
+  const hired = me.mode === null && t.includes("contractor") && !t.includes("employee") && !t.includes("eor") && (r.open.anywhere || !r.open.only.some((x) => me.where.home.includes(x)));
+  if (hired && !me.kinds.has("contract") && !r.kinds.every((k) => k === "contract")) {
+    const say = `People abroad join as contractors (“${r.open.said.contractor}”), not as employees`;
+    if (me.contractsApart) out("kind", `${say}: your Contractor workspace is for that.`);
+    else ask("kind", `${say}.`);
+  } else if (r.kinds.length && r.kinds.every((k) => k === "contract") && me.contractsApart && !me.kinds.has("contract")) out("kind", "It's contract work: your Contractor workspace is for that.");
   else if (me.kinds.size && r.kinds.length && !r.kinds.some((k) => me.kinds.has(k))) out("kind", `${JOB_TYPES[r.kinds[0]]}, which you don't look for.`);
   else if (me.mode === null && !me.kinds.size && r.kinds.length && r.kinds.every((k) => k === "contract")) ask("kind", "It's contract work, not a permanent job.");
   if (me.modes.size && r.open.mode && !me.modes.has(r.open.mode)) out("mode", me.mode === null ? `${JOB_MODES[r.open.mode]}, which you don't look for.` : `${r.open.mode === "hybrid" ? "Partly at an office" : "On site"}${r.open.onlySaid ? ` (${r.open.onlySaid})` : ""}, and you look for remote work only.`);

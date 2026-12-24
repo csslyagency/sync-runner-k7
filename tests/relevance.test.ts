@@ -119,6 +119,16 @@ test("AI-training gigs for people who code aren't jobs building software: left o
   assert.equal(see(gig, { ...ENGINEER, prefs: { also: ["ai_training"] } }).why.some((w) => /training/.test(w)), false, "unless you said you want them");
 });
 
+test("a permanent job that takes people abroad as contractors only isn't employment for them", () => {
+  const abroad = { title: "Software Engineer", location: "Remote, worldwide", text: `Full-time role. Work from anywhere in the world. Outside the US you'd join as an independent contractor on an independent contractor agreement.${BUILDS}` };
+  const d = see(abroad);
+  assert.deepEqual([d.verdict, d.code], ["review", "kind"]);
+  assert.match(d.why[0], /People abroad join as contractors \(“[^”]*contractor[^”]*”\), not as employees/);
+  // employed abroad too, or at an office at home: nothing to ask
+  assert.equal(see({ ...abroad, text: `Work from anywhere in the world. We employ people in 30 countries through an employer of record, a few international contractors too. Full-time employment.${BUILDS}` }).why.some((w) => /join as contractors/.test(w)), false);
+  assert.equal(see({ title: "Software Engineer", location: "Bengaluru, India", text: `Permanent role in our office. We also work with international contractors.${BUILDS}` }).verdict, "fit");
+});
+
 // kinds of titles the fresh sample of 24 December showed to be misread
 test("a role's own name decides its corner, not what it works on, who teaches it or whose it is", () => {
   const corner = (title: string, text = "") => { const w = workOf({ title, text }); return w.field === "software" ? w.areas.join("+") : w.field; };

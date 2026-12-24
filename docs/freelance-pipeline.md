@@ -74,6 +74,15 @@ new version's times were measured with the delay in place, on its final code (23
 | All sources again, nothing new | 3,618 | 15.1 min | 72 | 20 s |
 | Nothing due (the usual 20-minute run) | – | – | 28 | 8 s |
 
+Since the shared matching rules (measured again on 24 December, the same way), each workspace is also asked
+what it looks for and what it watches, and its listings' fit follows their age:
+
+| Run, five workspaces | 23 December | With the shared rules |
+|---|---|---|
+| All ten sources, everything new | 214 requests, 58 s, 691 listings each | 319 requests, 91 s, 236 listings each: the rest is nobody's work |
+| All sources again, nothing new | 72 requests, 20 s | 103 requests, 31 s |
+| Nothing due (the usual 20-minute run) | 28 requests, 8 s | 28 requests, 8 s |
+
 - Rows written when nothing is new: 1,767 before, 29 now. The free plan allows 10 million a month;
   hourly runs of the old version were heading for about 1.3 million.
 - Three times the workspaces (15) takes 554 requests to fill and 142 when nothing is new, about
