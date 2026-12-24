@@ -57,8 +57,7 @@ that either, nothing is left out for its profession. Three ways to match:
 
 What you leave out, and places closed to you, stay out in all three. So does paid work on training data for
 AI, which builds nothing, unless you tick it; for people who code, a wider way puts it under *Check first*.
-Any profession works the same way:
-nothing in the code assumes a developer, or India.
+Any profession works the same way: nothing in the code assumes a developer, or India.
 
 ## Who may take it
 
@@ -70,6 +69,8 @@ abroad are taken, and keeps the listing's own words for each. The labels on a ca
 - "US only", "must be based in…", "authorized to work in the US", "U.S. citizens" rule somebody out who
   isn't there, unless the country is among those where they may work.
 - An office abroad needs visa help, or your wish to see such jobs all the same.
+- "Outside the US you'd join as an independent contractor" isn't employment for you: with a Contractor
+  workspace it belongs there, else it's one to check.
 - A board's own "Anywhere", or the country it files a role under, counts until the post says otherwise:
   "Headquarters: Remote, Poland", "on-site 2 days a week in Madrid", "a remote role, we hire globally".
 - A listing that contradicts itself is one to ask about: filed under Pune while the text puts the role in
@@ -123,8 +124,8 @@ it goes by instead ("Read as: India, from your profile").
 The same answer, at the server, before anything is done: every list and page, counts, High-fit, the
 apply list, today's emails and their approval, emails planned before the rules changed (held once and
 checked again), proposals and their automation, job alerts on Telegram, LinkedIn's alert emails, the
-browser extension (it isn't given a listing that isn't for you), and companies you watch. A listing that
-hasn't been compared yet counts as not for you until it is.
+browser extension's list and what it submits by itself, and companies you watch. Nothing is done by
+itself with a listing that hasn't been compared yet. A page you open yourself is yours to fill in.
 
 ## Your AI for unclear listings
 
