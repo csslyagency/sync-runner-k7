@@ -270,7 +270,7 @@ real one.
 | The extension's daily list, Regular Jobs | **Not finished.** Its first 6 checks passed, then the run was stopped |
 | Old databases, released version → this one → back → forward | The full suite ran before the last corrections. It found one page that sorted a workspace's listings while somebody waited; that's corrected, and **the suite hasn't run since**. Tried apart: five workspaces made by the released version were opened by this one; and on 17,000 jobs the released version worked on what this one had made, changed some listings, and this one then read those again and answered anew |
 | Types, production build, `npm audit` | No type errors, the build is clean, 0 known vulnerabilities |
-| Names, addresses, keys in what would become public | SCAN-HERE |
+| Names, addresses, keys in what would become public | None in the 24,000 added lines |
 
 The three unfinished runs belong before a release.
 
