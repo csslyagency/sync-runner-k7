@@ -18,7 +18,7 @@ export function inWords(me: Seeker, p: OpportunityPrefs): PreferenceChoices["rea
   const from = aim.from === "chosen" ? "" : aim.from === "titles" ? ", from what you look for" : ", from your profile";
   const home = where.home.slice(0, 3).map(countryName).join(", ");
   return {
-    field: aim.from === "none" ? "Nothing says what you do yet, so no listing is left out for its profession. Pick a field, or some titles above." : `Read as: ${fields.join(", ")}${from}.`,
+    field: aim.from === "usual" ? "You haven't said what you do, so ColdDoor looks for software work only. Pick another field, or some titles above, to change that." : `Read as: ${fields.join(", ")}${from}.`,
     home: home ? (p.home ? `Read as: ${home}.` : `Read as: ${home}, from your profile.`) : "Not known yet, so ColdDoor can't tell which listings are open to you.",
     zone: where.offset === null ? "Pick one from the list, like Asia/Kolkata. Your country has several, or isn't known." : p.zone ? `${utc(where.offset)} now.` : `Read as: ${utc(where.offset)}, from your country.`,
     years: "",

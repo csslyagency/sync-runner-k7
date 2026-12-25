@@ -4,7 +4,7 @@ import type { UserRow } from "../lib/accounts";
 import type { Found } from "../lib/freelance/fetch";
 import type { WorkSearch } from "../lib/freelance/search";
 import type { JobInput } from "../lib/ingest/store";
-import { HOUR, iso, listing, madeUpPerson, standInForNext, throwawayAccounts } from "./helpers";
+import { DEV_WORK, HOUR, iso, listing, madeUpPerson, standInForNext, throwawayAccounts } from "./helpers";
 
 /** The shared sources are read once for everybody: for exactly what the people here look for, and nothing about them. */
 
@@ -122,14 +122,16 @@ test("a pass keeps what may be somebody's, asks no source that only has work nob
   assert.equal(accounts.appSetting("freelance_unneeded", ""), "[]");
 });
 
-test("somebody who hasn't said what they look for, or whose database is away, loses nothing", async () => {
+// 25 Dec 2026: until then somebody who hadn't said was sent everybody's work
+test("somebody who hasn't said what they look for is sent software work; one whose database is away loses nothing", async () => {
   const people = await everybody.workSeekers();
   assert.ok(people.length >= 2 && people.every((p) => p !== null));
   const quiet = await space("New one", "freelance", {});
   dueAgain();
   sources({ jobicy: [...FEED, listing({ externalId: "5", title: "Illustrator for a children's book", text: "Watercolour pictures.", location: "Worldwide" })] });
   await passes.freelancePass({ patienceMs: 1 });
-  assert.ok((await pooled()).some((t) => /Illustrator/.test(t)), "they might want it");
+  assert.ok(!(await pooled()).some((t) => /Illustrator/.test(t)), "nobody here chose that work");
+  assert.ok(!kept(quiet).some((t) => /Illustrator|Assessment/.test(t)));
   spaces.archiveWorkspace(owner.id, quiet.id);
   dueAgain();
   sources({});
@@ -186,7 +188,7 @@ test("lists filter by what the listing says: open to your countries, work mode, 
   runAs(person, () => {
     regular.savePrefs({ ...regular.getPrefs(), home: "Germany", relocate: "sponsored" });
     let n = 0;
-    const job = (title: string, o: Partial<JobInput>) => upsertJob({ source: "greenhouse", source_id: String(++n), company_id: upsertCompany({ name: `Co ${n}`, website: `https://co${n}.example.test` } as Parameters<typeof upsertCompany>[0]), title, text: "Write code in TypeScript with a small team.", posted_at: iso(Date.now() - HOUR), url: `https://example.test/${n}`, ...o });
+    const job = (title: string, o: Partial<JobInput>) => upsertJob({ source: "greenhouse", source_id: String(++n), company_id: upsertCompany({ name: `Co ${n}`, website: `https://co${n}.example.test` } as Parameters<typeof upsertCompany>[0]), title, posted_at: iso(Date.now() - HOUR), url: `https://example.test/${n}`, ...o, text: (o.text ?? "With a small team.") + DEV_WORK });
     job("World", { location: "Remote, worldwide", remote: "Remote (worldwide)" });
     job("Berlin office", { location: "Berlin, Germany" });
     job("Germany remote", { location: "Remote, Germany", remote: "Remote (Germany)" });

@@ -1,3 +1,4 @@
+import { comparedNow } from "@/lib/freshness";
 import { FilterForm } from "@/components/FilterForm";
 import Link from "@/components/Link";
 import { StartupsTable, type StartupRow } from "@/components/StartupsTable";
@@ -71,8 +72,8 @@ export default async function Startups({ searchParams }: { searchParams: Promise
       </div>
 
       {rows.length === 0 ? (
-        <EmptyState icon="search" title="No startups match">
-          Try another filter or a shorter search.
+        <EmptyState icon="search" title={comparedNow() ? "No startups match" : "Being sorted again"}>
+          {comparedNow() ? "Try another filter or a shorter search." : "ColdDoor is sorting your jobs again by its present rules. They're back with the next update, within the hour."}
         </EmptyState>
       ) : (
         <StartupsTable rows={rows} />

@@ -266,7 +266,7 @@ real one.
 
 | | Result |
 |---|---|
-| Unit and integration tests in the repository | 651 of 651 |
+| Unit and integration tests in the repository | 657 of 657 |
 | Server-side suites (private, not in the public repository) | 26 suites, 633 checks, all pass |
 | A real browser: every page of all three products, laptop, phone, dark, keyboard, contrast | 19 suites, 590 checks, all pass. After the last two small corrections the six suites they touch ran again on the final build |
 | The extension fills forms on made-up career pages | 101 of 101 |
@@ -317,13 +317,28 @@ more. All four are corrected, each with a test that fails on the code before it:
 2. **Every run read the same 5,490 closed jobs again**, because what was read in them wasn't kept. It is now.
    The company directory goes by a closed job for two months, so they are read once.
 3. **Himalayas had no client work for anybody** while no workspace had said what it looks for: it was searched
-   by titles only. The newest of every kind is asked for as well now, as before the release, until everybody
-   has said; most of the searches still go to the titles of those who have.
+   by titles only, and there were none. (First it was asked for the newest of every kind again; since
+   [the default is software work](matching.md#the-profession) it's searched for that.)
 4. **An account that couldn't be reached when a job closed never heard of it**, so the job stayed open there.
    This one is older than the release.
 
 The tests had missed the first two because none of their jobs had closed before the release, and the stand-in
 for Turso let a transaction take as long as it liked. Both are part of the rehearsal now.
+
+### Software work by default (25 December, second brief)
+
+CAM experts, tutors and insurance sales still showed. The cause was a rule of this release, not a source: for
+whoever hadn't said what they do, `suits()` let every profession through (`aim.ts`), the sources were kept
+whole for them (`asking.ts`), and none of the client-work workspaces had said. What couldn't be told was shown under
+*Check first*. And a listing an older version had let through stayed on show until the next run.
+
+Now it's software work in all three workspaces until somebody picks something else; what can't be told is held
+back; and nothing sorted by older rules is shown, counted or acted on until it has been sorted again
+([matching.md](matching.md#the-profession)). Of 1,366 real client listings an empty profile was shown all;
+now 359, with 25 held back as unclear. Of 838 permanent jobs from sources that mostly list engineers: 680, 81
+held back. Titles read by eye: what still gets through wrongly is mostly security analysts and a few
+architects of business systems. Short posts called "Solutions engineer" or "Systems engineer" wait as unclear.
+Testing and engineering management are left out until named. All of it is tested in `tests/software-only.test.ts`.
 
 Older tests were changed only where the brief changed what's right, each with a comment: made-up jobs are now
 marked as compared; a role in another country is refused by the shared rule and no longer by the alerts' own;

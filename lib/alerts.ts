@@ -7,7 +7,7 @@ import { boardsIn, fetchBoard, readBoard, type Provider } from "./ingest/ats";
 import type { RunLogger } from "./runner";
 import { discoveryStale } from "./scheduler";
 import { getSecret, setSecret } from "./secrets";
-import { COMPANY_BOARDS, whyOut } from "./freshness";
+import { COMPANY_BOARDS, wantedSql, whyOut } from "./freshness";
 import { deleteSetting, putSetting, setting } from "./settings";
 import { markNewsSent, newsToSend, watchedCompanies } from "./companies/watch";
 import { Told } from "./told";
@@ -523,7 +523,7 @@ export async function runJobAlerts(log: RunLogger = () => {}): Promise<{ sent: n
     .prepare(
       `SELECT j.id, j.title, j.location, j.remote, j.text, j.experience, j.url, j.apply_url, j.posted_at, j.created_at, j.board, j.source, j.company_id, j.verdict, j.verdict_why, j.reading, c.name AS company, c."key" AS company_key
        FROM jobs j JOIN companies c ON c.id = j.company_id
-       WHERE j.closed_at IS NULL AND c.status != 'skipped' AND j.verdict IN ('fit', 'review') AND (${where.join(" OR ")})
+       WHERE j.closed_at IS NULL AND c.status != 'skipped' AND ${wantedSql("j")} AND (${where.join(" OR ")})
          AND NOT EXISTS (SELECT 1 FROM job_alerts a WHERE a.job_id = j.id)
          AND NOT EXISTS (SELECT 1 FROM job_marks m WHERE m.job_id = j.id AND m.status IN ('hidden', 'applied'))
        ORDER BY julianday(j.posted_at) IS NULL, julianday(j.posted_at) DESC, j.created_at DESC LIMIT 2000`,

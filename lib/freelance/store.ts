@@ -315,7 +315,7 @@ function listed(p: Prepared, me: Me, kind: OpportunityClass | null = null) {
 }
 
 /** Bump when the rules for kinds, facts or fit change: a workspace's listings are then read again by them, once. */
-const RULES = "3";
+const RULES = "4";
 
 /** Listings compared by an older version's rules are compared again, once, before anything is done with them. */
 export function byPresentRules(at = Date.now()): void {
@@ -558,8 +558,10 @@ export const LENGTHS: Record<"short" | "medium" | "long", { label: string; sql: 
 const KIND = "COALESCE(kind_set, class)";
 /** SQL for "one of these kinds" (they're our own words, never typed in). */
 const oneOf = (kinds: OpportunityClass[]) => `${KIND} IN (${kinds.map((k) => `'${k}'`).join(", ")})`;
-/** The post, or a limit you set, says it isn't for you. Not known yet: not hidden. */
+/** It isn't for you: another kind of work, closed to you, or past a limit you set. */
 const NOT_OPEN = "COALESCE(can, '') = 'no'";
+/** SQL for what may be shown to look at: compared by the present rules, and not left out. */
+const wanted = (): string => (comparedByPresentRules() ? "can IN ('yes', 'check')" : "0");
 
 export function listOpportunities(f: OpportunityFilter): { rows: Opportunity[]; total: number } {
   const c = conn();
@@ -572,9 +574,10 @@ export function listOpportunities(f: OpportunityFilter): { rows: Opportunity[]; 
   if (f.view === "open" || f.view === "live") {
     only(f.view === "open" ? "status = 'new'" : "status IN ('new', 'saved') AND closed_at IS NULL");
     only(f.other ? `NOT ${oneOf(collectedKinds())}` : oneOf(collectedKinds()));
+    if (!comparedByPresentRules()) only("0"); // the next look for work sorts them anew, all in one go
     if (f.can === "no") only(NOT_OPEN);
     else if (f.can === "yes" || f.can === "check") only("can = ?", f.can);
-    else if (f.can !== "all") only(`NOT ${NOT_OPEN}`);
+    else if (f.can !== "all") only(wanted());
   } else only("status = ?", f.view);
   if (f.why && isReason(f.why)) only("why_code = ?", f.why);
   if (f.min) only("score >= ?", f.min);
@@ -610,12 +613,13 @@ export function listOpportunities(f: OpportunityFilter): { rows: Opportunity[]; 
 
 /** How the open listings of the kinds this workspace collects came out (lib/relevance/judge.ts). */
 export function sortedWork(): Sorted {
-  return sortedFrom(conn().prepare(`SELECT can AS verdict, why_code AS code, COUNT(*) AS n FROM opportunities WHERE status IN ('new', 'saved') AND closed_at IS NULL AND ${oneOf(collectedKinds())} GROUP BY 1, 2`).all() as { verdict: string | null; code: string | null; n: number }[]);
+  const known = comparedByPresentRules() ? "can" : "NULL";
+  return sortedFrom(conn().prepare(`SELECT ${known} AS verdict, why_code AS code, COUNT(*) AS n FROM opportunities WHERE status IN ('new', 'saved') AND closed_at IS NULL AND ${oneOf(collectedKinds())} GROUP BY 1, 2`).all() as { verdict: string | null; code: string | null; n: number }[]);
 }
 
 /** How many wait to be looked at, and since when (the Health page). */
 export function toLookAt(): { count: number; oldest: string | null } {
-  const r = conn().prepare(`SELECT COUNT(*) AS n, MIN(first_seen_at) AS at FROM opportunities WHERE status = 'new' AND ${oneOf(collectedKinds())} AND NOT ${NOT_OPEN}`).get() as { n: number; at: string | null };
+  const r = conn().prepare(`SELECT COUNT(*) AS n, MIN(first_seen_at) AS at FROM opportunities WHERE status = 'new' AND ${oneOf(collectedKinds())} AND ${wanted()}`).get() as { n: number; at: string | null };
   return { count: Number(r.n), oldest: r.at };
 }
 
@@ -731,17 +735,19 @@ export interface OpportunityCounts {
 /** What's there, by kind, source and status: one question to the database for all of it. */
 export function opportunityCounts(): OpportunityCounts {
   const mine = new Set(collectedKinds());
+  const sorted = comparedByPresentRules();
   const rows = conn()
     .prepare(
-      `SELECT status, ${KIND} AS cls, source, ${workSql()} AS work, ${NOT_OPEN} AS shut, COUNT(*) AS n, SUM(posted_at IS NULL OR posted_at >= ?) AS fresh, MAX(first_seen_at) AS newest
+      `SELECT status, ${KIND} AS cls, source, ${workSql()} AS work, can = 'no' AS shut, COUNT(*) AS n, SUM(posted_at IS NULL OR posted_at >= ?) AS fresh, MAX(first_seen_at) AS newest
        FROM opportunities GROUP BY 1, 2, 3, 4, 5`,
     )
-    .all(new Date(Date.now() - 72 * 3_600_000).toISOString()) as { status: OpportunityStatus; cls: OpportunityClass; source: string; work: Belongs["work"]; shut: number; n: number; fresh: number; newest: string | null }[];
+    .all(new Date(Date.now() - 72 * 3_600_000).toISOString()) as { status: OpportunityStatus; cls: OpportunityClass; source: string; work: Belongs["work"]; shut: number | null; n: number; fresh: number; newest: string | null }[];
   const none = (): WorkCounts => ({ contractor: 0, freelance: 0, unclear: 0 });
   const r: OpportunityCounts = { open: 0, fresh: 0, other: 0, notOpen: 0, saved: 0, applied: 0, byClass: {}, bySource: {}, byWork: { new: none(), saved: none(), dismissed: none(), applied: none() }, lastFound: null };
   for (const x of rows) {
-    if (x.status !== "new" || !x.shut) r.byWork[x.status][x.work] += x.n;
     if (x.newest && (!r.lastFound || x.newest > r.lastFound)) r.lastFound = x.newest;
+    if (x.status === "new" && (!sorted || x.shut === null)) continue; // nobody has sorted it yet: counted nowhere
+    if (x.status !== "new" || !x.shut) r.byWork[x.status][x.work] += x.n;
     if (x.status === "saved") r.saved += x.n;
     else if (x.status === "applied") r.applied += x.n;
     else if (x.status === "new" && !mine.has(x.cls)) r.other += x.n;

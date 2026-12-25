@@ -16,8 +16,8 @@ import { weightsOf, type Weights } from "./weights";
 /**
  * Who is looking, as listings are compared with them: their profession, where they are, what they
  * know and what they leave out. Put together from what they said in Opportunity preferences and,
- * where they said nothing, from their own profile. What nobody said stays unknown: no profession, no
- * country and no skill is assumed for anyone.
+ * where they said nothing, from their own profile. What nobody said stays unknown: no country and no
+ * skill is assumed for anyone. Only the profession has a default: software work (aim.ts).
  */
 export interface Seeker {
   mode: WorkspaceMode | null;
@@ -145,7 +145,7 @@ export function regularSeeker({ profile, prefs, contractsApart = false, learned 
     mode: null,
     aim,
     where: whereOf(profile, prefs, at),
-    ...skillsOf(mine.length ? mine : aim.from === "none" ? [] : (p.skills ?? [])),
+    ...skillsOf(mine.length ? mine : aim.from === "usual" ? [] : (p.skills ?? [])),
     required: called(prefs.required),
     preferred: called(prefs.preferred),
     leaveOut: wishes.exclude,

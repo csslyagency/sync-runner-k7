@@ -3,6 +3,7 @@
  * (lib/session.ts withUser); this file is never called from the browser directly.
  */
 
+import { wantedSql } from "./freshness";
 import { revalidatePath } from "next/cache";
 import { aiReady, analyzeProfile, applyKit, type ApplyKit, inPlainWords, interviewPrep, type InterviewPrep, type LinkedInRewrite, rewriteLinkedIn } from "@/lib/ai";
 import { noteAiChange } from "@/lib/ai-usage";
@@ -720,7 +721,7 @@ export async function previewTailoredAction(jobId?: number): Promise<{ name: str
       ? conn.prepare("SELECT j.*, c.name AS company, c.one_liner FROM jobs j JOIN companies c ON c.id = j.company_id WHERE j.id = ?").get(jobId)
       : conn
           .prepare(
-            "SELECT j.*, c.name AS company, c.one_liner FROM jobs j JOIN companies c ON c.id = j.company_id WHERE j.closed_at IS NULL AND COALESCE(j.rule_score, 0) >= 0 AND c.status != 'skipped' ORDER BY COALESCE(c.ai_score, c.best_score) DESC, j.rule_score DESC LIMIT 1",
+            `SELECT j.*, c.name AS company, c.one_liner FROM jobs j JOIN companies c ON c.id = j.company_id WHERE j.closed_at IS NULL AND ${wantedSql("j")} AND c.status != 'skipped' ORDER BY COALESCE(c.ai_score, c.best_score) DESC, j.rule_score DESC LIMIT 1`,
           )
           .get()
   ) as { id: number; title: string; text: string; company: string; one_liner: string | null } | undefined;

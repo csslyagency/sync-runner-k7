@@ -5,6 +5,7 @@ import { isHosted } from "./hosted";
 import { hasWord, type Verdict } from "./relevance/judge";
 import { aiReadingOf, withAi } from "./relevance/ai-reading";
 import { packParts } from "./relevance/weights";
+import { READING } from "./relevance/read";
 import { judgeJob, keptScore, readJob, readJobs, reasonLines, unpackReading, whoLooks, type JobLike } from "./relevance/regular";
 import type { Seeker } from "./relevance/seeker";
 import { putSetting } from "./settings";
@@ -27,6 +28,7 @@ interface Compared extends JobLike {
   id: number;
   company_id: number;
   reading: string | null;
+  reading_v: number | null;
   ai_reading: string | null;
   rule_score: number | null;
   rule_reasons: string | null;
@@ -72,7 +74,7 @@ export function rescoreAll(at = Date.now(), only?: number[]): Rescored {
   const me = whoLooks(new Date(at));
   const jobs = conn
     .prepare(
-      `SELECT j.id, j.company_id, j.title, j.location, j.source, j.salary, j.posted_at, j.contact_emails, j.apply_url, j.url, j.reading, j.ai_reading, j.rule_score, j.rule_reasons, j.verdict, j.verdict_why, j.verdict_code, j.fit_parts, j.access, j.from_country,
+      `SELECT j.id, j.company_id, j.title, j.location, j.source, j.salary, j.posted_at, j.contact_emails, j.apply_url, j.url, j.reading, j.reading_v, j.ai_reading, j.rule_score, j.rule_reasons, j.verdict, j.verdict_why, j.verdict_code, j.fit_parts, j.access, j.from_country,
               c.name AS company_name, c.country AS company_country, c.location AS company_place,
               (SELECT COUNT(*) FROM jobs b WHERE b.company_id = j.company_id AND b.source IN ('himalayas','remoteok','remotive','wwr')) AS board_roles
        FROM jobs j JOIN companies c ON c.id = j.company_id WHERE j.closed_at IS NULL ${some}`,
@@ -91,7 +93,7 @@ export function rescoreAll(at = Date.now(), only?: number[]): Rescored {
   let waiting = 0;
   for (const j of jobs) {
     const read = unpackReading(j.reading);
-    if (!read) {
+    if (!read || (j.reading_v !== null && j.reading_v < READING)) {
       waiting++; // the next refresh reads it; until then nothing is done with it by itself
       continue;
     }

@@ -3,7 +3,7 @@ import { before, test } from "node:test";
 import { CLASS_LABEL, FREELANCE_CLASSES, type OpportunityClass } from "../lib/freelance/classify";
 import { belongs, belongsWith, KINDS_OF, tidyKinds, workSql } from "../lib/freelance/kinds";
 import type { Tenant } from "../lib/tenant";
-import { DAY, iso, listing, madeUpPerson, throwawayAccounts } from "./helpers";
+import { DEV_WORK, DAY, iso, listing, madeUpPerson, throwawayAccounts } from "./helpers";
 
 throwawayAccounts();
 type Store = typeof import("../lib/freelance/store");
@@ -22,9 +22,9 @@ const idOf = (who: string, title: string) => inside(who, () => (db().prepare("SE
 const SAMPLES = [
   listing({ externalId: "c", title: "Go developer, contract", employment: "Contract" }),
   listing({ externalId: "p", title: "Part-time React developer", employment: "Part-time" }),
-  listing({ externalId: "f", title: "Freelance web designer", employment: "Freelance" }),
-  listing({ externalId: "a", title: "Looking for a web agency", employment: "", text: "To build our shop." }),
-  listing({ externalId: "u", title: "Someone to help with our website", employment: "", text: "Please get in touch." }),
+  listing({ externalId: "f", title: "Freelance web developer", employment: "Freelance" }),
+  listing({ externalId: "a", title: "Looking for a web agency", employment: "", text: "To build our online shop." }),
+  listing({ externalId: "u", title: "Someone to help with our website", employment: "", text: `Please get in touch.${DEV_WORK}` }),
   listing({ externalId: "j", title: "Senior engineer", employment: "Full-time", text: "Permanent full-time role." }),
 ];
 
@@ -71,10 +71,10 @@ test("the database sorts them exactly as the page does", () => {
 test("each workspace is given only its own kinds; both together get everything", () => {
   for (const who of ["contractor", "freelance", "combined"]) inside(who, () => store.takeFound(SAMPLES));
   assert.deepEqual(titles("contractor"), ["Go developer, contract", "Part-time React developer", "Someone to help with our website"]);
-  assert.deepEqual(titles("freelance"), ["Freelance web designer", "Looking for a web agency", "Someone to help with our website"]);
+  assert.deepEqual(titles("freelance"), ["Freelance web developer", "Looking for a web agency", "Someone to help with our website"]);
   assert.equal(titles("combined").length, 5, "never the full-time job");
   assert.deepEqual(titles("combined", { work: "contractor" }), ["Go developer, contract", "Part-time React developer"]);
-  assert.deepEqual(titles("combined", { work: "freelance" }), ["Freelance web designer", "Looking for a web agency"]);
+  assert.deepEqual(titles("combined", { work: "freelance" }), ["Freelance web developer", "Looking for a web agency"]);
   assert.deepEqual(titles("combined", { work: "unclear" }), ["Someone to help with our website"]);
   assert.deepEqual(inside("combined", () => store.opportunityCounts().byWork.new), { contractor: 2, freelance: 2, unclear: 1 });
 });
@@ -86,9 +86,9 @@ test("looking for fewer kinds hides nothing: the others are counted, listed apar
     assert.deepEqual([n.open, n.other], [2, 3]);
     assert.equal(store.toLookAt().count, 2);
   });
-  assert.deepEqual(titles("combined", { other: true }), ["Freelance web designer", "Looking for a web agency", "Someone to help with our website"]);
+  assert.deepEqual(titles("combined", { other: true }), ["Freelance web developer", "Looking for a web agency", "Someone to help with our website"]);
   inside("combined", () => {
-    const again = store.takeFound([{ ...SAMPLES[2], budget: { min: 40, max: 60, currency: "USD", period: "hour" } }, listing({ externalId: "f2", title: "Another freelance designer", employment: "Freelance" })]);
+    const again = store.takeFound([{ ...SAMPLES[2], budget: { min: 40, max: 60, currency: "USD", period: "hour" } }, listing({ externalId: "f2", title: "Another freelance developer", employment: "Freelance" })]);
     assert.deepEqual([again.updated, again.skipped, again.added], [1, 1, 0], "one it has is kept current; a new one of that kind isn't added");
     assert.deepEqual(store.setCollectedKinds([]), KINDS_OF.combined, "back to the usual ones");
     assert.equal(store.opportunityCounts().other, 0);

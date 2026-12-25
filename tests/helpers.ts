@@ -28,6 +28,8 @@ export const DAY = 24 * HOUR;
 export const iso = (t: number): string => new Date(t).toISOString();
 
 /** A made-up listing. */
+/** What an engineer's post says, for a made-up one whose title is about something else (its date, its place). */
+export const DEV_WORK = " You write TypeScript code for REST APIs in Node.js with React and Postgres, with code reviews.";
 export const listing = (o: Partial<Found> = {}): Found => ({
   source: "jobicy",
   externalId: "1",

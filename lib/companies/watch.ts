@@ -1,3 +1,4 @@
+import { wantedSql } from "../freshness";
 import { db, now, parseJson } from "../db";
 import { freelanceDb } from "../freelance/schema";
 import { countryName, type Country } from "../places";
@@ -105,7 +106,7 @@ function newRoles(picked: Map<string, string>, listed: Map<string, string>, name
     : (db()
         .prepare(
           `SELECT j.id, c."key" AS k, j.title, j.created_at AS at, j.verdict = 'fit' AS good, j.url FROM jobs j JOIN companies c ON c.id = j.company_id
-           WHERE j.closed_at IS NULL AND j.verdict IN ('fit', 'review') AND j.created_at > ? AND c.status <> 'skipped' AND c."key" IN (SELECT value FROM json_each(?)) ORDER BY j.created_at DESC LIMIT 200`,
+           WHERE j.closed_at IS NULL AND ${wantedSql("j")} AND j.created_at > ? AND c.status <> 'skipped' AND c."key" IN (SELECT value FROM json_each(?)) ORDER BY j.created_at DESC LIMIT 200`,
         )
         .all(since, JSON.stringify(keys)) as R[]);
   const byName = new Map([...names].map(([k, name]) => [name.toLowerCase().trim(), k]));

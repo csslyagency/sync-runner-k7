@@ -1,8 +1,10 @@
 import { db, now, parseJson } from "./db";
 import { pipelinePrefs } from "./pipeline";
 import { PREFS_KEY, prefsOf } from "./relevance/prefs";
-import { getSettings, setting } from "./settings";
+import { READING } from "./relevance/read";
+import { getSettings, putSetting, setting } from "./settings";
 import type { RunLogger } from "./runner";
+import { tenantBag } from "./tenant";
 import type { JobRow } from "./types";
 
 /**
@@ -51,8 +53,29 @@ type JobDates = Pick<JobRow, "source" | "posted_at" | "created_at" | "closed_at"
 /** The score of a role that isn't for you (lib/relevance/judge.ts): below every other, so lists can tell from the score alone. */
 export const LEFT_OUT = -1;
 export const isOut = (j: Partial<Pick<JobRow, "rule_score">>): boolean => (j.rule_score ?? 0) <= LEFT_OUT;
-/** SQL: not a role that isn't for you. */
-export const wantedSql = (alias = "j"): string => `COALESCE(${alias}.rule_score, 0) > ${LEFT_OUT}`;
+
+const READ_BY = "jobs_read_by";
+/**
+ * Are the open jobs here sorted by the present rules? After a release that changes them the next refresh does it,
+ * for all in one go. Until then what the older rules let through is shown nowhere, counted nowhere, and nothing is
+ * done with it by itself; saved and applied jobs stay where they are.
+ */
+export function comparedNow(): boolean {
+  const bag = tenantBag<{ __flReadBy?: number }>();
+  if (bag.__flReadBy === READING) return true;
+  if (setting(READ_BY) !== String(READING)) {
+    if (db().prepare("SELECT 1 FROM jobs WHERE closed_at IS NULL AND reading_v < ? LIMIT 1").get(READING)) return false;
+    putSetting(READ_BY, String(READING)); // looked at once: an open job's reading never gets older again
+  }
+  bag.__flReadBy = READING;
+  return true;
+}
+/** SQL: compared with what you look for, and not left out. What nobody has sorted yet isn't shown as if it were yours. */
+export const wantedSql = (alias = "j"): string => (comparedNow() ? `(${alias}.verdict IS NOT NULL AND COALESCE(${alias}.rule_score, 0) > ${LEFT_OUT})` : "0");
+/** SQL: it isn't for you, and its reasons say why. */
+export const outSql = (alias = "j"): string => (comparedNow() ? `${alias}.verdict = 'out'` : "0");
+/** SQL: passed every check. */
+export const fitSql = (alias = "j"): string => (comparedNow() ? `${alias}.verdict = 'fit'` : "0");
 /** Why it isn't for you, in its first reason; "" when nothing says. */
 export const whyOut = (j: Partial<Pick<JobRow, "verdict_why">>): string => (parseJson<string[]>(j.verdict_why ?? null, [])[0] ?? "").replace(/\.$/, "");
 
@@ -61,9 +84,9 @@ export const whyOut = (j: Partial<Pick<JobRow, "verdict_why">>): string => (pars
  * check, or one it couldn't be sure of that you saved, so you looked. One that isn't for you, never,
  * whatever its score or its mark; one that wasn't compared yet waits until it is.
  */
-export const mayAct = (j: Partial<Pick<JobRow, "verdict">> & { mark?: string | null }): boolean => j.verdict === "fit" || (j.verdict === "review" && j.mark === "saved");
+export const mayAct = (j: Partial<Pick<JobRow, "verdict">> & { mark?: string | null }): boolean => (j.verdict === "fit" || (j.verdict === "review" && j.mark === "saved")) && comparedNow();
 /** The same in SQL, for a jobs table under the given alias. */
-export const mayActSql = (alias = "j"): string => `(${alias}.verdict = 'fit' OR (${alias}.verdict = 'review' AND EXISTS (SELECT 1 FROM job_marks ok WHERE ok.job_id = ${alias}.id AND ok.status = 'saved')))`;
+export const mayActSql = (alias = "j"): string => !comparedNow() ? "0" : `(${alias}.verdict = 'fit' OR (${alias}.verdict = 'review' AND EXISTS (SELECT 1 FROM job_marks ok WHERE ok.job_id = ${alias}.id AND ok.status = 'saved')))`;
 
 export const freshDays = (source: string | null | undefined): number =>
   (COMPANY_BOARDS as readonly string[]).includes(source ?? "") ? BOARD_FRESH_DAYS : FRESH_DAYS;
@@ -140,13 +163,14 @@ type Unread = Pick<JobRow, "verdict" | "verdict_why"> & { job_id: number | null;
  * (`unsure`: you said you want those that don't say).
  */
 export function whyNotUnread(r: Unread, unsure = prefsOf(parseJson<unknown>(setting(PREFS_KEY), {})).unsure): string | null {
+  if (!comparedNow()) return "the role hasn't been compared with your preferences yet";
   if (r.job_id === null) return r.hires_you === "yes" || (r.hires_you === "unsaid" && unsure) ? null : r.hires_you === "no" ? "none of the roles it lists is for you by your preferences" : "it lists no role, so nothing says whom it hires or from where";
   if (mayAct(r)) return null;
   return r.verdict === "out" ? `the role isn't for you by your preferences (${whyOut(r)})` : whyOut(r) ? `check first: ${whyOut(r)}` : "the role hasn't been compared with your preferences yet";
 }
 
 /** SQL, for a drafts table called d: its role is compared, or you approved it, or it has none. One that isn't compared yet waits its turn. */
-export const comparedSql = `NOT (d.kind = 'first' AND COALESCE(d.approved_by, '') <> 'you' AND EXISTS (SELECT 1 FROM jobs v WHERE v.id = d.job_id AND v.verdict IS NULL AND v.closed_at IS NULL))`;
+export const comparedSql = (): string => `NOT (d.kind = 'first' AND COALESCE(d.approved_by, '') <> 'you'${comparedNow() ? " AND EXISTS (SELECT 1 FROM jobs v WHERE v.id = d.job_id AND v.verdict IS NULL AND v.closed_at IS NULL)" : ""})`;
 
 export const HELD_PREFIX = "Held back before sending:";
 
@@ -176,10 +200,14 @@ function notNow(): { r: Waiting; why: string; later: boolean }[] {
        WHERE d.status IN ('approved', 'scheduled') AND COALESCE(d.error, '') NOT LIKE ? AND NOT (COALESCE(d.approved_by, '') = 'you' AND d.held_at IS NOT NULL)`,
     )
     .all(`${HELD_PREFIX}%`) as Waiting[];
+  const sorted = comparedNow();
   return rows.flatMap((r) => {
+    // sorted by older rules: what it was found to be says nothing; when it was posted, and that it's gone, still do
+    if (!sorted) r.rule_score = r.verdict = r.verdict_why = null;
     const stale = r.job_id === null ? null : staleReason(r, r.kind);
     if (stale) return [{ r, why: stale, later: false }];
     if (r.kind !== "first" || r.approved_by === "you") return [];
+    if (!sorted) return [{ r, why: "the role hasn't been compared with your preferences yet", later: true }];
     const why = whyNotUnread(r);
     return why ? [{ r, why, later: r.job_id !== null && !r.verdict }] : [];
   });

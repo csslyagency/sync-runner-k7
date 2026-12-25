@@ -1,3 +1,4 @@
+import { comparedNow } from "@/lib/freshness";
 import Link from "@/components/Link";
 import { FilterForm } from "@/components/FilterForm";
 import { JobCard } from "@/components/JobCard";
@@ -278,8 +279,8 @@ export default async function JobsPage({ searchParams }: { searchParams: Promise
       )}
 
       {rows.length === 0 ? (
-        <EmptyState icon="search" title={f.tab === "all" ? "No roles match these filters" : f.tab === "saved" ? "Nothing saved yet" : "Nothing marked as applied yet"}>
-          {f.tab === "all" ? "Try a wider location or an older date range." : "Use Save or Mark applied on any job."}
+        <EmptyState icon="search" title={f.tab === "all" && !comparedNow() ? "Being sorted again" : f.tab === "all" ? "No roles match these filters" : f.tab === "saved" ? "Nothing saved yet" : "Nothing marked as applied yet"}>
+          {f.tab === "all" && !comparedNow() ? "ColdDoor is sorting your jobs again by its present rules. They're back with the next update, within the hour." : f.tab === "all" ? "Try a wider location or an older date range." : "Use Save or Mark applied on any job."}
         </EmptyState>
       ) : (
         (f.sort === "new" ? inBands(rows, (j) => j.posted_at) : [{ title: "", rows }]).map((g) => (

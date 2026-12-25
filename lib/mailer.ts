@@ -513,7 +513,7 @@ async function planApproved(log: RunLogger, ids?: number[]): Promise<string> {
           )
           .all(...ids)
       : conn
-          .prepare(`SELECT d.* FROM drafts d JOIN companies c ON c.id = d.company_id LEFT JOIN jobs j ON j.id = d.job_id WHERE d.status = 'approved' AND ${comparedSql} ORDER BY ${order}`)
+          .prepare(`SELECT d.* FROM drafts d JOIN companies c ON c.id = d.company_id LEFT JOIN jobs j ON j.id = d.job_id WHERE d.status = 'approved' AND ${comparedSql()} ORDER BY ${order}`)
           .all()
   ) as DraftRow[];
   const statusOf = conn.prepare("SELECT email_status FROM people WHERE id = ?");
@@ -758,7 +758,7 @@ async function smtpQueue(log: RunLogger): Promise<string> {
       log("Today's limit is reached. Approved emails stay queued for tomorrow.");
       break;
     }
-    const next = conn.prepare(`SELECT d.* FROM drafts d WHERE d.status = 'approved' AND ${comparedSql} ORDER BY d.kind = 'followup' DESC, d.id LIMIT 1`).get() as DraftRow | undefined;
+    const next = conn.prepare(`SELECT d.* FROM drafts d WHERE d.status = 'approved' AND ${comparedSql()} ORDER BY d.kind = 'followup' DESC, d.id LIMIT 1`).get() as DraftRow | undefined;
     if (!next) break;
     const r = await sendSmtp(next, log);
     const ok = r === "sent";
@@ -768,7 +768,7 @@ async function smtpQueue(log: RunLogger): Promise<string> {
       if (r !== "stop") log("  Stopped: the mail server isn't answering. The rest stay approved.");
       break;
     }
-    const more = conn.prepare(`SELECT 1 FROM drafts d WHERE d.status = 'approved' AND ${comparedSql} LIMIT 1`).get();
+    const more = conn.prepare(`SELECT 1 FROM drafts d WHERE d.status = 'approved' AND ${comparedSql()} LIMIT 1`).get();
     if (ok && more) {
       // Vercel can't wait minutes between emails inside one run, so hosted runs pause 20–45 s.
       const [lo, hi] = isHosted() ? [20, 45] : [s.delay_min_s, s.delay_max_s];

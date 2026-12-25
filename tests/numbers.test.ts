@@ -17,7 +17,7 @@ let schema: typeof import("../lib/freelance/schema");
 let numbers: typeof import("../lib/freelance/numbers");
 const inWork = <T>(f: () => T): T => runAs(work, f);
 const now = Date.now();
-const some = (source: string, n: number, daysAgo: number) => Array.from({ length: n }, (_, i) => listing({ source, externalId: `${source}-${daysAgo}-${i}`, title: `React role ${source} ${daysAgo} ${i}`, client: `Client ${source}${daysAgo}${i}`, postedAt: iso(now - daysAgo * DAY - HOUR) }));
+const some = (source: string, n: number, daysAgo: number) => Array.from({ length: n }, (_, i) => listing({ source, externalId: `${source}-${daysAgo}-${i}`, title: `React developer ${source} ${daysAgo} ${i}`, client: `Client ${source}${daysAgo}${i}`, postedAt: iso(now - daysAgo * DAY - HOUR) }));
 const idOf = (external: string) => Number((db().prepare("SELECT id FROM opportunities WHERE external_id = ?").get(external) as { id: number }).id);
 
 before(async () => {
@@ -70,7 +70,7 @@ test("what came in is counted as it arrives: once each, and still after the list
 
 test("how old the open listings are: each in one group, and together what the menu says is waiting", () => {
   inWork(() => {
-    store.takeFound([listing({ externalId: "two", title: "Two days", client: "A", postedAt: iso(now - 2 * DAY) }), listing({ externalId: "five", title: "Five days", client: "B", postedAt: iso(now - 5 * DAY) }), listing({ externalId: "old", title: "Three weeks", client: "C", postedAt: iso(now - 20 * DAY) }), listing({ externalId: "none", title: "Undated", client: "D", postedAt: null })], now);
+    store.takeFound([listing({ externalId: "two", title: "React developer, two days", client: "A", postedAt: iso(now - 2 * DAY) }), listing({ externalId: "five", title: "React developer, five days", client: "B", postedAt: iso(now - 5 * DAY) }), listing({ externalId: "old", title: "React developer, three weeks", client: "C", postedAt: iso(now - 20 * DAY) }), listing({ externalId: "none", title: "React developer, undated", client: "D", postedAt: null })], now);
     const n = numbers.workNumbers(30, now);
     assert.deepEqual(Object.fromEntries(n.ages.map((a) => [a.id, a.n])), { "1": 3, "3": 1, "7": 1, "14": 4, old: 1, none: 1 });
     assert.equal(n.look, store.toLookAt().count);

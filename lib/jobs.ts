@@ -1,4 +1,4 @@
-import { recentJobSql, wantedSql } from "./freshness";
+import { comparedNow, outSql, recentJobSql, wantedSql } from "./freshness";
 import { isReason } from "./relevance/judge";
 import { unpackReading } from "./relevance/read";
 import { sortedFrom, type Sorted } from "./relevance/sorted";
@@ -100,7 +100,7 @@ function where(f: JobFilters): { sql: string; args: (string | number)[] } {
     parts.push("(m.status IS NULL OR m.status NOT IN ('hidden','applied','interview','offer','rejected'))");
     parts.push(NOT_A_REPEAT); // one copy of each role
     parts.push(recentJobSql("j")); // older ones are hidden (Settings), saved and applied stay in their tabs
-    parts.push(f.only === "out" ? `NOT ${wantedSql("j")}` : wantedSql("j"));
+    parts.push(f.only === "out" ? outSql("j") : wantedSql("j"));
   }
   if (f.only === "wanted") parts.push("(j.rule_reasons LIKE '%+ What you look for%' OR j.rule_reasons LIKE '%+ Close to what you look for%')");
   else if (f.only === "fit") parts.push("j.verdict = 'fit'");
@@ -220,14 +220,14 @@ export function sortedJobs(): Sorted {
   const kept = counted();
   if (kept.__flSorted && Date.now() - kept.__flSorted.at < COUNT_TTL_MS) return kept.__flSorted.s;
   const rows = db().prepare("SELECT verdict, verdict_code AS code, COUNT(*) AS n FROM jobs WHERE closed_at IS NULL GROUP BY 1, 2").all() as { verdict: string | null; code: string | null; n: number }[];
-  const s = sortedFrom(rows);
+  const s = sortedFrom(comparedNow() ? rows : rows.map((r) => ({ ...r, verdict: null })));
   kept.__flSorted = { at: Date.now(), s };
   return s;
 }
 
 /** How many current roles aren't for you by your preferences. */
 export const leftOutCount = (): number =>
-  cachedCount("out", () => (db().prepare(`SELECT COUNT(*) AS n FROM jobs j JOIN companies c ON c.id = j.company_id WHERE j.closed_at IS NULL AND c.status != 'skipped' AND ${recentJobSql("j")} AND NOT ${wantedSql("j")}`).get() as { n: number }).n);
+  cachedCount("out", () => (db().prepare(`SELECT COUNT(*) AS n FROM jobs j JOIN companies c ON c.id = j.company_id WHERE j.closed_at IS NULL AND c.status != 'skipped' AND ${recentJobSql("j")} AND ${outSql("j")}`).get() as { n: number }).n);
 
 export function jobTabCounts(): Record<JobTab, number> {
   const conn = db();
@@ -277,7 +277,7 @@ export function jobDetail(id: number): JobDetail | null {
 
 export function otherRoles(companyId: number, exceptId: number): Pick<JobRow, "id" | "title" | "location" | "remote">[] {
   return db()
-    .prepare("SELECT id, title, location, remote FROM jobs WHERE company_id = ? AND id != ? AND closed_at IS NULL ORDER BY rule_score DESC LIMIT 8")
+    .prepare(`SELECT id, title, location, remote FROM jobs WHERE company_id = ? AND id != ? AND closed_at IS NULL AND ${wantedSql("jobs")} ORDER BY rule_score DESC LIMIT 8`)
     .all(companyId, exceptId) as Pick<JobRow, "id" | "title" | "location" | "remote">[];
 }
 
@@ -385,7 +385,7 @@ type GlobalWithSources = { __flSources?: { at: number; value: { source: string; 
 export function sourceBreakdown(): { source: string; n: number }[] {
   const g = tenantBag<GlobalWithSources>();
   if (g.__flSources && Date.now() - g.__flSources.at < 30 * 60_000) return g.__flSources.value;
-  const value = db().prepare("SELECT source, COUNT(*) AS n FROM jobs WHERE closed_at IS NULL GROUP BY source ORDER BY n DESC").all() as { source: string; n: number }[];
+  const value = db().prepare(`SELECT source, COUNT(*) AS n FROM jobs WHERE closed_at IS NULL AND ${wantedSql("jobs")} GROUP BY source ORDER BY n DESC`).all() as { source: string; n: number }[];
   g.__flSources = { at: Date.now(), value };
   return value;
 }

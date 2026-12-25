@@ -11,7 +11,7 @@ import { seekerOf } from "@/lib/freelance/match";
 import { forCard } from "@/lib/freelance/say";
 import { getWorkSearch } from "@/lib/freelance/search";
 import { integratedSources, SOURCES } from "@/lib/freelance/sources";
-import { BY_HAND, LENGTHS, listOpportunities, opportunityCounts, PAGE_SIZE, sortedWork, whoIsLooking, type OpportunityFilter } from "@/lib/freelance/store";
+import { BY_HAND, comparedByPresentRules, LENGTHS, listOpportunities, opportunityCounts, PAGE_SIZE, sortedWork, whoIsLooking, type OpportunityFilter } from "@/lib/freelance/store";
 import { myCountries } from "@/lib/places";
 import { viewOfWork } from "@/lib/relevance/fit-facts";
 import { isReason, REASONS } from "@/lib/relevance/judge";
@@ -298,7 +298,9 @@ export default async function OpportunitiesPage({ searchParams }: { searchParams
         ))
       ) : (
         <div className="card p-6 text-sm text-muted">
-          {counts.lastFound
+          {f.view === "open" && !comparedByPresentRules()
+            ? "ColdDoor is sorting these listings again by its present rules. They're back with the next look for work, within the hour."
+            : counts.lastFound
             ? f.view === "open"
               ? f.age === "fresh"
                 ? "Nothing posted in the last 3 days matches this. Try older ones, or fewer filters."

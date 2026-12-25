@@ -77,12 +77,12 @@ test("the roles software work goes by, spelled every way", () => {
   assert.notEqual(odd.verdict, "out", odd.why.join());
 });
 
-test("every profession is matched by its own, and nobody's is built in", () => {
+test("every profession is matched by its own once somebody says it's theirs; until then it's software work", () => {
   const text = "Work from anywhere in the world.";
   const people: [Someone, string, string][] = [
     [{ wishes: { titles: ["Product designer"] } }, "Senior UX Designer", "React Developer"],
     [{ wishes: { titles: ["Accountant"] } }, "Accountant, month-end close", "Software Engineer"],
-    [{ headline: "Physiotherapist | sports injuries" }, "Physiotherapist", "Backend Developer"],
+    [{ wishes: { titles: ["Physiotherapist"] } }, "Physiotherapist", "Backend Developer"],
     [{ prefs: { field: "teaching" } }, "Mathematics Teacher", "AI Engineer"],
     [{ wishes: { titles: ["Arabic translator"] } }, "Arabic Translator", "Python Developer"],
   ];
@@ -90,10 +90,11 @@ test("every profession is matched by its own, and nobody's is built in", () => {
     assert.equal(see({ title: yes, location: "Worldwide", text }, me).verdict, "fit", yes);
     assert.equal(see({ title: no, location: "Worldwide", text }, me).verdict, "out", no);
   }
-  // somebody who has said nothing yet: nothing is ruled out by profession, and none is guessed
+  // somebody who has said nothing yet: software work, and no country or skill is guessed (until 25 Dec 2026: everybody's work)
   const nobody = who({});
-  assert.deepEqual([nobody.aim.from, nobody.aim.primary, nobody.where.home, nobody.skills.size], ["none", null, [], 0]);
-  assert.notEqual(see({ title: "Physiotherapist", location: "Worldwide", text }, {}).verdict, "out");
+  assert.deepEqual([nobody.aim.from, nobody.aim.primary, nobody.where.home, nobody.skills.size], ["usual", "software", [], 0]);
+  assert.equal(see({ title: "Physiotherapist", location: "Worldwide", text }, {}).verdict, "out");
+  assert.equal(see({ title: "Physiotherapist", location: "Worldwide", text }, { headline: "Physiotherapist | sports injuries" }).verdict, "out", "a profile isn't a wish: that takes their own word");
 });
 
 test("strict, balanced, broad: how far from your own work; what you leave out stays out in all of them", () => {
@@ -108,14 +109,13 @@ test("strict, balanced, broad: how far from your own work; what you leave out st
   assert.equal(see({ title: "Backend Engineer", location: "Worldwide", text: `We run online casinos and sports betting. Work from anywhere in the world.${BUILDS}` }, { ...ENGINEER, prefs: { mode: "broad", leaveIndustries: ["gambling"] } }).verdict, "out");
 });
 
-test("AI-training gigs for people who code aren't jobs building software: left out, unless you look wider or asked for them", () => {
+test("AI-training gigs for people who code aren't jobs building software: left out in every look, unless you asked for them", () => {
   const gig = { title: "Senior Software Engineer, contract", location: "Worldwide", text: "Help train AI models. You will review AI-generated code, write rubrics and rate model responses. Paid per approved task. Work from anywhere in the world. Python or JavaScript." };
   const d = see(gig);
   assert.deepEqual([d.verdict, d.code], ["out", "training"]);
   assert.match(d.why[0], /AI training/);
   const wider = see(gig, { ...ENGINEER, prefs: { mode: "balanced" } });
-  assert.deepEqual([wider.verdict, wider.code], ["review", "training"], "in a wider look it's theirs to decide on");
-  assert.match(wider.why[0], /training data for AI/);
+  assert.deepEqual([wider.verdict, wider.code], ["out", "training"], "nothing is built, so also in a wider look");
   assert.equal(see(gig, { ...ENGINEER, prefs: { also: ["ai_training"] } }).why.some((w) => /training/.test(w)), false, "unless you said you want them");
 });
 
@@ -277,7 +277,7 @@ test("where you live comes from what you said, then your profile; an account fro
   assert.deepEqual(who({}).where.home, []);
   assert.equal(who({ location: "Pune, India" }).where.offset, 5.5);
   assert.equal(who({ location: "Austin, TX" }).where.offset, null, "a country with several time zones: not guessed");
-  assert.equal(who({ profile: { skills: OLD_DEFAULTS.skills, roles: OLD_DEFAULTS.roles } }).aim.from, "none", "what was filled in for everybody says nothing of anyone");
+  assert.equal(who({ profile: { skills: OLD_DEFAULTS.skills, roles: OLD_DEFAULTS.roles } }).aim.from, "usual", "what was filled in for everybody says nothing of anyone");
 });
 
 // ---------------------------------------------------------------- kinds, levels, terms

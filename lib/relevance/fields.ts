@@ -4,8 +4,8 @@
  * when those don't settle it from what the post says the work is. Words and rules only: the same post
  * always gets the same answer, nothing leaves the server, and "it doesn't say" is an answer of its own.
  *
- * Nobody's profession is built in here: which of these fields is yours comes from your own
- * preferences (lib/relevance/aim.ts). Browser-safe.
+ * Whose profession it is isn't decided here: which of these fields is yours comes from your own
+ * preferences, software work until you say otherwise (lib/relevance/aim.ts). Browser-safe.
  */
 
 export const FIELDS = {
@@ -129,7 +129,7 @@ const SAID: [Field, RegExp][] = [
   ["sales", any("business develop\\w*|sales (?:development|engineer\\w*|architect\\w*)|pre-?sales(?: \\w+){0,2}|value engineer\\w*|(?:solutions?|presales) consult\\w*|(?:strategic )?partnerships?|corporate partnerships?")],
   ["finance", any("corporate development|real estate develop\\w*|property develop\\w*|land develop\\w*|revenue account\\w*|(?:financial|fund|cost|project) account\\w*|quantity surveyors?")],
   ["people", any("(?:people|talent|organi[sz]ational|leadership|workforce) (?:development|operations|partners?|acquisition|management)|technical (?:recruiters?|sourcers?)|interview engineers?|(?:technical |engineering )?interviewers?")],
-  ["marketing", any("growth hack\\w*|(?:technical )?seo (?:engineers?|developers?)")],
+  ["marketing", any("growth hack\\w*|marketing (?:automation|operations|technology) (?:engineers?|developers?|specialists?)|(?:technical )?seo (?:engineers?|developers?)")],
   ["support", any("customer (?:success|support|care|experience)(?: \\w+)? (?:engineers?|architects?)")],
   ["media", any("(?:audio|sound|recording|mixing|mastering|broadcast|lighting) (?:engineers?|engineering)")],
   ["it", any("data cent(?:er|re)s?(?: \\w+){0,3}")],
@@ -144,13 +144,14 @@ const SAID: [Field, RegExp][] = [
   ["health", any("nurses?|nursing|rn|lpn|np|physicians?|doctors?|surgeons?|dentists?|dental|pharmac\\w+|therap(?:ists?|y)|psycholog\\w+|psychiatr\\w+|physiolog\\w+|physiotherap\\w+|clinic(?:al|ians?)(?: \\w+){0,2}|medical(?: \\w+)?|medicine|health ?care(?: \\w+)?|patient(?: \\w+){0,2}|caregivers?|midwi\\w+|veterinar\\w+|radiolog\\w+|patholog\\w+|cardiolog\\w+|oncolog\\w+|gynecolog\\w+|urolog\\w+|otolaryngolog\\w+|dermatolog\\w+|neurolog\\w+|pediatric\\w*|nutrition\\w*|dieti[ct]ians?|paramedics?|optomet\\w+|epidemiolog\\w+|public health|health (?:coach\\w*|informatic\\w*)|registrars?")],
   ["finance", any("account(?:ants?|ancy)|accounting(?: \\w+)?|book ?keep\\w+|audit(?:ors?|ing)?(?: \\w+){0,2}|tax(?: \\w+)?|payroll|controllers?|treasury|fp ?& ?a|financ(?:e|ial)(?: \\w+)?|cfo|credit (?:\\w+)|underwrit\\w+|actuar\\w+|invest(?:ment|ors?)(?: \\w+)?|bankers?|banking|equity research|traders?|trading(?! (?:platform|systems?|engine|software))|forex|valuation|m ?& ?a|insurance|claims|cpa|loans?|mortgage|wealth|private equity|venture capital|economists?|billing(?: \\w+)?|accounts (?:payable|receivable)|capital markets")],
   ["marketing", any("market(?:ing|ers?)(?: \\w+)?|seo|sem|ppc|paid (?:media|social|search|ads)|user acquisition|(?:social|digital|earned|performance) (?:media|marketing|strateg\\w+|ads)(?: \\w+)?|growth (?:market\\w+|managers?|hackers?|leads?|specialists?)|brand (?:managers?|strateg\\w+|ambassadors?|partnerships?)|communit(?:y|ies) (?:managers?|leads?|specialists?|marketing)|(?:pr|public relations)(?: \\w+)?|communications? (?:managers?|specialists?|officers?|directors?|leads?|professionals?|experts?)|agency communications|media (?:buyers?|planners?|strategists?|relations)|programmatic|affiliates?|evangelists?|copy strategist|performance strategists?|campaign\\w*|e-?mail market\\w+|merchandis\\w+")],
-  ["sales", any("sales(?: \\w+){0,2}|account (?:executives?|managers?|directors?|exec)|key accounts?|bdr|sdr|closers?|setters?|appointment set\\w+|telemarket\\w+|inside sales|lead generation|revenue (?:operations|enablement|officer|leader)|gtm|go[- ]to[- ]market|realtors?|real estate agents?")],
+  ["engineering", any("autodesk(?: \\w+){0,3}|fusion 360(?: \\w+)?|(?:cad|cam|cad ?/ ?cam|cnc|bim|solidworks|autocad|revit|catia)(?: \\w+)?")],
+  ["sales", any("cold[- ]?e-?mail (?:leads?|specialists?|experts?|managers?|outreach|campaigns?|setters?)|cold[- ]?call\\w*|outbound (?:sales|leads?|specialists?|managers?|reps?|representatives?)|b2b (?:sales|outbound|leads?)|sales(?: \\w+){0,2}|account (?:executives?|managers?|directors?|exec)|key accounts?|bdr|sdr|closers?|setters?|appointment set\\w+|telemarket\\w+|inside sales|lead generation|revenue (?:operations|enablement|officer|leader)|gtm|go[- ]to[- ]market|realtors?|real estate agents?")],
   ["support", any("customer (?:service|support|care|experience|operations|success|relations)(?: \\w+){0,2}|client (?:service|support|success|relations)(?: \\w+)?|(?:technical|product|application|desktop|it|l[1-3]) support(?: \\w+)?|support (?:specialists?|representatives?|agents?|associates?|analysts?|advis\\w+|engineers?|technicians?|leads?|managers?)|help ?desk|service desk|call cent(?:er|re)(?: \\w+)?|csm|technical csms?")],
   ["product", any("product (?:managers?|management|owners?|leads?|operations|ops|directors?|analysts?|strateg\\w+|people)|(?:technical |senior )?(?:project|program(?:me)?|delivery|portfolio|release|scrum|implementation|transition) (?:managers?|management|leads?|directors?|coordinators?)|pmo?|tpm|scrum masters?|agile coach\\w*|business analysts?|business analysis|chief product officer|cpo|head of product|vp,? (?:of )?product|director,? (?:of )?product")],
   ["design", any("(?:ui ?/? ?ux|ux ?/? ?ui|ux|user experience|user interface|product|graphic|visual|web|brand|interaction|service|digital|senior|lead|creative|interior|fashion|industrial|residential|landscape|presentation|packaging|logo|email|marketing)? ?designers?|ux research\\w*|user research\\w*|ux|illustrat(?:ors?|ion)|art directors?|creative directors?|graphic design|drafters?|design (?:leads?|managers?|directors?|systems? leads?)|head of design")],
   ["science", any("(?:\\w+ )?(?:biolog|chem|physic|geolog|astronom|astrophysic|mathematic|geophysic|neuroscien|genetic|microbiolog|bioinformatic|ecolog|meteorolog|sociolog|archaeolog|anthropolog|criminolog)(?:ists?|ians?|ers?|ts?|y|s|ics?|al|ical|e|istry)?(?: \\w+){0,2}|materials science|earth science|life sciences?|lab(?:oratory)? (?:technicians?|managers?|scientists?)|postdoc\\w*|(?:theoretical|experimental) \\w+|medicinal chemists?|proteomics|pharmacology")],
   ["care", any("social workers?|counsel(?:l)?ors?|case managers?|outreach(?: \\w+)?|community (?:workers?|support|programs?)|youth(?: \\w+)?|child ?care|early childhood(?: \\w+)?|crisis (?:\\w+){0,2}|volunteers?|chaplains?|pastors?|ministry|funeral|foster|respite")],
-  ["trades", any("welders?|electricians?|plumbers?|carpenters?|mechanics?|drivers?|technicians?|installers?|warehouse|forklift|cleaners?|cleaning|housekeep\\w+|maintenance|janitors?|cooks?|chefs?|baristas?|bartenders?|servers?(?= )|wait(?:er|ress|staff)|cashiers?|store (?:associates?|managers?)|retail(?: \\w+)?|assistant managers?|security (?:guards?|officers?)|construction(?: \\w+)?|painters?|landscap\\w+|farm\\w*|machinists?|operators?|assemblers?|hairdress\\w+|beautician\\w*|flight attendants?|pilots?|weaving|firearms?(?: \\w+)?|munitions?(?: \\w+)?|personal train\\w+|fitness|sales advisors?")],
+  ["trades", any("(?:hospitality|hotels?|restaurants?|tourism) (?:consult\\w*|managers?|experts?|specialists?|advis\\w+|staff|trainers?|workers?)|welders?|electricians?|plumbers?|carpenters?|mechanics?|drivers?|technicians?|installers?|warehouse|forklift|cleaners?|cleaning|housekeep\\w+|maintenance|janitors?|cooks?|chefs?|baristas?|bartenders?|servers?(?= )|wait(?:er|ress|staff)|cashiers?|store (?:associates?|managers?)|retail(?: \\w+)?|assistant managers?|security (?:guards?|officers?)|construction(?: \\w+)?|painters?|landscap\\w+|farm\\w*|machinists?|operators?|assemblers?|hairdress\\w+|beautician\\w*|flight attendants?|pilots?|weaving|firearms?(?: \\w+)?|munitions?(?: \\w+)?|personal train\\w+|fitness|sales advisors?")],
   ["operations", any("operations?(?: \\w+){0,2}|ops|logistics?|supply chain(?: \\w+)?|procurement|purchasing|buyers?|strateg(?:ist|y|ists)(?: \\w+)?|management consult\\w*|consult(?:ing|ancy)|chief of staff|general managers?|office of the ceo|governance(?: \\w+)?|risk(?: \\w+)?|policy(?: \\w+)?|trust (?:&|and) safety|quality operations(?: \\w+)?|facilities|coo|ceo|managing directors?|ocm|change management|coaches|coach")],
   ["it", any("(?:it|systems?|network|infrastructure|application (?:&|and) it|desktop|cloud) (?:administrators?|admins?|technicians?|specialists?|managers?|officers?|operations)|sys ?admins?|network (?:engineers?|architects?|operations(?: \\w+)?)|noc|it (?:manager|director|lead|consultant|officer)s?|voip")],
   ["data", any("data (?:scien(?:ce|tists?)|analy(?:sts?|tics|sis)|leads?|managers?|stewards?|governance|specialists?|strateg\\w+)|analytics(?: (?:managers?|leads?|consultants?|directors?))?|bi (?:developers?|analysts?|engineers?|consultants?)|business intelligence|power bi(?: \\w+)?|tableau(?: \\w+)?|statistic(?:ians?|s|al)(?: \\w+)?|quantitative (?:researchers?|analysts?)|quants?|insights? (?:analysts?|managers?)|reporting analysts?")],
@@ -207,10 +208,12 @@ const LEAD_OF = /^\W*(?:(?:senior|sr\.?|principal)\s+)?(?:technical|tech|team|de
 const TRAINS = /^\s*(?:(?:corporate|technical|online|freelance|part[- ]time)\s+)*(?:trainer|instructor|tutor|teacher|lecturer|faculty|coach)s?\s*$/i;
 
 /** What a client wants built, when a title is a task and not a job ("Build a Shopify store for my bakery"). */
-const TASK = /\b(?:build|building|built|develop|developing|development|create|creating|make|making|code|coding|program|implement\w*|integrat\w+|automat\w+|migrat\w+|fix|fixing|debug\w*|redesign\w*|moderni[sz]\w+|rebuild|set ?up|convert|customi[sz]\w*|need|needed|looking for|for)\b/i;
+const TASK = /\b(?:build|building|built|develop|developing|development|create|creating|make|making|code|coding|program|implement\w*|integrat\w+|automat\w+|migrat\w+|scrap(?:e|ing)|fix|fixing|debug\w*|redesign\w*|moderni[sz]\w+|rebuild|set ?up|convert|customi[sz]\w*|need|needed|looking for|for)\b/i;
 const THING = any(
-  "web ?sites?|web ?apps?|web applications?|landing pages?|mobile apps?|apps?|applications?|mvps?|saas|platform|marketplace|dashboards?|admin panels?|portals?|crm|erp|chat ?bots?|ai agents?|agents?|voice (?:bots?|agents?)|apis?|api integrations?|integrations?|plugins?|extensions?|scripts?|scrapers?|automations?|workflows?|zapier|n8n|make\\.com|shopify(?: \\w+)?|wordpress(?: \\w+)?|webflow(?: \\w+)?|woocommerce|e-?commerce(?: \\w+)?|online (?:store|shop)|software|backend|frontend|prototype|database|payment gateway|stripe|rag|llm|gpt|openai|internal tools?|booking system|bots?|(?:(?:offshore|outsourced?|software|technical|tech|external) )*development (?:partners?|teams?|agenc(?:y|ies)|shops?|house)|offshore (?:teams?|developers?|partners?)|dev (?:shop|agency|partner)|software outsourcing",
+  "web ?sites?|web ?apps?|web applications?|next\\.?js|react(?:\\.?js)?|laravel|django|node\\.?js|landing pages?|mobile apps?|apps?|applications?|mvps?|saas|platform|marketplace|dashboards?|admin panels?|portals?|crm|erp|chat ?bots?|ai agents?|agents?|voice (?:bots?|agents?)|apis?|api integrations?|integrations?|plugins?|extensions?|scripts?|scrapers?|automations?|workflows?|zapier|n8n|make\\.com|shopify(?: \\w+)?|wordpress(?: \\w+)?|webflow(?: \\w+)?|woocommerce|e-?commerce(?: \\w+)?|online (?:store|shop)|software|backend|frontend|prototype|database|payment gateway|stripe|rag|llm|gpt|openai|internal tools?|booking system|bots?|(?:(?:offshore|outsourced?|software|technical|tech|external) )*development (?:partners?|teams?|agenc(?:y|ies)|shops?|house)|offshore (?:teams?|developers?|partners?)|dev (?:shop|agency|partner)|(?:web|app|software) (?:(?:design|development) )?(?:agenc(?:y|ies)|studio)|software outsourcing",
 );
+/** A title that ends in something only software developers make. */
+const PRODUCT = /\b(?:(?:web|mobile|booking|ios|android|desktop|internal|delivery|e-?commerce|saas|crypto|chat|mvp|\w+) )?(?:apps?|web ?apps?|web ?sites?|saas|mvp|dashboards?|chat ?bots?|web ?shop|online (?:shop|store)|(?:next|react|node|vue|nuxt)(?:\.?js)? (?:site|frontend|project)|landing pages?|browser extensions?|plugins?)\s*$/i;
 /** The same for other work people order by the piece. */
 const OTHER_TASKS: [Field, RegExp][] = [
   ["languages", /\btranslat(?:e|ing)\b|\b(?:english|german|french|spanish|arabic|hindi|japanese|chinese) (?:to|into) \w+\b/i],
@@ -285,6 +288,8 @@ function phrase(raw: string, around: string): { role: Role; sure: number } | nul
     const who = SAID.slice(NOT_BUILDERS).map(([f, re]) => ({ f, m: [...p.matchAll(new RegExp(re, "gi"))].at(-1) })).find(({ m }) => m && m.index > last.index && SOMEBODY.test(m[0]));
     if (who && !/^engineering (?:managers?|leads?|leaders?|directors?|heads?)/i.test(p.slice(last.index))) return { role: { field: who.f, areas: [] }, sure: 0.9 };
     if (TOUCHABLE.test(p) && !SOFTWARE_SURE.test(p)) return { role: { field: "engineering", areas: [] }, sure: 0.9 };
+    // writing prompts isn't building: the post has to speak of the software around them
+    if (/\bprompt engineer/i.test(p) && !SOFTWARE_SURE.test(p.replace(/\b(?:prompts?|gen ?ai|ai|a\.i\.|llms?|generative)\b/gi, " "))) return software(0.6);
     if (SOFTWARE_SURE.test(p)) return software(TOUCHABLE.test(p) ? 0.7 : 0.95);
     if (TOUCHABLE.test(around) && !SOFTWARE_SURE.test(around)) return { role: { field: "engineering", areas: [] }, sure: 0.7 };
     // plain "Engineer", "Developer", "Programmer": software unless the post says otherwise
@@ -297,7 +302,8 @@ function phrase(raw: string, around: string): { role: Role; sure: number } | nul
   if (/\b(?:scientists?|researchers?)\b/i.test(p)) return mine.length ? { role: { field: "software", areas: mine }, sure: 0.7 } : { role: { field: "science", areas: [] }, sure: 0.6 };
   if (/\b(?:experts?|specialists?|consultants?|leads?|leaders?|heads?|managers?|directors?|analysts?|advisors?|smes?|architects?|professionals?|freelancers?|people|person|wizards?|gurus?|administrators?)\b/i.test(p)) {
     if (TOUCHABLE.test(p) || /\bengineering\b/i.test(p)) return { role: { field: "engineering", areas: [] }, sure: 0.6 };
-    if (mine.length) return { role: { field: "software", areas: mine }, sure: 0.7 };
+    // "AI consultant", "Platform manager" may be anything until the post speaks of building; a "Shopify expert" builds shops
+    if (mine.length) return { role: { field: "software", areas: mine }, sure: mine.every((a) => a === "ai" || a === "platform" || a === "solutions") ? 0.6 : 0.7 };
   }
   // "React contractor", "Python / Django": nothing but what it's built with
   if (mine.length && ONLY_TOOLS.test(p)) return { role: { field: "software", areas: mine }, sure: /^(?:ai|ml|a\.i\.)$/i.test(p) ? 0.7 : 0.8 };
@@ -388,6 +394,11 @@ function readTitle(raw: string, client = ""): Read {
     const areas = IN_AREA.filter(([, re]) => re.test(title)).map(([a]) => a);
     roles.unshift({ role: { field: "software", areas: areas.length ? areas : /\bapps?\b/i.test(title) ? ["fullstack", "mobile"] : ["fullstack"] }, sure: 0.75, said: title.slice(0, 80) });
   }
+  // "Booking app", "Next.js site for a bakery": the thing itself is what's wanted
+  if (!roles.length && heads.some((h) => PRODUCT.test(h.split(/\s(?:for|with|in|to|on|using|like|similar)\s/i)[0]))) {
+    const areas = IN_AREA.filter(([, re]) => re.test(title)).map(([a]) => a);
+    roles.push({ role: { field: "software", areas: areas.length ? areas : ["fullstack", "web"] }, sure: 0.75, said: title.slice(0, 80) });
+  }
   if (roles.some((r) => r.role.field === "software") && parts0.inside.some((x) => TRAINS.test(x))) roles.splice(0, roles.length, { role: { field: "teaching", areas: [] }, sure: 0.9, said: title.slice(0, 80) });
   const out = { roles };
   if (titleCache.size > 20_000) titleCache.clear();
@@ -422,6 +433,9 @@ const BUILDS =
   /\b(?:(?:write|writing|ship|shipping|review|reviewing|maintain|own|clean|production|quality|legacy) (?:\w+ )?code|codebases?|code ?reviews?|pull requests?|rest(?:ful)? apis?|graphql|microservices?|front-?end|back-?end|full-?stack|web app(?:lication)?s?|software (?:engineer\w*|develop\w*|architect\w*)|system design|unit tests?|ci\/cd|deploy(?:ing|ment)?s?|databases?|postgres(?:ql)?|mysql|mongodb|redis|docker|kubernetes|aws|gcp|azure|typescript|javascript|react(?:\.?js)?|next\.?js|node(?:\.?js)?|python|django|fastapi|golang|java\b(?!script)|kotlin|rust|ruby on rails|php|laravel|\.net|c\+\+|llms?|rag|embeddings?|vector (?:db|database|search)|open ?ai api|api integrations?|git(?:hub|lab)?|scalable|distributed systems?|technical debt|sdks?|webhooks?|serverless|terraform)\b/gi;
 /** Said to somebody who leads and still writes code. */
 const HANDS_ON = /\bhands-?on (?:role|position|engineer\w*|cod(?:e|ing)|technical|development)\b|\b(?:write|writing|ship|shipping) (?:\w+ ){0,2}code\b/i;
+/** Who looks after software, studies it or manages it, and may never write any. */
+const RUNS_IT = /\b(?:administrat\w+|analysts?|investigators?|managers?|directors?|advis[eo]rs?|consultants?|smes?|officers?|coordinators?)\b/i;
+const WRITES_CODE = /\b(?:writ(?:e|ing)|ship(?:ping)?|review(?:ing)?|develop(?:ing)?|build(?:ing)?|cod(?:e|ing))\b[^.\n]{0,40}\b(?:code|software|features?|apis?|applications?|apps?|services)\b|\bcodebases?\b|\bpull requests?\b/i;
 /** And the same for the other professions, a few telling words each. */
 const DOES: [Field, RegExp][] = [
   ["health", /\b(?:patients?|clinical|diagnos\w+|triage|licen[sc]ed (?:nurse|physician|therapist)|medical records?|care plans?|icd-?10)\b/gi],
@@ -502,7 +516,7 @@ function work(post: Post, text: string): Told {
       const soft = found.find((r) => r.role.field === "software") ?? found[0];
       return finish(soft.role, 0.75, named.slice(0, 3).join(", "), "text", found.map((r) => r.role));
     }
-    if (builds >= 4) return finish({ field: "software", areas: ["general"] }, 0.6, "what the post says you'd build", "text");
+    if (builds >= 4) return finish({ field: "software", areas: ["general"] }, builds >= 5 ? 0.7 : 0.6, "what the post says you'd build", "text");
     return vague ? { ...NOTHING, field: "software", areas: ["general"], roles: [{ field: "software", areas: ["general"] }], sure: 0.4, said: title, training } : { ...NOTHING, training };
   }
 
@@ -515,6 +529,9 @@ function work(post: Post, text: string): Told {
   if (best) {
     // "Engineer", "Product engineer": software when the post talks like it, something else when it plainly doesn't
     if (best.role.field === "software" && !training && builds < 2 && others.n >= 3) return finish({ field: others.f, areas: [] }, 0.65, best.said, "text");
+    // "Salesforce administrator", "Security analyst", "AI implementation manager": they build only when the post says so outright
+    const runs = best.role.field === "software" && RUNS_IT.test(title) && !BUILDER.test(title) && !SOFTWARE_WORDS.test(title);
+    if (runs) return builds >= 6 && WRITES_CODE.test(text) ? finish(best.role, 0.8, best.said, "text") : finish(best.role, 0.55, best.said, "title");
     const agrees = best.role.field === "software" ? builds >= 2 : cats.includes(best.role.field) || others.f === best.role.field;
     return finish(best.role, agrees ? Math.max(0.8, best.sure) : best.sure, best.said, "title");
   }

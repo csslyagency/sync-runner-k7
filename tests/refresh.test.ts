@@ -23,7 +23,7 @@ const finds = (...ids: string[]): Collect => async (_log, sources, { onSource } 
   const { upsertCompany, upsertJob } = await store;
   for (const id of ids) {
     const company_id = upsertCompany({ name: `Company ${id}`, website: `https://${id}.example.test`, domain: `${id}.example.test` });
-    upsertJob({ source: "ashby", source_id: id, company_id, title: `Engineer ${id}`, location: "Remote", remote: "Remote", visa: null, salary: null, experience: null, url: `https://${id}.example.test/job`, apply_url: null, text: "Build things with TypeScript.", posted_at: iso(Date.now() - HOUR), contact_emails: [], poster: null, board: `ashby:${id}` } as never);
+    upsertJob({ source: "ashby", source_id: id, company_id, title: `Software engineer ${id}`, location: "Remote", remote: "Remote", visa: null, salary: null, experience: null, url: `https://${id}.example.test/job`, apply_url: null, text: "Build things with TypeScript.", posted_at: iso(Date.now() - HOUR), contact_emails: [], poster: null, board: `ashby:${id}` } as never);
   }
   onSource?.({ source: sources![0], startedAt: Date.now(), ms: 1, count: ids.length });
   return `Made-up: ${ids.length} jobs`;

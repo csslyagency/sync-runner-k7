@@ -192,7 +192,7 @@ const HIMALAYAS_ASKS = 28;
  * what's open to their own countries (its documentation: one country a request, `ai_training=hide`
  * leaves out paid work on training data). Until 24 Dec 2026 it was asked once for the newest twenty of
  * every profession, and nearly all of those were somebody else's work. That is still asked first, before
- * the titles, while somebody hasn't said what they look for; from any place while they haven't said where they are.
+ * the titles, while it isn't known what somebody looks for (their database never answered yet).
  */
 export async function fromHimalayas(): Promise<Found[]> {
   const a = asking();

@@ -18,9 +18,9 @@ import { levelIn } from "./read";
 export interface Asking {
   /** every profession somebody looks for */
   fields: Field[];
-  /** somebody hasn't said what they look for, so no listing can be called nobody's for its profession… */
+  /** nobody knows what somebody here looks for (their database never answered yet), so no listing can be called nobody's for its profession… */
   unsaid: boolean;
-  /** …or where they are, so none can be called closed to everybody */
+  /** somebody hasn't said where they are, so none can be called closed to everybody */
   unplaced: boolean;
   /** job titles to search with, everybody's first before anybody's second */
   roles: string[];
@@ -56,16 +56,15 @@ const titlesOf = (a: Aim): string[] => {
 };
 
 export function askOf(people: Seeker[]): Asking {
-  const said = people.filter((p) => p.aim.from !== "none");
-  const fields = [...new Set(said.flatMap((p) => p.aim.fields))];
-  const each = said.map((p) => titlesOf(p.aim));
+  const fields = [...new Set(people.flatMap((p) => p.aim.fields))];
+  const each = people.map((p) => titlesOf(p.aim));
   const roles: string[] = [];
   for (let i = 0; i < Math.max(0, ...each.map((x) => x.length)); i++) for (const x of each) if (x[i]) roles.push(plainRole(x[i]));
   // few titles named: the usual ones of the same field too, so a search isn't narrower than what's kept
   for (const f of fields) if (roles.length < 6) roles.push(...(FIELD_ROLES[f] ?? []));
   return {
     fields,
-    unsaid: !people.length || said.length < people.length,
+    unsaid: !people.length,
     unplaced: !people.length || people.some((p) => !p.where.home.length && !p.where.allowed.length),
     roles: onceEach(roles.filter((r) => r.length > 1)),
     homes: [...new Set(people.flatMap((p) => [...p.where.home, ...p.where.allowed]))],

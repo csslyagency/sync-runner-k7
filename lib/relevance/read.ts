@@ -13,7 +13,7 @@ import { openOf, type OpenTo } from "./open";
  */
 
 /** Bump when any of the rules read here change: every listing is then read again, once. */
-export const READING = 1;
+export const READING = 2;
 
 export const LEVELS = { intern: "Internship", junior: "Junior", mid: "Mid-level", senior: "Senior", lead: "Lead or staff", head: "Head or director" } as const;
 export type Level = keyof typeof LEVELS;
