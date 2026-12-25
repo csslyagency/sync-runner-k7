@@ -21,6 +21,10 @@ renewed runs out after 5 minutes.
 The job search's emails leave at their planned minute from Google (the sender script) or Brevo, not
 from these runs. Client-work letters leave with the first run after their time (docs/sending.md).
 
+The daily run reads companies' own boards for 18 minutes at most, the ones with roles for somebody here first,
+then whichever wasn't read for longest. The rest waits for the next day: the whole search has 45 minutes and is
+saved at its end, so one that's cut off keeps nothing (it happened on 25 December 2026, with 8,055 boards due).
+
 ## What starts them
 
 1. **cron-job.org** (free) asks GitHub to start the workflow *Refresh and autopilot*. This is what
