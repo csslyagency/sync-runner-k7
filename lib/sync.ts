@@ -194,14 +194,14 @@ export async function pushFromWorkCopy(client: Client, work: Conn, since: string
   ].join(", ");
   for (const r of work.prepare(`SELECT ${pCols.map(q).join(", ")} FROM people`).all() as Row[]) if (changed("people", pCols, r)) stmts.push(upsert("people", pCols, pUpdate, r));
 
-  // jobs: new ones, changed ones (text, scores…) and any closed during this refresh; a fresh
+  // jobs: new ones, changed ones (text, scores…) and closed ones, whenever they closed: an account that was away
+  // then learns of it now, and what was read in one is kept with it, so it isn't read again in every run. A fresh
   // "last seen" stamp alone isn't sent (the shared copy doesn't need it)
   const jCols = columns(work, "jobs", there);
   // what the account's AI read may be newer there than in this copy: it stays, unless the listing itself changed
   const jMine = jCols.includes("ai_reading") ? ["ai_reading = CASE WHEN jobs.title IS excluded.title AND jobs.location IS excluded.location AND jobs.text IS excluded.text THEN jobs.ai_reading END"] : [];
   const jUpdate = [...jCols.filter((c) => c !== "id" && c !== "ai_reading").map((c) => `${q(c)} = excluded.${q(c)}`), ...jMine].join(", ");
-  for (const r of work.prepare(`SELECT ${jCols.map(q).join(", ")} FROM jobs WHERE closed_at IS NULL OR closed_at >= ?`).all(since) as Row[])
-    if (changed("jobs", jCols, r)) stmts.push(upsert("jobs", jCols, jUpdate, r));
+  for (const r of work.prepare(`SELECT ${jCols.map(q).join(", ")} FROM jobs`).all() as Row[]) if (changed("jobs", jCols, r)) stmts.push(upsert("jobs", jCols, jUpdate, r));
 
   for (const [table, rows] of Object.entries(again)) {
     const cols = WORKED_OUT[table].filter((c) => there.get(table)?.has(c));

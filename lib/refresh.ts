@@ -295,7 +295,7 @@ export async function refreshAll({ fast = false, sources: picked = [], emails: p
       : new Map<string, { status: number; total: number; kept: number }>();
     if (watchedBoards.size) log(`Watched companies: ${watchedBoards.size} boards read, ${[...watchResults.values()].filter((r) => r.status !== 200).length} didn't answer`);
     // what each new or changed listing says of itself, read once here for every account (lib/relevance/read.ts)
-    const readNow = runAs(catalogTenant, () => readJobs());
+    const readNow = runAs(catalogTenant, () => readJobs(Infinity, { closed: true }));
     if (readNow) log(`Read what ${readNow} new or changed listing${readNow === 1 ? " says of itself" : "s say of themselves"}`);
     const found1 = { companies: changedRows(master, "companies"), jobs: changedRows(master, "jobs"), people: changedRows(master, "people") };
     const after1 = { companies: fingerprints(master, "companies"), people: fingerprints(master, "people") };

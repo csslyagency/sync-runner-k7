@@ -1,6 +1,7 @@
 # Release report: whose job is it, and may they take it?
 
-**Released on 25 December 2026**, after the owner's OK. Built and tested on the branch `feat/global-relevance`,
+**Released on 25 December 2026**, after the owner's OK, and corrected the same day by what
+[its first runs showed](#what-the-first-runs-showed). Built and tested on the branch `feat/global-relevance`,
 from `main` 6935da9. In all its tests no real email, application or message was sent, no outside account was
 used, and nothing was paid.
 
@@ -195,7 +196,7 @@ One laptop (8 cores, 8 GB, Node 22). Good for comparing versions, not a promise 
 
 | | |
 |---|---|
-| Reading what 17,000 jobs say, once for everybody after a release | 50 to 70 s |
+| Reading what 17,000 jobs say, once for everybody after a release | 50 to 70 s (on GitHub's machine about 3 minutes) |
 | Comparing them with one person | 5 s the first time, 3 s in every later run; 5 to 8 s after changed preferences |
 | Kept per job | about 400 characters |
 | Building the directory from them: 3,400 companies | 3 s, 1 s a day later |
@@ -246,8 +247,8 @@ scheduled run opens the shared catalogue and every account for that before it re
 
 After a release, in this order and by itself:
 
-1. The next scheduled run reads what all jobs say, once for everybody (about a minute for 17,000), and
-   compares them with each account (seconds each).
+1. The next scheduled run reads what all jobs say, once for everybody (three minutes for 16,741 on GitHub),
+   and compares them with each account (seconds each). That first run took 19 minutes; the next eleven 5 to 10.
 2. Each workspace's listings are read and compared again by the new rules.
 3. Emails and letters that were planned are looked at. One that isn't for you, or isn't sure to be, comes back
    with the reason; one whose role isn't compared yet waits for that. What Google already has goes at its time
@@ -265,7 +266,7 @@ real one.
 
 | | Result |
 |---|---|
-| Unit and integration tests in the repository | 647 of 647 |
+| Unit and integration tests in the repository | 651 of 651 |
 | Server-side suites (private, not in the public repository) | 26 suites, 633 checks, all pass |
 | A real browser: every page of all three products, laptop, phone, dark, keyboard, contrast | 19 suites, 590 checks, all pass. After the last two small corrections the six suites they touch ran again on the final build |
 | The extension fills forms on made-up career pages | 101 of 101 |
@@ -299,6 +300,30 @@ On the 2,792 public listings of both samples these corrections changed what's re
 better, and no answer for the engineer in India; so the measured numbers stand. Testing everything again
 turned up one more, corrected as well: "Employer of Record" with capitals wasn't recognised, so a company that
 employs people abroad that way looked like one that only takes contractors.
+
+### What the first runs showed
+
+The first scheduled run after the release read 16,741 jobs and compared the open ones with all three accounts;
+neither it nor the eleven after it failed. Their logs still showed two faults, and looking into those showed two
+more. All four are corrected, each with a test that fails on the code before it:
+
+1. **Saving Preferences on the website would most likely have failed.** Jobs that had closed before the release
+   were never marked as read, so the website started to read a thousand of them first, inside one transaction.
+   Turso gives a transaction [five seconds](https://docs.turso.tech/sdk/http/reference); in a rehearsal by that
+   rule it took ten, and the save ended in an error. The preferences would have been kept, but nothing compared
+   by them until the next run. Nobody had saved any yet. Closed jobs are left alone there now, and readings go
+   back many to a request, with no transaction: the same save takes 0.3 s, and 1.6 s right after a release with
+   new rules, when nothing has been read yet.
+2. **Every run read the same 5,490 closed jobs again**, because what was read in them wasn't kept. It is now.
+   The company directory goes by a closed job for two months, so they are read once.
+3. **Himalayas had no client work for anybody** while no workspace had said what it looks for: it was searched
+   by titles only. The newest of every kind is asked for as well now, as before the release, until everybody
+   has said; most of the searches still go to the titles of those who have.
+4. **An account that couldn't be reached when a job closed never heard of it**, so the job stayed open there.
+   This one is older than the release.
+
+The tests had missed the first two because none of their jobs had closed before the release, and the stand-in
+for Turso let a transaction take as long as it liked. Both are part of the rehearsal now.
 
 Older tests were changed only where the brief changed what's right, each with a comment: made-up jobs are now
 marked as compared; a role in another country is refused by the shared rule and no longer by the alerts' own;
@@ -357,8 +382,7 @@ the service. *Pending*: needs a key, an account or permission. The numbers are t
 - The directory knows only companies whose listings ColdDoor has read. It says when each point was last seen.
 - Learning needs time: 20 finished tries of one kind take weeks. Until then nothing moves.
 - Pay is compared in its own currency only.
-- Not tried against the real services: Gemini with a real key, Google for Jobs, Telegram, Gmail. Not run on
-  Vercel or GitHub yet.
+- Not tried against the real services: Gemini with a real key, Google for Jobs, Telegram, Gmail.
 - GitHub's free runners, Vercel's free plan (personal use only) and the sources' own terms are as they were
   ([scheduling.md](scheduling.md), [sources.md](sources.md)).
 
