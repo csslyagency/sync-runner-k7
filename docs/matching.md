@@ -168,8 +168,10 @@ each other, and it says so. Nothing is shared between accounts or workspaces.
 
 Everybody's titles, fields and countries together (`asking.ts`), with each source's own filters where
 its documentation has them; what comes back that is nobody's kind of work, or closed to everybody here,
-isn't kept. Only titles and countries ever leave ColdDoor. Two sources that hold nothing but AI-training
-work are read only while somebody wants it; Health then says *Not needed*.
+isn't kept. While somebody hasn't said what they look for, nothing can be called nobody's, so a source that
+is searched by title is also asked for its newest of every kind. Only titles and countries ever leave
+ColdDoor. Two sources that hold nothing but AI-training work are read only while somebody wants it; Health
+then says *Not needed*.
 
 ## Latest first
 
