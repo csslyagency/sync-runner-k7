@@ -22,7 +22,8 @@ import { checkedWithinDays, closeUnseen, lastChecked, markChecked, upsertCompany
  *   2. every company website we know (careers and jobs pages, re-scanned weekly),
  *   3. a seed list of ~10,600 boards (lib/ingest/ats-seed.json: Common Crawl, open-jobs-data,
  *      and the LastRound AI ATS Company Directory, CC BY 4.0, see its "credits").
- * Boards that had no relevant roles last time are read every third day, the rest daily.
+ * Boards that had no relevant roles last time are read every third day, the rest daily. A run reads for
+ * BOARDS_FOR at most: the ones that had some first, then whichever wasn't read for longest; the rest is next time's.
  * LinkedIn, Wellfound, Naukri, Indeed and Glassdoor are not read: their terms forbid it.
  */
 
@@ -856,7 +857,21 @@ const BOARD_SOURCES: JobSource[] = [
 const sourceIdFor = (provider: Provider, slug: string, id: string) => `${(provider === "workday" ? slug.split("|")[0] : slug).toLowerCase()}:${id}`;
 export const ATS_SOURCES = BOARD_SOURCES;
 
-export async function collectCompanyBoards(log: RunLogger, { maxAgeDays = 30 } = {}): Promise<{ boards: number; withJobs: number; jobs: number }> {
+/**
+ * The whole search has 45 minutes on GitHub and is saved at its end, so one that's cut off keeps nothing: on
+ * 25 Dec 2026 8,055 boards were due at once, many of them on systems that may only be asked slowly.
+ */
+const BOARDS_FOR = 18 * 60_000;
+
+export interface BoardsRound {
+  maxAgeDays?: number;
+  /** no further board is begun after this long */
+  forMs?: number;
+  /** tests bring their own */
+  read?: typeof readBoard;
+}
+
+export async function collectCompanyBoards(log: RunLogger, { maxAgeDays = 30, forMs = BOARDS_FOR, read = readBoard }: BoardsRound = {}): Promise<{ boards: number; withJobs: number; jobs: number }> {
   // The seed list is large (~400 KB), so it loads only when a refresh runs, not with every page.
   const seed = (await import("./ats-seed.json")).default as { known: Record<string, string[]>; probe: string[]; names: Record<string, string> };
   const names = seed.names;
@@ -888,6 +903,8 @@ export async function collectCompanyBoards(log: RunLogger, { maxAgeDays = 30 } =
   // had no relevant roles last time are read every third day: most of the ~10,000 boards are
   // US companies with nothing in India, and this keeps the morning run short.
   let quietSkipped = 0;
+  const last = new Map<BoardRef, string>(); // when it was read; "": never
+  const had = new Set<BoardRef>();
   const all = [...refs.values()].filter((r) => {
     const key = `${r.provider}:${r.slug.toLowerCase()}`;
     const c = lastChecked("atsboard", key);
@@ -897,19 +914,26 @@ export async function collectCompanyBoards(log: RunLogger, { maxAgeDays = 30 } =
       quietSkipped++;
       return false;
     }
+    if (q && !q.ok) had.add(r);
+    last.set(r, c?.checked_at ?? "");
     return true;
   });
+  all.sort((a, b) => Number(had.has(b)) - Number(had.has(a)) || last.get(a)!.localeCompare(last.get(b)!));
   if (quietSkipped) log(`Skipping ${quietSkipped} boards that had no relevant roles in the last 3 days (read again every third day)`);
   log(`Reading ${all.length} company job boards${toProbe.length ? ` (+${toProbe.length} probes)` : ""}…`);
 
   let withJobs = 0;
   let jobsKept = 0;
   let done = 0;
+  let begun = 0;
+  const until = Date.now() + forMs;
   const companyCache = new Map<string, number>();
   const work = [...all.map((r) => ({ r, probe: false })), ...toProbe.map((r) => ({ r, probe: true }))];
   await pool(work, 8, async ({ r, probe }) => {
+    if (Date.now() > until) return;
+    begun++;
     const key = `${r.provider}:${r.slug.toLowerCase()}`;
-    const res = await readBoard(r, { maxAgeDays, companyCache, requireJobs: probe });
+    const res = await read(r, { maxAgeDays, companyCache, requireJobs: probe });
     if (res.status === 429) return; // the site asked us to slow down: try again next run, close nothing
     if (probe) {
       markChecked("atsprobe", key, res.status === 200 && res.total > 0);
@@ -926,7 +950,8 @@ export async function collectCompanyBoards(log: RunLogger, { maxAgeDays = 30 } =
     done++;
     if (done % 100 === 0) log(`  ${done}/${work.length} boards read · ${withJobs} with relevant openings (${jobsKept} roles)`);
   });
-  return { boards: all.length, withJobs, jobs: jobsKept };
+  if (begun < work.length) log(`Time's up for boards: ${work.length - begun} wait for the next daily run, first in line after the ones with roles`);
+  return { boards: Math.min(begun, all.length), withJobs, jobs: jobsKept };
 }
 
 export interface BoardRead {
