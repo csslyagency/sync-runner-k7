@@ -32,6 +32,9 @@ const OTHER_WORK: [title: string, text: string][] = [
   ["Prompt Writer", "Write prompts and rubrics to train AI models."],
   ["Management Consultant", "Strategy for software companies."],
   ["Accountant for a software company", "Month-end close."],
+  ["Engineering Manager, Data Platform", "Lead a team of engineers."],
+  ["Associate Astrodynamics Engineer", "Mission sequencing, some Python."],
+  ["Vice President, Supply Chain Engineering", "Plants and suppliers."],
 ];
 const UNCLEAR: [string, string][] = [
   ["AI Specialist", "Join our growing team."],

@@ -209,7 +209,7 @@ export function suits(post: { title: string; text?: string }, work: Work, aim: A
     else if (mine.length) better({ can: "yes", part: named?.how === "same" ? 0.8 : 0.62, name: named?.name ?? null, how: "related", why: "" });
     else if (aim.mode === "strict" && !apart.length && aim.skills.some((x) => namesSkill(post.title, x))) better({ can: "yes", part: 0.6, name: aim.skills.find((x) => namesSkill(post.title, x))!, how: "related", why: "" });
     // strict holds to the corners their titles name; whoever named none looks for all software work, their own corners first
-    else if (aim.mode === "strict" && (aim.titles.length || aim.projects.length || r.areas.every((x) => BESIDE.has(x)))) better({ can: "no", part: 0, name: null, how: "other", why: `It's ${sayWork(r)}${quote}: another corner of software than you look for.` });
+    else if (aim.mode === "strict" && (aim.titles.length || aim.projects.length || r.areas.includes("lead") || r.areas.every((x) => BESIDE.has(x)))) better({ can: "no", part: 0, name: null, how: "other", why: `It's ${sayWork(r)}${quote}: another corner of software than you look for.` });
     else better({ can: "yes", part: 0.5, name: null, how: "related", why: "" });
   }
   // told from the text alone, or from a category: worth a look before anything is written

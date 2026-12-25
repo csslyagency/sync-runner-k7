@@ -335,9 +335,10 @@ whole for them (`asking.ts`), and none of the client-work workspaces had said. W
 Now it's software work in all three workspaces until somebody picks something else; what can't be told is held
 back; and nothing sorted by older rules is shown, counted or acted on until it has been sorted again
 ([matching.md](matching.md#the-profession)). Of 1,366 real client listings an empty profile was shown all;
-now 359, with 25 held back as unclear. Of 838 permanent jobs from sources that mostly list engineers: 680, 81
-held back. Titles read by eye: what still gets through wrongly is mostly security analysts and a few
-architects of business systems. Short posts called "Solutions engineer" or "Systems engineer" wait as unclear.
+now 353, with 23 held back as unclear. Of 838 permanent jobs from sources that mostly list engineers: 675, 70
+held back. Read by eye, title by title, what still gets through wrongly is a handful in a hundred: security
+analysts and researchers, solution architects who sell, engineers of physical things whose title doesn't say
+so. Short posts called "Solutions engineer" or "Systems engineer" may wait as unclear.
 Testing and engineering management are left out until named. All of it is tested in `tests/software-only.test.ts`.
 
 Older tests were changed only where the brief changed what's right, each with a comment: made-up jobs are now
