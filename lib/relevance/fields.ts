@@ -508,6 +508,9 @@ function work(post: Post, text: string): Told {
     return { ...role, roles: all, sure, said: said.slice(0, 90), by, training };
   };
 
+  // "Laravel bug fixes", "React contract role 7": nothing but software is made with these, unless it's taught or written about
+  if (!best && !training && FRAMEWORK.test(title) && !ABOUT_IT.test(title)) return finish({ field: "software", areas: IN_AREA.filter(([, re]) => re.test(title)).map(([a]) => a).slice(0, 2) }, 0.7, title.slice(0, 80), "title");
+
   // a post that names its roles only further down
   const vague = /\b(?:engineering|multiple|several|various|open|all) (?:senior )?(?:roles?|positions?)\b|\(see post\)/i.test(title);
   if (vague || (!best && /\broles?\b|\bhiring\b/i.test(title))) {
@@ -544,6 +547,9 @@ function work(post: Post, text: string): Told {
   if (others.n >= 3) return finish({ field: others.f, areas: [] }, 0.6, "what the post says you'd do", "text");
   return { ...NOTHING, training };
 }
+
+const FRAMEWORK = /\b(?:react(?:[ .]?js|[- ]native)?|next\.?js|node\.?js|vue(?:\.?js)?|nuxt|angular|svelte|typescript|javascript|django|flask|fastapi|laravel|symfony|ruby on rails|spring boot|flutter|\.net core|graphql|wordpress|shopify|woocommerce|webflow|supabase|firebase)\b/i;
+const ABOUT_IT = /\b(?:courses?|workshops?|lessons?|tutorials?|trainings?|bootcamps?|books?|e-?books?|articles?|content|blogs?|videos?|students?|class(?:es)?|meetups?|community|recruit\w*|sales|marketing|seo|design\w*)\b/i;
 
 /** A real engineering job at an AI company also says "train models": it's told by what it's called and what you'd build. */
 function reallyBuilds(title: string, text: string): boolean {

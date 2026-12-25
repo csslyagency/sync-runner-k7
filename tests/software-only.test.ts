@@ -29,6 +29,7 @@ const OTHER_WORK: [title: string, text: string][] = [
   ["Customer Support Engineer", "Answer support tickets about our API."],
   ["Civil Engineer", "Site inspections."],
   ["AI Trainer - Coding", "Rate AI responses to coding questions and write prompts."],
+  ["React course video editor", "Cut our lessons."],
   ["Prompt Writer", "Write prompts and rubrics to train AI models."],
   ["Management Consultant", "Strategy for software companies."],
   ["Accountant for a software company", "Month-end close."],
@@ -62,6 +63,7 @@ const SOFTWARE: [string, string][] = [
   ["Software Architect", ""],
   ["Build an MVP for my booking app", ""],
   ["Next.js site", "Send your work."],
+  ["Laravel bug fixes", "A few hours a week."],
   ["Booking app", "We need one for our salon."],
 ];
 const ALL = [...OTHER_WORK, ...UNCLEAR, ...SOFTWARE];
