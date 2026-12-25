@@ -141,8 +141,11 @@ test("Himalayas is asked for client work by people's titles and countries, and f
   const none = await ask(quiet);
   assert.deepEqual(none.asked.sort(), [" / any place / Contractor", " / any place / Part Time", " / anywhere / Contractor", " / anywhere / Part Time"]);
   assert.ok(none.found.length >= 2 && none.found.every((f) => f.title === "Work of any kind"));
-  const both = await ask(said, quiet);
-  assert.ok(both.asked.includes(" / any place / Contractor") && both.asked.includes("backend / IN / Contractor") && both.asked.length <= 28, both.asked.join("\n"));
+  // one has and one hasn't: both get theirs, and most of what may be asked goes to the titles
+  const both = await ask(ENGINEER(), quiet);
+  const titled = both.asked.filter((x) => !x.startsWith(" /"));
+  assert.deepEqual([both.asked.length, titled.length, both.asked[0]], [28, 24, " / anywhere / Contractor"], both.asked.join("\n"));
+  assert.ok(titled.every((x) => !x.includes("any place")), both.asked.join("\n"));
 });
 
 test("Himalayas: a short look stops where the last one was and closes nothing; the daily one reads on and does", async () => {

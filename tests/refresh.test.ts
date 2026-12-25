@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import path from "node:path";
-import { before, test } from "node:test";
+import { before, mock, test } from "node:test";
 import type { RefreshOptions } from "../lib/refresh";
 import type { Tenant } from "../lib/tenant";
 import { DAY, HOUR, iso, throwawayAccounts } from "./helpers";
@@ -27,6 +27,13 @@ const finds = (...ids: string[]): Collect => async (_log, sources, { onSource } 
   }
   onSource?.({ source: sources![0], startedAt: Date.now(), ms: 1, count: ids.length });
   return `Made-up: ${ids.length} jobs`;
+};
+/** A made-up source that doesn't list these any more. */
+const closes = (...ids: string[]): Collect => async (_log, sources, { onSource } = {}) => {
+  const { db } = await dbm;
+  for (const id of ids) db().prepare("UPDATE jobs SET closed_at = ? WHERE source_id = ?").run(iso(Date.now()), id);
+  onSource?.({ source: sources![0], startedAt: Date.now(), ms: 1, count: 1 });
+  return `Made-up: ${ids.length} closed`;
 };
 const run = async (o: RefreshOptions) => {
   lines.length = 0;
@@ -72,6 +79,25 @@ test("an account whose database is away misses nothing: it catches up from its c
   assert.equal(next.accounts.updated, 3);
   assert.deepEqual(await jobsOf(1), ["j1", "j2", "j3"]);
   assert.ok(lines.some((l) => /Account #2: 1 job .*1 earlier run caught up/.test(l)), lines.join("\n"));
+});
+
+test("an account that was away when a job closed learns of it once it's back", async () => {
+  const { runAs } = await tenant;
+  const { db } = await dbm;
+  await run({ collect: finds("k1", "k2") });
+  await home("UPDATE users SET db_url = 'http://127.0.0.1:9/gone' WHERE id = 2");
+  await run({ collect: closes("k1"), patienceMs: 1 });
+  await home("UPDATE users SET db_url = ? WHERE id = 2", urls[1]);
+  await home("UPDATE account_feeds SET filled_at = ?", iso(Date.now())); // so it isn't the daily look that mends it
+  assert.deepEqual([(await jobsOf(0)).includes("k1"), (await jobsOf(1)).includes("k1")], [false, true]);
+  await run({ collect: finds() });
+  assert.ok(!(await jobsOf(1)).includes("k1") && (await jobsOf(1)).includes("k2"), "caught up from its checkpoint");
+  // …and the daily look mends one that slipped through
+  const { listUsers, tenantOf } = await accounts;
+  runAs(tenantOf(listUsers()[1]), () => db().exec("UPDATE jobs SET closed_at = NULL WHERE source_id = 'k1'"));
+  await home("UPDATE account_feeds SET filled_at = ?", iso(Date.now() - 2 * DAY));
+  await run({ collect: finds() });
+  assert.ok(!(await jobsOf(1)).includes("k1"), lines.join("\n"));
 });
 
 test("a quick run that leaves the accounts for later loses nothing either", async () => {
@@ -304,6 +330,45 @@ test("jobs that closed before anybody read them are read once, for the company d
   // one that opens again is somebody's match again
   await run({ collect: finds("j3") });
   assert.deepEqual([(await jobsOf(0)).includes("j3"), Boolean((await kept(me, "j3")).verdict)], [true, true]);
+});
+
+test("what nobody has read yet is read in a few requests with no transaction held open, and words that change meanwhile are read again", async () => {
+  const { runAs } = await tenant;
+  const { db } = await dbm;
+  const { readJobs } = await import("../lib/relevance/regular");
+  runAs(await personOf(2), () => {
+    const c = db();
+    readJobs();
+    const company = (c.prepare("SELECT id FROM companies LIMIT 1").get() as { id: number }).id;
+    const add = c.prepare("INSERT INTO jobs (source, source_id, company_id, title, text, created_at) VALUES ('ashby', ?, ?, 'Engineer', 'TypeScript code, from anywhere in the world.', ?)");
+    c.transaction(() => { for (let i = 0; i < 700; i++) add.run(`few-${i}`, company, iso(Date.now())); })();
+    let writes = 0;
+    const watched = new Set<object>(); // the same statement comes back when it's prepared again
+    const prepare = c.prepare.bind(c);
+    const spies = [
+      mock.method(c, "transaction", (() => assert.fail("Turso gives a transaction five seconds")) as never),
+      mock.method(c, "prepare", ((sql: string) => {
+        const st = prepare(sql) as unknown as { run: (...a: unknown[]) => unknown };
+        if (!/^UPDATE jobs SET reading/.test(sql) || watched.has(st)) return st;
+        watched.add(st);
+        const run = st.run.bind(st);
+        st.run = (...a) => {
+          if (!writes++) prepare("UPDATE jobs SET text = 'You must live in Canada. TypeScript code.' WHERE source_id = 'few-3'").run(); // "Check now", at that very moment
+          return run(...a);
+        };
+        return st;
+      }) as never),
+    ];
+    try {
+      assert.deepEqual([readJobs(300), writes], [300, 2], "as many as a click can wait for");
+      assert.deepEqual([readJobs(), writes], [401, 4], "the others, and the one that changed");
+    } finally {
+      for (const s of spies) s.mock.restore();
+    }
+    assert.match((c.prepare("SELECT reading FROM jobs WHERE source_id = 'few-3'").get() as { reading: string }).reading, /CA/);
+    assert.equal(readJobs(), 0);
+    c.exec("DELETE FROM jobs WHERE source_id LIKE 'few-%'");
+  });
 });
 
 test("the public log names no company and no address", () => {

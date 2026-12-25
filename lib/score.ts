@@ -67,7 +67,7 @@ export interface Rescored {
  */
 export function rescoreAll(at = Date.now(), only?: number[]): Rescored {
   const conn = db();
-  if (!only) readJobs(isHosted() ? 1000 : Infinity); // the few that didn't come from the catalogue
+  if (!only) readJobs(isHosted() ? 300 : Infinity); // the few that didn't come from the catalogue; right after a release, as many as a click can wait for
   const some = only ? "AND j.id IN (SELECT value FROM json_each(?))" : "";
   const me = whoLooks(new Date(at));
   const jobs = conn

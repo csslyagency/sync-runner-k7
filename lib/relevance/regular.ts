@@ -1,4 +1,5 @@
 import { homeDb } from "../accounts";
+import { jsonChunks } from "../batch";
 import { db, parseJson } from "../db";
 import { COMPANY_BOARDS, LEFT_OUT } from "../freshness";
 import { hourly, payIn } from "../freelance/facts";
@@ -58,24 +59,27 @@ export const wordsIn = (t: string): string => ["title", "location", "remote", "e
  * everybody, or here for the few that didn't come from it). A thousand at a time, so their texts never
  * fill the memory together. `max`: the website leaves a long queue to the next refresh. `closed`: closed
  * ones too, in the catalogue, where the company directory goes by them for two months more.
+ *
+ * Many go back in one statement, with no transaction around them: Turso gives one five seconds, and
+ * reading a thousand takes longer (25 Dec 2026). Each is kept with how long its words were when they
+ * were read, so if they change meanwhile it's read again.
  */
 export function readJobs(max = Infinity, { closed = false }: { closed?: boolean } = {}): number {
   const conn = db();
   const next = conn.prepare(
-    `SELECT j.id, j.source, j.title, j.location, j.remote, j.visa, j.text, j.experience, c.name AS company_name FROM jobs j JOIN companies c ON c.id = j.company_id
-     WHERE j.id > ? ${closed ? "" : "AND j.closed_at IS NULL"} AND (j.reading_v IS NOT ? OR j.reading_of IS NOT ${wordsIn("j")}) ORDER BY j.id LIMIT 1000`,
+    `SELECT j.id, j.source, j.title, j.location, j.remote, j.visa, j.text, j.experience, ${wordsIn("j")} AS words, c.name AS company_name FROM jobs j JOIN companies c ON c.id = j.company_id
+     WHERE j.id > ? ${closed ? "" : "AND j.closed_at IS NULL"} AND (j.reading_v IS NOT ? OR j.reading_of IS NOT ${wordsIn("j")}) ORDER BY j.id LIMIT ?`,
   );
-  const put = conn.prepare(`UPDATE jobs SET reading = ?, reading_v = ?, reading_of = ${wordsIn("jobs")} WHERE id = ?`);
+  const put = conn.prepare("UPDATE jobs SET reading = x.v->>1, reading_v = ?, reading_of = x.v->>2 FROM (SELECT value AS v FROM json_each(?)) AS x WHERE jobs.id = x.v->>0");
   let done = 0;
-  for (let after = 0; ; ) {
-    const rows = next.all(after, READING) as (Post & { id: number })[];
-    if (!rows.length || done >= max) return done;
-    conn.transaction(() => {
-      for (const r of rows) put.run(packReading(readJob(r)), READING, r.id);
-    })();
+  for (let after = 0; done < max; ) {
+    const rows = next.all(after, READING, Math.min(1000, max - done)) as (Post & { id: number; words: number })[];
+    if (!rows.length) break;
+    for (const part of jsonChunks(rows.map((r) => [r.id, packReading(readJob(r)), r.words]))) put.run(READING, part);
     done += rows.length;
     after = rows[rows.length - 1].id;
   }
+  return done;
 }
 
 // ---------------------------------------------------------------- one job
