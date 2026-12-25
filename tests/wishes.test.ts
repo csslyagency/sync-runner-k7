@@ -51,11 +51,13 @@ const points = (o: Partial<JobRow>, w: Partial<JobWishes>, prefs?: Partial<Prefe
 // 24 Dec 2026: what used to add or take points decides first whether a role is for you at all
 // (lib/relevance/judge.ts), so where these tests compared points for that, they now ask for the decision.
 
-test("nothing set: the profile speaks, and what it doesn't say rules nothing out", () => {
+// 25 Dec 2026: until then nothing was ruled out for somebody who hadn't said what they do
+test("nothing set: the profile speaks, and without one it's software work", () => {
   assert.equal(wished(undefined), null);
   assert.equal(wished(NO_WISHES), null);
   assert.equal(judge({}, {}).verdict, "fit", "React and Node.js in the profile, a React job in India");
-  assert.notEqual(judge({ title: "Product designer", text: "" }, {}, { skills: [] }).verdict, "out");
+  assert.equal(judge({}, {}, { skills: [] }).verdict, "fit");
+  assert.equal(judge({ title: "Product designer", text: "" }, {}, { skills: [] }).verdict, "out");
 });
 
 test("the roles you name come first, whatever the profession", () => {
@@ -168,7 +170,7 @@ test("the list: by when it was posted, unknown times last, a role you leave out 
       Number(c.prepare("INSERT INTO jobs (source, source_id, company_id, title, location, text, posted_at, created_at) VALUES (?, ?, ?, ?, 'Pune, India', 'React.', ?, ?)").run(source, id, co, title, posted === null ? null : iso(posted), iso(found)).lastInsertRowid);
     const [a, b] = [company("Alpha"), company("Beta")];
     const two = add(a, "two", "React developer", at - 2 * DAY, at);
-    const hour = add(b, "hour", "Designer", at - HOUR, at - HOUR, "hn");
+    const hour = add(b, "hour", "Android developer", at - HOUR, at - HOUR, "hn");
     const unknown = add(a, "unknown", "Node.js developer", null, at);
     const intern = add(b, "intern", "React intern", at - HOUR / 2, at);
     // the same role on two boards: the copy that says when it was posted, though the other was found later
@@ -187,7 +189,7 @@ test("the list: by when it was posted, unknown times last, a role you leave out 
     assert.deepEqual([jobs.leftOutCount(), jobs.jobTabCounts().all, jobs.sortedJobs().out], [0, 5, 0], "counted once before anything is left out");
     // no emptying of kept counts here: the page must say the new ones by itself, right after saving
     assert.match(await actions.saveWishesAction(null, form({ titles: "React developer, Backend developer", exclude: "intern", places: "India" })), /^Saved/);
-    // the designer's job is another profession now that this person says what they look for
+    // the Android job is another corner of the field now that this person names the ones they look for
     assert.deepEqual(ids(), [two, dated, unknown], "left out");
     assert.deepEqual(ids({ only: "out" }), [intern, hour]);
     assert.deepEqual(ids({ only: "wanted" }), [two, dated]);

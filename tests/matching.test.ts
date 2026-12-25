@@ -6,7 +6,7 @@ import { EMPTY_PROFILE } from "../lib/freelance/profile";
 import { EMPTY_SEARCH, meFrom, searchFromForm, searchIsSet, type WorkSearch } from "../lib/freelance/search";
 import type { Found } from "../lib/freelance/fetch";
 import type { Tenant } from "../lib/tenant";
-import { DAY, HOUR, iso, listing, madeUpPerson, throwawayAccounts } from "./helpers";
+import { DEV_WORK, DAY, HOUR, iso, listing, madeUpPerson, throwawayAccounts } from "./helpers";
 
 throwawayAccounts();
 let store: typeof import("../lib/freelance/store");
@@ -111,6 +111,8 @@ test("the form: numbers, currencies and time zones are checked, and fields it la
   assert.deepEqual([searchIsSet(EMPTY_SEARCH), searchIsSet(r.search)], [false, true]);
 });
 
+// what these listings are called says when or where, so their words say that it's an engineer's work
+const dev = (o: Parameters<typeof listing>[0] = {}) => listing({ ...o, text: `${o?.text ?? ""}${DEV_WORK}` });
 const all = { view: "open", cls: "", source: "", age: "all", page: 1 } as const;
 const titles = (t: Tenant, f: object = {}) => runAs(t, () => store.listOpportunities({ ...all, ...f }).rows.map((o) => o.title));
 
@@ -119,12 +121,12 @@ test("the list: by when it was posted whatever its source, unknown times last, a
   const at = (ms: number) => iso(t - ms);
   runAs(A, () => {
     store.takeFound([
-      listing({ externalId: "old", title: "Five days old, just found", postedAt: at(5 * DAY) }),
-      listing({ externalId: "new", source: "remoteok", title: "Ten minutes old", postedAt: at(10 * 60_000) }),
-      listing({ externalId: "mid", source: "hn", title: "Three hours old", postedAt: at(3 * HOUR) }),
-      listing({ externalId: "none", title: "No time given", postedAt: null }),
-      listing({ externalId: "soon", title: "Posted tomorrow, says its clock", postedAt: iso(t + 2 * HOUR) }),
-      listing({ externalId: "far", title: "Posted next month", postedAt: iso(t + 30 * DAY) }),
+      dev({ externalId: "old", title: "Five days old, just found", postedAt: at(5 * DAY) }),
+      dev({ externalId: "new", source: "remoteok", title: "Ten minutes old", postedAt: at(10 * 60_000) }),
+      dev({ externalId: "mid", source: "hn", title: "Three hours old", postedAt: at(3 * HOUR) }),
+      dev({ externalId: "none", title: "No time given", postedAt: null }),
+      dev({ externalId: "soon", title: "Posted tomorrow, says its clock", postedAt: iso(t + 2 * HOUR) }),
+      dev({ externalId: "far", title: "Posted next month", postedAt: iso(t + 30 * DAY) }),
     ]);
   });
   const shown = titles(A);
@@ -139,10 +141,10 @@ test("filters: where, pay in one currency, length, hours, and words; and what is
   runAs(B, () => {
     search.saveWorkSearch({ ...EMPTY_SEARCH, places: ["India"] });
     store.takeFound([
-      listing({ externalId: "1", title: "Remote, anywhere, 60 dollars", employment: "Freelance", location: "Anywhere", text: "Fully remote. $60/hour. 10 hours a week. 2-month project." }),
-      listing({ externalId: "2", title: "Remote, US only", employment: "Freelance", location: "Remote (US)", text: "Must be based in the US. $90/hour." }),
-      listing({ externalId: "3", title: "Euros", employment: "Freelance", location: "Remote", text: "Fully remote. €80/hour. 12 month contract." }),
-      listing({ externalId: "4", title: "Office in Pune", employment: "Freelance", location: "Pune, India", text: "On-site in our Pune office." }),
+      dev({ externalId: "1", title: "Remote, anywhere, 60 dollars", employment: "Freelance", location: "Anywhere", text: "Fully remote. $60/hour. 10 hours a week. 2-month project." }),
+      dev({ externalId: "2", title: "Remote, US only", employment: "Freelance", location: "Remote (US)", text: "Must be based in the US. $90/hour." }),
+      dev({ externalId: "3", title: "Euros", employment: "Freelance", location: "Remote", text: "Fully remote. €80/hour. 12 month contract." }),
+      dev({ externalId: "4", title: "Office in Pune", employment: "Freelance", location: "Pune, India", text: "On-site in our Pune office." }),
     ]);
   });
   assert.deepEqual(titles(B).sort(), ["Euros", "Office in Pune", "Remote, anywhere, 60 dollars"]);

@@ -93,8 +93,8 @@ async function inRegularJobs(o: Required<Options>): Promise<number> {
   const rows = db()
     .prepare(
       `SELECT j.id, COALESCE(j.title, '') AS title, COALESCE(j.location, '') AS location, j.text, j.verdict_code AS code, j.ai_reading AS had FROM jobs j JOIN companies c ON c.id = j.company_id LEFT JOIN job_marks m ON m.job_id = j.id
-       WHERE j.closed_at IS NULL AND j.verdict = 'review' AND j.verdict_code IN ${CODES} AND length(COALESCE(j.text, '')) > 80 AND c.status <> 'skipped' AND COALESCE(m.status, 'saved') = 'saved' AND ${recentJobSql("j")}
-       ORDER BY j.rule_score DESC, j.id DESC LIMIT 80`,
+       WHERE j.closed_at IS NULL AND (j.verdict = 'review' OR j.verdict_code = 'unclear') AND j.verdict_code IN ${CODES} AND length(COALESCE(j.text, '')) > 80 AND c.status <> 'skipped' AND COALESCE(m.status, 'saved') = 'saved' AND ${recentJobSql("j")}
+       ORDER BY j.verdict_code = 'unclear' DESC, j.rule_score DESC, j.id DESC LIMIT 80`,
     )
     .all() as Waiting[];
   const put = db().prepare("UPDATE jobs SET ai_reading = ? WHERE id = ? AND COALESCE(title, '') = ? AND COALESCE(location, '') = ? AND text = ?");
@@ -109,7 +109,7 @@ async function inClientWork(o: Required<Options>): Promise<number> {
   const rows = c
     .prepare(
       `SELECT id, title, location, description AS text, why_code AS code, ai_reading AS had FROM opportunities
-       WHERE status IN ('new', 'saved') AND can = 'check' AND why_code IN ${CODES} AND length(description) > 80 AND (expires_at IS NULL OR expires_at > ?) ORDER BY score DESC, id DESC LIMIT 80`,
+       WHERE status IN ('new', 'saved') AND (can = 'check' OR why_code = 'unclear') AND why_code IN ${CODES} AND length(description) > 80 AND (expires_at IS NULL OR expires_at > ?) ORDER BY why_code = 'unclear' DESC, score DESC, id DESC LIMIT 80`,
     )
     .all(new Date(o.at).toISOString()) as Waiting[];
   const put = c.prepare("UPDATE opportunities SET ai_reading = ? WHERE id = ? AND title = ? AND location = ? AND description = ?");

@@ -125,22 +125,24 @@ test("an empty or broken answer closes nothing", async () => {
   assert.deepEqual(jobs(), ["a"]);
 });
 
-test("Himalayas is asked for client work by people's titles and countries, and for the newest of everything while somebody hasn't said", async () => {
+test("Himalayas is asked for client work by people's titles and countries, and for the newest of everything only while a workspace never answered", async () => {
   const { fromHimalayas } = await import("../lib/freelance/fetch");
   answers["himalayas.app/jobs/api/search"] = (u) => ({ body: { jobs: [{ title: `Work ${u.searchParams.get("q") ?? "of any kind"}`, companyName: "H", guid: `https://himalayas.example.test/${u.search.length}-${u.searchParams.get("q") ?? ""}-${u.searchParams.get("employment_type")}`, employmentType: u.searchParams.get("employment_type"), pubDate: seconds(HOUR) }] } });
   const ask = async (...people: ReturnType<typeof person>[]) => {
     calls = [];
-    const found = await asking.collectingFor(asking.askOf(people), fromHimalayas);
+    const a = asking.askOf(people);
+    // as lib/relevance/everybody.ts puts it while a workspace's database has never answered
+    const found = await asking.collectingFor(people.length < 2 ? a : { ...a, unsaid: true, unplaced: true }, fromHimalayas);
     return { found, asked: calls.map((c) => new URL(`https://${c.at}`).searchParams).map((p) => [p.get("q"), p.get("country") ?? (p.get("worldwide") ? "anywhere" : "any place"), p.get("employment_type")].join(" / ")) };
   };
   const [said, quiet] = [person(["Backend developer"]), person([], "")];
   const one = await ask(said);
   assert.ok(one.asked.includes("backend / anywhere / Contractor") && one.asked.includes("backend / IN / Part Time"), one.asked.join("\n"));
   assert.ok(one.asked.every((x) => !x.startsWith(" /") && !x.includes("any place")), "nobody left it open");
-  // nobody has said anything: as it was always asked
+  // nobody has said anything: software work, open to anybody
   const none = await ask(quiet);
-  assert.deepEqual(none.asked.sort(), [" / any place / Contractor", " / any place / Part Time", " / anywhere / Contractor", " / anywhere / Part Time"]);
-  assert.ok(none.found.length >= 2 && none.found.every((f) => f.title === "Work of any kind"));
+  assert.ok(none.asked.length >= 12 && none.asked.includes("software engineer / anywhere / Contractor"), none.asked.join("\n"));
+  assert.ok(none.asked.every((x) => !x.startsWith(" /")) && none.found.every((f) => f.title !== "Work of any kind"));
   // one has and one hasn't: both get theirs, and most of what may be asked goes to the titles
   const both = await ask(ENGINEER(), quiet);
   const titled = both.asked.filter((x) => !x.startsWith(" /"));

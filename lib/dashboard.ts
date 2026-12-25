@@ -1,3 +1,4 @@
+import { wantedSql } from "./freshness";
 import { db } from "./db";
 import { draftSql, INTERVIEWS } from "./draft-sql";
 import { getSettings } from "./settings";
@@ -115,9 +116,9 @@ export function dashboardData(): DashboardData {
     .prepare(
       `SELECT
          (SELECT COUNT(*) FROM companies c WHERE COALESCE(c.ai_score, c.best_score, 0) >= @min AND c.status != 'skipped'
-            AND EXISTS (SELECT 1 FROM jobs j WHERE j.company_id = c.id AND j.closed_at IS NULL)) AS matches,
+            AND EXISTS (SELECT 1 FROM jobs j WHERE j.company_id = c.id AND j.closed_at IS NULL AND ${wantedSql("j")})) AS matches,
          (SELECT COUNT(*) FROM companies c WHERE COALESCE(c.ai_score, c.best_score, 0) >= @min AND c.status != 'skipped'
-            AND EXISTS (SELECT 1 FROM jobs j WHERE j.company_id = c.id AND j.closed_at IS NULL)
+            AND EXISTS (SELECT 1 FROM jobs j WHERE j.company_id = c.id AND j.closed_at IS NULL AND ${wantedSql("j")})
             AND EXISTS (SELECT 1 FROM people p WHERE p.company_id = c.id AND p.email_status IN ('public','site','verified'))) AS reachable`,
     )
     .get({ min: s.min_score }) as { matches: number; reachable: number };

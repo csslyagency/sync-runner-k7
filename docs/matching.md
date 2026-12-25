@@ -43,11 +43,16 @@ reading, not the text: about 0.02 ms a job.
 testing…). It goes by the title first, then the source's own category, then what the text says somebody
 will *do*; a word in passing counts for nothing. "Social Studies Assessment Item Writer/Editor" is
 writing, though its text says "software", "AI tools" and "contract"; a "Mechanical Engineer" is no
-software engineer; a "Curriculum Developer" develops no software. When it isn't sure, the listing is
-put under *Check first*.
+software engineer; a "Curriculum Developer" develops no software. The employer's trade doesn't count: a
+software engineer at an insurer is a software engineer. When a listing says too little to tell ("AI
+Specialist", "Contractor needed"), it's held back as *Can't tell what work it is*, not shown as if it were
+yours. It stays under *Not for you* with that reason.
 
-Your own side (`aim.ts`) comes from the titles you look for; without any, from your profile; without
-that either, nothing is left out for its profession. Three ways to match:
+**Until you say otherwise, it's software work**, in Regular Jobs, Contractor and Freelance alike (`aim.ts`).
+Another profession takes your own word: a field you pick in Preferences, or titles you name. What your
+profile happens to mention isn't a wish for it. Without titles all of software counts, your own corners
+first; only testing and engineering management have to be named. (Until 25 December 2026 nothing was left out
+for whoever hadn't said, so those lists filled with everybody's work.) Three ways to match:
 
 | | What counts as your kind of work |
 |---|---|
@@ -56,8 +61,12 @@ that either, nothing is left out for its profession. Three ways to match:
 | **Broad** | also the fields next to yours |
 
 What you leave out, and places closed to you, stay out in all three. So does paid work on training data for
-AI, which builds nothing, unless you tick it; for people who code, a wider way puts it under *Check first*.
-Any profession works the same way: nothing in the code assumes a developer, or India.
+AI, which builds nothing, unless you tick it. Any profession somebody picks works the same way.
+
+**When these rules change**, every listing is read and compared again by the next scheduled run
+(`READING` in `read.ts`, `RULES` in `lib/freelance/store.ts`). Until then lists, counts, alerts, emails and
+applications leave out what the older rules let through (`comparedNow`, `comparedByPresentRules`); saved,
+applied and sent ones stay where they are, and nothing is deleted.
 
 ## Who may take it
 
@@ -168,8 +177,9 @@ each other, and it says so. Nothing is shared between accounts or workspaces.
 
 Everybody's titles, fields and countries together (`asking.ts`), with each source's own filters where
 its documentation has them; what comes back that is nobody's kind of work, or closed to everybody here,
-isn't kept. While somebody hasn't said what they look for, nothing can be called nobody's, so a source that
-is searched by title is also asked for its newest of every kind. Only titles and countries ever leave
+isn't kept. Who hasn't said counts as looking for software work. Only while a workspace's database has never
+answered is a source searched by title also asked for its newest of every kind; what it brings is still
+compared per person. Only titles and countries ever leave
 ColdDoor. Two sources that hold nothing but AI-training work are read only while somebody wants it; Health
 then says *Not needed*.
 

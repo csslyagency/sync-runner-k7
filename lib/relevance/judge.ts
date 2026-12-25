@@ -173,8 +173,8 @@ export function judge(c: Candidate, me: Seeker, extra: Extra = {}, at = Date.now
 
   // ---- their profession, then whether they may take it
   const s = suits({ title: c.title, text: c.text ?? "" }, r.work, me.aim);
-  if (s.can === "no") out(s.code, s.why);
-  else if (s.can === "check") ask(s.code, s.why);
+  // what can't be told is held back too, under its own reason, until its words (or the AI, if asked) say more
+  if (s.can !== "yes") out(s.code, s.why);
   const o = openFor(r.open, me.where);
   /** nothing in it says who may take it, and nothing speaks against anybody */
   const silent = r.open.mode === "remote" && !r.open.only.length && !r.open.permit && !r.open.town && !r.open.doubt;
@@ -220,7 +220,7 @@ export function judge(c: Candidate, me: Seeker, extra: Extra = {}, at = Date.now
     place: { part: o.part, say: o.good[0] ?? o.why[0] ?? "you haven't said where you are" },
     work: {
       part: work,
-      say: [s.name ? (s.how === "same" ? `what you look for (${s.name})` : `close to what you look for (${s.name})`) : s.can === "yes" && me.aim.from !== "none" ? "your kind of work" : "", skills.length ? `names ${skills.slice(0, 6).join(", ")}` : share === null ? "" : "names none of your skills", wanted.length ? `with ${wanted.slice(0, 3).join(", ")}, which you prefer` : ""].filter(Boolean).join("; ") || "you haven't said what you do",
+      say: [s.name ? (s.how === "same" ? `what you look for (${s.name})` : `close to what you look for (${s.name})`) : s.can === "yes" ? (me.aim.from === "usual" ? "software work" : "your kind of work") : "", skills.length ? `names ${skills.slice(0, 6).join(", ")}` : share === null ? "" : "names none of your skills", wanted.length ? `with ${wanted.slice(0, 3).join(", ")}, which you prefer` : ""].filter(Boolean).join("; ") || "you haven't said what you do",
     },
     experience: e,
     fresh: freshPart(c.postedAt, at),
@@ -236,6 +236,6 @@ export function judge(c: Candidate, me: Seeker, extra: Extra = {}, at = Date.now
   const lesson = me.learned && c.source ? lessonFor(traitsOf({ source: c.source, reading: r, hq: c.hq ?? [], postedAt: c.postedAt, channel: c.channel, maxYears: me.maxYears, home: me.where.home }, at), me.learned) : null;
   if (lesson) parts.push({ id: "learned", of: 0, part: lesson.points, say: lesson.say });
   // another profession never ranks beside your own, however new it is or well it pays
-  const score = s.can === "no" ? Math.min(20, plain) : total(parts);
+  const score = s.can !== "yes" ? Math.min(20, plain) : total(parts);
   return { verdict: no.length ? "out" : check.length ? "review" : "fit", why: (no.length ? no : check).map((x) => x.text), code: (no.length ? no : check)[0]?.code ?? null, score, parts, suits: s, open: o, access: accessOf(r.open, o, me.where), from: homeOf(c.hq ?? [], r.open), skills };
 }
