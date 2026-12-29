@@ -2,6 +2,7 @@ import { db, now, parseJson } from "./db";
 import { getFile, putFile } from "./files";
 import { pickVariant, type Variant } from "./resume";
 import { getSettings, putSetting, setting } from "./settings";
+import { pickFor, wantsNoFiles } from "./tailored";
 import type { DraftRow } from "./types";
 
 /**
@@ -73,6 +74,7 @@ export function attachmentPlan(
   const s = getSettings();
   const choice = (d.resume_variant || "auto") as ResumeChoice;
   if (!s.attach_resume || choice === "none") return { label: "No resume attached", ref: null, href: null };
+  if (choice === "auto" && d.job_id && wantsNoFiles(d.job_text ?? postOf(d.job_id))) return { label: "No resume attached: the post asks for no attachments", ref: null, href: null };
   const all = resumeVersions();
   const main: AttachmentPlan = { label: "Main resume", ref: s.resume_path || null, href: "/api/resume-file?name=default" };
   const tailored: AttachmentPlan | null = d.resume_path ? { label: "Tailored one-page resume", ref: d.resume_path, href: `/api/resume/${d.id}` } : null;
@@ -82,20 +84,29 @@ export function attachmentPlan(
   if (choice === "tailored") return tailored ?? main;
   if (choice === "default") return main;
 
-  // auto
-  if (s.resume_mode === "versions") {
-    const job =
-      d.job_title !== undefined
-        ? { title: d.job_title, text: d.job_text ?? "" }
-        : d.job_id
-          ? (db().prepare("SELECT title, substr(COALESCE(text, ''), 1, 4000) AS text FROM jobs WHERE id = ?").get(d.job_id) as { title: string | null; text: string } | undefined)
-          : undefined;
-    const pick = versionForRole(job?.title ?? "", job?.text ?? "");
-    if (pick) return asVersion(pick.variant, " (fits the role)");
+  // auto: the one made for this very role, where there is one
+  const own = d.job_id ? pickFor("job", d.job_id) : null;
+  if (own?.use === "tailored") return { label: "Tailored to this role by Claude", ref: own.file.ref, href: `/api/tailored?job=${d.job_id}` };
+  const plan = usual();
+  return own?.use === "wait" ? { ...plan, label: `${plan.label} (${own.why})` } : plan;
+
+  function usual(): AttachmentPlan {
+    if (s.resume_mode === "versions") {
+      const job =
+        d.job_title !== undefined
+          ? { title: d.job_title, text: d.job_text ?? "" }
+          : d.job_id
+            ? (db().prepare("SELECT title, substr(COALESCE(text, ''), 1, 4000) AS text FROM jobs WHERE id = ?").get(d.job_id) as { title: string | null; text: string } | undefined)
+            : undefined;
+      const pick = versionForRole(job?.title ?? "", job?.text ?? "");
+      if (pick) return asVersion(pick.variant, " (fits the role)");
+    }
+    if (s.resume_mode !== "default" && tailored) return tailored;
+    return main;
   }
-  if (s.resume_mode !== "default" && tailored) return tailored;
-  return main;
 }
+
+const postOf = (jobId: number): string => (db().prepare("SELECT COALESCE(text, '') AS text FROM jobs WHERE id = ?").get(jobId) as { text: string } | undefined)?.text ?? "";
 
 /** The actual file for a draft's attachment, named like your main resume. */
 export function attachmentFile(d: Parameters<typeof attachmentPlan>[0]): { filename: string; content: Buffer; contentType: string; label: string } | null {

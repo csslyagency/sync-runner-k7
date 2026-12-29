@@ -296,7 +296,7 @@ test("years and levels: a stretch lowers the fit; far above waits for you; inter
   const part = (d: Judged) => d.parts.find((p) => p.id === "experience")!.part;
   assert.ok(part(at("Software Engineer", " 3+ years of experience.")) > part(at("Software Engineer", " 6+ years of experience.")));
   assert.equal(at("Software Engineer", " 3+ years of experience.").verdict, "fit");
-  assert.equal(at("Software Engineer", " 12+ years of experience.").verdict, "review");
+  assert.equal(at("Software Engineer", " 12+ years of experience.").verdict, "out");
   assert.equal(at("Head of Engineering").verdict, "out", "managing engineers is another corner");
   assert.equal(at("Software Engineering Intern").verdict, "review");
   assert.equal(see({ title: "Software Engineer", location: "Worldwide", text: `Work from anywhere in the world. 1+ years of experience.${BUILDS}` }, { ...ENGINEER, prefs: { minYears: 4 } }).verdict, "fit");

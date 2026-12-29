@@ -1,3 +1,5 @@
+import { bases, PER_DAY_MAX, tailorSettings } from "@/lib/tailored";
+import { TailoringForm } from "./Tailored";
 import { cache, type ReactNode } from "react";
 import { GEMINI_DAY_MAX, GEMINI_MONTH_MAX } from "@/lib/ai-budget";
 import { aiChanges, claudeView, geminiView } from "@/lib/ai-settings";
@@ -291,6 +293,10 @@ function ClaudeCard() {
           )}
         </div>
       )}
+      <div id="tailoring" className="mt-5 space-y-3 border-t border-line pt-4">
+        <h3 className="font-medium">Tailored resumes</h3>
+        <TailoringForm s={tailorSettings()} bases={bases()} connected={c.on} most={PER_DAY_MAX} />
+      </div>
     </Card>
   );
 }

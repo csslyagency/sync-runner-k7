@@ -1,3 +1,4 @@
+import { tailoredFor } from "../tailored";
 import { lastAttempt, openPresses, settleAttempt, startAttempt, type AttemptState, type OpenPress } from "../apply-attempts";
 import { corePath, dropClaim, jobTokens, takeClaim, titleLikeness, weighed, type Claim, type Claimed, type ExtJob, type FillValues, type Outcome, type PageMatch, type ResumePick } from "../extension";
 import { getFile } from "../files";
@@ -90,9 +91,12 @@ export function searchWork(q: string): ExtJob[] {
   return (freelanceDb().prepare(`${HIT} WHERE status != 'dismissed' AND (lower(client) LIKE ? OR lower(title) LIKE ?) ORDER BY COALESCE(score, 0) DESC, id DESC LIMIT 8`).all(`%${t}%`, `%${t}%`) as Hit[]).map(toExt);
 }
 
-/** This workspace's own PDF, never the job search's résumé. */
-export function workResume(): ResumePick | null {
+/** This workspace's own PDF, or the version of it made for this listing. Never the job search's résumé. */
+export function workResume(id: number | null = null): ResumePick | null {
   const f = workFile();
+  const own = f && id !== null ? tailoredFor("work", id) : null;
+  const made = own ? getFile(own.ref) : null;
+  if (f && own && made) return { bytes: made.bytes, filename: f.name, label: own.label };
   const file = f ? getFile(f.ref) : null;
   return f && file ? { bytes: file.bytes, filename: f.name, label: "This workspace's PDF" } : null;
 }

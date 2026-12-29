@@ -1,6 +1,6 @@
 # Apply Helper: what the browser extension does by itself, and what waits for you
 
-The extension fills job applications in your own browser with your ColdDoor details. Version 1.4.0
+The extension fills job applications in your own browser with your ColdDoor details. Version 1.4.1
 works for all three kinds of workspace, says where each answer came from, and counts an application
 only when the site has confirmed it.
 
@@ -139,7 +139,14 @@ open. A closed browser fills nothing.
 settings you can let your list go on by itself. It stops at the first thing that needs you, after
 twelve steps, or when a form leads back to a step it has been on.
 
-## Updating to 1.4.0
+## Tailored resumes (1.4.1)
+
+Where "Tailor my resume by itself" is on (Settings, AI), the file attached is the one made for that job, the
+same one its email would carry. ColdDoor says which job a file is for, and the extension attaches it only when
+that is the job on the page. Without one it attaches nothing and tells you why, or your own resume if you
+chose that. The extension never holds your Claude key.
+
+## Updating to 1.4.1
 
 1. ColdDoor, Settings, "Browser extension": download it and unzip it.
 2. Put the new `colddoor-extension` folder in the place of the old one.

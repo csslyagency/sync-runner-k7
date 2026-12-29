@@ -1,6 +1,8 @@
 import Link from "@/components/Link";
 import { SourceBook } from "@/components/SourceBook";
 import { WorkspacePage } from "@/components/WorkspacePage";
+import { LocalTime } from "@/components/Connections";
+import { funnels, sayFunnel } from "@/lib/freelance/funnel";
 import { SOURCES } from "@/lib/freelance/sources";
 import { sourceStates } from "@/lib/health";
 import { roleLinks } from "@/lib/search-links";
@@ -19,6 +21,15 @@ export default async function SourcesPage() {
   const list = SOURCES.map((s) => (s.id === "jsearch" && jsearchOn ? { ...s, status: "integrated" as const } : s));
   const linked = roleLinks("x", { mode: w.mode, phrases: [], place: "", remoteOnly: false }).links.map((l) => l.site);
   const sites = new Set(list.filter((s) => linked.some((site) => s.name === site || s.name.startsWith(`${site} (`))).map((s) => s.id));
+  const went = funnels();
+  const last = Object.fromEntries(
+    Object.entries(went).map(([id, f]) => [
+      id,
+      <p key={id} className="text-xs text-muted">
+        Last read <LocalTime iso={f.at} />: {f.read} listings ({sayFunnel(f)}), {f.added} new here.
+      </p>,
+    ]),
+  );
   return (
     <WorkspacePage
       w={w}
@@ -30,6 +41,7 @@ export default async function SourcesPage() {
         health={sourceStates("freelance")}
         searches={{ sites, href: `${base}/searches`, page: "What you look for" }}
         extra={{
+          ...last,
           jsearch: (
             <Link href={`${base}/settings#jsearch`} className="text-xs font-medium text-brand-600 hover:underline">
               {jsearchOn ? "Search settings and requests used" : "Add your free key in Settings"}

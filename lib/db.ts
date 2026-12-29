@@ -123,7 +123,7 @@ CREATE INDEX IF NOT EXISTS idx_drafts_status ON drafts(status);
 type Conn = InstanceType<typeof Database>;
 
 // Bump when migrate() gains a step: hosted databases run it once, then skip the checks.
-const SCHEMA_VERSION = "22";
+const SCHEMA_VERSION = "23";
 type GlobalWithDb = typeof globalThis & {
   __founderlineDb?: Conn;
   __founderlineSyncedAt?: number;
@@ -178,6 +178,11 @@ function migrate(conn: Conn) {
     source TEXT NOT NULL, "key" TEXT NOT NULL, checked_at TEXT NOT NULL, ok INTEGER NOT NULL DEFAULT 1, note TEXT,
     PRIMARY KEY (source, "key"))`);
   conn.exec("CREATE TABLE IF NOT EXISTS files (name TEXT PRIMARY KEY, mime TEXT NOT NULL, bytes BLOB NOT NULL, updated_at TEXT NOT NULL)");
+  // résumés tailored to one listing (lib/tailored.ts): what they were made from decides whether they still count
+  conn.exec(`CREATE TABLE IF NOT EXISTS tailored (
+    id INTEGER PRIMARY KEY AUTOINCREMENT, kind TEXT NOT NULL, item_id INTEGER NOT NULL, jd_hash TEXT NOT NULL, base_hash TEXT NOT NULL, config TEXT NOT NULL,
+    status TEXT NOT NULL, tries INTEGER NOT NULL DEFAULT 0, ref TEXT, hash TEXT, model TEXT, content TEXT, error TEXT, created_at TEXT NOT NULL, updated_at TEXT NOT NULL,
+    UNIQUE(kind, item_id, jd_hash, base_hash, config))`);
   conn.exec("CREATE INDEX IF NOT EXISTS idx_jobs_board ON jobs(board)");
   conn.exec("CREATE INDEX IF NOT EXISTS idx_jobs_open ON jobs(closed_at)");
   conn.exec("CREATE INDEX IF NOT EXISTS idx_jobs_company_open ON jobs(company_id, closed_at, rule_score)");

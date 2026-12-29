@@ -3,14 +3,16 @@ import { CLASS_LABEL, FREELANCE_CLASSES, type OpportunityClass } from "./classif
 
 /**
  * Which kinds of work belong to which workspace (words and rules only: used by the server and the
- * browser). Consulting work and posts that don't say what they are belong in both, so each shows them.
+ * browser). Consulting work and posts that don't say what they are belong in both. Part-time employment is
+ * a job, not client work: a workspace collects it only when its owner ticks it (a part-time post that takes
+ * contractors or freelancers is read as that, classify.ts).
  */
 
 /** What a workspace collects until its owner picks for themselves (Settings → What this workspace is for). */
 export const KINDS_OF: Record<WorkspaceMode, OpportunityClass[]> = {
-  contractor: ["contract", "b2b", "fixed_term", "part_time", "consulting", "staff_augmentation", "uncertain"],
+  contractor: ["contract", "b2b", "fixed_term", "consulting", "staff_augmentation", "uncertain"],
   freelance: ["freelance", "agency", "retainer", "consulting", "uncertain"],
-  combined: FREELANCE_CLASSES,
+  combined: FREELANCE_CLASSES.filter((c) => c !== "part_time"),
 };
 
 export const isKind = (x: unknown): x is OpportunityClass => typeof x === "string" && FREELANCE_CLASSES.includes(x as OpportunityClass);
@@ -30,6 +32,14 @@ const WORK_OF: Partial<Record<OpportunityClass, Work>> = {
   agency: "freelance",
   retainer: "freelance",
 };
+
+/**
+ * A listing its board calls a contract and whose words call it freelance work is both. Where both kinds are
+ * shown it's one card, under Freelance; a workspace for contractors only has it as the contract it's listed as.
+ */
+export function kindFor<K extends { cls: OpportunityClass }>(k: K, employment: string | null, collects: readonly OpportunityClass[]): K {
+  return k.cls === "freelance" && !collects.includes("freelance") && collects.includes("contract") && /\bcontract/i.test(employment ?? "") ? { ...k, cls: "contract" } : k;
+}
 
 /** Which of the two a record is, who says so, and why. "unclear" is an honest answer: it's left for you. */
 export interface Belongs {

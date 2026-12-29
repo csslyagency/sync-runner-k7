@@ -121,9 +121,11 @@ export function cleanDesk(): void {
   for (const t of [jobs, con, free, bens])
     at(t, () => {
       const c = m.db.db();
-      for (const x of ["job_ai", "job_marks", "jobs", "companies", "saved_answers", "skill_facts", "apply_attempts", "ai_cache", "files"]) c.exec(`DELETE FROM ${x}`);
-      for (const k of ["resume_json", "resume_path", "resume_filename", "apply_list", "apply_answers", "auto_submit", "apply_daily", "work_file"]) m.settings.deleteSetting(k);
+      for (const x of ["job_ai", "job_marks", "jobs", "companies", "saved_answers", "skill_facts", "apply_attempts", "ai_cache", "files", "tailored"]) c.exec(`DELETE FROM ${x}`);
+      for (const k of ["resume_json", "resume_path", "resume_filename", "apply_list", "apply_answers", "auto_submit", "apply_daily", "work_file", "tailoring", "tailor_base:work"]) m.settings.deleteSetting(k);
       m.secrets.setSecret("gemini_api_key", "AIza-test-key-0123456789abcdef");
+      m.secrets.setSecret("anthropic_api_key", null);
+      Object.assign(m.tenant.tenantBag(), { __flTailored: undefined });
       m.settings.saveSettings({ gemini_tier: "paid", gemini_monthly_usd: 5, ai_form_answers: true, auto_submit: false });
       Object.assign(m.tenant.tenantBag(), { __flExhausted: undefined, __flLastCall: undefined });
     });
@@ -170,7 +172,7 @@ export async function connect(t: Tenant, workspaces: Tenant[] = [t], permissions
 }
 let n = 0;
 /** A made-up opening in Regular Jobs. `verdict`: what came of comparing it with this person's preferences; one that's for them, unless said otherwise. */
-export function opening(o: { company?: string; title?: string; url?: string; score?: number; verdict?: "fit" | "review" | "out" | null; text?: string } = {}): number {
+export function opening(o: { company?: string; title?: string; url?: string; score?: number; verdict?: "fit" | "review" | "out" | null; text?: string; years?: number | null } = {}): number {
   const c = m.db.db();
   const t = iso(Date.now() - HOUR);
   const name = o.company ?? `Company ${++n}`;
@@ -178,8 +180,8 @@ export function opening(o: { company?: string; title?: string; url?: string; sco
   const co = had?.id ?? Number(c.prepare(`INSERT INTO companies ("key", name, best_score, created_at, updated_at) VALUES (?, ?, 80, ?, ?)`).run(name.toLowerCase(), name, t, t).lastInsertRowid);
   return Number(
     c
-      .prepare("INSERT INTO jobs (company_id, source, source_id, title, location, remote, url, apply_url, text, rule_score, verdict, created_at, posted_at) VALUES (?, 'greenhouse', ?, ?, 'Pune, India', 'Remote', ?, ?, ?, ?, ?, ?, ?)")
-      .run(co, `s${++n}`, o.title ?? "Backend engineer", o.url ?? `https://boards.greenhouse.io/acme/jobs/${700000 + n}`, o.url ?? `https://boards.greenhouse.io/acme/jobs/${700000 + n}`, o.text ?? "Build Java services.", o.score ?? 80, o.verdict === undefined ? "fit" : o.verdict, t, t).lastInsertRowid,
+      .prepare("INSERT INTO jobs (company_id, source, source_id, title, location, remote, url, apply_url, text, rule_score, verdict, created_at, posted_at, reading) VALUES (?, 'greenhouse', ?, ?, 'Pune, India', 'Remote', ?, ?, ?, ?, ?, ?, ?, ?)")
+      .run(co, `s${++n}`, o.title ?? "Backend engineer", o.url ?? `https://boards.greenhouse.io/acme/jobs/${700000 + n}`, o.url ?? `https://boards.greenhouse.io/acme/jobs/${700000 + n}`, o.text ?? "Build Java services.", o.score ?? 80, o.verdict === undefined ? "fit" : o.verdict, t, t, JSON.stringify({ years: o.years === undefined ? 0 : (o.years ?? undefined) })).lastInsertRowid,
   );
 }
 /** A made-up listing in a client-work workspace. */

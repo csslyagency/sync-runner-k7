@@ -189,11 +189,25 @@ async function settled(tab) {
 }
 
 async function resumeBase64(jobId, workspace) {
-  const res = await api(`resume${jobId ? `?job=${jobId}` : ""}`, { raw: true, workspace });
+  const ask = () => api(`resume${jobId ? `?job=${jobId}` : ""}`, { raw: true, workspace });
+  let res;
+  // one made for this very job can take a minute: ask again until it's there, a few times at most
+  for (let i = 0; !res; i++) {
+    try {
+      res = await ask();
+    } catch (e) {
+      if (e.code !== "making" || i >= 4) throw e;
+      await sleep(1500);
+    }
+  }
   // never another workspace's file: the server says whose it is
   const from = res.headers.get("X-ColdDoor-Workspace");
   if (from !== null && Number(from) !== workspace) throw new Error("the file that came belongs to another workspace.");
+  // …nor one made for another job
+  const made = res.headers.get("X-Resume-Job");
+  if (made && Number(made) !== Number(jobId)) throw new Error("the file that came is for another job.");
   const buf = new Uint8Array(await res.arrayBuffer());
+  if (String.fromCharCode(...buf.subarray(0, 5)) !== "%PDF-") throw new Error("the file that came isn't a PDF.");
   let bin = "";
   for (let i = 0; i < buf.length; i += 0x8000) bin += String.fromCharCode(...buf.subarray(i, i + 0x8000));
   return {

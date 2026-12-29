@@ -302,8 +302,37 @@ export function hoursIn(text: string): number | null {
   return null;
 }
 
-export function yearsIn(text: string): number | null {
+/** "Nice to have:", "Preferred qualifications": what follows is wished for, not required, until the next heading. */
+const WISHED = /\b(?:nice[- ]to[- ]haves?|bonus(?: points)?|preferred|preferably|ideally|desirable|desired|good to have|(?:is|as|are|be) an? (?:strong |big |real |definite )?(?:plus|advantage|bonus)|a plus|would be (?:great|nice|a plus|an advantage))\b/i;
+const NEEDED = /\b(?:require[ds]?|requirements?|must|minimum|at least|mandatory|essential|need(?:ed)?|basic qualifications|you have)\b/i;
+/** Is the mention at `from`..`to` only wished for? By its own sentence, else by the heading over it. */
+function wished(t: string, from: number, to: number): boolean {
+  const start = Math.max(t.lastIndexOf("\n", from - 1), t.lastIndexOf(". ", from - 1), t.lastIndexOf(";", from - 1)) + 1;
+  const ends = [t.indexOf("\n", to), t.indexOf(". ", to), t.indexOf(";", to)].filter((n) => n >= 0);
+  const own = t.slice(start, ends.length ? Math.min(...ends) : t.length).slice(0, 400);
+  if (WISHED.test(own)) return !/\b(?:must|required|mandatory)\b/i.test(own);
+  const heading = t.slice(0, start).split("\n").reverse().slice(0, 14).find((l) => l.trim().length > 2 && l.trim().length < 60 && (/:\s*$/.test(l) || WISHED.test(l) || NEEDED.test(l)) && !/^\s*[-•*·]/.test(l));
+  return Boolean(heading && WISHED.test(heading) && !NEEDED.test(heading));
+}
+
+export interface YearsRead {
+  /** the fewest it requires; the strictest when it names several (in all, and with one skill) */
+  years: number | null;
+  /** the most it names beside that: 5 in "3 to 5 years", 2 in "up to 2 years" */
+  to: number | null;
+  /** the most it would like without requiring it, when that's more */
+  soft: number | null;
+}
+
+export function yearsRead(text: string): YearsRead {
   const t = text.slice(0, 6000);
+  let years: number | null = null;
+  let most: number | null = null;
+  let soft = 0;
+  const take = (n: number, to: number | null, at: number, end: number) => {
+    if (wished(t, at, end)) soft = Math.max(soft, n);
+    else if (years === null || n > years) (years = n), (most = to);
+  };
   for (const m of t.matchAll(new RegExp(`(?<![\\w.$€£])(${NUM})\\s?(?:(?:-|–|—|to)\\s?(${NUM}))?\\s?\\+?\\s?(?:or more )?(?:years?|yrs?)\\b['’]?`, "gi"))) {
     const n = toNumber(m[1]);
     if (n === null || n > 25) continue;
@@ -311,14 +340,28 @@ export function yearsIn(text: string): number | null {
     const after = t.slice(m.index + m[0].length, m.index + m[0].length + 70);
     if (/^\W{0,3}(?:old|contract|fixed|term|ago|warranty|in business|engagement|visa|agreement|lease|programme|program|plan|of (?:\w+ )?(?:study|studies|college|university|school|age|funding|runway|operation|growth|history|age))\b/i.test(after)) continue;
     if (/\b(?:we(?:'ve| have)|our (?:team|company|agency|studio)|founded|for (?:over|more than)?|over the (?:last|past)|last|past|celebrating|the company)\W{0,25}$/i.test(before) && !/\bexperience\b/i.test(after.slice(0, 30))) continue;
-    if ((/\+/.test(m[0]) && !/\b(?:for|over|than|our|we|the|last|past)\W{0,3}$/i.test(before)) || /^ (?:behind you|under your belt)\b/i.test(after)) return n;
-    if (/\b(?:exp(?:erience)?|background|practi[cs]e|track record|post[- ]qualif\w*|pqe|working|building|with|as an?|doing|writing|using|developing|designing|managing)\b/i.test(after) || /^\W{0,3}(?:minimum|min\b|required|or more|plus\b|(?:of|in|as|with) [\p{L}])/iu.test(after) || /\b(?:exp(?:erience)?|minimum(?: of)?|at least|min\.?|must have|requires?|requirements?:?|need|you have|you've got|you bring)\W{0,14}$/i.test(before)) return n;
+    const asked =
+      (/\+/.test(m[0]) && !/\b(?:for|over|than|our|we|the|last|past)\W{0,3}$/i.test(before)) ||
+      /^ (?:behind you|under your belt)\b/i.test(after) ||
+      /\b(?:exp(?:erience)?|background|practi[cs]e|track record|post[- ]qualif\w*|pqe|working|building|with|as an?|doing|writing|using|developing|designing|managing)\b/i.test(after) ||
+      /^\W{0,3}(?:minimum|min\b|required|or more|plus\b|(?:of|in|as|with) [\p{L}])/iu.test(after) ||
+      /\b(?:exp(?:erience)?|minimum(?: of)?|at least|min\.?|must have|requires?|requirements?:?|need|you have|you've got|you bring)\W{0,14}$/i.test(before);
+    if (!asked) continue;
+    const to = toNumber(m[2]);
+    // "up to 2 years", "no more than 3 years": the most, not the least
+    if (to === null && !/\+/.test(m[0]) && /\b(?:up to|no more than|not more than|less than|under|max(?:imum)?(?: of)?)\W{0,2}$/i.test(before)) take(0, n, m.index, m.index + m[0].length);
+    else take(n, to !== null && to > n && to <= 40 ? to : null, m.index, m.index + m[0].length);
   }
-  // "12 months post-registration experience"
-  const m = new RegExp(`(?<![\\w.])(${NUM})\\s?\\+? months?['’]? (?:of )?(?:[\\w-]+ ){0,3}experience\\b`, "i").exec(t);
-  const n = toNumber(m?.[1]);
-  return n && n >= 6 ? Math.round((n / 12) * 10) / 10 : null;
+  if (years === null) {
+    // "12 months post-registration experience"
+    const m = new RegExp(`(?<![\\w.])(${NUM})\\s?\\+? months?['’]? (?:of )?(?:[\\w-]+ ){0,3}experience\\b`, "i").exec(t);
+    const n = toNumber(m?.[1]);
+    if (m && n && n >= 6) take(Math.round((n / 12) * 10) / 10, null, m.index, m.index + m[0].length);
+  }
+  return { years, to: most, soft: soft > (years ?? 0) ? soft : null };
 }
+/** The fewest years a listing requires, or null when it doesn't say. */
+export const yearsIn = (text: string): number | null => yearsRead(text).years;
 
 // ---------------------------------------------------------------- where, and who may apply
 

@@ -173,6 +173,8 @@ const SURELY: Sign[] = [
   { cls: "contract", re: /\bindependent contractors?\b|\bas an? contractor\b|\bc2c\b|\bcorp[- ]to[- ]corp\b|\b1099\b|\b(?:inside|outside) ir ?35\b|\b\d{1,2}\+?(?:\s?(?:-|–|to)\s?\d{1,2}\+?)?[- ]?months?[- ](?:\w+ )?contract\b|\bcontract (?:role|position|length|duration)\b|\bcontractor (?:role|position|basis|agreement)\b/i, what: "contract work" },
   { cls: "fixed_term", re: /\bfixed[- ]term\b|\b(?:maternity|parental|paternity|sick)(?: leave)?[- ](?:cover|replacement)\b|\bon (?:maternity|parental) leave\b|\btemporary (?:role|position|job|contract|employment|cover)\b/i, what: "a fixed term" },
 ];
+/** Work by the project, in as many words. */
+const PROJECT_WORK = /\bproject[- ]based\b(?! learning)|\bper[- ]project (?:basis|fee|rate|price)\b|\b(?:one[- ]time|one[- ]off) project\b/i;
 /** Somebody is wanted for their advice. */
 const ADVICE = /\b(?:advis(?:e|es|ing|ory|er|or)|consult(?:ant|ancy|ing)|fractional)\b/i;
 
@@ -218,6 +220,8 @@ export function classify(f: Pick<Found, "title" | "text" | "employment" | "tags"
   const special = signs.find((s) => SPECIAL.has(s.cls));
   const work = labelled.find((c) => c !== "full_time" && c !== "internship");
   if (special && work && special.cls !== work) return { cls: special.cls, confidence: 0.75, reason: `The post asks for ${special.what}.` };
+  // "Contract: freelance to start", "project-based": the post says more than its label
+  if (work === "contract" && !permanent && (signs.some((s) => s.cls === "freelance") || PROJECT_WORK.test(whole))) return { cls: "freelance", confidence: 0.75, reason: "Listed as a contract, and the post describes freelance project work." };
   if (work && /\bfractional\b/i.test(f.title)) return { cls: "consulting", confidence: 0.8, reason: "The title says fractional: a few days of somebody senior." };
   // "Part-time" says how much, the post says on what terms
   const terms = work === "part_time" ? signs.find((s) => (s.cls === "freelance" || s.cls === "contract" || s.cls === "b2b") && s !== FIXED_PRICE) : undefined;

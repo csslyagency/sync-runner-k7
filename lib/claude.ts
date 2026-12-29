@@ -208,6 +208,8 @@ export interface ClaudeRequest {
   reason: string;
   /** someone is waiting (the browser extension): a shorter timeout and one retry */
   urgent?: boolean;
+  /** how hard it thinks; short writing needs little */
+  effort?: "low" | "medium";
 }
 
 /**
@@ -270,7 +272,7 @@ async function ask(c: Anthropic, model: ClaudeModel, req: ClaudeRequest): Promis
         ...(req.system ? { system: [{ type: "text" as const, text: req.system, cache_control: { type: "ephemeral" as const } }] } : {}),
         messages: [{ role: "user", content: userContent(req.prompt) }],
         // short emails and answers don't need deep thinking: low effort keeps the thinking (billed as output) small
-        output_config: { effort: "low", ...(format ? { format: { type: format.type, schema: format.schema } } : {}) },
+        output_config: { effort: req.effort ?? "low", ...(format ? { format: { type: format.type, schema: format.schema } } : {}) },
         // a request declined by a safety check is retried on Anthropic's default fallback model (Haiku has none)
         ...(/haiku/.test(model.id) ? {} : { betas: ["server-side-fallback-2026-07-01"], fallbacks: "default" as const }),
       },

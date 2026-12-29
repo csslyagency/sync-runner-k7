@@ -1,3 +1,5 @@
+import { TailoredPanel } from "@/components/Tailored";
+import { stateOf } from "@/lib/tailored";
 import Link from "@/components/Link";
 import { notFound } from "next/navigation";
 import { JobActions, OutcomeButtons } from "@/components/JobActions";
@@ -147,6 +149,10 @@ export default async function JobPage({ params }: { params: Promise<{ id: string
       <AtThisCompany company={j.company_key} />
 
       <div className="grid grid-cols-1 gap-5 lg:grid-cols-2">
+        <Card className="p-5 sm:p-6 lg:col-span-2">
+          <h2 className="mb-2 font-semibold">Resume for this role</h2>
+          <TailoredPanel id={j.id} state={stateOf("job", j.id)} />
+        </Card>
         <Card className="p-5 sm:p-6">
           <h2 className="font-semibold">Apply kit</h2>
           <p className="mt-1 text-sm text-muted">Copy these into the application form. Fill in your standard answers once on the Profile page.</p>
@@ -164,7 +170,7 @@ export default async function JobPage({ params }: { params: Promise<{ id: string
                 <Icon name="file" className="h-4 w-4" /> Your {VERSION_LABELS[fit.variant]} resume
               </a>
             ) : (
-              <TailorPreview jobId={j.id} label="Resume tailored for this role" />
+              <TailorPreview jobId={j.id} label="Reordered copy, without AI" />
             )}
             <Link href="/profile#answers" className="btn btn-ghost">
               Edit answers

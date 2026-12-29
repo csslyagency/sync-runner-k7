@@ -27,6 +27,8 @@ export interface Resume {
   experience: { org: string; dates: string; title: string; where: string; bullets: string[] }[];
   projects: { title: string | null; link: { text: string; url: string } | null; text: string }[];
   education: { school: string; dates: string; degree: string }[];
+  /** certifications, languages, awards: kept as they are */
+  other?: { title: string; lines: string[] }[];
 }
 
 // The resume data lives in the database (settings.resume_json) so every copy of the app shares it;
@@ -246,20 +248,21 @@ export function renderHtml(r: Resume, variant: Variant): string {
 <meta name="author" content="${esc(r.name)}"><style>${CSS}</style></head><body>
 <header><h1>${esc(r.name)}</h1><div class="headline">${esc(r.headlines[variant] ?? r.headlines.fullstack)}</div>
 <div class="contact">${r.contact.map(link).join(" | ")}</div><div class="contact">${r.links.map(link).join(" | ")}</div></header>
-<section><h2>Summary</h2><p>${esc(r.summaries[variant] ?? r.summaries.fullstack)}</p></section>
-<section class="skills"><h2>Skills</h2>${r.skills.map((g) => `<p><b>${esc(g.label)}:</b> ${esc(g.items.join(", "))}</p>`).join("")}</section>
-<section><h2>Experience</h2>${r.experience
+${r.summaries[variant] ?? r.summaries.fullstack ? `<section><h2>Summary</h2><p>${esc(r.summaries[variant] ?? r.summaries.fullstack)}</p></section>` : ""}
+<section class="skills">${r.skills.length ? "<h2>Skills</h2>" : ""}${r.skills.map((g) => `<p><b>${esc(g.label)}:</b> ${esc(g.items.join(", "))}</p>`).join("")}</section>
+<section>${r.experience.length ? "<h2>Experience</h2>" : ""}${r.experience
     .map(
       (e) => `<div class="job"><div class="row"><span class="org">${esc(e.org)}</span><span>${esc(e.dates)}</span></div>
 <div class="row sub"><span>${esc(e.title)}</span><span>${esc(e.where)}</span></div><ul>${e.bullets.map((b) => `<li>${esc(b)}</li>`).join("")}</ul></div>`,
     )
     .join("")}</section>
-<section><h2>Projects and Achievements</h2><ul>${r.projects
+<section>${r.projects.length ? "<h2>Projects and Achievements</h2>" : ""}<ul>${r.projects
     .map((p) => `<li>${p.title ? `<b>${esc(p.title)}</b>${p.link ? ` (${link(p.link)})` : ""}: ` : ""}${esc(p.text)}</li>`)
     .join("")}</ul></section>
-<section><h2>Education</h2>${r.education
+<section>${r.education.length ? "<h2>Education</h2>" : ""}${r.education
     .map((e) => `<div class="row"><span class="org">${esc(e.school)}</span><span>${esc(e.dates)}</span></div><div class="sub">${esc(e.degree)}</div>`)
     .join("")}</section>
+${(r.other ?? []).map((o) => `<section><h2>${esc(o.title)}</h2>${o.lines.map((l) => `<p>${esc(l)}</p>`).join("")}</section>`).join("")}
 </body></html>`;
 }
 

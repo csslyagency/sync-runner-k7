@@ -1,4 +1,4 @@
-import { yearsIn } from "../freelance/facts";
+import { yearsRead, type YearsRead } from "../freelance/facts";
 import { skillsIn } from "../skills";
 import { typesSaid, type JobType } from "../wishes";
 import { workOf, type Work } from "./fields";
@@ -13,7 +13,7 @@ import { openOf, type OpenTo } from "./open";
  */
 
 /** Bump when any of the rules read here change: every listing is then read again, once. */
-export const READING = 2;
+export const READING = 3;
 
 export const LEVELS = { intern: "Internship", junior: "Junior", mid: "Mid-level", senior: "Senior", lead: "Lead or staff", head: "Head or director" } as const;
 export type Level = keyof typeof LEVELS;
@@ -24,8 +24,12 @@ export interface Reading {
   open: OpenTo;
   /** known skills it names */
   skills: string[];
-  /** years of experience it asks for at least */
+  /** years of experience it requires at least */
   years: number | null;
+  /** the most it names beside that ("3 to 5 years", "up to 2 years") */
+  yearsTo: number | null;
+  /** more years it would like, without requiring them */
+  yearsSoft: number | null;
   level: Level | null;
   /** full-time, contract…: every kind it offers; empty when it doesn't say */
   kinds: JobType[];
@@ -59,11 +63,14 @@ export function levelIn(title: string): Level | null {
   return null;
 }
 
-function yearsAsked(p: ReadPost): number | null {
+/** The board's own field first; what the words say beside it is kept only as a wish. Never from the title's level. */
+function yearsAsked(p: ReadPost): YearsRead {
   const col = p.experience ?? "";
-  if (/any|new grad/i.test(col)) return 0;
-  const m = /(\d{1,2})\s*\+?/.exec(col);
-  return m ? Number(m[1]) : yearsIn(`${p.title}\n${p.text}`);
+  if (/any|new grad/i.test(col)) return { years: 0, to: null, soft: null };
+  const m = /(\d{1,2})(?:\s*(?:-|–|to)\s*(\d{1,2}))?\s*\+?/.exec(col);
+  if (!m) return yearsRead(`${p.title}\n${p.text}`);
+  const years = Number(m[1]);
+  return { years, to: m[2] && Number(m[2]) > years ? Number(m[2]) : null, soft: null };
 }
 
 const MIDDLEMAN = /\b(?:our client\b|on behalf of (?:a|our|the) client|recruit(?:ment|ing) (?:agency|firm|partner)|staffing (?:agency|firm|company)|talent (?:agency|partner)|we place\b|placement fee|for a client\b|(?:one of )?our (?:clients|partner companies) (?:is|are) (?:looking|hiring|seeking))/i;
@@ -71,11 +78,14 @@ const MIDDLEMAN = /\b(?:our client\b|on behalf of (?:a|our|the) client|recruit(?
 export function readPost(p: ReadPost): Reading {
   const text = p.text ?? "";
   const all = `${p.title}\n${text}`;
+  const asked = yearsAsked(p);
   return {
     work: workOf({ title: p.title, text, tags: p.tags, client: p.client }),
     open: openOf(p),
     skills: skillsIn(p.tags?.length ? `${all}\n${p.tags.join(", ")}` : all),
-    years: yearsAsked(p),
+    years: asked.years,
+    yearsTo: asked.to,
+    yearsSoft: asked.soft,
     level: levelIn(p.title),
     kinds: [...typesSaid(`${p.title}${p.employment ? ` (${p.employment})` : ""}`, text)],
     middleman: MIDDLEMAN.exec(text)?.[0].slice(0, 60) ?? "",
@@ -110,7 +120,7 @@ export function unpackReading(json: string | null | undefined): Reading | null {
     work.roles = (work.roles.length ? work.roles : [{ field: work.field, areas: work.areas }]).map((x) => ({ field: x.field, areas: x.areas ?? [] }));
     const open = { ...NO_OPEN, ...r.open };
     if (open.zone) open.zone = { ...open.zone, overlap: open.zone.overlap ?? null };
-    return { work, open, skills: r.skills ?? [], years: r.years ?? null, level: r.level ?? null, kinds: r.kinds ?? [], middleman: r.middleman ?? "", industries: r.industries ?? [] };
+    return { work, open, skills: r.skills ?? [], years: r.years ?? null, yearsTo: r.yearsTo ?? null, yearsSoft: r.yearsSoft ?? null, level: r.level ?? null, kinds: r.kinds ?? [], middleman: r.middleman ?? "", industries: r.industries ?? [] };
   } catch {
     return null;
   }

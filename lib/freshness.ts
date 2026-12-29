@@ -1,3 +1,7 @@
+import { getProfile } from "./profile";
+import { pickFor } from "./tailored";
+import { yearsBar, yearsBarSql } from "./relevance/years";
+import { yearsInAll } from "./skill-facts";
 import { db, now, parseJson } from "./db";
 import { pipelinePrefs } from "./pipeline";
 import { PREFS_KEY, prefsOf } from "./relevance/prefs";
@@ -156,16 +160,34 @@ export function staleReason(j: JobDates, kind: "first" | "followup" = "first"): 
 export const hiresYouSql = (id: string): string =>
   `CASE WHEN NOT EXISTS (SELECT 1 FROM jobs o WHERE o.company_id = ${id} AND o.closed_at IS NULL) THEN 'unsaid' WHEN EXISTS (SELECT 1 FROM jobs o WHERE o.company_id = ${id} AND o.closed_at IS NULL AND ${mayActSql("o")}) THEN 'yes' ELSE 'no' END`;
 
-type Unread = Pick<JobRow, "verdict" | "verdict_why"> & { job_id: number | null; hires_you: string; mark: string | null };
+/** A listing's own two numbers, for a jobs table under the given alias. */
+export const askedYearsSql = (alias = "j") => ({ years: `(${alias}.reading->>'$.years')`, to: `(${alias}.reading->>'$.yearsTo')` });
+/** The years you're known to have: your own word or your résumé's dates, else what was read from it. */
+export const ownYears = (): number | null => yearsInAll() ?? getProfile().analysis?.years_experience ?? null;
+const unsaidYears = (): boolean => prefsOf(parseJson<unknown>(setting(PREFS_KEY), {})).unsaidYears;
+/** SQL: its years let it go out without you (lib/relevance/years.ts). */
+export function yearsMaySql(alias = "j"): string {
+  const { years, to } = askedYearsSql(alias);
+  return `(${yearsBarSql(years, to, ownYears(), unsaidYears(), `EXISTS (SELECT 1 FROM job_marks y WHERE y.job_id = ${alias}.id AND y.status = 'saved')`)})`;
+}
+type YearsOf = { mark?: string | null; asks_years?: number | null; asks_to?: number | null };
+/** Why its years keep it from going out without you, or null. One you saved, you looked at: that it doesn't say is known. */
+export const yearsStop = (j: YearsOf, me = yearsMe()): string | null => yearsBar({ years: j.asks_years ?? null, yearsTo: j.asks_to ?? null }, me.own, j.mark === "saved" || me.unsaid);
+/** What that's compared with: asked once for a whole list. */
+export const yearsMe = (): { own: number | null; unsaid: boolean } => ({ own: ownYears(), unsaid: unsaidYears() });
+/** The two columns that takes, for a query. */
+export const askedYearsCols = (alias = "j"): string => `${askedYearsSql(alias).years} AS asks_years, ${askedYearsSql(alias).to} AS asks_to`;
+
+type Unread = Pick<JobRow, "verdict" | "verdict_why"> & YearsOf & { job_id: number | null; hires_you: string; mark: string | null };
 /**
  * Why a first email can't go out on ColdDoor's own yes, or null when it can: its role isn't for you, isn't sure to
  * be, or wasn't compared yet; or it names no role, and what the company lists doesn't show that it hires you
  * (`unsure`: you said you want those that don't say).
  */
-export function whyNotUnread(r: Unread, unsure = prefsOf(parseJson<unknown>(setting(PREFS_KEY), {})).unsure): string | null {
+export function whyNotUnread(r: Unread, unsure = prefsOf(parseJson<unknown>(setting(PREFS_KEY), {})).unsure, me?: ReturnType<typeof yearsMe>): string | null {
   if (!comparedNow()) return "the role hasn't been compared with your preferences yet";
   if (r.job_id === null) return r.hires_you === "yes" || (r.hires_you === "unsaid" && unsure) ? null : r.hires_you === "no" ? "none of the roles it lists is for you by your preferences" : "it lists no role, so nothing says whom it hires or from where";
-  if (mayAct(r)) return null;
+  if (mayAct(r)) return yearsStop(r, me);
   return r.verdict === "out" ? `the role isn't for you by your preferences (${whyOut(r)})` : whyOut(r) ? `check first: ${whyOut(r)}` : "the role hasn't been compared with your preferences yet";
 }
 
@@ -194,13 +216,15 @@ interface Waiting extends JobDates, Unread {
 function notNow(): { r: Waiting; why: string; later: boolean }[] {
   const rows = db()
     .prepare(
-      `SELECT d.id, d.kind, d.status, d.provider, d.provider_ref, d.message_id, d.sent_at, d.job_id, d.approved_by, j.source, j.posted_at, j.created_at, j.closed_at, j.rule_score, j.verdict, j.verdict_why, m.status AS mark,
+      `SELECT d.id, d.kind, d.status, d.provider, d.provider_ref, d.message_id, d.sent_at, d.job_id, d.approved_by, j.source, j.posted_at, j.created_at, j.closed_at, j.rule_score, j.verdict, j.verdict_why, ${askedYearsCols()}, m.status AS mark,
               CASE WHEN d.job_id IS NULL AND d.kind = 'first' THEN ${hiresYouSql("d.company_id")} ELSE '' END AS hires_you, c.name AS company
        FROM drafts d JOIN companies c ON c.id = d.company_id LEFT JOIN jobs j ON j.id = d.job_id LEFT JOIN job_marks m ON m.job_id = d.job_id
        WHERE d.status IN ('approved', 'scheduled') AND COALESCE(d.error, '') NOT LIKE ? AND NOT (COALESCE(d.approved_by, '') = 'you' AND d.held_at IS NOT NULL)`,
     )
     .all(`${HELD_PREFIX}%`) as Waiting[];
+  if (!rows.length) return [];
   const sorted = comparedNow();
+  const me = yearsMe();
   return rows.flatMap((r) => {
     // sorted by older rules: what it was found to be says nothing; when it was posted, and that it's gone, still do
     if (!sorted) r.rule_score = r.verdict = r.verdict_why = null;
@@ -208,7 +232,8 @@ function notNow(): { r: Waiting; why: string; later: boolean }[] {
     if (stale) return [{ r, why: stale, later: false }];
     if (r.kind !== "first" || r.approved_by === "you") return [];
     if (!sorted) return [{ r, why: "the role hasn't been compared with your preferences yet", later: true }];
-    const why = whyNotUnread(r);
+    const file = r.job_id === null ? null : pickFor("job", r.job_id);
+    const why = whyNotUnread(r, undefined, me) ?? (file?.use === "wait" ? file.why : null);
     return why ? [{ r, why, later: r.job_id !== null && !r.verdict }] : [];
   });
 }

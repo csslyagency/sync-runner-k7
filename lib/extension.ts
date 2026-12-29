@@ -2,7 +2,8 @@ import { applyKit, aiReady, EXTENSION_WAIT_MS, type ApplyKit, type FormQuestion 
 import { cleanEvidence, lastAttempt, openPresses, settleAttempt, startAttempt, type Attempt, type AttemptEvidence, type OpenPress } from "./apply-attempts";
 import { db, now } from "./db";
 import { getFile } from "./files";
-import { mayAct, whyOut } from "./freshness";
+import { pickFor, tailoredFor } from "./tailored";
+import { askedYearsCols, mayAct, whyOut, yearsStop } from "./freshness";
 import { readsAsReceived } from "../extension/received.js";
 import { answerForm, forJob, writerName, writing, type FormAnswers } from "./form-answers";
 import { boardsIn } from "./ingest/ats";
@@ -344,6 +345,10 @@ export interface ResumePick {
 export function resumeFor(jobId: number | null): ResumePick | null {
   const filename = (setting("resume_filename") || "Resume.pdf").replace(/[^\w .()-]+/g, "_");
   const j = jobId ? jobDetail(jobId) : null;
+  // the one made for this very role: the same file its email would carry
+  const own = j ? tailoredFor("job", j.id) : null;
+  const made = own ? getFile(own.ref) : null;
+  if (own && made) return { bytes: made.bytes, filename, label: own.label };
   if (j) {
     const pick = versionForRole(j.title ?? "", j.text ?? "");
     const file = pick ? getFile(pick.version.ref) : null;
@@ -479,8 +484,13 @@ export function claimApplication(jobId: number, c: Claim): Claimed {
     if (mark && mark !== "saved") return { ok: false, code: "applied", why: "You already applied to this one." };
     if (last?.state === "confirmed") return { ok: false, code: "applied", why: "This one was already submitted." };
     // checked here, whatever list or tab it came from: only a role that's for you goes out unread
-    const fit = db().prepare("SELECT verdict, verdict_why FROM jobs WHERE id = ?").get(jobId) as Pick<JobRow, "verdict" | "verdict_why"> | undefined;
+    const fit = db().prepare(`SELECT verdict, verdict_why, ${askedYearsCols("jobs")} FROM jobs WHERE id = ?`).get(jobId) as (Pick<JobRow, "verdict" | "verdict_why"> & { asks_years: number | null; asks_to: number | null }) | undefined;
     if (!fit || !mayAct({ ...fit, mark })) return { ok: false, code: "not-for-you", why: fit?.verdict === "out" ? `This role isn't for you by your preferences${whyOut(fit) ? `: ${whyOut(fit)}` : ""}. Nothing was sent.` : `Check this one yourself before it goes: ${fit && whyOut(fit) ? whyOut(fit) : "it hasn't been compared with your preferences yet"}.` };
+    const years = yearsStop({ ...fit, mark });
+    if (years) return { ok: false, code: "not-for-you", why: `Check this one yourself before it goes: ${years}. Nothing was sent.` };
+    const file = pickFor("job", jobId);
+    if (file.use === "wait") return { ok: false, code: "not-for-you", why: `Not submitted by itself: ${file.why}.` };
+    if (file.use === "tailored" && !c.resume) return { ok: false, code: "not-for-you", why: "Its tailored resume wasn't attached to the form. Check this one yourself. Nothing was sent." };
     // the same role listed twice (two sources): sending one of them is enough
     const twin = db()
       .prepare(

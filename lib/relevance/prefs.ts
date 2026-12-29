@@ -65,6 +65,8 @@ export interface OpportunityPrefs {
   searches: string[];
   /** write also about listings that don't say who may apply; off: they wait for you */
   unsure: boolean;
+  /** …and about listings that don't say how many years of experience they need; off: they wait for you */
+  unsaidYears: boolean;
   /** what each part of the fit weighs, where you changed it */
   weights: Partial<Weights>;
   /** let your own results move the fit by a few points, once there are enough */
@@ -77,7 +79,7 @@ export const HIGH_FIT = 72;
 export const NO_PREFS: OpportunityPrefs = {
   mode: "strict", field: "", also: [], related: [], required: [], preferred: [], leaveWords: [], leaveIndustries: [], industries: [],
   minYears: null, maxYears: null, levels: [], least: null, highFit: HIGH_FIT, home: "", countries: [], hq: "any", relocate: "", zone: "", apart: null,
-  phrases: [], searches: [], unsure: false, weights: {}, learn: true, ai: false,
+  phrases: [], searches: [], unsure: false, unsaidYears: false, weights: {}, learn: true, ai: false,
 };
 
 const words = (x: unknown, max: number): string[] => (Array.isArray(x) ? [...new Set(x.filter((v): v is string => typeof v === "string" && v.trim() !== "").map((v) => v.trim().slice(0, 70)))].slice(0, max) : []);
@@ -112,6 +114,7 @@ export function prefsOf(raw: unknown): OpportunityPrefs {
     phrases: words(p.phrases, 20),
     searches: words(p.searches, 12),
     unsure: p.unsure === true,
+    unsaidYears: p.unsaidYears === true,
     weights,
     learn: p.learn !== false,
     ai: p.ai === true,
@@ -189,6 +192,7 @@ export function prefsFromForm(form: FormData, was: OpportunityPrefs): { prefs: O
     phrases: has("searchWords") ? lines(form.get("searchWords"), 20, 40) : was.phrases,
     searches: own.searches,
     unsure: shown ? form.get("unsure") === "on" : was.unsure,
+    unsaidYears: shown ? form.get("unsaidYears") === "on" : was.unsaidYears,
     weights,
     learn: shown ? form.get("learn") === "on" : was.learn,
     ai: shown ? form.get("askAi") === "on" : was.ai,

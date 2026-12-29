@@ -1,3 +1,5 @@
+import { YearsChips } from "@/components/YearsChips";
+import { bandsOf } from "@/lib/relevance/years";
 import { comparedNow } from "@/lib/freshness";
 import Link from "@/components/Link";
 import { FilterForm } from "@/components/FilterForm";
@@ -47,8 +49,10 @@ const MODE = [
 const EXP = [
   ["", "Experience: any"],
   ["0", "Fresher / new grad"],
+  ["1", "Up to 1 year"],
   ["2", "Up to 2 years"],
   ["3", "Up to 3 years"],
+  ["4", "Up to 4 years"],
   ["5", "Up to 5 years"],
 ];
 const DAYS = [
@@ -86,6 +90,7 @@ function parse(sp: SP, listBy: "new" | "match", home: Country[]): JobFilters {
     why: sp.why ?? "",
     mode: sp.mode ?? "",
     exp: sp.exp !== undefined && sp.exp !== "" ? Number(sp.exp) : null,
+    years: bandsOf(sp.years),
     days: sp.days && Number(sp.days) > 0 ? Number(sp.days) : null,
     added: sp.added === "latest" ? "latest" : sp.added && Number(sp.added) > 0 ? Number(sp.added) : null,
     min: Number(sp.min ?? 0) || 0,
@@ -214,8 +219,11 @@ export default async function JobsPage({ searchParams }: { searchParams: Promise
         active={f.tab}
       />
 
+      <YearsChips on={f.years ?? []} limit={me.cap} href={(years) => keep({ years })} />
+
       <FilterForm action="/jobs" className="card space-y-3 p-4 sm:p-5">
         <input type="hidden" name="tab" value={f.tab} />
+        {f.years?.length ? <input type="hidden" name="years" value={f.years.join(",")} /> : null}
         <div className="relative">
           <Icon name="search" className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-faint" />
           <input name="q" type="search" aria-label="Search job titles and companies" defaultValue={f.q} placeholder="Search job titles and companies…" className="input pl-10" />

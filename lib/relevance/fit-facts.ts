@@ -16,6 +16,7 @@ import type { OpenTo } from "./open";
 import { LEVELS, unpackReading, type Reading } from "./read";
 import { hqOf } from "./regular";
 import type { Seeker } from "./seeker";
+import { sayYears } from "./years";
 import { unpackParts, type PartScore } from "./weights";
 
 /** What the High-fit pages show of a listing beside its card: the facts that decide, in the listing's own terms. */
@@ -48,7 +49,7 @@ const skillWords = (r: Reading, me: Seeker) => {
   const rest = r.skills.filter((s) => !me.skills.has(s));
   return [mine.slice(0, 8).join(", "), rest.length ? `${mine.length ? "also " : ""}${rest.slice(0, 5).join(", ")}` : ""].filter(Boolean).join("; ");
 };
-const experienceWords = (r: Reading) => [r.level ? LEVELS[r.level] : "", r.years === 0 ? "any experience" : r.years ? `${r.years}+ years` : ""].filter(Boolean).join(", ") || NOT_SAID;
+const experienceWords = (r: Reading) => [r.level ? LEVELS[r.level] : "", sayYears(r)].filter(Boolean).join(", ") || NOT_SAID;
 
 const MARKS: Record<string, string> = { saved: "Saved", applied: "Applied", interview: "Interview", offer: "Offer", rejected: "Answered no", hidden: "Hidden" };
 

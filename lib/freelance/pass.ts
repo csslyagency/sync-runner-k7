@@ -5,6 +5,7 @@ import { beginRun, endRun, faultCode, isDue, LeaseLost, recordReads, sourceHealt
 import { runAs } from "../tenant";
 import { allFreelanceWorkspaces, tenantIn, type Workspace } from "../workspaces";
 import { closedOnCompanyBoards, READERS, sourceCode, SourceError } from "./fetch";
+import { funnelOf, keepFunnels, sayFunnel } from "./funnel";
 import { JSearchError, jsearchDue, readJSearch } from "./jsearch";
 import { drawSince, newestSeq, pourIn, preparePool, tidyPool, type Delivery, type PoolConn, type Poured, type SourceRead } from "./pool";
 import { prepareFound, type Prepared } from "./prepare";
@@ -203,6 +204,7 @@ export async function freelancePass({ log = () => {}, budgetMs = 10 * 60_000, tr
     if (!due.length) log(`Freelance: no shared source due yet (${spaces.length} workspace${spaces.length === 1 ? "" : "s"} waiting).`);
     const results: ReadResult[] = [];
     const reads: SourceRead[] = [];
+    const went: Record<string, ReturnType<typeof funnelOf>> = {};
     await collectingFor(sought, () => pool(due, 4, async (s) => {
       const startedAt = now();
       const base = { source: s.id, everyMinutes: s.everyMinutes ?? 60, startedAt };
@@ -210,8 +212,10 @@ export async function freelancePass({ log = () => {}, budgetMs = 10 * 60_000, tr
         const read = await readSource(s);
         const found = read.found.filter((f) => forSomebody(f, sought));
         reads.push({ ...read, found, seen: read.found.length });
+        const f = funnelOf(read.found, sought, now());
+        went[s.id] = f;
         results.push({ ...base, ms: now() - startedAt, count: read.found.length });
-        log(`Freelance: ${s.name}: ${read.found.length} listings${found.length < read.found.length ? `, ${found.length} that may be for somebody here` : ""}`);
+        log(`Freelance: ${s.name}: ${read.found.length} listings${found.length < read.found.length ? `, ${found.length} that may be for somebody here` : ""}${read.found.length ? ` (${sayFunnel(f)})` : ""}`);
       } catch (err) {
         const code = sourceCode(err);
         // the catalogue's copy comes with the job refresh: nobody's fault, and it's due again next time
@@ -242,6 +246,7 @@ export async function freelancePass({ log = () => {}, budgetMs = 10 * 60_000, tr
     // only now: a source counts as read once its listings are kept
     recordReads("freelance", results.map((x) => ({ ...x, added: poured.get(x.source)?.added, changed: poured.get(x.source)?.changed })), health, now());
     if (reads.length) {
+      keepFunnels(Object.fromEntries(Object.entries(went).map(([id, f]) => [id, { ...f, added: poured.get(id)?.added ?? 0, changed: poured.get(id)?.changed ?? 0 }])));
       const t = new Date(now()).toISOString();
       setAppSettings(reads.map((x) => [`freelance_read:${x.source}`, t])); // what the previous version goes by, should it come back
       log(`Freelance: pool: ${r.listings.added} new, ${r.listings.changed} changed, ${r.listings.closed} taken down, of ${r.listings.read} read`);
