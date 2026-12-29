@@ -1,3 +1,4 @@
+import { pickFor, tailorQueued, tailorSettings } from "@/lib/tailored";
 import { after } from "next/server";
 import { aiReady } from "@/lib/ai";
 import { appliedCounts, applyPerDay, applyToday, nextOnApplyList, toApply } from "@/lib/apply-list";
@@ -123,7 +124,17 @@ export async function GET(req: Request, { params }: Ctx) {
       return json({ on: true, day: applyToday().day, hour: s.apply_daily_hour, submit: s.auto_submit && who.permissions.includes("submit"), jobs });
     }
     if (op === "resume") {
-      const pick = d.resume(idOf(q.get("job")));
+      const job = idOf(q.get("job"));
+      if (job && !d.job(job)) return json({ error: "Job not found." }, 404);
+      // a form being filled is a listing you've chosen: its own version first, where you want one
+      if (job && tailorSettings().auto) {
+        const kind = d.kind === "jobs" ? "job" : "work";
+        const done = await inTime(tailorQueued(kind, job).then((why) => ({ why })));
+        const file = pickFor(kind, job);
+        if (!done) return json({ error: "Your tailored resume is still being made. In a minute, choose Fill again.", code: "making" }, 503);
+        if (file.use === "wait") return json({ error: `No file was attached: ${file.why}`, code: "untailored" }, 409);
+      }
+      const pick = d.resume(job);
       if (!pick) return json({ error: d.kind === "jobs" ? "No résumé yet. Upload one on the Best fit page." : "This workspace has no PDF yet. Add one in its Settings." }, 404);
       return withCors(
         new Response(new Uint8Array(pick.bytes), {
@@ -132,8 +143,9 @@ export async function GET(req: Request, { params }: Ctx) {
             "Cache-Control": "no-store",
             "X-Resume-Filename": encodeURIComponent(pick.filename),
             "X-Resume-Label": encodeURIComponent(pick.label),
+            "X-Resume-Job": String(job ?? ""), // …and for which listing
             "X-ColdDoor-Workspace": String(who.workspace), // so the extension can tell whose file it is before attaching it
-            "Access-Control-Expose-Headers": "X-Resume-Filename, X-Resume-Label, X-ColdDoor-Workspace",
+            "Access-Control-Expose-Headers": "X-Resume-Filename, X-Resume-Label, X-Resume-Job, X-ColdDoor-Workspace",
           },
         }),
       );

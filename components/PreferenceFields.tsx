@@ -1,5 +1,6 @@
 "use client";
 
+import { USUAL_MOST_YEARS } from "@/lib/relevance/years";
 import type { ReactNode } from "react";
 import type { OpportunityPrefs } from "@/lib/relevance/prefs";
 import type { Part, Weights } from "@/lib/relevance/weights";
@@ -113,8 +114,16 @@ export function ExperienceFields({ p, c, years }: { p: OpportunityPrefs; c: Pref
           <input name="minYears" defaultValue={p.minYears ?? ""} className="input" inputMode="decimal" />
         </Field>
         <Field label="…and at most" hint={years.hint}>
-          <input name="maxYears" defaultValue={years.max ?? ""} className="input" inputMode="decimal" />
+          <input name="maxYears" defaultValue={years.max ?? ""} className="input" inputMode="decimal" placeholder={String(USUAL_MOST_YEARS)} />
         </Field>
+        <div className="sm:col-span-2">
+          <Tick
+            name="unsaidYears"
+            on={p.unsaidYears}
+            label="Also write and apply by itself when a listing doesn't say how many years it needs"
+            says="Off: those wait for you. One that requires more years than you have never goes by itself, whatever this says."
+          />
+        </div>
         <Field label="Skills a listing must name" hint="One per line. One that names none of these is put under “Check first”.">
           <textarea name="required" rows={2} defaultValue={p.required.join("\n")} className="input" />
         </Field>

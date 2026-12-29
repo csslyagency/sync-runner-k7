@@ -96,7 +96,7 @@ export async function get(url: string, kind: "json" | "text", { body, timeoutMs 
 }
 
 /** Between two requests to the same site (none when tests stand in for it). */
-const pauseFor = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, process.env.COLDDOOR_FREELANCE_TEST_BASE ? 0 : ms));
+export const pauseFor = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, process.env.COLDDOOR_FREELANCE_TEST_BASE ? 0 : ms));
 
 /** Jobicy asks automated readers to keep off the start of the hour: waits until its first minute is over. */
 export async function offTheHour(at = new Date()): Promise<void> {
@@ -184,12 +184,17 @@ interface HimalayasJob {
   expiryDate?: number;
 }
 
-/** The most searches a read makes of Himalayas for client work: about half a minute, one a second. */
-const HIMALAYAS_ASKS = 28;
+/** The most requests a read makes of Himalayas for client work: under a minute, one a second (it allows 60 a minute). */
+const HIMALAYAS_ASKS = 48;
+/** What it answers a request with, and how far back is worth reading: a workspace keeps 30 days. */
+const HIMALAYAS_PAGE = 20;
+const HIMALAYAS_DAYS = 30;
 
 /**
- * Contract and part-time work, newest first: for each title people look for, what's open worldwide and
- * what's open to their own countries (its documentation: one country a request, `ai_training=hide`
+ * Contract work, newest first and page by page: for each title people look for, what's open worldwide and
+ * what's open to their own countries. First the first page of every search, then the next ones of those that
+ * have more: until 29 Dec 2026 only first pages were read, 20 of the 150 to 180 there were for a word. Part-time
+ * employment isn't client work, so it isn't asked for (its documentation: one country a request, `ai_training=hide`
  * leaves out paid work on training data). Until 24 Dec 2026 it was asked once for the newest twenty of
  * every profession, and nearly all of those were somebody else's work. That is still asked first, before
  * the titles, while it isn't known what somebody looks for (their database never answered yet).
@@ -199,12 +204,27 @@ export async function fromHimalayas(): Promise<Found[]> {
   const out = new Map<string, Found>();
   const scopes: Record<string, string>[] = [{ worldwide: "true" }, ...searchHomes(2).map((country) => ({ country }))];
   const everything = a.unsaid ? (a.unplaced ? [{ worldwide: "true" }, {}] : scopes) : [];
-  const asks = [...everything, ...searchWords(8).flatMap((q) => scopes.map((scope) => ({ q, ...scope })))].flatMap((ask) => ["Contractor", "Part Time"].map((employment_type): Record<string, string> => ({ ...ask, employment_type })));
-  for (const [n, ask] of asks.slice(0, HIMALAYAS_ASKS).entries()) {
+  // the two widest words first: most developers' contracts have one of them in their title
+  const broad = a.fields.includes("software") ? ["developer", "engineer"] : [];
+  const terms = [...new Set([...broad, ...searchWords(8)])];
+  const asks: { ask: Record<string, string>; page: number }[] = [...everything, ...terms.flatMap((q) => scopes.map((scope) => ({ q, ...scope })))].map((ask) => ({ ask: { ...ask, employment_type: "Contractor" }, page: 1 }));
+  // "freelance" is a word of the post there, not a kind of employment
+  if (broad.length) for (const scope of scopes) asks.push({ ask: { q: "freelance developer", ...scope }, page: 1 });
+  const oldest = Date.now() / 1000 - HIMALAYAS_DAYS * 86_400;
+  for (let n = 0; n < Math.min(asks.length, HIMALAYAS_ASKS); n++) {
     if (n) await pauseFor(1050);
-    const params = new URLSearchParams({ ...ask, sort: "recent", page: "1", ...(a.training ? {} : { ai_training: "hide" }) });
-    const data = (await get(`https://himalayas.app/jobs/api/search?${params}`, "json")) as { jobs?: HimalayasJob[] };
-    for (const j of data.jobs ?? []) {
+    const { ask, page } = asks[n];
+    const params = new URLSearchParams({ ...ask, sort: "recent", page: String(page), ...(a.training ? {} : { ai_training: "hide" }) });
+    let data: { jobs?: HimalayasJob[]; totalCount?: number };
+    try {
+      data = (await get(`https://himalayas.app/jobs/api/search?${params}`, "json")) as typeof data;
+    } catch (err) {
+      if (!out.size) throw err;
+      break; // what came before it counts; the next read goes on
+    }
+    const got = data.jobs ?? [];
+    if (got.length && page * HIMALAYAS_PAGE < (data.totalCount ?? 0) && (got.at(-1)?.pubDate ?? 0) > oldest) asks.push({ ask, page: page + 1 });
+    for (const j of got) {
       const url = httpUrl(j.guid);
       if (!url || !j.title || out.has(url)) continue;
       const places = (j.locationRestrictions ?? []).filter((x) => typeof x === "string" && x.trim());
@@ -218,7 +238,7 @@ export async function fromHimalayas(): Promise<Found[]> {
         text: plainText(`${j.excerpt ?? ""}\n\n${j.description ?? ""}`),
         postedAt: iso(j.pubDate),
         expiresAt: iso(j.expiryDate),
-        employment: j.employmentType ?? ask.employment_type,
+        employment: j.employmentType ?? ask.employment_type ?? "",
         tags: words(j.categories),
         location: places.length > 3 ? `Remote · ${places.length} countries` : places.join(", ") || "Anywhere",
         ...(places.length > 3 ? { places } : {}),
@@ -375,6 +395,29 @@ export function parseWeWorkRemotely(xml: string): Found[] {
   });
 }
 
+// ---------------------------------------------------------------- WordPress Jobs and the Python Job Board (RSS)
+
+/** What kind of work a post names in its own words, when its feed has no field for it. */
+const saysKind = (s: string): string => (/\bfreelanc\w*|\bproject[- ]based\b|\bone[- ]off\b/i.test(s) ? "Freelance" : /\bcontract(?:or)?\b|\bpaid project\b/i.test(s) ? "Contract" : /\bpart[- ]time\b/i.test(s) ? "Part-time" : /\bfull[- ]time\b|\bpermanent\b/i.test(s) ? "Full-time" : "");
+
+/** jobs.wordpress.net: site owners who need something built or fixed. Its public feed, the newest ten; robots.txt allows it. */
+export const fromWordPressJobs = async (): Promise<Found[]> => parsePlainRss(String(await get("https://jobs.wordpress.net/feed/", "text")), "wordpress");
+/** python.org/jobs: the Python community's own board. Its public feed, the newest twenty, without dates; robots.txt allows it. */
+export const fromPythonJobs = async (): Promise<Found[]> => parsePlainRss(String(await get("https://www.python.org/jobs/feed/rss/", "text")), "pythonorg");
+
+export function parsePlainRss(xml: string, source: "wordpress" | "pythonorg"): Found[] {
+  return [...xml.matchAll(/<item>([\s\S]*?)<\/item>/g)].flatMap(([, item]) => {
+    const url = httpUrl(tag(item, "link") || tag(item, "guid"));
+    const full = plainText(tag(item, "title"), 200);
+    if (!url || !full) return [];
+    const text = plainText(tag(item, "content:encoded") || tag(item, "description"));
+    // "Backend Engineer, Data Pipelines, Adanos Software GmbH": the last part is who posts it
+    const cut = source === "pythonorg" ? full.lastIndexOf(", ") : -1;
+    const place = source === "pythonorg" ? (text.split("\n")[0] ?? "").slice(0, 90) : (/\bLocation:\s*([^\n|]{2,80})/i.exec(text)?.[1] ?? "").trim();
+    return [{ source, externalId: url, url, applyUrl: null, title: cut > 0 ? full.slice(0, cut) : full, client: cut > 0 ? full.slice(cut + 2) : "", text, postedAt: iso(tag(item, "pubDate")), expiresAt: null, employment: saysKind(`${full}\n${text.slice(0, 1500)}`), tags: [], location: place, budget: null }];
+  });
+}
+
 // ---------------------------------------------------------------- Hacker News
 
 interface HnHit {
@@ -457,9 +500,12 @@ export async function fromHackerNews(): Promise<Found[]> {
  * Contract, freelance and part-time roles on the ~56,000 company job boards ColdDoor already reads
  * for Regular Jobs (Greenhouse, Lever, Ashby, Workable…): read from the scheduled run's local copy
  * of the job catalogue, so it costs no database reads. A role counts when its board labels it
- * ("Employment type: Contract") or its title says so; everything else on a board is full-time.
+ * ("Employment type: Contract"), its title says so, or its words name no other kind of employment
+ * (lib/relevance/read.ts, `kinds`); everything else on a board is full-time.
  */
-const BOARD_DAYS = 14;
+const BOARD_DAYS = 30;
+/** Other places Regular Jobs reads that client work doesn't: the few contracts among them come from the same copy. */
+const ALSO_FROM = ["workingnomads", "workablejobs", "arbeitnow"];
 // (turbopackIgnore: without it the build ships the whole project inside every page's function)
 const catalogueCopy = () => process.env.FOUNDERLINE_CATALOG_WORK?.trim() || `${/*turbopackIgnore: true*/ process.cwd()}/data/catalog-work.db`;
 export async function fromCompanyBoards(): Promise<Found[]> {
@@ -471,18 +517,19 @@ export async function fromCompanyBoards(): Promise<Found[]> {
   const conn = openDatabase(file, { readonly: true });
   try {
     const since = new Date(Date.now() - BOARD_DAYS * 86_400_000).toISOString();
-    const sources = ATS_SOURCE_LIST.map(() => "?").join(",");
+    const from = [...ATS_SOURCE_LIST, ...ALSO_FROM];
+    const sources = from.map(() => "?").join(",");
     const rows = conn
       .prepare(
-        `SELECT j.source, j.source_id, j.title, j.location, j.remote, j.url, j.apply_url, substr(COALESCE(j.text, ''), 1, 4000) AS text, j.posted_at, j.created_at, c.name AS company
+        `SELECT j.source, j.source_id, j.title, j.location, j.remote, j.url, j.apply_url, substr(COALESCE(j.text, ''), 1, 4000) AS text, j.posted_at, j.created_at, c.name AS company, j.reading->'$.kinds' AS kinds
          FROM jobs j JOIN companies c ON c.id = j.company_id
          WHERE j.closed_at IS NULL AND j.source IN (${sources}) AND COALESCE(j.posted_at, j.created_at) > ?
            AND (lower(j.title) GLOB '*contract*' OR lower(j.title) GLOB '*freelanc*' OR lower(j.title) GLOB '*part-time*' OR lower(j.title) GLOB '*part time*'
-                OR lower(j.title) GLOB '*fractional*' OR lower(j.title) GLOB '*temporary*'
+                OR lower(j.title) GLOB '*fractional*' OR lower(j.title) GLOB '*temporary*' OR j.reading->'$.kinds' = '["contract"]'
                 OR (j.text GLOB 'Employment type: *' AND j.text NOT GLOB 'Employment type: Full*' AND j.text NOT GLOB 'Employment type: Intern*'))
          ORDER BY COALESCE(j.posted_at, j.created_at) DESC LIMIT 3000`,
       )
-      .all(...ATS_SOURCE_LIST, since) as {
+      .all(...from, since) as {
       source: string;
       source_id: string;
       title: string | null;
@@ -494,11 +541,12 @@ export async function fromCompanyBoards(): Promise<Found[]> {
       posted_at: string | null;
       created_at: string;
       company: string;
+      kinds: string | null;
     }[];
     return rows.flatMap((r) => {
       const url = httpUrl(r.url) ?? httpUrl(r.apply_url);
       if (!url || !r.title) return [];
-      const label = /^Employment type: ([^\n]+)/.exec(r.text)?.[1]?.trim() ?? "";
+      const label = /^Employment type: ([^\n]+)/.exec(r.text)?.[1]?.trim() ?? (r.kinds === '["contract"]' ? "Contract" : "");
       return [
         {
           source: "boards",
@@ -529,8 +577,8 @@ export async function closedOnCompanyBoards(): Promise<string[]> {
   const conn = openDatabase(catalogueCopy(), { readonly: true });
   try {
     const rows = conn
-      .prepare(`SELECT source || ':' || source_id AS id FROM jobs WHERE closed_at > ? AND source IN (${ATS_SOURCE_LIST.map(() => "?").join(",")})`)
-      .all(new Date(Date.now() - 32 * 86_400_000).toISOString(), ...ATS_SOURCE_LIST) as { id: string }[];
+      .prepare(`SELECT source || ':' || source_id AS id FROM jobs WHERE closed_at > ? AND source IN (${[...ATS_SOURCE_LIST, ...ALSO_FROM].map(() => "?").join(",")})`)
+      .all(new Date(Date.now() - 32 * 86_400_000).toISOString(), ...ATS_SOURCE_LIST, ...ALSO_FROM) as { id: string }[];
     return rows.map((r) => r.id);
   } finally {
     conn.close();
@@ -551,4 +599,6 @@ export const READERS: Record<string, () => Promise<Found[]>> = {
   remoteok: fromRemoteOk,
   weworkremotely: fromWeWorkRemotely,
   hn: fromHackerNews,
+  wordpress: fromWordPressJobs,
+  pythonorg: fromPythonJobs,
 };

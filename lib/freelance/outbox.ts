@@ -1,3 +1,4 @@
+import { pickFor, stillCurrent, wantsNoFiles } from "../tailored";
 import { normalizeEmail } from "../email-check";
 import { rememberBounce } from "../delivery";
 import { findSentCopies, GmailError, sentCounts, type SentCopy } from "../gmail-imap";
@@ -15,9 +16,11 @@ import { bouncedFor, boxOf, fullNote, identity, mailboxChoice, noteLimit, paused
 import { ProposalError } from "./proposal-error";
 import { getProposal, holdProposal, proposalEvent, recordCameBack, recordSent, type Proposal } from "./proposals";
 import { freelanceDb, putWorkSetting } from "./schema";
-import { getWorkSearch } from "./search";
 import { claimSend, getSend, insertSend, liveSend, lookedFor, moveSend, noteThread, sendFromRow, settleSend, type Send, type SendRow } from "./sends";
-import { byPresentRules, getOpportunity, RULES_NOW, type Opportunity } from "./store";
+import { yearsBar } from "../relevance/years";
+import { yearsInAll } from "../skill-facts";
+import { getWorkSearch } from "./search";
+import { byPresentRules, getOpportunity, getWorkPrefs, RULES_NOW, type Opportunity } from "./store";
 import { leftNote } from "../text-checks";
 import { touchWork } from "./work-next";
 import { noteWorkDay } from "./work-days";
@@ -163,7 +166,15 @@ export async function inTheWay(pr: Proposal, b: Box, log: RunLogger = () => {}):
 // ---------------------------------------------------------------- approving
 
 /** The file that goes along with this one, if one does: this workspace's own, unless you left it off. */
-export const fileFor = (pr: Pick<Proposal, "attach" | "channel">) => (pr.channel === "email" && pr.attach !== false ? workFile() : null);
+export function fileFor(pr: Pick<Proposal, "attach" | "channel" | "opportunityId">): { ref: string; name: string; hash: string } | null {
+  if (pr.channel !== "email" || pr.attach === false) return null;
+  const own = workFile();
+  if (!own || pr.opportunityId === null) return own;
+  if (wantsNoFiles(getOpportunity(pr.opportunityId)?.description ?? "")) return null;
+  // the version made for this very listing, under the same clean name
+  const pick = pickFor("work", pr.opportunityId);
+  return pick.use === "tailored" ? { ref: pick.file.ref, name: own.name, hash: pick.file.hash } : own;
+}
 
 export interface ApproveOptions {
   /** now: it goes right away. later: at the next good moment */
@@ -279,6 +290,12 @@ function giveBack(s: Send, why: string, from: ("scheduled" | "sending" | "unknow
   return { did: "back", line: why, send: getSend(s.id) ?? s };
 }
 
+/** Why the years a listing asks for keep it from going by itself, or null (lib/relevance/years.ts). Your years: this workspace's preferences, else its own profile. */
+export function yearsAgainst(o: Pick<Opportunity, "facts" | "status">): string | null {
+  const why = yearsBar(o.facts?.reading ?? { years: null }, getWorkSearch().years ?? yearsInAll(), o.status === "saved" || getWorkPrefs().unsaidYears);
+  return why && `${why.charAt(0).toUpperCase()}${why.slice(1)}.`;
+}
+
 /** Why its listing isn't one to write to. */
 export function notForYou(opportunityId: number): string {
   const o = getOpportunity(opportunityId);
@@ -323,9 +340,16 @@ async function dispatch(id: number, hand: boolean, log: RunLogger, { checked = f
     // by hand it keeps the time it had; by itself it gets a later one
     if (inTheWay) return hand ? { did: "waits", line: inTheWay.why, send: s } : later(s, inTheWay.until!, inTheWay.why, true);
   }
+  if (s.auto && s.opportunityId) {
+    // approved by itself a while ago: it still has to be for you, by what's known now
+    const o = getOpportunity(s.opportunityId);
+    const no = !o ? null : o.can !== "yes" ? notForYou(o.id) : yearsAgainst(o);
+    if (no) return giveBack(s, no);
+  }
   let file: ReturnType<typeof approvedFile> | null = null;
   if (s.file)
     try {
+      if (!stillCurrent(s.file.ref, "work", s.opportunityId)) throw new ProposalError("The listing or this workspace's PDF changed since its tailored version was made. Look at it and approve it again.");
       file = approvedFile(s.file);
     } catch (err) {
       return giveBack(s, oneLine(err));

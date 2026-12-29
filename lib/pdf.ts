@@ -14,11 +14,15 @@ import { Told } from "./told";
 const CHROME = "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome";
 const hosted = () => Boolean(process.env.VERCEL);
 
+/** A local stand-in that prints, for tests; normally unset. */
+const standIn = () => process.env.COLDDOOR_PRINT_URL?.trim() || "";
+
 export function canPrintPdf(): boolean {
-  return hosted() || fs.existsSync(CHROME);
+  return Boolean(standIn()) || hosted() || fs.existsSync(CHROME);
 }
 
 export async function printPdf(html: string): Promise<Uint8Array> {
+  if (standIn()) return new Uint8Array(await (await fetch(standIn(), { method: "POST", body: html })).arrayBuffer());
   return hosted() ? printOnVercel(html) : printWithChrome(html);
 }
 

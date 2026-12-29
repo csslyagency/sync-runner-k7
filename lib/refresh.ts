@@ -1,7 +1,7 @@
 import { createClient, type Client, type InStatement, type Row as Answer } from "@libsql/client";
 import fs from "node:fs";
 import path from "node:path";
-import { homeDb, listUsers, tenantOf, type UserRow } from "./accounts";
+import { homeDb, listUsers, tenantOf, type UserRow, noteHomes } from "./accounts";
 import { boardKey, readWatched, recordBoardChecks, runJobAlerts, type WatchedBoard } from "./alerts";
 import { enrichCompanies, enrichmentCandidates } from "./contacts";
 import { connectionLost, db } from "./db";
@@ -266,12 +266,17 @@ export async function refreshAll({ fast = false, sources: picked = [], emails: p
         profile: (await ask({ sql: `SELECT headline, location, analysis_json, preferences_json, (SELECT value FROM settings WHERE "key" = ?) AS prefs FROM profile WHERE id = 1`, args: [PREFS_KEY] }))[0],
       };
     });
-    for (const t of answers) {
+    const homes: [number, string[]][] = [];
+    for (const [i, t] of answers.entries()) {
       for (const r of t.boards) watchedBoards.set(boardKey(r as unknown as WatchedBoard), r as unknown as WatchedBoard);
       for (const r of t.picked) addBoard(String(r[0]), String(r[1]));
       const p = t.profile;
-      if (p) people.push(seekerFrom({ headline: p[0], location: p[1], analysis_json: p[2], preferences_json: p[3] }, p[4]));
+      if (!p) continue;
+      const who = seekerFrom({ headline: p[0], location: p[1], analysis_json: p[2], preferences_json: p[3] }, p[4]);
+      people.push(who);
+      homes.push([users[i].id, who.where.home]);
     }
+    if (homes.length) noteHomes(homes); // their client work goes by it until a workspace names a country itself
     // …and in the workspaces of client work: contract roles on companies' boards reach them from this same catalogue
     if (allFreelanceWorkspaces().length) {
       for (const p of await workSeekers()) if (p) people.push(p);

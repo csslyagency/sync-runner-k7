@@ -195,6 +195,8 @@ test("an email that waits to go about such a job doesn't go: it waits until the 
     const c = db();
     const at = iso(Date.now());
     const draft = (title: string) => Number(c.prepare("INSERT INTO drafts (company_id, job_id, to_email, to_name, subject, body, kind, status, approved_by, created_at, updated_at) SELECT company_id, id, 'x@example.test', 'X', 'Hi', 'Hello', 'first', 'approved', 'auto', ?, ? FROM jobs WHERE title = ?").run(at, at, title).lastInsertRowid);
+    const { getPrefs, savePrefs } = await import("../lib/relevance/regular");
+    savePrefs({ ...getPrefs(), unsaidYears: true }); // these posts don't say how many years they need, and this person allowed that
     const [bad, good] = [draft("Insurance Sales Representative"), draft("Full Stack Engineer")];
     const statuses = () => [bad, good].map((id) => (c.prepare("SELECT status FROM drafts WHERE id = ?").get(id) as { status: string }).status);
     asBefore.jobs();

@@ -1,3 +1,4 @@
+import { mostYears } from "./years";
 import type { Me } from "../freelance/search";
 import { hourly } from "../freelance/facts";
 import { countryName, myCountries, offsetOf, placesIn, type Country } from "../places";
@@ -37,6 +38,8 @@ export interface Seeker {
   industries: Industry[];
   minYears: number | null;
   maxYears: number | null;
+  /** a listing that requires more years than this isn't for them (lib/relevance/years.ts) */
+  cap: number;
   /** nothing is written unasked about a listing far above those years or levels */
   strictYears: boolean;
   levels: Level[];
@@ -154,6 +157,7 @@ export function regularSeeker({ profile, prefs, contractsApart = false, learned 
     industries: prefs.industries,
     minYears: prefs.minYears,
     maxYears,
+    cap: prefs.maxYears ?? (p.max_years_required < NO_LIMIT ? p.max_years_required : mostYears(known)),
     strictYears: maxYears !== null,
     levels: prefs.levels,
     top: maxYears === null && !prefs.levels.length ? 5 : topLevel(maxYears, titles, prefs.levels),
@@ -188,6 +192,7 @@ export function workSeeker(me: Me, at = new Date()): Seeker {
     industries: prefs.industries,
     minYears: prefs.minYears,
     maxYears,
+    cap: prefs.maxYears ?? mostYears(me.years),
     // more years than you have make a contract a stretch, not one to stay away from, unless you set the limit
     strictYears: prefs.maxYears !== null || prefs.levels.length > 0,
     levels: prefs.levels,

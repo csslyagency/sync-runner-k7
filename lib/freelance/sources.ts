@@ -12,7 +12,7 @@ export { SOURCE_STATUS_LABEL, type SourceInfo, type SourceStatus } from "../sour
 export const SOURCES: SourceInfo[] = [
   // ---- read automatically: free public feeds whose terms allow it
   source("boards", "integrated", "Contract, freelance and part-time roles on companies' own careers pages, when the page labels them so or their title says it", { everyMinutes: 60 }),
-  source("himalayas", "integrated", "Remote contractor and part-time roles, searched by your titles: open worldwide or to your countries", { everyMinutes: 60 }),
+  source("himalayas", "integrated", "Remote contractor roles, searched by your titles, page by page: open worldwide or to your countries", { everyMinutes: 60 }),
   source("jobicy", "integrated", "Remote contract roles, in your field's categories and your part of the world", { everyMinutes: 120 }), // once an hour at most, and Regular Jobs reads it too
   source("remoteok", "integrated", "Remote roles; a few are contract or part-time", { everyMinutes: 60 }),
   source("weworkremotely", "integrated", "Remote roles; about a fifth are contract", { everyMinutes: 60 }),
@@ -20,6 +20,8 @@ export const SOURCES: SourceInfo[] = [
   source("opentrain", "integrated", "Paid AI-training and data work: remote, contract and part-time", { everyMinutes: 60, only: "ai_training", note: "Only read while somebody looks for AI-training work (Opportunity preferences → Other fields)." }),
   source("aitrainer", "integrated", "AI-training gigs (coding, writing, expert review, languages) gathered from 20+ platforms", { everyMinutes: 720, only: "ai_training", note: "Only read while somebody looks for AI-training work (Opportunity preferences → Other fields)." }),
   source("remotejobs", "integrated", "Remote contract, part-time and temporary roles", { everyMinutes: 180, note: "They arrive about three days after they're posted, so most show under “Show older ones too”." }),
+  source("wordpress", "integrated", "Site owners who need a WordPress site built, fixed or looked after", { everyMinutes: 180 }),
+  source("pythonorg", "integrated", "The few project contracts on the Python community's own job board", { everyMinutes: 360, note: "Its feed has no dates, so they show as “Posting time unknown”." }),
   source("fourdayweek", "integrated", "Contract, freelance and part-time roles at companies with shorter weeks", { everyMinutes: 180 }),
   // ---- need something first
   source("jsearch", "credentials", "Contract and part-time roles posted on LinkedIn, Naukri, Indeed and companies' own sites", { everyMinutes: 720 }),

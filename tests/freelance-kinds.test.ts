@@ -70,21 +70,23 @@ test("the database sorts them exactly as the page does", () => {
 
 test("each workspace is given only its own kinds; both together get everything", () => {
   for (const who of ["contractor", "freelance", "combined"]) inside(who, () => store.takeFound(SAMPLES));
-  assert.deepEqual(titles("contractor"), ["Go developer, contract", "Part-time React developer", "Someone to help with our website"]);
-  assert.deepEqual(titles("freelance"), ["Freelance web developer", "Looking for a web agency", "Someone to help with our website"]);
-  assert.equal(titles("combined").length, 5, "never the full-time job");
-  assert.deepEqual(titles("combined", { work: "contractor" }), ["Go developer, contract", "Part-time React developer"]);
+  // 29 Dec 2026: part-time employment isn't client work, and what doesn't say its terms waits apart, uncounted
+  assert.deepEqual(titles("contractor"), ["Go developer, contract"]);
+  assert.deepEqual(titles("contractor", { work: "unclear" }), ["Someone to help with our website"]);
+  assert.deepEqual(titles("freelance"), ["Freelance web developer", "Looking for a web agency"]);
+  assert.equal(titles("combined").length, 3, "never the full-time or the part-time job");
+  assert.deepEqual(titles("combined", { work: "contractor" }), ["Go developer, contract"]);
   assert.deepEqual(titles("combined", { work: "freelance" }), ["Freelance web developer", "Looking for a web agency"]);
   assert.deepEqual(titles("combined", { work: "unclear" }), ["Someone to help with our website"]);
-  assert.deepEqual(inside("combined", () => store.opportunityCounts().byWork.new), { contractor: 2, freelance: 2, unclear: 1 });
+  assert.deepEqual(inside("combined", () => store.opportunityCounts().byWork.new), { contractor: 1, freelance: 2, unclear: 1 });
 });
 
 test("looking for fewer kinds hides nothing: the others are counted, listed apart, and stay up to date", () => {
   inside("combined", () => {
     assert.deepEqual(store.setCollectedKinds(["contract", "part_time"]), tidyKinds(["contract", "part_time"]));
     const n = store.opportunityCounts();
-    assert.deepEqual([n.open, n.other], [2, 3]);
-    assert.equal(store.toLookAt().count, 2);
+    assert.deepEqual([n.open, n.other], [1, 3]);
+    assert.equal(store.toLookAt().count, 1);
   });
   assert.deepEqual(titles("combined", { other: true }), ["Freelance web developer", "Looking for a web agency", "Someone to help with our website"]);
   inside("combined", () => {

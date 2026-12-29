@@ -1,3 +1,6 @@
+import { fileFor } from "@/lib/freelance/outbox";
+import { TailoredPanel } from "@/components/Tailored";
+import { stateOf } from "@/lib/tailored";
 import { notFound } from "next/navigation";
 import Link from "@/components/Link";
 import { LocalWhen } from "@/components/LocalWhen";
@@ -54,6 +57,12 @@ export default async function ProposalPage({ params }: { params: Promise<{ id: s
           </Link>
         </p>
       )}
+      {o && (
+        <section className="card p-5">
+          <h2 className="mb-2 font-semibold">Resume for this listing</h2>
+          <TailoredPanel id={o.id} state={stateOf("work", o.id)} />
+        </section>
+      )}
       <ProposalEditor
         key={`${p.id}:${live?.id ?? 0}`}
         p={p}
@@ -63,7 +72,7 @@ export default async function ProposalPage({ params }: { params: Promise<{ id: s
         byEmail={byEmail}
         clientId={p.clientId}
         mailbox={ready ? { address: ready.address, note: draft ? (pausedNote(ready) ?? fullNote(ready)) : null } : null}
-        file={workFile()?.name ?? null}
+        file={(draft ? fileFor({ ...p, channel: "email", attach: true }) : workFile())?.name ?? null}
         plan={draft && ready && p.channel === "email" ? planTime(ready, o) : null}
       />
     </WorkspacePage>

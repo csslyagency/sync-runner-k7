@@ -22,6 +22,8 @@ The rules it follows: official feeds and APIs only, no more often than each asks
 | 4 Day Week | Read automatically | Read automatically | 3 h | 2026-12-23 |
 | OpenTrain AI | – | Read automatically | 1 h | 2026-12-23 |
 | AI Trainer (aitrainer.work) | – | Read automatically | 12 h | 2026-12-23 |
+| WordPress Jobs | – | Read automatically | 3 h | 2026-12-29 |
+| Python Job Board | – | Read automatically | 6 h | 2026-12-29 |
 | RemoteJobs.org | – | Read automatically | 3 h | 2026-12-23 |
 | Venture firms' job boards | Read automatically | – | 1 h | 2026-12-23 |
 | Funding news | Read automatically | – | 1 h | 2026-12-23 |
@@ -98,7 +100,7 @@ The rules it follows: official feeds and APIs only, no more often than each asks
 ### Himalayas
 
 - **Regular Jobs** (Read automatically): Remote roles like yours, open worldwide or to your country.
-- **Client work** (Read automatically): Remote contractor and part-time roles, searched by your titles: open worldwide or to your countries.
+- **Client work** (Read automatically): Remote contractor roles, searched by your titles, page by page: open worldwide or to your countries.
 - **How:** Its public jobs API
 - **Access:** None
 - **Cost:** Free
@@ -231,6 +233,32 @@ The rules it follows: official feeds and APIs only, no more often than each asks
 - **Tested:** Live run of 22 Dec 2026: 200 listings
 - **Read on 23 December 2026:** <https://aitrainer.work/llms.txt>, <https://aitrainer.work/open-data>
 
+### WordPress Jobs
+
+- **Client work** (Read automatically): Site owners who need a WordPress site built, fixed or looked after.
+- **How:** Its public RSS feed (the newest ten)
+- **Access:** None
+- **Cost:** Free
+- **Limit:** None stated; robots.txt allows everything but its admin pages
+- **Keeping and showing:** Nothing stated about its feed. Shown with a link back
+- **Credit:** WordPress Jobs is named, and Apply goes to its job page
+- **Applying:** From its job page
+- **Tested:** Live read of 29 Dec 2026: 10 posts
+- **Read on 29 December 2026:** <https://jobs.wordpress.net/feed/>, <https://jobs.wordpress.net/faq/>
+
+### Python Job Board
+
+- **Client work** (Read automatically): The few project contracts on the Python community's own job board. Its feed has no dates, so they show as “Posting time unknown”.
+- **How:** Its public RSS feed (the newest twenty, without dates)
+- **Access:** None
+- **Cost:** Free
+- **Limit:** None stated; robots.txt allows it
+- **Keeping and showing:** Nothing stated about its feed. Shown with a link back
+- **Credit:** The Python Job Board is named, and Apply goes to its job page
+- **Applying:** From its job page
+- **Tested:** Live read of 29 Dec 2026: 20 posts
+- **Read on 29 December 2026:** <https://www.python.org/jobs/feed/rss/>
+
 ### RemoteJobs.org
 
 - **Client work** (Read automatically): Remote contract, part-time and temporary roles. They arrive about three days after they're posted, so most show under “Show older ones too”.
@@ -241,7 +269,7 @@ The rules it follows: official feeds and APIs only, no more often than each asks
 - **Keeping and showing:** May be shown with credit and its links kept; listings arrive about three days late
 - **Credit:** A visible “RemoteJobs.org”, with each listing's own link kept
 - **Applying:** Through the role's own application link
-- **Tested:** Live run of 22 Dec 2026: 149 listings
+- **Tested:** Live read of 29 Dec 2026, searched by title
 - **Read on 23 December 2026:** <https://remotejobs.org/developers>
 
 ### Venture firms' job boards

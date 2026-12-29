@@ -95,8 +95,10 @@ export interface Me {
   roles: string[];
   projects: string[];
   exclude: string[];
-  /** where you work from; empty when you haven't said */
+  /** where you work from; empty when nobody knows */
   from: Country[];
+  /** it isn't said here: it's the country of this person's Regular Jobs (lib/freelance/store.ts) */
+  fromJobs?: boolean;
   allowed: Country[];
   remoteOnly: boolean;
   offset: number | null;

@@ -1,3 +1,5 @@
+import { bandsSql, type YearBand } from "../relevance/years";
+import { homeFromJobs } from "../accounts";
 import { tidyPosted } from "../bands";
 import { jsonChunks, jsonRows } from "../batch";
 import { parseJson } from "../db";
@@ -6,7 +8,7 @@ import { setting } from "../settings";
 import { classify, FREELANCE_CLASSES, freshness, riskFlags, type Freshness, type OpportunityClass } from "./classify";
 import { factsOf, hourly, type Facts, type KeptFacts, type WorkMode } from "./facts";
 import type { Budget, Found } from "./fetch";
-import { belongs, KINDS_OF, tidyKinds, workSql, type Belongs } from "./kinds";
+import { belongs, KINDS_OF, tidyKinds, workSql, type Belongs, kindFor } from "./kinds";
 import { keptFacts, matchOne, type Match } from "./match";
 import { earliestPosted, expiryMoved, keyOf, placesDiffer, prepareFound, prepareOne, type ListingKey, type Prepared } from "./prepare";
 import { getBusinessProfile } from "./profile";
@@ -276,7 +278,13 @@ function findKnown(c: ReturnType<typeof conn>, items: Prepared[]): Known[] {
 const meaningful = (fp: string) => fp.replace(/\|/g, "").trim() !== "";
 
 /** You, as listings are compared with: what you look for and your profile. */
-export const whoIsLooking = (at = new Date()): Me => ({ ...meFrom(getWorkSearch(), getBusinessProfile(), at, getWorkPrefs(), currentTenant()?.workspace?.mode ?? "combined"), learned: learnedFrom(setting(LEARNED_KEY)) });
+export function whoIsLooking(at = new Date()): Me {
+  const me: Me = { ...meFrom(getWorkSearch(), getBusinessProfile(), at, getWorkPrefs(), currentTenant()?.workspace?.mode ?? "combined"), learned: learnedFrom(setting(LEARNED_KEY)) };
+  if (me.from.length) return me;
+  // the same person: the country of their job search holds until this workspace names one. Nothing else of it is used here
+  const from = homeFromJobs(currentTenant()?.userId ?? 0);
+  return from.length ? { ...me, from, fromJobs: true } : me;
+}
 
 /** This workspace's own opportunity preferences, beside what it looks for (lib/relevance/prefs.ts). */
 export const getWorkPrefs = (): OpportunityPrefs => prefsOf(parseJson<unknown>(setting(PREFS_KEY), {}));
@@ -315,7 +323,7 @@ function listed(p: Prepared, me: Me, kind: OpportunityClass | null = null) {
 }
 
 /** Bump when the rules for kinds, facts or fit change: a workspace's listings are then read again by them, once. */
-const RULES = "4";
+const RULES = "5";
 
 /** Listings compared by an older version's rules are compared again, once, before anything is done with them. */
 export function byPresentRules(at = Date.now()): void {
@@ -369,7 +377,7 @@ interface Opening {
  * source is noted on the first; ones their source took down are closed. A handful of requests
  * whatever the number of listings, and safe to run again: a second time changes nothing.
  */
-export function takePrepared(items: Prepared[], { at = Date.now(), closed = [] }: { at?: number; closed?: ListingKey[] } = {}): Taken {
+export function takePrepared(delivered: Prepared[], { at = Date.now(), closed = [] }: { at?: number; closed?: ListingKey[] } = {}): Taken {
   const c = conn();
   byPresentRules(at);
   const me = whoIsLooking(new Date(at));
@@ -377,6 +385,7 @@ export function takePrepared(items: Prepared[], { at = Date.now(), closed = [] }
   const past = new Date(at - 1).toISOString();
   const oldest = at - KEEP_DAYS * 86_400_000;
   const collects = new Set(collectedKinds());
+  const items = delivered.map((p) => kindFor(p, p.f.employment, [...collects]));
   const t: Taken = { added: 0, updated: 0, unchanged: 0, repeats: 0, skipped: 0, closed: 0 };
 
   const known = items.length ? findKnown(c, items) : [];
@@ -501,11 +510,12 @@ export function rescoreOpportunities({ kinds = false, at = Date.now(), only }: {
   const rows = c
     .prepare("SELECT id, source, url, apply_url, title, description, employment, tags, location, budget, posted_at, expires_at, class, confidence, reason, flags, status, kind_set, client, score, score_why, facts, can, can_why, missing, sure, fit_parts, why_code, access, from_country, places, ai_reading FROM opportunities WHERE status <> 'dismissed'" + (only ? " AND id IN (SELECT value FROM json_each(?))" : ""))
     .all(...(only ? [JSON.stringify(only)] : [])) as Row[];
+  const collects = collectedKinds();
   const SAME = ["posted_at", "expires_at", "class", "confidence", "reason", "flags", "score", "score_why", "facts", "can", "can_why", "missing", "sure", "fit_parts", "why_code", "access", "from_country"] as const;
   const changed = rows.flatMap((r) => {
     const f = { title: r.title, client: r.client, text: r.description, tags: parseJson<string[]>(r.tags, []), employment: r.employment, source: r.source, location: r.location, places: parseJson<string[] | undefined>(r.places, undefined), budget: parseJson<Budget | null>(r.budget, null), postedAt: r.posted_at, url: r.url, applyUrl: r.apply_url };
     const again = kinds && r.status === "new";
-    const k = again ? classify(f) : { cls: r.class, confidence: r.confidence, reason: r.reason };
+    const k = again ? kindFor(classify(f), r.employment, collects) : { cls: r.class, confidence: r.confidence, reason: r.reason };
     const next: Record<string, unknown> = { id: r.id, posted_at: kinds ? tidyPosted(r.posted_at) : r.posted_at, expires_at: again && !r.kind_set && !FREELANCE_CLASSES.includes(k.cls) ? past : r.expires_at, class: k.cls, confidence: k.confidence, reason: k.reason, flags: again ? JSON.stringify(riskFlags(f)) : r.flags, ...judged(f, r.kind_set ?? k.cls, factsOf(f, aiReadingOf(r.ai_reading, { title: r.title, text: r.description, location: r.location })), me, at) };
     return SAME.every((x) => next[x] === r[x]) ? [] : [next];
   });
@@ -541,6 +551,8 @@ export interface OpportunityFilter {
   /** pays at least this: only listings that name their pay in this currency */
   pay?: { amount: number | null; currency: string; per: "hour" | "day" | "month" } | null;
   length?: "" | "short" | "medium" | "long";
+  /** any of these bands of years asked for */
+  years?: YearBand[];
   /** hours a week at most: only listings that say */
   hours?: number | null;
   /** hours between your working day and theirs at most: only listings that name one */
@@ -578,6 +590,8 @@ export function listOpportunities(f: OpportunityFilter): { rows: Opportunity[]; 
     if (f.can === "no") only(NOT_OPEN);
     else if (f.can === "yes" || f.can === "check") only("can = ?", f.can);
     else if (f.can !== "all") only(wanted());
+    // what doesn't say on what terms it is waits apart, under "Unclear"
+    if (!f.work && !f.other && !f.can) only(`${workSql()} <> 'unclear'`);
   } else only("status = ?", f.view);
   if (f.why && isReason(f.why)) only("why_code = ?", f.why);
   if (f.min) only("score >= ?", f.min);
@@ -589,6 +603,7 @@ export function listOpportunities(f: OpportunityFilter): { rows: Opportunity[]; 
     const like = `%${f.q.trim().slice(0, 80).replace(/[\\%_]/g, "\\$&")}%`;
     only("(title LIKE ? ESCAPE '\\' OR client LIKE ? ESCAPE '\\' OR description LIKE ? ESCAPE '\\')", like, like, like);
   }
+  if (f.years?.length) only(bandsSql(f.years, "(facts->>'$.reading.years')", "(facts->>'$.reading.yearsTo')"));
   if (f.mode) only("facts->>'$.mode' = ?", f.mode);
   if (f.place === "anyone") only("facts->>'$.anywhere' = 1");
   else if (f.place) {
@@ -619,7 +634,7 @@ export function sortedWork(): Sorted {
 
 /** How many wait to be looked at, and since when (the Health page). */
 export function toLookAt(): { count: number; oldest: string | null } {
-  const r = conn().prepare(`SELECT COUNT(*) AS n, MIN(first_seen_at) AS at FROM opportunities WHERE status = 'new' AND ${oneOf(collectedKinds())} AND ${wanted()}`).get() as { n: number; at: string | null };
+  const r = conn().prepare(`SELECT COUNT(*) AS n, MIN(first_seen_at) AS at FROM opportunities WHERE status = 'new' AND ${oneOf(collectedKinds())} AND ${wanted()} AND ${workSql()} <> 'unclear'`).get() as { n: number; at: string | null };
   return { count: Number(r.n), oldest: r.at };
 }
 
@@ -752,6 +767,7 @@ export function opportunityCounts(): OpportunityCounts {
     else if (x.status === "applied") r.applied += x.n;
     else if (x.status === "new" && !mine.has(x.cls)) r.other += x.n;
     else if (x.status === "new" && x.shut) r.notOpen += x.n;
+    else if (x.status === "new" && x.work === "unclear") continue; // counted in byWork
     else if (x.status === "new") {
       r.open += x.n;
       r.fresh += x.fresh;

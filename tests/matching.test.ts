@@ -89,9 +89,11 @@ test("a role you look for counts most, then your skills; years asked and skills 
   // another profession isn't a weaker match any more: it isn't one, and it says why
   assert.equal(other.can, "no");
   assert.match(other.why[0], /finance and accounting \(“Accountant”\), and you look for software work/);
-  const more = judge({ title: "React Engineer", text: "React. 6+ years of experience. Experience with GraphQL and Kubernetes." }, wants);
-  assert.ok(more.score! < same.score! && more.missing[0].startsWith("6+ years") && more.missing.includes("GraphQL") && more.missing.includes("Kubernetes"), JSON.stringify(more));
+  const more = judge({ title: "React Engineer", text: "React. 4+ years of experience. Experience with GraphQL and Kubernetes." }, wants);
+  assert.ok(more.score! < same.score! && more.missing[0].startsWith("4+ years") && more.missing.includes("GraphQL") && more.missing.includes("Kubernetes"), JSON.stringify(more));
   assert.equal(more.can, "yes", "fewer years lowers the fit; it doesn't rule you out");
+  // past the most you want to be asked for (4 unless you say): out
+  assert.deepEqual([judge({ title: "React Engineer", text: "React. 6+ years of experience." }, wants).can, judge({ title: "React Engineer", text: "React. 3-5 years of experience." }, wants).can], ["no", "yes"]);
   assert.deepEqual(missingSkills({ title: "", text: "Experience with React, Next.js and AWS.", tags: ["Postgres"] }, ["react", "PostgreSQL"]), ["Next.js", "AWS"]);
   assert.equal(judge({ title: "React Engineer", text: "" }, wants).sure, "low");
 });

@@ -1,3 +1,4 @@
+import { pickFor, tailorQueued } from "./tailored";
 import { aiReady, draftEmail, draftFollowup, geminiReady, keptScores, QuotaError, scoreBatch, writerModel, writerTag } from "./ai";
 import { addressUsed, mailboxKey, usedMailboxes } from "./repeat-guard";
 import { claudeModel, claudeReady } from "./claude";
@@ -12,7 +13,7 @@ import { buildTailoredPdf, loadResume, resumeAvailable } from "./resume";
 import { firstName } from "./text";
 import { bouncedAddress } from "./delivery";
 import { postAsks } from "./post-asks";
-import { freshJobSql, hiresYouSql, isFreshJob, mayAct, mayActSql, wantedSql, whyNotUnread } from "./freshness";
+import { freshJobSql, hiresYouSql, isFreshJob, mayAct, mayActSql, wantedSql, whyNotUnread, askedYearsCols, yearsMaySql, yearsMe, yearsStop } from "./freshness";
 import { getPrefs } from "./relevance/regular";
 import { pipelinePrefs, priorityLabel, priorityRank, priorityRankSql } from "./pipeline";
 import { checkEmail, NO_ANSWER, NO_ANSWER_COSTS } from "./email-check";
@@ -41,10 +42,15 @@ export function pickRecipient(people: PersonRow[]): PersonRow | null {
  * None when every role is old or closed: the email is then about the company itself (recent
  * funding), never about a stale role.
  */
-type Dated = Pick<JobRow, "source" | "posted_at" | "created_at" | "closed_at" | "rule_score"> & Partial<Pick<JobRow, "verdict">> & { mark?: string | null };
+type Dated = Pick<JobRow, "source" | "posted_at" | "created_at" | "closed_at" | "rule_score"> & Partial<Pick<JobRow, "verdict" | "reading">> & { mark?: string | null };
+const yearsFrom = (j: Dated) => {
+  const r = parseJson<{ years?: number; yearsTo?: number }>(j.reading ?? null, {});
+  return { mark: j.mark, asks_years: r.years ?? null, asks_to: r.yearsTo ?? null };
+};
 
-export function bestJob<J extends Dated>(jobs: J[], minScore = getSettings().min_score, { auto = false }: { auto?: boolean } = {}): J | null {
-  const fresh = jobs.filter((j) => isFreshJob(j) && (!auto || mayAct(j)));
+export function bestJob<J extends Dated>(jobs: J[], minScore = getSettings().min_score, { auto = false, me }: { auto?: boolean; me?: ReturnType<typeof yearsMe> } = {}): J | null {
+  const mine = auto ? (me ?? yearsMe()) : undefined;
+  const fresh = jobs.filter((j) => isFreshJob(j) && (!auto || (mayAct(j) && !yearsStop(yearsFrom(j), mine))));
   const good = fresh.filter((j) => (j.rule_score ?? 0) >= minScore);
   const pool = good.length ? good : fresh;
   const key = (j: J) => [priorityRank(good.length ? j.posted_at : null), -(j.rule_score ?? 0)];
@@ -272,6 +278,8 @@ export async function createDraftsDetailed(
       error: note,
     });
     ids.push(draftId);
+    const untailored = await tailorQueued("job", job?.id ?? null);
+    if (untailored) log(`  ${b.company.name}: no tailored resume (${untailored})`);
     if (s.resume_mode === "tailored" && resumeAvailable()) {
       try {
         await tailorResumeForDraft(draftId);
@@ -329,6 +337,8 @@ export function nextCompanies(count: number, { sendableOnly = false }: { sendabl
   const out: NextCompanies = { ids: [], used: 0, forYou: 0 };
   if (count <= 0) return out;
   const conn = db();
+  // by itself only where its years allow it too; the rest can be written for you to look at
+  const may = sendableOnly ? `${mayActSql("j")} AND ${yearsMaySql("j")}` : mayActSql("j");
   const s = getSettings();
   const trusted = ["public", "site", "verified", ...(s.allow_guessed ? ["guess"] : [])];
   const rows = conn
@@ -343,14 +353,14 @@ export function nextCompanies(count: number, { sendableOnly = false }: { sendabl
                        AND (u.status IN ('draft','approved','scheduled','sending','sent','replied','interview','closed') OR u.provider_ref LIKE 'gas:%')))
          AND (
            (c.best_score IS NOT NULL AND EXISTS (SELECT 1 FROM jobs j WHERE j.company_id = c.id AND ${freshJobSql("j")}
-              AND ${mayActSql("j")} AND (j.rule_score >= ? OR c.ai_score >= ?)))
+              AND ${may} AND (j.rule_score >= ? OR c.ai_score >= ?)))
            -- just raised money: also with nothing recent for you, but not when every role it lists isn't for you
            OR (c.funded_at IS NOT NULL AND julianday(c.funded_at) > julianday('now', '-60 days') AND ${hiresYouSql("c.id")} <> 'no')
          )
        -- latest jobs first: the freshest eligible role's band, then the better match (lib/pipeline.ts)
        ORDER BY COALESCE((SELECT MIN(${priorityRankSql("j")}) FROM jobs j WHERE j.company_id = c.id AND ${freshJobSql("j")}
-                            AND ${mayActSql("j")} AND (j.rule_score >= ? OR c.ai_score >= ?)), ${UNKNOWN_FUNDED}),
-                COALESCE(c.ai_score, (SELECT MAX(j.rule_score) FROM jobs j WHERE j.company_id = c.id AND ${freshJobSql("j")} AND ${mayActSql("j")}), c.best_score, 55) DESC, c.id
+                            AND ${may} AND (j.rule_score >= ? OR c.ai_score >= ?)), ${UNKNOWN_FUNDED}),
+                COALESCE(c.ai_score, (SELECT MAX(j.rule_score) FROM jobs j WHERE j.company_id = c.id AND ${freshJobSql("j")} AND ${may}), c.best_score, 55) DESC, c.id
        LIMIT ${LOOK_THROUGH}`,
     )
     .all(...(sendableOnly ? trusted : []), s.min_score, s.min_score, s.min_score, s.min_score) as { id: number }[];
@@ -402,11 +412,12 @@ function postsAsking(companyIds: number[], minScore: number): Set<number> {
   const conn = db();
   const jobs = conn
     .prepare(
-      `SELECT j.id, j.company_id, j.source, j.posted_at, j.created_at, j.closed_at, j.rule_score, j.verdict, m.status AS mark FROM jobs j LEFT JOIN job_marks m ON m.job_id = j.id
+      `SELECT j.id, j.company_id, j.source, j.posted_at, j.created_at, j.closed_at, j.rule_score, j.verdict, j.reading, m.status AS mark FROM jobs j LEFT JOIN job_marks m ON m.job_id = j.id
        WHERE j.company_id IN (${companyIds.map(() => "?").join(",")}) AND j.closed_at IS NULL ORDER BY j.rule_score DESC, j.id`,
     )
     .all(...companyIds) as (Dated & { id: number; company_id: number })[];
-  const best = [...groupBy(jobs, (j) => j.company_id).values()].map((list) => bestJob(list, minScore, { auto: true })).filter((j) => j !== null);
+  const me = yearsMe();
+  const best = [...groupBy(jobs, (j) => j.company_id).values()].map((list) => bestJob(list, minScore, { auto: true, me })).filter((j) => j !== null);
   if (!best.length) return new Set();
   const texts = conn.prepare(`SELECT company_id, text FROM jobs WHERE id IN (${best.map(() => "?").join(",")})`).all(...best.map((j) => j.id)) as { company_id: number; text: string | null }[];
   return new Set(
@@ -451,7 +462,7 @@ export async function autoApprove(newIds: number[], log: RunLogger, { dryRun = f
   if (!ids.length) return [];
   const rows = db()
     .prepare(
-      `SELECT d.id, d.body, d.error, d.to_email, d.created_at, d.job_id, p.email_status, c.name AS company, j.posted_at, j.verdict, j.verdict_why, m.status AS mark, ${hiresYouSql("d.company_id")} AS hires_you
+      `SELECT d.id, d.body, d.error, d.to_email, d.created_at, d.job_id, p.email_status, c.name AS company, j.posted_at, j.verdict, j.verdict_why, ${askedYearsCols()}, m.status AS mark, ${hiresYouSql("d.company_id")} AS hires_you
        FROM drafts d LEFT JOIN people p ON p.id = d.person_id JOIN companies c ON c.id = d.company_id LEFT JOIN jobs j ON j.id = d.job_id LEFT JOIN job_marks m ON m.job_id = d.job_id
        WHERE d.status = 'draft' AND d.id IN (${ids.map(() => "?").join(",")})
        ORDER BY ${priorityRankSql("j")}, d.id`,
@@ -468,8 +479,15 @@ export async function autoApprove(newIds: number[], log: RunLogger, { dryRun = f
   const ok: typeof basic = [];
   let held = rows.filter((r) => needsCheck(r.error)).length;
   let later = 0;
+  const me = yearsMe();
   for (const r of basic) {
-    const not = whyNotUnread(r, unsure);
+    let not = whyNotUnread(r, unsure, me);
+    if (!not && r.job_id !== null) {
+      // queued to go by itself: its own résumé first, where you want one
+      if (!dryRun) await tailorQueued("job", r.job_id);
+      const file = pickFor("job", r.job_id);
+      if (file.use === "wait") not = file.why;
+    }
     if (not) {
       held++;
       const why = `Held for your review: ${not}`;

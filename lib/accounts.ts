@@ -1,3 +1,4 @@
+import { multiUser } from "./tenant";
 import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
@@ -374,6 +375,10 @@ export function setAppSettings(entries: [key: string, value: string][]): void {
 export function setAppSetting(key: string, value: string): void {
   homeDb().prepare(`INSERT INTO app_settings ("key", value) VALUES (?, ?) ON CONFLICT("key") DO UPDATE SET value = excluded.value`).run(key, value);
 }
+
+/** The country somebody's job search goes by, noted by the refresh for their client work: a country code or two, nothing else. */
+export const noteHomes = (homes: [userId: number, countries: string[]][]): void => setAppSettings(homes.map(([id, c]) => [`home_of:${id}`, c.slice(0, 2).join(",")]));
+export const homeFromJobs = (userId: number): string[] => (multiUser() && userId > 0 ? appSetting(`home_of:${userId}`, "").split(",").filter((c) => /^[A-Z]{2}$/.test(c)) : []);
 
 export const seatLimit = () => Math.max(1, Number(appSetting("seat_limit", "10")) || 10);
 export const signupsOpen = () => appSetting("signups", "open") === "open";

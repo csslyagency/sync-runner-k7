@@ -1,3 +1,5 @@
+import { YearsChips } from "@/components/YearsChips";
+import { bandsOf } from "@/lib/relevance/years";
 import { AddListingForm } from "@/components/AddListingForm";
 import { FilterForm } from "@/components/FilterForm";
 import Link from "@/components/Link";
@@ -12,7 +14,7 @@ import { forCard } from "@/lib/freelance/say";
 import { getWorkSearch } from "@/lib/freelance/search";
 import { integratedSources, SOURCES } from "@/lib/freelance/sources";
 import { BY_HAND, comparedByPresentRules, LENGTHS, listOpportunities, opportunityCounts, PAGE_SIZE, sortedWork, whoIsLooking, type OpportunityFilter } from "@/lib/freelance/store";
-import { myCountries } from "@/lib/places";
+import { countryName, myCountries } from "@/lib/places";
 import { viewOfWork } from "@/lib/relevance/fit-facts";
 import { isReason, REASONS } from "@/lib/relevance/judge";
 import { requireFreelance } from "@/lib/session";
@@ -32,7 +34,7 @@ const WORKS: Belongs["work"][] = ["contractor", "freelance", "unclear"];
 /** How recently they were posted, newest first; a time that isn't known comes last. */
 /** What the filter panel holds, as it's written in the address. */
 const PANEL = ["q", "mode", "place", "pay", "per", "cur", "length", "hours", "apart"] as const;
-const FIELDS = ["view", "cls", "source", "age", "work", "other", "sort", "can", "why", ...PANEL] as const;
+const FIELDS = ["view", "cls", "source", "age", "work", "other", "sort", "can", "why", "years", ...PANEL] as const;
 type Search = Partial<Record<(typeof FIELDS)[number] | "page" | "add", string>>;
 const DEFAULTS: Search = { view: "open", age: "fresh", per: "hour", page: "1" };
 
@@ -65,12 +67,13 @@ export default async function OpportunitiesPage({ searchParams }: { searchParams
     source: sources.some((s) => s.id === sp.source) ? sp.source! : "",
     age: sp.age === "all" ? "all" : "fresh",
     page: Math.max(1, Math.min(200, Number(sp.page) || 1)),
-    work: w.mode === "combined" && WORKS.includes(sp.work as Belongs["work"]) ? (sp.work as Belongs["work"]) : "",
+    work: (w.mode === "combined" || sp.work === "unclear") && WORKS.includes(sp.work as Belongs["work"]) ? (sp.work as Belongs["work"]) : "",
     other: sp.other === "1" && counts.other > 0,
     sort: sp.sort === "fit" ? "fit" : "new",
     can: (["no", "all", "yes", "check"] as const).find((c) => c === sp.can) ?? "",
     why: isReason(sp.why) && (sp.can === "no" || sp.can === "check") ? sp.why : "",
     q: typed("q", 80),
+    years: bandsOf(sp.years),
     mode: sp.mode === "remote" || sp.mode === "hybrid" || sp.mode === "onsite" ? sp.mode : "",
     place: place === "anyone" || myCountries([place]).countries.length ? place : "",
     pay: cur ? { amount: num(sp.pay, 10_000_000), currency: cur, per } : null,
@@ -79,7 +82,7 @@ export default async function OpportunitiesPage({ searchParams }: { searchParams
     apart: num(sp.apart, 12),
   };
   const now: Search = {
-    view: f.view, cls: f.cls, source: f.source, age: f.age, work: f.work, other: f.other ? "1" : "", sort: f.sort === "fit" ? "fit" : "", can: f.can, why: f.why,
+    view: f.view, cls: f.cls, source: f.source, age: f.age, work: f.work, other: f.other ? "1" : "", sort: f.sort === "fit" ? "fit" : "", can: f.can, why: f.why, years: (f.years ?? []).join(","),
     q: f.q, mode: f.mode, place: f.place, cur, pay: cur && f.pay?.amount ? String(f.pay.amount) : "", per: cur ? per : "", length: f.length, hours: f.hours ? String(f.hours) : "", apart: f.apart ? String(f.apart) : "",
   };
   const filtered = PANEL.filter((k) => k !== "per" && now[k]).length;
@@ -96,9 +99,10 @@ export default async function OpportunitiesPage({ searchParams }: { searchParams
   const groups: { title: string | null; rows: typeof rows }[] = f.view === "open" && f.sort === "new" ? inBands(rows, (o) => o.postedAt) : [{ title: null, rows }];
   const pill = (on: boolean) => `rounded-full border px-3 py-1 text-sm transition ${on ? "border-brand-200 bg-brand-50 font-medium text-brand-700" : "border-line bg-white text-muted hover:text-ink"}`;
   const work = counts.byWork[f.view === "open" || f.view === "live" ? "new" : f.view];
-  const seeker = seekerOf(whoIsLooking());
+  const who = whoIsLooking();
+  const seeker = seekerOf(who);
   const sorted = f.can === "no" || f.can === "check" ? sortedWork() : null;
-  const what = w.mode === "contractor" ? "Contract, fixed-term, part-time and consulting work" : w.mode === "freelance" ? "Freelance projects, agency work and retainers" : "Contract, freelance, part-time and consulting work";
+  const what = w.mode === "contractor" ? "Contract, fixed-term and consulting work" : w.mode === "freelance" ? "Freelance projects, agency work and retainers" : "Contract, freelance, part-time and consulting work";
   return (
     <WorkspacePage
       w={w}
@@ -125,13 +129,13 @@ export default async function OpportunitiesPage({ searchParams }: { searchParams
           </Link>
         ))}
       </nav>
-      {w.mode === "combined" && (
+      {(w.mode === "combined" || work.unclear > 0 || f.work) && (
         <div className="flex flex-wrap items-center gap-2 text-sm">
           <span className="text-muted">Work:</span>
           <Link href={href({ work: "", page: "1" })} className={pill(!f.work)}>
             All
           </Link>
-          {WORKS.map((x) => (
+          {(w.mode === "combined" ? WORKS : (["unclear"] as const)).map((x) => (
             <Link key={x} href={href({ work: x, page: "1" })} className={pill(f.work === x)}>
               {WORK_LABEL[x]} {work[x] ? `(${work[x]})` : ""}
             </Link>
@@ -165,6 +169,15 @@ export default async function OpportunitiesPage({ searchParams }: { searchParams
           </Link>
         )}
       </div>
+      {who.fromJobs && (
+        <p className="text-sm text-muted">
+          Compared with {who.from.map(countryName).join(" and ")}, the country of your Regular Jobs profile.{" "}
+          <Link href={`${at}/searches`} className="font-medium text-brand-700 underline underline-offset-4">
+            Say where you work from here
+          </Link>
+        </p>
+      )}
+      <YearsChips on={f.years ?? []} limit={seeker.cap} href={(years) => href({ years, page: "1" })} />
       <div className="flex flex-wrap items-start gap-3">
         <details className="card min-w-0 flex-1 basis-72 p-0 open:basis-full" open={filtered > 0 || undefined}>
           <summary className="cursor-pointer px-4 py-3 text-sm font-medium sm:px-5">
@@ -172,7 +185,7 @@ export default async function OpportunitiesPage({ searchParams }: { searchParams
             {filtered > 0 && <span className="chip ml-2 border-brand-200 bg-brand-50 text-brand-700">{filtered} on</span>}
           </summary>
           <FilterForm now={{ ...Object.fromEntries(PANEL.map((k) => [k, now[k] ?? ""])), per }} action={`${at}/opportunities`} className="grid gap-4 border-t border-line p-4 sm:grid-cols-2 sm:p-5 lg:grid-cols-4">
-            {(["view", "cls", "source", "age", "work", "other", "sort", "can", "why"] as const).filter((k) => now[k] && now[k] !== DEFAULTS[k]).map((k) => (
+            {(["view", "cls", "source", "age", "work", "other", "sort", "can", "why", "years"] as const).filter((k) => now[k] && now[k] !== DEFAULTS[k]).map((k) => (
               <input key={k} type="hidden" name={k} value={now[k]} />
             ))}
             <label className="block sm:col-span-2">

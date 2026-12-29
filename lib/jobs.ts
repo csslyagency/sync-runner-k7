@@ -1,4 +1,5 @@
-import { comparedNow, outSql, recentJobSql, wantedSql } from "./freshness";
+import { bandsSql, type YearBand } from "./relevance/years";
+import { askedYearsSql, comparedNow, outSql, recentJobSql, wantedSql } from "./freshness";
 import { isReason } from "./relevance/judge";
 import { unpackReading } from "./relevance/read";
 import { sortedFrom, type Sorted } from "./relevance/sorted";
@@ -27,6 +28,7 @@ export interface JobFilters {
   home?: string[];
   mode: string; // "", remote, hybrid, onsite
   exp: number | null; // max years asked
+  years?: YearBand[]; // any of these bands of years asked for (lib/relevance/years.ts)
   days: number | null; // posted within (fractions of a day work: 1/24 is the last hour)
   added: number | "latest" | null; // added to ColdDoor within, in days; "latest" = the newest refresh's batch
   min: number; // minimum match
@@ -124,10 +126,12 @@ function where(f: JobFilters): { sql: string; args: (string | number)[] } {
   // the same words the card shows (workMode below): one that doesn't say counts as on-site
   if (f.mode === "remote" || f.mode === "hybrid") parts.push(`${MODE} = '${f.mode}'`);
   else if (f.mode === "onsite") parts.push(`${MODE} IN ('onsite', '')`);
+  const asked = askedYearsSql("j");
   if (f.exp !== null) {
-    parts.push("(j.experience IS NULL OR CAST(j.experience AS INTEGER) <= ?)");
+    parts.push(`(${asked.years} IS NULL OR ${asked.years} <= ?)`);
     args.push(f.exp);
   }
+  if (f.years?.length) parts.push(bandsSql(f.years, asked.years, asked.to));
   if (f.days) {
     // by its own posting time: a role that doesn't say isn't "posted in the last hour" because it was found then
     parts.push("julianday(j.posted_at) > julianday('now', ?)");

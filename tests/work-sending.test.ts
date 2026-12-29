@@ -113,12 +113,12 @@ beforeEach(() => {
       Object.assign(m.tenant.tenantBag(), { __flExhausted: undefined, __flLastCall: undefined });
       m.settings.saveSettings({ gemini_tier: "paid", gemini_monthly_usd: 5 }); // the free plan spaces calls 12 seconds apart
       m.profile.saveBusinessProfile({ ...m.profile.EMPTY_PROFILE, displayName: "Test Person", description: "Web apps with React and Node.", services: ["Web apps"], skills: ["React", "Node"], experience: "Booking app with React and Node.", portfolio: [{ title: "Booking app", url: "", summary: "React and Node" }], signature: "Test Person" });
-      m.search.saveWorkSearch({ ...m.search.EMPTY_SEARCH, places: ["India"] }); // nothing goes by itself before it's known where they work from
+      m.search.saveWorkSearch({ ...m.search.EMPTY_SEARCH, places: ["India"], years: 3 }); // nothing goes by itself before it's known where they work from
     });
 });
 
 const at = <T>(t: Tenant, fn: () => T): T => m.tenant.runAs(t, fn);
-const ASKS = "We need a React dashboard for our bookings. You will build screens with React and Node and talk to our team. To apply, email your application to";
+const ASKS = "We need a React dashboard for our bookings. You will build screens with React and Node and talk to our team. You have 2+ years of experience. To apply, email your application to";
 let n = 0;
 /** An open listing that's a good match, posted two hours ago. */
 function post(o: Partial<Parameters<typeof listing>[0]> & { score?: number; can?: string; sure?: string } = {}): number {
@@ -453,7 +453,7 @@ test("by itself: a listing nobody knows is open to you, or that stopped being fo
     const a = m.work.tidyAutomation({ mode: "auto", minScore: 60, maxAgeHours: 72 });
     const id = post();
     assert.deepEqual(m.auto.candidates(a).map((o) => o.id), []);
-    m.search.saveWorkSearch({ ...m.search.EMPTY_SEARCH, places: ["India"] });
+    m.search.saveWorkSearch({ ...m.search.EMPTY_SEARCH, places: ["India"], years: 3 });
     assert.deepEqual(m.auto.candidates(a).map((o) => o.id), [id]);
     // planned by the version before listings were checked: one that isn't for you comes back, once, with why
     const [yes, no] = [draft(post()), draft(post())];
@@ -475,7 +475,7 @@ test("by itself: a listing nobody knows is open to you, or that stopped being fo
 test("after an update, looking at the Automation page compares nothing again; the scheduled turn does", () =>
   at(con, async () => {
     use("personal");
-    m.search.saveWorkSearch({ ...m.search.EMPTY_SEARCH, places: ["India"] });
+    m.search.saveWorkSearch({ ...m.search.EMPTY_SEARCH, places: ["India"], years: 3 });
     const { automationView } = await import("../lib/freelance/automation-view");
     const every = () => JSON.stringify(m.schema.freelanceDb().prepare("SELECT * FROM opportunities ORDER BY id").all());
     post();

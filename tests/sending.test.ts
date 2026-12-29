@@ -80,7 +80,7 @@ function company(o: { score?: number; verdict?: "fit" | "review" | "out" | null;
   const c = db();
   const at = iso(Date.now());
   const id = Number(c.prepare(`INSERT INTO companies ("key", name, best_score, created_at, updated_at) VALUES (?, ?, ?, ?, ?)`).run(`co-${++n}`, `Company ${n}`, o.score ?? 80, at, at).lastInsertRowid);
-  c.prepare("INSERT INTO jobs (company_id, source, source_id, title, remote, text, rule_score, verdict, created_at, posted_at) VALUES (?, 'hn', ?, 'React developer', 'Remote', ?, ?, ?, ?, ?)").run(id, `job-${n}`, o.text ?? "Build our app.", o.score ?? 80, o.verdict === undefined ? "fit" : o.verdict, at, iso(Date.now() - (o.postedHoursAgo ?? 5) * HOUR));
+  c.prepare("INSERT INTO jobs (company_id, source, source_id, title, remote, text, rule_score, verdict, created_at, posted_at, reading) VALUES (?, 'hn', ?, 'React developer', 'Remote', ?, ?, ?, ?, ?, '{\"years\":0}')").run(id, `job-${n}`, o.text ?? "Build our app.", o.score ?? 80, o.verdict === undefined ? "fit" : o.verdict, at, iso(Date.now() - (o.postedHoursAgo ?? 5) * HOUR));
   const email = o.email === undefined ? `founder${n}@co-${n}.example` : o.email;
   const person = email ? Number(c.prepare("INSERT INTO people (company_id, full_name, email, email_status, is_founder) VALUES (?, 'Jo Founder', ?, ?, 1)").run(id, email, o.status ?? "public").lastInsertRowid) : null;
   return { id, person, email };

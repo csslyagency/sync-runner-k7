@@ -98,7 +98,7 @@ export function WorkSearchForm({ s, p, more, groups, zones, currency, places }: 
       </Section>
 
       <Section id="experience" title="Experience and skills" says="Your own skills and services are in your profile.">
-        <ExperienceFields p={p} c={more} years={{ max: p.maxYears, hint: "One asking for more waits under “Check first”. Empty: your own years below only move the fit." }} />
+        <ExperienceFields p={p} c={more} years={{ max: p.maxYears, hint: "One that requires more isn't shown as yours. It's only a filter: your own years are below. Empty: 4, or a little over your own when you have more. 60: no limit." }} />
       </Section>
 
       <section className="card space-y-4 p-5 sm:p-6">

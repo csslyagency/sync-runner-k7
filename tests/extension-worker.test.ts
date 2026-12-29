@@ -178,6 +178,22 @@ test("what you type goes in, is kept for the next forms, and consent never is", 
   assert.equal(at(jobs, () => m.saved.listSavedAnswers()).length, 1);
 });
 
+test("a resume that was to be tailored and couldn't be: nothing is attached or sent by itself, and it says so", async () => {
+  await connect();
+  autoOn();
+  at(jobs, () => m.settings.putSetting("tailoring", JSON.stringify({ auto: true, fallback: "wait", base: "main", perDay: 5 }))); // and Claude isn't connected
+  const r = role();
+  const list = await fill([r], { submit: true });
+  assert.equal(list[r.job].status, "needs");
+  assert.equal(b.page(r.url).file, undefined);
+  assert.equal(last(r), null, "Submit was never pressed");
+  // its owner lets the usual one go instead
+  at(jobs, () => m.settings.putSetting("tailoring", JSON.stringify({ auto: true, fallback: "original", base: "main", perDay: 5 })));
+  const next = role();
+  assert.equal((await fill([next], { submit: true }))[next.job].status, "submitted");
+  assert.match(b.page(next.url).file!.text, /Ada's own/);
+});
+
 test("a question about years is answered by ColdDoor's sum, and a guess waits for your yes", async () => {
   await connect();
   autoOn();

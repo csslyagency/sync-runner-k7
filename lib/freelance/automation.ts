@@ -10,7 +10,7 @@ import { asksBeyond, haveFrom } from "./asks";
 import { AUTO_MODES, isAutoMode } from "./auto-modes";
 import { channelFor } from "./channel";
 import { boxOf, chosenBy, mailboxChoice, readyBox, type Box } from "./mailbox";
-import { approve, fileFor, inTheWay, lookInSent, notForYou, OFFICE_HOURS, planTime, sendDue, takeBack, type Hours } from "./outbox";
+import { approve, fileFor, inTheWay, lookInSent, notForYou, OFFICE_HOURS, planTime, sendDue, takeBack, yearsAgainst, type Hours } from "./outbox";
 import { getBusinessProfile } from "./profile";
 import { ProposalError } from "./proposal-error";
 import { getProposal, holdProposal, writeProposal, writingGaps, type Proposal } from "./proposals";
@@ -18,10 +18,11 @@ import { readDue } from "./replies";
 import { freelanceDb } from "./schema";
 import { insertSend, type Send } from "./sends";
 import { getWorkSearch } from "./search";
-import { byPresentRules, comparedByPresentRules, getOpportunity, type Opportunity } from "./store";
+import { byPresentRules, comparedByPresentRules, getOpportunity, whoIsLooking, type Opportunity } from "./store";
 import { leftNote } from "../text-checks";
 import { noteWorkDay, today } from "./work-days";
 import { workFile } from "./work-file";
+import { pickFor, tailorQueued } from "../tailored";
 import { touchWork } from "./work-next";
 import { getAutomation, putAutomation, rest, resting, tidyAutomation, wakeUp, type Automation } from "./work-settings";
 
@@ -57,6 +58,9 @@ export function againstListing(o: Opportunity, a: Automation, at = Date.now()): 
   if (o.sure !== "high" && o.sure !== "medium") out.push("The post says too little to judge it by.");
   if ((o.score ?? 0) < a.minScore) out.push(`Its match is ${o.score ?? "not worked out"}, under your ${a.minScore}.`);
   if (o.flags.length) out.push(`Warning signs: ${o.flags.join("; ")}.`);
+  const years = yearsAgainst(o);
+  if (years) out.push(years);
+  if (o.cls === "part_time") out.push("It's part-time employment, not client work.");
   if (o.belongs.work === "unclear") out.push("What kind of work it is isn't clear.");
   const asks = postAsks(o.description);
   if (asks.traps.length || asks.checks.length) out.push("It asks applicants to put something special in: that's yours to decide.");
@@ -177,13 +181,14 @@ function goingOn(t: number, trial: boolean): number {
 export function candidates(a: Automation, limit = 60, at = Date.now()): Opportunity[] {
   if (!comparedByPresentRules()) return [];
   // until you've said where you work from, only a listing open to people anywhere is known to be open to you
-  const placed = getWorkSearch().places.length > 0;
+  const me = whoIsLooking(new Date(at));
+  const placed = me.from.length > 0 || getWorkSearch().places.length > 0;
   const rows = freelanceDb()
     .prepare(
       `SELECT o.id FROM opportunities o
         WHERE o.status IN ('new', 'saved') AND o.closed_at IS NULL AND o.can = 'yes' ${placed ? "" : "AND o.facts->>'$.anywhere' = 1 "}AND o.sure IN ('high', 'medium') AND o.score >= ?
           AND o.posted_at >= ? AND o.posted_at <= ? AND (o.expires_at IS NULL OR o.expires_at > ?)
-          AND NOT EXISTS (SELECT 1 FROM proposals p WHERE p.opportunity_id = o.id)
+          AND NOT EXISTS (SELECT 1 FROM proposals p WHERE p.opportunity_id = o.id) AND COALESCE(o.kind_set, o.class) NOT IN ('part_time', 'uncertain')
         ORDER BY o.score / 10 DESC, o.posted_at DESC, o.id LIMIT ?`,
     )
     .all(a.minScore, new Date(at - a.maxAgeHours * HOUR).toISOString(), new Date(at + HOUR).toISOString(), new Date(at).toISOString(), limit) as { id: number }[];
@@ -196,6 +201,11 @@ type Verdict = { kind: "ready" } | { kind: "held" | "later"; why: string };
 async function judge(pr: Proposal, o: Opportunity, a: Automation, b: Box | null, log: RunLogger): Promise<Verdict> {
   const against = [...againstListing(o, a), ...againstText(pr)];
   if (against.length) return { kind: "held", why: against.join(" ") };
+  if (pr.attach !== false && workFile()) {
+    await tailorQueued("work", o.id);
+    const file = pickFor("work", o.id);
+    if (file.use === "wait") return { kind: "held", why: `It can't go by itself: ${file.why}` };
+  }
   if (!b) return { kind: "held", why: "Choose where proposals are sent from first." };
   const mail = await checkEmail(pr.toEmail, "public");
   if (mail.unanswered) return { kind: "later", why: `${pr.toEmail}'s mail server couldn't be checked just now.` };

@@ -8,7 +8,8 @@
  * looked at too and aren't read: lib/freelance/sources.ts says why.)
  */
 
-import { budget, get, httpUrl, iso, plainText, words, type Budget, type Found } from "./fetch";
+import { asking, searchWords } from "../relevance/asking";
+import { budget, get, httpUrl, iso, pauseFor, plainText, words, type Budget, type Found } from "./fetch";
 
 // ---------------------------------------------------------------- shared
 
@@ -408,10 +409,25 @@ export function parseRemoteJobs(body: unknown): Found[] {
   });
 }
 
+/** Of each search, at most: 14 requests a read or so, where 200 an hour are allowed. */
+const REMOTEJOBS_PAGES = 3;
+
 export async function fromRemoteJobs(): Promise<Found[]> {
+  const a = asking();
+  // by the titles people look for, not the newest of everything: that was 124 of 150 in other professions on 29 Dec 2026
+  const terms = [...new Set([...(a.fields.includes("software") ? ["developer", "software engineer"] : []), ...searchWords(4)])];
+  const asks = [...terms.map((q) => ({ type: "contract", q })), ...(a.unsaid || !terms.length ? [{ type: "contract", q: "" }] : []), { type: "temporary", q: terms[0] ?? "" }];
+  const oldest = Date.now() - 30 * 86_400_000;
   const out: Found[] = [];
-  for (const type of ["contract", "part-time", "temporary"]) {
-    out.push(...parseRemoteJobs(await get(`https://remotejobs.org/api/v1/jobs?type=${type}&sort=recent&limit=50&offset=0`, "json")));
+  for (const { type, q } of asks) {
+    for (let offset = 0; offset < REMOTEJOBS_PAGES * 50; offset += 50) {
+      if (out.length) await pauseFor(400);
+      const data = await get(`https://remotejobs.org/api/v1/jobs?${new URLSearchParams({ type, ...(q && { q }), sort: "recent", limit: "50", offset: String(offset) })}`, "json");
+      const found = parseRemoteJobs(data);
+      out.push(...found);
+      const last = Date.parse(found.at(-1)?.postedAt ?? "");
+      if (!found.length || record(record(data).pagination).has_more !== true || last < oldest) break;
+    }
   }
   return once(out);
 }

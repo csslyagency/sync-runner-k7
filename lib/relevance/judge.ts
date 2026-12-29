@@ -7,6 +7,7 @@ import { INDUSTRIES } from "./industries";
 import { lessonFor, traitsOf } from "./learning";
 import { accessOf, homeOf, openFor, type Access, type Openness, type Tag } from "./open";
 import type { Reading } from "./read";
+import { sayYears } from "./years";
 import { LEVELS } from "./read";
 import { levelRank, type Seeker } from "./seeker";
 import { PART_IDS, total, type Part, type PartScore } from "./weights";
@@ -37,6 +38,7 @@ export const REASONS = {
   hours: "Working hours too far from yours",
   pay: "Pay",
   terms: "Terms",
+  years: "Asks for more years than your limit",
   level: "Years or level",
   skills: "None of the skills you require",
   middleman: "Recruiter or staffing firm",
@@ -99,7 +101,8 @@ export function freshPart(postedAt: string | null, at: number): { part: number; 
 
 /** `far`: so far from what they look for that nothing should be written about it unasked. */
 function experience(r: Reading, me: Seeker): { part: number; say: string; far: string | null } {
-  const asks = r.years !== null && r.years > 0 ? `asks for ${r.years}+ years` : r.years === 0 ? "open to any experience" : "";
+  const said = sayYears(r);
+  const asks = r.years === 0 && r.yearsTo === null ? "open to any experience" : said ? `asks for ${said}` : "";
   const level = r.level ? LEVELS[r.level].toLowerCase() : "";
   const gap = r.level === null || r.level === "intern" ? 0 : me.levels.length ? Math.min(...me.levels.map((l) => Math.abs(levelRank(l) - levelRank(r.level!)))) : Math.max(0, levelRank(r.level) - me.top);
   if (r.level === "intern" && !me.kinds.has("internship") && !me.levels.includes("intern")) return { part: 0, say: "an internship", far: "It's an internship." };
@@ -210,6 +213,7 @@ export function judge(c: Candidate, me: Seeker, extra: Extra = {}, at = Date.now
   const share = !me.skills.size && !me.own.length ? null : !r.skills.length && !own.length ? null : Math.min(1, skills.length / Math.max(2, Math.min(6, r.skills.length + own.length)));
   const work = Math.min(1, s.part * (share === null ? 0.9 : 0.62 + 0.38 * share) + Math.min(0.12, wanted.length * 0.04) + (r.industries.some((x) => me.industries.includes(x)) ? 0.06 : 0));
   const e = experience(r, me);
+  if (r.years !== null && r.years > me.cap) out("years", `It asks for ${sayYears({ ...r, yearsSoft: null })}, and your limit is ${me.cap}.`);
   if (e.far && (me.strictYears || r.level === "intern")) ask("level", e.far);
   if (me.mode === null && r.middleman) ask("middleman", `It looks like a recruiter's post (“${r.middleman}”).`);
   check.push(...(extra.check ?? []));

@@ -5,6 +5,8 @@ export const SOURCE_NAME: Record<string, string> = {
   opentrain: "OpenTrain",
   aitrainer: "aitrainer.work",
   remotejobs: "RemoteJobs.org",
+  wordpress: "WordPress Jobs",
+  pythonorg: "Python Job Board",
   fourdayweek: "4 Day Week",
   boards: "the company's careers page",
   himalayas: "Himalayas",

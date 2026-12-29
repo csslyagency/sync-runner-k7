@@ -69,7 +69,7 @@ export function JobPreferencesForm({ w, p, words, maxYears, choices, more, place
       </Section>
 
       <Section id="experience" title="Experience and skills" says="Your own skills are in your profile.">
-        <ExperienceFields p={p} c={more} years={{ max: maxYears, hint: "One asking for a little more is a stretch and scores less; far more waits under “Check first”." }} />
+        <ExperienceFields p={p} c={more} years={{ max: maxYears, hint: "One that requires more isn't shown as yours. It's only a filter, not your own experience. Empty: 4, or a little over your own when you have more. 60: no limit." }} />
       </Section>
 
       <Section id="terms" title="Employment and pay">

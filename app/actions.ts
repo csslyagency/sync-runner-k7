@@ -5,6 +5,7 @@
  * only that person's database for the whole action (and any background run it starts).
  * Generated from lib/actions-impl.ts (keep the names in step when adding an action).
  */
+import * as tailoring from "@/lib/tailor-actions";
 import * as impl from "@/lib/actions-impl";
 import * as ai from "@/lib/ai-settings";
 import * as companies from "@/lib/companies/actions";
@@ -167,6 +168,14 @@ export async function saveGeminiAction(page: number, ...args: Parameters<typeof 
 
 export async function connectClaudeAction(page: number, ...args: Parameters<typeof ai.connectClaudeAction>) {
   return withUser(() => ai.connectClaudeAction(...args), { workspace: "any", page: page ?? null });
+}
+
+export async function saveTailoringAction(page: number, ...args: Parameters<typeof tailoring.saveTailoringAction>) {
+  return withUser(() => tailoring.saveTailoringAction(...args), { workspace: "any", page: page ?? null });
+}
+
+export async function tailorListingAction(page: number, ...args: Parameters<typeof tailoring.tailorListingAction>) {
+  return withUser(() => tailoring.tailorListingAction(...args), { workspace: "any", page: page ?? null });
 }
 
 export async function saveClaudeAction(page: number, ...args: Parameters<typeof ai.saveClaudeAction>) {
