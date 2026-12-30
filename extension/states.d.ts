@@ -1,4 +1,4 @@
-export type Status = "queued" | "opening" | "filling" | "needs" | "ready" | "page" | "submitting" | "unsure" | "submitted" | "blocked" | "failed" | "closed";
+export type Status = "queued" | "opening" | "filling" | "needs" | "ready" | "page" | "submitting" | "unsure" | "submitted" | "blocked" | "failed" | "closed" | "retry" | "skipped";
 export interface Item {
   job: number;
   status: Status;

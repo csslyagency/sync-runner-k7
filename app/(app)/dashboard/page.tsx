@@ -85,7 +85,7 @@ export default async function DashboardPage() {
               {chrome.autopilot.paused ? "Autopilot paused" : chrome.autopilot.auto ? "Autopilot on" : "You review each email"}
             </span>
             <span>
-              Today: {allowance.used} of {allowance.cap} sent{allowance.warming ? " (warming up)" : ""}
+              Today: {allowance.used} of {allowance.cap} emails sent{allowance.warming ? " (warming up)" : ""}
               {apply.target > 0 ? ` · ${apply.counts.today} of ${apply.target} applied` : apply.counts.today ? ` · ${apply.counts.today} applied` : ""}
             </span>
           </div>
@@ -155,7 +155,7 @@ export default async function DashboardPage() {
         <div className="flex flex-wrap items-baseline justify-between gap-2">
           <h2 className="font-semibold">Emails per day</h2>
           <p className="text-xs text-muted">
-            Today: {allowance.used} of {allowance.cap} sent{allowance.warming ? " (warming up)" : ""}
+            Today: {allowance.used} of {allowance.cap} emails sent{allowance.warming ? " (warming up)" : ""}
           </p>
         </div>
         <div className="mt-3">

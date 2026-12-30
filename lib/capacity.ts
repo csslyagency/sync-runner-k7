@@ -1,10 +1,9 @@
+import { dayKey, daySql, zoneName } from "./day";
 import { db } from "./db";
 import { draftSql } from "./draft-sql";
 import { firstDraftsToday } from "./drafts";
 import { freshJobSql, mayActSql, yearsMaySql } from "./freshness";
-import { gmailAddress } from "./gmail-account";
 import { gmailLimitUntil } from "./gmail-limit";
-import { mailboxTimes } from "./mailbox-ledger";
 import { dailyAllowance, sendCeiling } from "./mailer";
 import { dayNotes, today, type DayNotes } from "./send-days";
 import { getSettings } from "./settings";
@@ -46,6 +45,11 @@ export interface Capacity {
   writtenToday: number;
   writeCap: number;
   sentToday: number;
+  /** everything from this Gmail in the last 24 hours, and the most there may be (null: not Gmail) */
+  last24: number | null;
+  most24: number | null;
+  /** whose midnight a day ends at, for the small print */
+  zone: string;
   /** …of which client work sent, or is about to, from the same Gmail (it has one limit) */
   elsewhere: number;
   sendCap: number;
@@ -99,7 +103,7 @@ function notesFromRuns(since: string): Map<string, DayNotes> {
   const out = new Map<string, DayNotes>();
   const rows = db().prepare("SELECT started_at AS at, message FROM runs WHERE kind = 'autopilot' ORDER BY id DESC LIMIT 250").all() as { at: string; message: string | null }[];
   for (const { at, message } of rows) {
-    const day = at.slice(0, 10);
+    const day = dayKey(Date.parse(at));
     if (day < since || !message) continue;
     const n = out.get(day) ?? { runs: 0, full_runs: 0, no_match: 0, ai_waiting: 0, ai_stopped: 0, held: 0, paused: 0, no_slot: 0, for_you: 0 };
     n.runs++;
@@ -123,10 +127,10 @@ function lastDays(o: { writeCap: number; sendCap: number; weekdaysOnly: boolean 
     (
       conn
         .prepare(
-          `SELECT substr(sent_at, 1, 10) AS d, COALESCE(SUM(kind = 'first'), 0) AS n_first, COALESCE(SUM(kind != 'first'), 0) AS n_follow,
+          `SELECT ${daySql("sent_at")} AS d, COALESCE(SUM(kind = 'first'), 0) AS n_first, COALESCE(SUM(kind != 'first'), 0) AS n_follow,
                   COALESCE(SUM(delivery IN ('bounced','blocked')), 0) AS n_bad
              FROM drafts WHERE sent_at >= ? AND sent_at <= ? AND (status IN ('sent','replied','interview','closed') OR (status = 'failed' AND delivery = 'bounced'))
-            GROUP BY substr(sent_at, 1, 10)`,
+            GROUP BY ${daySql("sent_at")}`,
         )
         .all(since, nowIso) as { d: string; n_first: number; n_follow: number; n_bad: number }[]
     ).map((r) => [r.d, { first: Number(r.n_first), followups: Number(r.n_follow), bounced: Number(r.n_bad) }]),
@@ -134,7 +138,7 @@ function lastDays(o: { writeCap: number; sendCap: number; weekdaysOnly: boolean 
   const written = new Map(
     (
       conn
-        .prepare("SELECT substr(created_at, 1, 10) AS d, COALESCE(SUM(kind = 'first'), 0) AS n_first, COALESCE(SUM(kind != 'first'), 0) AS n_follow FROM drafts WHERE created_at >= ? GROUP BY substr(created_at, 1, 10)")
+        .prepare(`SELECT ${daySql("created_at")} AS d, COALESCE(SUM(kind = 'first'), 0) AS n_first, COALESCE(SUM(kind != 'first'), 0) AS n_follow FROM drafts WHERE created_at >= ? GROUP BY ${daySql("created_at")}`)
         .all(since) as { d: string; n_first: number; n_follow: number }[]
     ).map((r) => [r.d, { first: Number(r.n_first), followups: Number(r.n_follow) }]),
   );
@@ -224,8 +228,9 @@ export function sendingCapacity({ fresh = false }: { fresh?: boolean } = {}): Ca
     advice.push("Gmail blocks sending for up to 24 hours once an account has sent too much in 24 hours; trying again sooner can make it last longer.");
     advice.push(`Emails it refused are back in To review, marked "Not sent": their addresses are fine. Lowering "new emails a day" for a few days helps, and so do fewer bounces.`);
   } else if (binding === "send-cap") {
-    const span = gmail ? "The limit for any 24 hours" : "Today's send limit";
-    headline = allowance.warming ? `${span} (${allowance.cap}) is reached: your ${gmail ? "Gmail" : "sender"} is still warming up.` : `${span} (${allowance.cap}) is reached.`;
+    const byDay = allowance.cap - allowance.used - allowance.waiting <= 0;
+    const span = byDay ? `Today's send limit (${allowance.cap})` : `The limit for any 24 hours (${allowance.most24})`;
+    headline = allowance.warming ? `${span} is reached: your ${gmail ? "Gmail" : "sender"} is still warming up.` : `${span} is reached.`;
     if (allowance.warming) advice.push(`A new sender starts low and grows by ${gmail ? 10 : 30} a day up to ${ceiling}, so mailbox providers don't flag a sudden burst.`);
     if (gmail) advice.push("ColdDoor stops at 100 in any 24 hours from one Gmail: that's what Google's own sender allows a personal account, and far below the 500 at which Gmail blocks an account.");
   } else if (binding === "write-cap") {
@@ -257,7 +262,10 @@ export function sendingCapacity({ fresh = false }: { fresh?: boolean } = {}): Ca
     writtenToday,
     writeCap,
     sentToday: allowance.used,
-    elsewhere: gmail ? mailboxTimes(gmailAddress(), Date.now() - DAY).filter((t) => t <= Date.now()).length : 0,
+    elsewhere: allowance.elsewhere,
+    last24: allowance.last24,
+    most24: allowance.most24,
+    zone: zoneName(),
     sendCap: allowance.cap,
     warming: allowance.warming,
     ceiling,

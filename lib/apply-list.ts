@@ -2,8 +2,7 @@ import { jobsInTheAir } from "./apply-attempts";
 import { db, parseJson } from "./db";
 import { comparedNow, fitSql, maxJobAgeDays } from "./freshness";
 import type { JobMark } from "./jobs";
-import { guessTimeZone } from "./mailer";
-import { getProfile } from "./profile";
+import { dayKey, myZone } from "./day";
 import { putSetting, setting } from "./settings";
 
 /**
@@ -27,22 +26,6 @@ export function setApplyPerDay(n: number): void {
   putSetting("apply_per_day", String(Math.max(0, Math.min(MAX_PER_DAY, Math.round(n)))));
 }
 
-/** Your time zone, from the location on your Profile (UTC when it doesn't say). */
-function zone(): string {
-  const loc = getProfile().location.trim();
-  return loc ? guessTimeZone(loc) : "UTC";
-}
-
-const dayFormat = new Map<string, Intl.DateTimeFormat>();
-function dayKey(ms: number, tz: string): string {
-  let f = dayFormat.get(tz);
-  if (!f) {
-    f = new Intl.DateTimeFormat("en-CA", { timeZone: tz, year: "numeric", month: "2-digit", day: "2-digit" });
-    dayFormat.set(tz, f);
-  }
-  return f.format(ms); // 2026-12-15
-}
-
 export interface ApplyCounts {
   today: number;
   total: number;
@@ -50,7 +33,7 @@ export interface ApplyCounts {
 
 /** Jobs you marked applied today (your day) and in all. */
 export function appliedCounts(): ApplyCounts {
-  const tz = zone();
+  const tz = myZone();
   const today = dayKey(Date.now(), tz);
   const r = db()
     .prepare(
@@ -149,7 +132,7 @@ export interface ApplyToday {
 /** Today's list (picked on the first look of the day). */
 export function applyToday(): ApplyToday {
   const target = applyPerDay();
-  const day = dayKey(Date.now(), zone());
+  const day = dayKey(Date.now(), myZone());
   let stored = parseJson<Stored | null>(setting("apply_list"), null);
   if (!stored || stored.day !== day) {
     stored = { day, ids: pick(target, jobsInTheAir()) };

@@ -308,6 +308,10 @@ export async function settleAttemptAction(page: number, ...args: Parameters<type
   return withUser(() => impl.settleAttemptAction(...args), { workspace: "any", page: page ?? null });
 }
 
+export async function savePersonalAction(...args: Parameters<typeof impl.savePersonalAction>) {
+  return withUser(() => impl.savePersonalAction(...args));
+}
+
 export async function saveAnswersAction(...args: Parameters<typeof impl.saveAnswersAction>) {
   return withUser(() => impl.saveAnswersAction(...args));
 }

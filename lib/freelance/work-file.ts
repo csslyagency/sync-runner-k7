@@ -2,6 +2,7 @@ import crypto from "node:crypto";
 import { getUser, tenantOf } from "../accounts";
 import { db, parseJson } from "../db";
 import { getFile, putFile } from "../files";
+import { mainResume } from "../resumes-here";
 import { setting } from "../settings";
 import { currentTenant, runAs } from "../tenant";
 import { FILE_MAX_MB } from "./file-limit";
@@ -55,7 +56,7 @@ export function saveWorkFile(fileName: string, bytes: Uint8Array, from: WorkFile
 /** Is there a résumé in this person's own Regular Jobs that could be copied here? Only whether. */
 export function hasResume(): boolean {
   const u = getUser(currentTenant()?.userId ?? 0);
-  return Boolean(u && runAs(tenantOf(u), () => setting("resume_path")));
+  return Boolean(u && runAs(tenantOf(u), () => mainResume()));
 }
 
 /** The person's own résumé, copied here because they pressed the button. */
@@ -63,8 +64,8 @@ export function copyResume(): WorkFile {
   const u = getUser(currentTenant()?.userId ?? 0);
   const found = u
     ? runAs(tenantOf(u), () => {
-        const f = getFile(setting("resume_path"));
-        return f && { bytes: f.bytes, name: setting("resume_filename") || f.name.split("/").pop() || "resume.pdf" };
+        const f = getFile(mainResume()?.ref);
+        return f && { bytes: f.bytes, name: setting("resume_filename") || mainResume()?.filename || f.name.split("/").pop() || "resume.pdf" };
       })
     : null;
   if (!found) throw new ProposalError("There's no résumé in your Regular Jobs workspace yet. Upload a PDF here instead.");

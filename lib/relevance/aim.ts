@@ -24,6 +24,8 @@ export interface Aim {
   primary: Field | null;
   /** every field they want: the primary one, those of their titles, and any they added */
   fields: Field[];
+  /** …of which they switched on themselves */
+  also: Field[];
   /** the corners of software work that are theirs, with the ones right next to them */
   areas: Area[];
   titles: string[];
@@ -140,7 +142,7 @@ export function aimOf(a: AimFrom): Aim {
   }
   const primary = a.field || (fields.length ? [...fields].sort((x, y) => read(titles).filter((r) => r.field === y).length - read(titles).filter((r) => r.field === x).length)[0] : null);
   const all = [...new Set([...(primary ? [primary] : []), ...fields, ...also])];
-  return { from, primary, fields: all, areas: [...new Set(all.includes("software") && !areas.length ? WITH.general : areas)], titles, projects, mode, training: also.includes("ai_training") || primary === "ai_training", skills: [...new Set((a.skills ?? []).map((s) => skillCalled(s) ?? s))].filter((s) => BUILT_WITH.some((re) => re.test(s))) };
+  return { from, primary, also, fields: all, areas: [...new Set(all.includes("software") && !areas.length ? WITH.general : areas)], titles, projects, mode, training: also.includes("ai_training") || primary === "ai_training", skills: [...new Set((a.skills ?? []).map((s) => skillCalled(s) ?? s))].filter((s) => BUILT_WITH.some((re) => re.test(s))) };
 }
 
 export interface Suits {
@@ -200,7 +202,10 @@ export function suits(post: { title: string; text?: string }, work: Work, aim: A
       // another kind of design or teaching than the titles name is still their field, a little further off
       const fit = aim.titles.map((t) => titleFit(post.title, t));
       const same = fit.includes("same");
-      better(same || fit.includes("close") ? { can: "yes", part: same ? 1 : 0.85, name: named?.name ?? null, how: same ? "same" : "close", why: "" } : { can: "yes", part: aim.titles.length ? 0.6 : 0.75, name: null, how: "related", why: "" });
+      if (same || fit.includes("close")) better({ can: "yes", part: same ? 1 : 0.85, name: named?.name ?? null, how: same ? "same" : "close", why: "" });
+      // one odd title among a software person's ("Product designer") doesn't open the whole of that field: a look first, never by itself
+      else if (aim.primary === "software" && !aim.also.includes(r.field)) better({ can: "check", part: 0.4, name: null, how: "near", why: `It's ${sayWork(r)}${quote}, and you look for software work first.` });
+      else better({ can: "yes", part: aim.titles.length ? 0.6 : 0.75, name: null, how: "related", why: "" });
       continue;
     }
     const mine = r.areas.filter((x) => wants.has(x));

@@ -11,6 +11,9 @@ import { cachedAi, getAnswers, jobDetail, saveAi, setJobMark, type JobMark } fro
 import { getProfile } from "./profile";
 import { resumeVersions, versionForRole, VERSION_LABELS, VERSIONS } from "./resume-versions";
 import { getSettings, setting } from "./settings";
+import { endsOf, type End } from "./experience";
+import { getPersonal } from "./personal";
+import { loadResume } from "./resume";
 import { experienceInAll, isCurrent, profileVersion } from "./skill-facts";
 import { currentTenant } from "./tenant";
 import { Told } from "./told";
@@ -60,6 +63,51 @@ export interface FillValues {
   phone_national: string;
   /** the currency your CTC is in, for lists next to salary boxes */
   currency: string;
+  /** what you typed about yourself on your Profile (lib/personal.ts): never given to an AI */
+  date_of_birth?: string;
+  gender?: string;
+  address?: string;
+  state?: string;
+  postal_code?: string;
+  permanent_address?: string;
+  /** your schools and jobs as your résumé data has them, latest first, for forms with a block for each */
+  education?: Schooling[];
+  work?: Job[];
+}
+
+export interface Schooling {
+  school: string;
+  degree: string;
+  major: string;
+  from: End | null;
+  to: End | null;
+}
+export interface Job {
+  company: string;
+  title: string;
+  from: End | null;
+  to: End | null;
+  current: boolean;
+  text: string;
+}
+
+/** "B.Tech in Computer Science" → the degree and what it was in. One that doesn't say stays whole. */
+export function splitDegree(text: string): { degree: string; major: string } {
+  const t = text.replace(/\s+/g, " ").trim();
+  const m = /^(.{2,60}?)\s*(?:\bin\b|,|\s[-–—|]\s|:)\s*([^,|;]{3,80})/i.exec(t) ?? /^([^(]{2,60}?)\s*\(([^)]{3,80})\)/.exec(t);
+  return m && !/\d/.test(m[2]) ? { degree: m[1].trim(), major: m[2].trim() } : { degree: t, major: "" };
+}
+
+/** Your schools and jobs, from your résumé kept as data. What was only read out of a PDF's text isn't sure enough to go in by itself. */
+export function history(): { education: Schooling[]; work: Job[] } {
+  const r = loadResume();
+  const day = (e: End | null) => (e ? e.year * 12 + (e.month ?? 6) : 0);
+  const education = (r?.education ?? []).map((e) => ({ school: e.school.trim(), ...splitDegree(e.degree), ...endsOf(e.dates) })).map(({ current: _c, ...e }) => e);
+  const work = (r?.experience ?? []).map((e) => ({ company: e.org.trim(), title: e.title.trim(), ...endsOf(e.dates), text: e.bullets.join("\n").slice(0, 1500) }));
+  return {
+    education: education.filter((e) => e.school).sort((a, b) => day(b.to ?? b.from) - day(a.to ?? a.from)).slice(0, 5),
+    work: work.filter((w) => w.company || w.title).sort((a, b) => Number(b.current) - Number(a.current) || day(b.to ?? b.from) - day(a.to ?? a.from)).slice(0, 8),
+  };
 }
 
 const DIAL: [RegExp, string][] = [
@@ -124,6 +172,8 @@ export function fillValues(): FillValues {
     dial_code: phone.code,
     phone_national: phone.national,
     currency,
+    ...getPersonal(),
+    ...history(),
   };
 }
 

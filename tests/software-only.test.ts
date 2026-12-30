@@ -21,6 +21,8 @@ const OTHER_WORK: [title: string, text: string][] = [
   ["Social Studies Assessment Item Writer/Editor (CONTRACT)", "Write test items and passages for schools. Remote contract."],
   ["AI-Powered Sales Representative", "Close deals with the help of AI."],
   ["Mechanical Design Engineer", "SolidWorks, tolerances and prototypes."],
+  ["Design Engineer – CATIA V5", "Automotive parts in CATIA V5, GD&T and sheet metal."],
+  ["Design Engineer", "Tooling, fixtures and 2D drawings for plastics."],
   ["Technical Content Writer", "Write articles about Python, Kubernetes, React, REST APIs and CI/CD for developers."],
   ["Lead Generation Specialist", "Build lists of leads. Python is welcome."],
   ["Data Entry Clerk", "Type numbers into our database."],
@@ -42,6 +44,7 @@ const UNCLEAR: [string, string][] = [
   ["Engineer", "We are hiring."],
   ["Contractor needed", "Remote contract, flexible hours, good pay."],
   ["AI Consultant", "Help our clients understand AI."],
+  ["Design Engineer", "Join our growing company."],
   ["Technical Expert", "Bring your experience."],
 ];
 const SOFTWARE: [string, string][] = [

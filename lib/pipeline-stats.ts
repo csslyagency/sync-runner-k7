@@ -1,3 +1,4 @@
+import { dayStart } from "./day";
 import { db } from "./db";
 import { pipelinePrefs } from "./pipeline";
 import { getSettings } from "./settings";
@@ -79,14 +80,14 @@ export function pipelineStats(last?: PipelineStats["lastFetch"]): PipelineStats 
   const e = conn
     .prepare(
       `SELECT COALESCE(SUM(${SENT} AND julianday(sent_at) >= julianday('now', '-30 days') AND sent_at <= ?), 0) AS sent30,
-         COALESCE(SUM(${SENT} AND julianday(sent_at) >= julianday('now', 'start of day') AND sent_at <= ?), 0) AS sentToday,
+         COALESCE(SUM(${SENT} AND sent_at >= ? AND sent_at <= ?), 0) AS sentToday,
          COALESCE(SUM(delivery IN ('bounced','blocked','spam') AND julianday(COALESCE(delivery_at, updated_at)) >= julianday('now', '-30 days')), 0) AS bounced30,
          COALESCE(SUM(status IN ('approved','scheduled')), 0) AS pending, COALESCE(SUM(status = 'failed'), 0) AS failed,
          COALESCE(SUM(status = 'draft' AND (error LIKE 'Held%' OR error LIKE 'Not sent:%')), 0) AS held,
          (SELECT COUNT(*) FROM people WHERE email IS NOT NULL AND email_status IN ('public','site','verified')) AS trusted
        FROM drafts`,
     )
-    .get(new Date().toISOString(), new Date().toISOString()) as Omit<PipelineStats["emails"], "bounceRate">;
+    .get(new Date().toISOString(), new Date(dayStart()).toISOString(), new Date().toISOString()) as Omit<PipelineStats["emails"], "bounceRate">;
   const emails: PipelineStats["emails"] = {
     sentToday: Number(e.sentToday),
     pending: Number(e.pending),

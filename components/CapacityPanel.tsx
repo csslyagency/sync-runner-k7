@@ -56,9 +56,9 @@ export function CapacityPanel({ c, compact = false }: { c: Capacity; compact?: b
         <Stat label="Approved, no time yet" value={String(c.approved)} href="/outbox?tab=approved" />
         <Stat label="Planned, next 24 hours" value={String(c.planned)} href="/outbox?tab=scheduled" />
         <Stat
-          label={c.gmail ? "Sent, any 24 hours" : "Sent today"}
+          label="Sent today"
           value={`${c.sentToday} of ${c.sendCap}`}
-          note={c.warming ? `warming up, grows to ${c.ceiling}` : c.elsewhere ? `${c.elsewhere} of them from your client work` : "planned ones count too"}
+          note={c.warming ? `warming up, grows to ${c.ceiling}` : c.elsewhere ? `${c.elsewhere} of them from your client work` : c.last24 !== null ? `${c.last24} of at most ${c.most24} in 24 hours` : "since midnight"}
           hot={c.binding === "send-cap" || c.binding === "gmail-limit"}
         />
         <Stat label="Not sure it went out" value={String(c.unsure)} note={c.unsure ? "have a look" : "none"} hot={c.unsure > 0} href="/outbox" />
@@ -79,7 +79,7 @@ export function CapacityPanel({ c, compact = false }: { c: Capacity; compact?: b
         <table className="mt-2 w-full text-left text-xs">
           <thead className="text-muted">
             <tr>
-              <th className="py-1 pr-2 font-medium">Day (UTC)</th>
+              <th className="py-1 pr-2 font-medium">Day ({c.zone})</th>
               <th className="py-1 pr-2 text-right font-medium">Written</th>
               <th className="hidden py-1 pr-2 text-right font-medium sm:table-cell">Follow-ups</th>
               <th className="py-1 pr-2 text-right font-medium">Sent</th>

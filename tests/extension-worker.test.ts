@@ -221,9 +221,9 @@ test("Submit: written down first, pressed once, and applied only in the site's o
   const item = (await b.list())[r.job];
   assert.deepEqual([item.status, /Thank you for applying/.test(item.message)], ["submitted", true]);
   const a = last(r)!;
-  assert.deepEqual([a.state, a.settled_by, a.proof, a.host, a.resume, a.auto, a.evidence!.reference], ["confirmed", "site", "Thank you for applying to Acme!", "boards.greenhouse.io", "Ada_Example_Resume.pdf", 0, "GH-77"]);
+  assert.deepEqual([a.state, a.settled_by, a.proof, a.host, a.resume, a.auto, a.evidence!.reference], ["confirmed", "site", "Thank you for applying to Acme!", "boards.greenhouse.io", "Ada_Example_Resume.pdf · Main résumé", 0, "GH-77"]);
   assert.equal(applied(r), "applied");
-  assert.ok(b.tabOf(r.url), "you pressed it: its page stays open for you to see");
+  await b.until(() => !b.tabOf(r.url), "its page to close: ColdDoor opened it, and the site has said it arrived");
   await submit(r);
   assert.equal(b.page(r.url).presses, 1);
 });
@@ -706,4 +706,100 @@ test("installing opens the settings once; an update doesn't", async () => {
   assert.equal(b.options, 1);
   assert.ok(b.alarms.has("daily"));
   assert.equal(ada.email, "ada@example.test");
+});
+
+// ---------------------------------------------------------------- 30 December: tabs, pop-ups, pause, skip, second tries
+
+test("a finished page closes only if ColdDoor opened it, you're still on it, and you didn't switch that off", async () => {
+  await connect();
+  const [mine, stays, off, wrong] = [role(), role(), role(), role()];
+  await fill([mine, stays, wrong]);
+  b.page(wrong.url).after = "errors";
+  await submit(mine);
+  await b.until(() => !b.tabOf(mine.url), "the confirmed one to close");
+  assert.equal((await b.list())[mine.job].status, "submitted");
+  await submit(wrong);
+  assert.ok(b.tabOf(stays.url) && b.tabOf(wrong.url), "one that waits, and one the site found fault with, stay open");
+  b.store.local.closeDone = false;
+  await fill([off]);
+  await submit(off);
+  await wait(60);
+  assert.ok(b.tabOf(off.url), "you wanted them left open");
+  b.store.local.closeDone = true;
+  // a page you opened yourself, filled with the icon and sent there
+  const own = role();
+  const tab = b.openTab(own.url).id;
+  await b.inside({ type: "fill", tabId: tab, job: own.job });
+  await b.inside({ type: "applied", tabId: tab, job: own.job });
+  await wait(60);
+  assert.ok(b.tabOf(own.url), "never one of yours");
+});
+
+test("a page's own pop-ups don't hold anything up: a skill that's there already is nothing, a question is yours", async () => {
+  await connect();
+  autoOn();
+  const [skills, failed, sure, thanks] = [role(), role(), role(), role()];
+  b.page(skills.url).popups = Array.from({ length: 10 }, () => ({ kind: "alert" as const, text: "Skill already added", on: "fill" as const }));
+  b.page(failed.url).popups = [{ kind: "alert", text: "Something is wrong with this page.", on: "fill" }];
+  b.page(sure.url).popups = [{ kind: "confirm", text: "Are you sure?", on: "submit" }];
+  b.page(sure.url).after = "silent";
+  b.page(thanks.url).popups = [{ kind: "alert", text: "Thank you for applying!", on: "submit" }];
+  b.page(thanks.url).after = "silent";
+  const list = await fill([skills, failed]);
+  assert.deepEqual([list[skills.job].status, list[skills.job].note], ["ready", null]);
+  assert.match(list[failed.job].note, /The page said: Something is wrong/);
+  await fill([sure, thanks]);
+  await submit(sure);
+  assert.deepEqual([(await b.list())[sure.job].status, last(sure)!.state], ["page", "failed"], "it was answered with no, so nothing went out");
+  assert.match((await b.list())[sure.job].message, /it asks “Are you sure\?”: press Submit on the page yourself/);
+  await submit(thanks);
+  assert.deepEqual([(await b.list())[thanks.job].status, last(thanks)!.proof], ["submitted", "Thank you for applying!"]);
+  assert.ok([skills, failed, sure].every((r) => b.page(r.url).held === false), "the page has its pop-ups back afterwards");
+});
+
+test("pause, resume, skip and stop", async () => {
+  await connect();
+  autoOn();
+  const list = [role(), role(), role(), role(), role()];
+  await b.say({ type: "colddoor-batch", submit: true, jobs: list });
+  const p = await b.say({ type: "colddoor-pause" });
+  assert.equal(p.paused, true);
+  await wait(120);
+  const held = await b.list();
+  assert.ok(list.every((r) => !b.page(r.url).presses), "nothing is sent while it's paused");
+  assert.ok(list.some((r) => held[r.job].status === "queued"), "and nothing more is opened");
+  const waiting = list.find((r) => held[r.job].status === "queued")!;
+  assert.equal((await b.say({ type: "colddoor-skip", job: waiting.job })).items.find((i: Item) => i.job === waiting.job).status, "skipped");
+  assert.equal((await b.say({ type: "colddoor-resume" })).paused, false);
+  await b.until(async () => list.filter((r) => b.page(r.url).presses === 1).length === 4, "the other four");
+  assert.equal(b.page(waiting.url).presses, undefined, "the skipped one never");
+  const done = await b.settled();
+  assert.deepEqual(list.map((r) => done[r.job].status).sort(), ["skipped", "submitted", "submitted", "submitted", "submitted"]);
+  assert.ok(done[list[0].job].log.map((l: Item) => l.say).join(" > ").includes("Opening the page > Filling the form"), "each step is written down");
+
+  const more = [role(), role(), role()];
+  await b.say({ type: "colddoor-batch", submit: true, jobs: more });
+  await b.say({ type: "colddoor-stop" });
+  await wait(120);
+  assert.ok(more.every((r) => !b.page(r.url).presses), "stopped: none is sent, not even the one being filled");
+});
+
+test("a page that won't answer is tried once more, then left, and the rest goes on; forty go in, not twenty-five", async () => {
+  await connect();
+  const [bad, good] = [role(), role()];
+  b.page(bad.url).onFill = () => {
+    throw new Error("The page stopped answering.");
+  };
+  const tries = async () => (await b.list())[bad.job].log.filter((l: Item) => l.say.startsWith("Filling")).length;
+  let list = await fill([bad, good]);
+  assert.deepEqual([list[bad.job].status, list[good.job].status, await tries()], ["retry", "ready", 1]);
+  for (let i = 0; i < 2; i++) {
+    b.store.session.batch.items[bad.job].at -= 3 * 60_000;
+    b.alarm("batch");
+    list = await b.settled();
+  }
+  assert.deepEqual([list[bad.job].status, await tries()], ["failed", 2], "never for ever");
+  const many = Array.from({ length: 40 }, () => role());
+  assert.equal((await b.say({ type: "colddoor-batch", jobs: many })).items.filter((i: Item) => many.some((r) => r.job === i.job)).length, 40);
+  await b.say({ type: "colddoor-stop" });
 });

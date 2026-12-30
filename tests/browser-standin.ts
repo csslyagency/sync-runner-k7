@@ -52,6 +52,10 @@ export interface Page {
   loops?: boolean;
   /** Runs right when Submit is pressed. */
   onPress?: () => void;
+  /** What its own pop-ups say while it's worked on; without ColdDoor holding them back the page would stand still. */
+  popups?: { kind: "alert" | "confirm"; text: string; on: "fill" | "submit" }[];
+  held?: boolean;
+  heard?: Any[];
   /** Runs right when it's being filled. */
   onFill?: () => void;
 
@@ -354,6 +358,11 @@ export class Browser {
     const p = this.page(t.url);
     if (what === "colddoorPanel") return (((p.box = args[0]), (p.note = args[0]?.busy ?? args[0]?.error)), true);
     if (what === "colddoorWatch") return void (p.watching = true);
+    if (what === "colddoorDialogs") {
+      if (args[0] === "hold") return void (p.held = true);
+      if (args[0] === "release") p.held = false;
+      return (p.heard ?? []).splice(0);
+    }
     if (what === "pressApply") {
       if (!p.applyButton || p.opened) return false;
       p.opened = true;
@@ -362,6 +371,10 @@ export class Browser {
     }
     if (what !== "colddoorPage") throw new Error(`unexpected function ${what}`);
     const [mode, o = {}] = args as [string, Any];
+    for (const x of (p.popups ?? []).filter((x) => x.on === mode)) {
+      if (!p.held) throw new Error("the page stands still behind a pop-up");
+      (p.heard ??= []).push({ kind: x.kind, text: x.text, times: 1 });
+    }
     const steps = p.steps ?? [{}];
     const n = p.step ?? 0;
     const s = steps[n];

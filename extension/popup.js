@@ -341,7 +341,7 @@ function render() {
             : `${look.askable} of the form's own question${look.askable === 1 ? "" : "s"}. What your dates and earlier answers settle is filled; for the rest, switch on AI answers in ColdDoor → Settings → Browser extension.`,
         ),
       );
-    if (ctx.resume && look.resumeInputs) bits.push(h("p", { class: "muted small" }, `${work ? "File" : "Résumé"}: ${ctx.resume.label} (${ctx.resume.filename})`));
+    if (ctx.resume && look.resumeInputs) bits.push(h("p", { class: "muted small" }, `${work ? "File" : "Résumé"} for this job: ${ctx.resume.label} (${ctx.resume.filename}).${ctx.resumes ? ` You have ${ctx.resumes}` : ""}`));
     if (!ctx.resume && look.resumeInputs) {
       const allowed = !ctx.permissions || ctx.permissions.includes("files");
       bits.push(h("p", { class: "warn-text small" }, !allowed ? "This browser may not attach files (ColdDoor → Settings → Browser extension)." : work ? "This workspace has no PDF yet: add one in its Settings, under Sending email." : "No résumé in ColdDoor yet: upload one on the Best fit page."));

@@ -1,3 +1,4 @@
+import { heldResumes, sayResumes } from "@/lib/resumes-here";
 import Link from "@/components/Link";
 import {
   checkRepliesAction,
@@ -78,7 +79,8 @@ export default async function SettingsPage() {
   const sched = hosted ? { on: false, time: null } : await scheduleStatus();
   const hourly = hosted ? false : await hourlyStatus();
   const lastRefresh = runs.find((r) => r.kind === "ingest");
-  const resumeOk = fileExists(s.resume_path);
+  const resumes = heldResumes();
+  const resumeOk = resumes.some((r) => r.ok);
 
   const brevo = { source: secretSource("brevo_api_key"), hint: secretHint("brevo_api_key") };
   const gmail = { ...replyStatus(), source: secretSource("gmail_app_password") };
@@ -623,7 +625,7 @@ export default async function SettingsPage() {
             name="attach_resume"
             checked={s.attach_resume}
             label="Attach my resume to first emails"
-            hint={resumeOk ? "Only on first emails; follow-ups go without it." : "Upload a resume PDF on Best fit first."}
+            hint={resumeOk ? `Only on first emails; follow-ups go without it. You have ${sayResumes(resumes)}` : "Upload a resume PDF on Best fit first."}
           />
           <Toggle
             name="bcc_me"

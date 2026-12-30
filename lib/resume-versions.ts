@@ -2,6 +2,7 @@ import { db, now, parseJson } from "./db";
 import { getFile, putFile } from "./files";
 import { pickVariant, type Variant } from "./resume";
 import { getSettings, putSetting, setting } from "./settings";
+import { mainResume } from "./resumes-here";
 import { pickFor, wantsNoFiles } from "./tailored";
 import type { DraftRow } from "./types";
 
@@ -76,7 +77,8 @@ export function attachmentPlan(
   if (!s.attach_resume || choice === "none") return { label: "No resume attached", ref: null, href: null };
   if (choice === "auto" && d.job_id && wantsNoFiles(d.job_text ?? postOf(d.job_id))) return { label: "No resume attached: the post asks for no attachments", ref: null, href: null };
   const all = resumeVersions();
-  const main: AttachmentPlan = { label: "Main resume", ref: s.resume_path || null, href: "/api/resume-file?name=default" };
+  const own1 = mainResume();
+  const main: AttachmentPlan = own1 && own1.id !== "main" ? { label: `${own1.label} version (there's no main resume)`, ref: own1.ref, href: `/api/resume-file?version=${own1.id}` } : { label: "Main resume", ref: own1?.ref ?? (s.resume_path || null), href: "/api/resume-file?name=default" };
   const tailored: AttachmentPlan | null = d.resume_path ? { label: "Tailored one-page resume", ref: d.resume_path, href: `/api/resume/${d.id}` } : null;
   const asVersion = (v: Variant, why: string): AttachmentPlan => ({ label: `${VERSION_LABELS[v]} version${why}`, ref: all[v]!.ref, href: `/api/resume-file?version=${v}` });
 

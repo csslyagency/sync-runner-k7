@@ -56,6 +56,25 @@ export function spanOf(text: string, now = new Date()): Span | null {
   return { from, to: Math.min(to, today), exact: a.month !== null && (open || b!.month !== null) };
 }
 
+/** One end of a span as a form asks for it; the month is null when only the year is written. */
+export interface End {
+  year: number;
+  /** 1 to 12 */
+  month: number | null;
+}
+const end = (p: ReturnType<typeof point>): End | null => (p ? { year: p.year, month: p.month === null ? null : p.month + 1 } : null);
+
+/** "Aug 2018 – Jun 2022" → both ends, as written: nothing is made up for a month that isn't there. One year alone is the last one. */
+export function endsOf(text: string): { from: End | null; to: End | null; current: boolean } {
+  const m = RANGE.exec(text) ?? SINCE.exec(text);
+  if (m) {
+    const open = !m[2] || new RegExp(`^${TODAY}$`, "i").test(m[2]);
+    return { from: end(point(m[1])), to: open ? null : end(point(m[2])), current: open };
+  }
+  const one = new RegExp(`(?<![\\p{L}\\d/])${POINT}(?![\\p{L}\\d])`, "iu").exec(text);
+  return { from: null, to: one ? end(point(one[0])) : null, current: false };
+}
+
 /** Months in all, a month in two spans counted once. */
 export function monthsIn(spans: Pick<Span, "from" | "to">[]): number {
   let n = 0;
