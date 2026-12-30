@@ -493,7 +493,36 @@ function getApart(conn: Conn): Conn {
 /** Every database the app opens is opened here: a file on this computer, or one far away (libsql://…). */
 export function openDatabase(where: string, options?: object): Conn {
   const conn = new Database(where, options as never);
-  return /^(libsql|https?|wss?):/i.test(where) ? conn : getApart(conn);
+  return /^(libsql|https?|wss?):/i.test(where) ? sayLimit(conn) : getApart(conn);
+}
+
+/** The code a page's error carries when the database plan's monthly limit is used up (components/PageError.tsx). */
+export const LIMIT_CODE = "database-limit";
+/** The provider refuses everything until the month is over: not a slow database, and trying again is no use. */
+export const overLimit = (err: unknown): boolean => /\bBLOCKED\b|(?:reads|writes) are blocked/.test(String(err instanceof Error ? `${(err as { code?: string }).code ?? ""} ${err.message}` : err));
+function sayLimit(conn: Conn): Conn {
+  const told = <T>(work: () => T): T => {
+    try {
+      return work();
+    } catch (err) {
+      if (err instanceof Error && overLimit(err)) (err as { digest?: string }).digest = LIMIT_CODE; // Next keeps a code an error already has
+      throw err;
+    }
+  };
+  const prepare = conn.prepare.bind(conn) as unknown as (sql: string) => Record<string, unknown>;
+  const exec = conn.exec.bind(conn);
+  Object.assign(conn, {
+    exec: (sql: string) => told(() => exec(sql)),
+    prepare: (sql: string) => {
+      const st = told(() => prepare(sql));
+      for (const m of ["run", "get", "all"]) {
+        const f = (st[m] as ((...a: unknown[]) => unknown) | undefined)?.bind(st);
+        if (f) st[m] = (...a: unknown[]) => told(() => f(...a));
+      }
+      return st;
+    },
+  });
+  return conn;
 }
 
 const columnsOf = (conn: Pick<Conn, "prepare">, table: string) => new Set((conn.prepare(`PRAGMA table_info(${table})`).all() as { name: string }[]).map((c) => c.name));

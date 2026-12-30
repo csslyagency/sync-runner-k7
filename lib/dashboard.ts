@@ -1,12 +1,26 @@
 import { wantedSql } from "./freshness";
 import { db } from "./db";
 import { draftSql, INTERVIEWS } from "./draft-sql";
-import { getSettings } from "./settings";
+import { COMPARED_AT } from "./score";
+import { getSettings, setting } from "./settings";
+import { tenantBag } from "./tenant";
 
 /**
  * Everything the Dashboard shows, from the signed-in person's own database: what was sent,
  * what came back, what's planned, and how the automation is doing. A handful of small queries.
  */
+
+type Matches = { matches: number; reachable: number };
+const MATCHES_MS = 10 * 60_000;
+/** These two go through every company with a good score: kept for ten minutes, or until the jobs are compared again. */
+function keptMatches(min: number, count: () => Matches): Matches {
+  const bag = tenantBag<{ __flMatches?: { at: number; by: string; value: Matches } }>();
+  const by = `${min}|${setting(COMPARED_AT) ?? ""}`;
+  if (bag.__flMatches && bag.__flMatches.by === by && Date.now() - bag.__flMatches.at < MATCHES_MS) return bag.__flMatches.value;
+  const value = count();
+  bag.__flMatches = { at: Date.now(), by, value };
+  return value;
+}
 
 const { went: SENT, answered: REAL_REPLY } = draftSql();
 
@@ -112,7 +126,7 @@ export function dashboardData(): DashboardData {
     .filter((w): w is { company: string; sent_at: string; overdue: number } => w.company !== null && w.sent_at !== null)
     .map((w) => ({ company: w.company, due: new Date(Date.parse(w.sent_at) + s.followup_days * 86_400_000).toISOString() }));
 
-  const matchCounts = conn
+  const matchCounts = keptMatches(s.min_score, () => conn
     .prepare(
       `SELECT
          (SELECT COUNT(*) FROM companies c WHERE COALESCE(c.ai_score, c.best_score, 0) >= @min AND c.status != 'skipped'
@@ -121,7 +135,7 @@ export function dashboardData(): DashboardData {
             AND EXISTS (SELECT 1 FROM jobs j WHERE j.company_id = c.id AND j.closed_at IS NULL AND ${wantedSql("j")})
             AND EXISTS (SELECT 1 FROM people p WHERE p.company_id = c.id AND p.email_status IN ('public','site','verified'))) AS reachable`,
     )
-    .get({ min: s.min_score }) as { matches: number; reachable: number };
+    .get({ min: s.min_score }) as { matches: number; reachable: number });
   const funnel = [
     { label: "Good matches hiring now", value: matchCounts.matches, hint: `score ${s.min_score}+ with open roles` },
     { label: "With a founder's email", value: matchCounts.reachable },

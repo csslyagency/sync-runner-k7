@@ -15,6 +15,7 @@ import { pipelineStats } from "@/lib/pipeline-stats";
 import { openJobPresses } from "@/lib/extension";
 import { extensionKeyInfo } from "@/lib/extension-keys";
 import { gasStatus } from "@/lib/gas";
+import { planNow, READ_LIMIT } from "@/lib/db-usage";
 import { dailyAllowance } from "@/lib/mailer";
 import { setupSteps } from "@/lib/onboarding";
 import { chromeStatus } from "@/lib/secrets";
@@ -73,8 +74,19 @@ export default async function DashboardPage() {
   const apply = applyToday();
   const extensionOn = Boolean(extensionKeyInfo());
 
+  const reads = me?.role === "admin" ? planNow() : null;
+
   return (
     <div className="space-y-6">
+      {reads && reads.read !== null && reads.level !== "fine" && (
+        <p role="status" className="rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-900">
+          <strong className="font-medium">The free database plan is {reads.level === "last" ? "nearly used up" : "going faster than the month"}:</strong> {Math.round((reads.read / READ_LIMIT) * 100)}% of this month&apos;s reading is gone.
+          ColdDoor now looks for new jobs every {reads.every} hours instead of every hour, so it lasts until <LocalTime iso={reads.resets} />.{" "}
+          <Link href="/admin" className="font-medium underline">
+            Details
+          </Link>
+        </p>
+      )}
       <section className="hero rise p-5 sm:p-8">
         <div className="relative z-10">
           <div className="flex flex-wrap items-center gap-2 text-xs font-medium text-white/60">

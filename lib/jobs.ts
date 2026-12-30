@@ -233,9 +233,14 @@ export function sortedJobs(): Sorted {
 export const leftOutCount = (): number =>
   cachedCount("out", () => (db().prepare(`SELECT COUNT(*) AS n FROM jobs j JOIN companies c ON c.id = j.company_id WHERE j.closed_at IS NULL AND c.status != 'skipped' AND ${recentJobSql("j")} AND ${outSql("j")}`).get() as { n: number }).n);
 
+/** The list as it opens: no search, no filter. */
+const UNFILTERED: JobFilters = { tab: "all", q: "", where: "", mode: "", exp: null, days: null, added: null, min: 0, source: "", sort: "new", page: 1 };
+
 export function jobTabCounts(): Record<JobTab, number> {
   const conn = db();
-  const all = cachedCount("tab:all", () =>
+  // the same question as the unfiltered list's own total: asked once for both
+  const w = where(UNFILTERED);
+  const all = cachedCount(`list:${w.sql}:${JSON.stringify(w.args)}`, () =>
     (
       conn
         .prepare(

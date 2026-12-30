@@ -119,6 +119,13 @@ export async function pullToWorkCopy(client: Client, work: Conn, log: (s: string
     work.transaction(() => {
       work.prepare(`DELETE FROM ${table}`).run();
       work.prepare("DELETE FROM _pulled2 WHERE tbl = ?").run(table);
+      if (table === "companies") {
+        // the ones with a score, to know after the refresh which were merged away (pushFromWorkCopy)
+        work.exec("CREATE TABLE IF NOT EXISTS _scored (id INTEGER PRIMARY KEY)");
+        work.prepare("DELETE FROM _scored").run();
+        const scored = work.prepare("INSERT OR IGNORE INTO _scored (id) VALUES (?)");
+        for (const r of rows) if (r.best_score !== null && r.id !== null) scored.run(Number(r.id));
+      }
       for (const r of rows) {
         insert.run(...cols.map((c) => r[c] as never));
         if (FINGERPRINTED.includes(table) && r.id !== null && r.id !== undefined) remember.run(table, Number(r.id), fingerprint(table, cols, r), fingerprint(table, cols, r, WORKED_OUT[table]));
@@ -179,8 +186,10 @@ export async function pushFromWorkCopy(client: Client, work: Conn, since: string
   for (const r of companies) if (changed("companies", cCols, r)) stmts.push(upsert("companies", cCols, cUpdate, r));
   // companies the refresh merged away locally: hide them in the shared copy instead of deleting (drafts may point at them)
   const localIds = new Set(companies.map((r) => Number(r.id)));
-  const remoteIds = (await client.execute("SELECT id FROM companies WHERE best_score IS NOT NULL")).rows.map((r) => Number(r[0]));
-  for (const id of remoteIds) if (!localIds.has(id)) stmts.push({ sql: "UPDATE companies SET best_score = NULL WHERE id = ?", args: [id] });
+  // …known from the pull. Asking the shared copy for all its companies again read every one of them, each run
+  const known = work.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = '_scored'").get() !== undefined;
+  const before = known ? (work.prepare("SELECT id FROM _scored").all() as { id: number }[]).map((r) => Number(r.id)) : (await client.execute("SELECT id FROM companies WHERE best_score IS NOT NULL")).rows.map((r) => Number(r[0]));
+  for (const id of before) if (!localIds.has(id)) stmts.push({ sql: "UPDATE companies SET best_score = NULL WHERE id = ?", args: [id] });
 
   // people: public details always; emails only where you didn't enter one yourself
   const pCols = columns(work, "people", there);

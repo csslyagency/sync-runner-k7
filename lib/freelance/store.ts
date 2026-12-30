@@ -250,10 +250,10 @@ FROM (SELECT value AS v FROM json_each(?)) AS j WHERE opportunities.id = j.v->>'
 const ALSO = `UPDATE opportunities SET also_on = j.v->>'also_on', updated_at = ? FROM (SELECT value AS v FROM json_each(?)) AS j WHERE opportunities.id = j.v->>'id'`;
 const CLOSE = `UPDATE opportunities SET closed_at = ?, expires_at = ? FROM (SELECT value AS v FROM json_each(?)) AS j
 WHERE opportunities.source = j.v->>0 AND opportunities.external_id = j.v->>1 AND opportunities.closed_at IS NULL`;
-// each branch has its index: only the rows that go are read. A dismissed one stays (hidden) until it's
+// each branch has its index: only the rows that go are read (the + keeps the first from going through every new one by its status). A dismissed one stays (hidden) until it's
 // old, so a source that still lists it can't bring it back.
 const TIDY = `DELETE FROM opportunities WHERE id IN (
-  SELECT id FROM opportunities WHERE status = 'new' AND expires_at IS NOT NULL AND expires_at < ?
+  SELECT id FROM opportunities WHERE +status = 'new' AND expires_at IS NOT NULL AND expires_at < ?
   UNION SELECT id FROM opportunities WHERE status IN ('new', 'dismissed') AND posted_at < ?
   UNION SELECT id FROM opportunities WHERE status IN ('new', 'dismissed') AND posted_at IS NULL AND first_seen_at < ?)`;
 
@@ -348,8 +348,17 @@ export const comparedByPresentRules = (): boolean => {
 /** Which rules this version compares by: planned proposals from before them are looked at again (lib/freelance/outbox.ts). */
 export const RULES_NOW = RULES;
 
-/** A listing gets older whether or not it changes: its fit follows, for the ones that may be for you. */
+const FOLLOWED = "fit_followed_at";
+const FOLLOW_EVERY = 6 * 3_600_000;
+/**
+ * A listing gets older whether or not it changes: its fit follows, for the ones that may be for you. That reads
+ * all of them, so it's done every six hours and not with every look (every 20 minutes): its age moves a fit by a
+ * point or two a day, and what's new or changed has its fit worked out as it comes in anyway.
+ */
 function followTime(c: ReturnType<typeof conn>, at: number): void {
+  const last = Date.parse(setting(FOLLOWED) ?? "");
+  if (last <= at && at - last < FOLLOW_EVERY) return;
+  putWorkSetting(FOLLOWED, new Date(at).toISOString());
   const rows = c.prepare("SELECT id, posted_at, score, fit_parts FROM opportunities WHERE status IN ('new', 'saved') AND can <> 'no' AND score IS NOT NULL AND fit_parts IS NOT NULL").all() as { id: number; posted_at: string | null; score: number; fit_parts: string }[];
   const moved = rows.flatMap((r) => {
     const was = unpackParts(r.fit_parts);
