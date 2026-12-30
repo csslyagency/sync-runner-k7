@@ -1,6 +1,7 @@
 import crypto from "node:crypto";
 import { getUser, homeDb, tenantOf } from "./accounts";
 import { now, parseJson } from "./db";
+import { noteSeen } from "./db-usage";
 import { EXTENSION_ID } from "./extension-id";
 import { PERMISSIONS, type Permission } from "./extension-permissions";
 import { putSetting, setting } from "./settings";
@@ -340,5 +341,6 @@ export async function withExtensionKey(req: Request, need: Permission | null, fn
     leave: () => dropKey(row),
   };
   if (!multiUser()) return fn(caller);
+  noteSeen(row.user_id);
   return runAs(w!.kind === "jobs" ? tenantOf(user!) : tenantIn(user!, w!), () => fn(caller));
 }

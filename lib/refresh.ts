@@ -25,6 +25,7 @@ import { changedRows, fingerprints, pullToWorkCopy, pushFromWorkCopy } from "./s
 import { runAs, type Tenant } from "./tenant";
 import { noteCompanies } from "./companies/build";
 import { gatherNews } from "./companies/watch";
+import { awayFor, planNow, sayPlan } from "./db-usage";
 
 /**
  * The scheduled refresh of the job search (scripts/refresh-all.ts, on GitHub's servers):
@@ -81,6 +82,7 @@ const DAY = 86_400_000;
 const HOUR = 3_600_000;
 const LEASE = "jobs-refresh";
 const CHANGES_KEPT = 8 * DAY;
+const QUIET_EVERY = 6 * HOUR - 10 * 60_000;
 
 const CHANGES = `CREATE TABLE IF NOT EXISTS catalog_changes (
   seq INTEGER PRIMARY KEY,
@@ -194,8 +196,6 @@ export async function refreshAll({ fast = false, sources: picked = [], emails: p
   const month = new Date().toISOString().slice(0, 7);
   const readKey = `rows_read:${month}`;
   let readSoFar = 0;
-  let projected = 0;
-  const readBudget = Number(process.env.FOUNDERLINE_READ_BUDGET || 300_000_000);
   const millions = (n: number) => `${(n / 1e6).toFixed(1)}M`;
   let runId = 0;
   const outcomes: SourceOutcome[] = [];
@@ -209,14 +209,13 @@ export async function refreshAll({ fast = false, sources: picked = [], emails: p
     await ask(CHANGES);
     // the hourly pass: every account updated, the board directory and funding news read
     const lastAccounts = await ask("SELECT finished_at FROM runs WHERE kind = 'accounts' AND status = 'done' ORDER BY id DESC LIMIT 1");
-    const accountsDue = !fast || !lastAccounts.rows.length || Date.now() - Date.parse(String(lastAccounts.rows[0][0])) > 55 * 60_000;
-    // rows read this month (this script's pulls), against a budget under Turso's free-plan limit
+    // rows read this month: by Turso's own count when the website has asked it, else from this script's copies
     readSoFar = Number((await ask(`SELECT value FROM settings WHERE "key" = ?`, [readKey])).rows[0]?.[0] ?? 0);
-    const nowUtc = new Date();
-    const daysInMonth = new Date(Date.UTC(nowUtc.getUTCFullYear(), nowUtc.getUTCMonth() + 1, 0)).getUTCDate();
-    const elapsedDays = Math.max(1, nowUtc.getUTCDate() - 1 + nowUtc.getUTCHours() / 24);
-    projected = (readSoFar / elapsedDays) * daysInMonth;
-    const readsOk = projected < readBudget;
+    const plan = planNow(readSoFar);
+    const readsOk = plan.level === "fine";
+    const wait = plan.every ? plan.every * HOUR - 5 * 60_000 : 55 * 60_000;
+    // the daily full run keeps its turn unless the month is nearly used up
+    const accountsDue = (!fast && plan.level !== "last") || !lastAccounts.rows.length || Date.now() - Date.parse(String(lastAccounts.rows[0][0])) > wait;
     runId = Number((await catalog.execute({ sql: "INSERT INTO runs (kind, status, message, started_at) VALUES ('ingest', 'running', 'Refreshing every account', ?) RETURNING id", args: [new Date().toISOString()] })).rows[0][0]);
 
     // a source that keeps failing rests between tries; the daily full refresh tries every one
@@ -263,9 +262,12 @@ export async function refreshAll({ fast = false, sources: picked = [], emails: p
         boards: await ask("SELECT * FROM watched_boards"),
         // the companies they picked in the directory (lib/companies/watch.ts), read as often
         picked: await ask("SELECT board, name FROM watched_companies WHERE board IS NOT NULL"),
+        // nobody has opened it for days, and nothing in it writes, sends or alerts by itself: it can wait some hours
+        idle: awayFor(u.id) ? (await ask(`SELECT (SELECT value FROM settings WHERE "key" = 'telegram_chat_id') AS tg, (SELECT message FROM runs WHERE kind = 'autopilot' AND status = 'done' ORDER BY id DESC LIMIT 1) AS said`))[0] : undefined,
         profile: (await ask({ sql: `SELECT headline, location, analysis_json, preferences_json, (SELECT value FROM settings WHERE "key" = ?) AS prefs FROM profile WHERE id = 1`, args: [PREFS_KEY] }))[0],
       };
     });
+    const atRest = new Set(users.filter((_u, i) => { const r = answers[i].idle; return r && !r[0] && /isn't connected|^Paused/.test(String(r[1] ?? "isn't connected")); }).map((u) => u.id));
     const homes: [number, string[]][] = [];
     for (const [i, t] of answers.entries()) {
       for (const r of t.boards) watchedBoards.set(boardKey(r as unknown as WatchedBoard), r as unknown as WatchedBoard);
@@ -332,10 +334,10 @@ export async function refreshAll({ fast = false, sources: picked = [], emails: p
       }
     };
 
-    const doAccounts = !fast || accountsDue || (found1.jobs.length > 0 && readsOk);
+    const doAccounts = accountsDue || (found1.jobs.length > 0 && readsOk);
     if (!doAccounts) {
       await publish(null);
-      message = `fast · ${summary.split(" · ").slice(0, 2).join(" · ")} · accounts at the next hourly pass${readsOk ? "" : " (reads budget)"}`;
+      message = `fast · ${summary.split(" · ").slice(0, 2).join(" · ")} · accounts at the next ${plan.every ? `${plan.every}-hourly` : "hourly"} pass${readsOk ? "" : " (to save database reads)"}`;
       if (counts.failedSources) status = "partial";
       return { status, message, accounts: { total: users.length, updated: 0, failed: 0 }, jobs: counts.jobs };
     }
@@ -346,15 +348,18 @@ export async function refreshAll({ fast = false, sources: picked = [], emails: p
     let masterCompanies = companiesOf();
     const checkpoints = feeds();
     const from = (u: UserRow) => checkpoints.get(u.id)?.cursor ?? 0;
+    // an account nobody uses just now is brought up to date every six hours, not every hour: what it missed waits for it
+    const here = users.filter((u) => !(atRest.has(u.id) && Date.now() - Date.parse(checkpoints.get(u.id)?.checked_at ?? "") < QUIET_EVERY));
+    if (here.length < users.length) log(`Accounts: ${users.length - here.length} not opened for days wait${users.length - here.length === 1 ? "s" : ""} for ${users.length - here.length === 1 ? "its" : "their"} next turn (every 6 hours)`);
     // what earlier runs changed and somebody hasn't been given yet
-    const earlier = (await ask("SELECT seq, companies, jobs, people FROM catalog_changes WHERE seq > ? ORDER BY seq", [Math.min(...users.map(from), seq)])).rows.map((r) => ({
+    const earlier = (await ask("SELECT seq, companies, jobs, people FROM catalog_changes WHERE seq > ? ORDER BY seq", [Math.min(...here.map(from), seq)])).rows.map((r) => ({
       seq: Number(r[0]),
       companies: JSON.parse(String(r[1])) as number[],
       jobs: JSON.parse(String(r[2])) as number[],
       people: JSON.parse(String(r[3])) as number[],
     }));
     // whoever has waited longest goes first
-    const inTurn = [...users].sort((a, b) => (checkpoints.get(a.id)?.checked_at ?? "").localeCompare(checkpoints.get(b.id)?.checked_at ?? ""));
+    const inTurn = [...here].sort((a, b) => (checkpoints.get(a.id)?.checked_at ?? "").localeCompare(checkpoints.get(b.id)?.checked_at ?? ""));
     const away: UserRow[] = [];
     const bring = async (u: UserRow, second: boolean): Promise<void> => {
       const label = `Account #${u.id}`;
@@ -498,13 +503,13 @@ export async function refreshAll({ fast = false, sources: picked = [], emails: p
     await pool(works, 3, (w) => handOver(w, false));
     if (lost.length) await sleep(patienceMs);
     for (const w of lost) await handOver(w, true);
-    message = `${full ? "full" : fast ? "fast" : "quick"} · ${summary.split(" · ").slice(0, 3).join(" · ")} · ${counts.emails} emails · ${ok} of ${users.length} accounts updated`;
+    message = `${full ? "full" : fast ? "fast" : "quick"} · ${summary.split(" · ").slice(0, 3).join(" · ")} · ${counts.emails} emails · ${ok} of ${here.length} accounts updated`;
     status = failed.size && !ok ? "failed" : failed.size || counts.failedSources ? "partial" : "done";
     if (ok) {
-      await ask("INSERT INTO runs (kind, status, message, started_at, finished_at) VALUES ('accounts', 'done', ?, ?, ?)", [`${ok} of ${users.length} accounts updated`, since, new Date().toISOString()]);
+      await ask("INSERT INTO runs (kind, status, message, started_at, finished_at) VALUES ('accounts', 'done', ?, ?, ?)", [`${ok} of ${here.length} accounts updated`, since, new Date().toISOString()]);
       await ask("DELETE FROM runs WHERE kind = 'accounts' AND id NOT IN (SELECT id FROM runs WHERE kind = 'accounts' ORDER BY id DESC LIMIT 50)");
     }
-    return { status, message, accounts: { total: users.length, updated: ok, failed: failed.size }, jobs: counts.jobs };
+    return { status, message, accounts: { total: here.length, updated: ok, failed: failed.size }, jobs: counts.jobs };
   } catch (err) {
     status = "failed";
     code = err instanceof LeaseLost ? "lease_lost" : faultCode(err);
@@ -529,7 +534,8 @@ export async function refreshAll({ fast = false, sources: picked = [], emails: p
     await quietly(() => ask(`INSERT INTO settings ("key", value) VALUES (?, ?) ON CONFLICT("key") DO UPDATE SET value = CAST(CAST(value AS INTEGER) + CAST(excluded.value AS INTEGER) AS TEXT)`, [readKey, String(pulled)]));
     await quietly(() => endRun(health, status === "skipped" ? "skipped" : status, counts, code));
     await quietly(() => lease.release());
-    log(`Database reads: ${millions(pulled)} rows this run, ${millions(readSoFar + pulled)} this month (projected ${millions(projected)}, budget ${millions(readBudget)})`);
+    log(`Copied ${millions(pulled)} rows this run, ${millions(readSoFar + pulled)} this month`);
+    await quietly(() => log(sayPlan(planNow(readSoFar + pulled))));
   }
 }
 

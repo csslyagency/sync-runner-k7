@@ -1,5 +1,6 @@
 import { after, NextResponse } from "next/server";
 import { cronAllowed } from "@/lib/cron-key";
+import { noteUsage } from "@/lib/db-usage";
 
 export const dynamic = "force-dynamic";
 export const maxDuration = 300;
@@ -38,6 +39,7 @@ export async function GET(req: Request) {
   const { tellIfStale } = await import("@/lib/alerts");
   const { keepBlockedDomains } = await import("@/lib/settings");
   keepBlockedDomains(); // the scheduled runs elsewhere follow the same rule
+  after(() => noteUsage().then(() => undefined, () => undefined));
   const results: Record<string, unknown> = {};
   for (const u of listUsers().filter((x) => x.status === "active")) {
     try {

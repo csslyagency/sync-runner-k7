@@ -1,0 +1,103 @@
+import assert from "node:assert/strict";
+import { before, test } from "node:test";
+import { DAY, HOUR, iso, listing, madeUpPerson, standInForNext, throwawayAccounts } from "./helpers";
+
+/**
+ * The database plan's monthly limit (30 Dec 2026): ColdDoor thought it had read 22 million rows when Turso had
+ * counted 500 million and shut every database. Runs go by Turso's own count now and slow down in time, the big
+ * rounds that changed nothing are gone, and a page says what's the matter.
+ */
+
+throwawayAccounts();
+standInForNext();
+let u: typeof import("../lib/db-usage");
+let accounts: typeof import("../lib/accounts");
+before(async () => {
+  accounts = await import("../lib/accounts");
+  u = await import("../lib/db-usage");
+  accounts.homeDb();
+});
+const M = 1_000_000;
+const at = (day: number, hour = 0) => Date.UTC(2027, 0, day, hour);
+const used = (read: number, t: number) => ({ at: iso(t), month: "2027-01", read: read * M, written: 0 });
+
+test("how fast to go: by Turso's count and the days that are left", () => {
+  const plan = (read: number, day: number) => u.readPlan(used(read, at(day)), 0, at(day));
+  assert.deepEqual([plan(100, 11).level, plan(100, 11).every], ["fine", 0], "310 million at this pace");
+  assert.deepEqual([plan(200, 11).level, plan(200, 11).every], ["careful", 3], "620 million at this pace");
+  assert.deepEqual([plan(455, 28).level, plan(455, 28).every], ["last", 12]);
+  assert.equal(plan(30, 1).level, "fine", "the first day alone says little");
+  // the count isn't known (the website was away): its own copies, which are only part of it, counted threefold
+  assert.equal(u.readPlan(null, 22 * M, at(30)).level, "fine");
+  assert.equal(u.readPlan(null, 155 * M, at(30)).level, "last");
+  assert.match(u.sayPlan(plan(200, 11)), /200M of 500M this month by Turso's count, 620M at this pace; accounts and client work every 3 hours/);
+  assert.match(u.sayPlan(u.readPlan(null, 0, at(5))), /not known from Turso/);
+  assert.deepEqual([u.resetsAt(Date.UTC(2026, 11, 30, 12)), u.resetsAt(at(31, 23))], ["2027-01-01T00:00:00.000Z", "2027-02-01T00:00:00.000Z"]);
+});
+
+test("Turso is asked every half hour at most, last month's count says nothing about this one, and no answer harms nobody", async () => {
+  let asked = 0;
+  const say = (n: number | null) => async () => (asked++, n === null ? null : { rowsRead: n, rowsWritten: 5, storageBytes: 1, databases: 9 });
+  const t = Date.now() + 40 * DAY;
+  assert.equal((await u.noteUsage(t, say(7 * M)))?.read, 7 * M);
+  assert.equal((await u.noteUsage(t + 5 * 60_000, say(8 * M)))?.read, 7 * M);
+  assert.equal(asked, 1);
+  assert.equal((await u.noteUsage(t + 31 * 60_000, say(null)))?.read ?? 7 * M, 7 * M);
+  assert.equal(u.knownUsage(t + 40 * DAY), null);
+});
+
+test("who is away: not opened for three days, and never one nobody knows about yet", () => {
+  const t = Date.now();
+  assert.equal(u.awayFor(71, t), false, "starts as here");
+  assert.equal(u.awayFor(71, t + 2 * DAY), false);
+  assert.equal(u.awayFor(71, t + 4 * DAY), true);
+  u.noteSeen(71, t + 4 * DAY);
+  assert.equal(u.awayFor(71, t + 4 * DAY + HOUR), false);
+});
+
+test("a look for client work with nothing new reads next to nothing; fits still follow a listing's age", async () => {
+  const ws = await import("../lib/workspaces");
+  const { runAs } = await import("../lib/tenant");
+  const store = await import("../lib/freelance/store");
+  const { freelanceDb } = await import("../lib/freelance/schema");
+  const { prepareFound } = await import("../lib/freelance/prepare");
+  const { saveWorkSearch, EMPTY_SEARCH } = await import("../lib/freelance/search");
+  const p = await madeUpPerson("reads@example.test");
+  const space = ws.tenantIn(p, await ws.createFreelanceWorkspace(p.id, { name: "Reads", mode: "contractor" }));
+  runAs(space, () => {
+    saveWorkSearch({ ...EMPTY_SEARCH, titles: ["React developer"], places: ["India"] });
+    const t = Date.now();
+    const one = (i: number, more = {}) => listing({ source: "remoteok", externalId: `${i}`, title: "React Developer", text: "React and Node, 2 years of experience, contract.", client: `C${i}`, employment: "Contract", location: "Worldwide", postedAt: iso(t - i * HOUR), ...more });
+    store.takePrepared(prepareFound([1, 2, 3].map((i) => one(i)).concat(one(4, { expiresAt: iso(t + 2 * HOUR) }))), { at: t });
+    const c = freelanceDb();
+    const count = () => (c.prepare("SELECT COUNT(*) AS n FROM opportunities").get() as { n: number }).n;
+    assert.equal(count(), 4);
+    const asked: string[] = [];
+    const real = c.prepare.bind(c);
+    (c as { prepare: unknown }).prepare = (sql: string) => (asked.push(sql), real(sql));
+    try {
+      store.takePrepared([], { at: t + 20 * 60_000 });
+      assert.ok(!asked.some((s) => /SELECT id, posted_at, score, fit_parts/.test(s)), "twenty minutes on, nothing is gone through");
+      store.takePrepared([], { at: t + 3 * HOUR });
+      assert.equal(count(), 3, "one that ran out still goes with the next look");
+      const fit = () => (real("SELECT score FROM opportunities WHERE external_id = '1'").get() as { score: number }).score;
+      const before = fit();
+      store.takePrepared([], { at: t + 10 * DAY });
+      assert.ok(fit() < before, "ten days on it fits less, as before");
+    } finally {
+      (c as { prepare: unknown }).prepare = real;
+    }
+    // tidying goes by the dates' own index, not through every new listing
+    const plan = (real("EXPLAIN QUERY PLAN SELECT id FROM opportunities WHERE +status = 'new' AND expires_at IS NOT NULL AND expires_at < '2027'").all() as { detail: string }[]).map((r) => r.detail).join();
+    assert.match(plan, /opportunities_expires/);
+  });
+});
+
+test("the plan's limit is told apart from a slow database", async () => {
+  const { overLimit, LIMIT_CODE } = await import("../lib/db");
+  const said = 'Hrana(StreamError(Error { message: "Operation was blocked: SQL read operations are forbidden (reads are blocked, do you need to upgrade your plan?)", code: "BLOCKED" }))';
+  assert.ok(overLimit(new Error(said)));
+  assert.ok(!overLimit(new Error("connection reset")) && !overLimit(new Error("this sender is blocked")));
+  const { readFileSync } = await import("node:fs");
+  assert.ok(readFileSync("components/PageError.tsx", "utf8").includes(`"${LIMIT_CODE}"`), "the page knows the same code");
+});

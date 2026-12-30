@@ -106,12 +106,47 @@ test("a quick run that leaves the accounts for later loses nothing either", asyn
   try {
     const quick = await run({ fast: true, sources: [], collect: finds("j4") });
     assert.equal(quick.accounts.updated, 0);
-    assert.match(quick.message, /accounts at the next hourly pass \(reads budget\)/);
+    assert.match(quick.message, /accounts at the next 3-hourly pass \(to save database reads\)/);
     assert.ok(!(await jobsOf(0)).includes("j4"));
     await run({ collect: finds() });
     for (const i of [0, 1, 2]) assert.ok((await jobsOf(i)).includes("j4"), `account ${i}`);
   } finally {
     delete process.env.FOUNDERLINE_READ_BUDGET;
+    delete process.env.FOUNDERLINE_SKIP_IF_RECENT_MIN;
+  }
+});
+
+test("an account nobody opens, that does nothing by itself, is brought up to date every six hours, and loses nothing", async () => {
+  process.env.FOUNDERLINE_SKIP_IF_RECENT_MIN = "0";
+  const { runAs } = await tenant;
+  const { db } = await dbm;
+  const { listUsers, tenantOf, setAppSetting } = await accounts;
+  const [, two, three] = listUsers();
+  const says = (u: typeof two, message: string) => runAs(tenantOf(u), () => db().prepare("INSERT INTO runs (kind, status, message, started_at) VALUES ('autopilot', 'done', ?, ?)").run(message, iso(Date.now())));
+  try {
+    await run({ collect: finds("q0") });
+    // both away for five days: one's autopilot has nothing to write with, the other's works
+    for (const u of [two, three]) setAppSetting(`seen:${u.id}`, iso(Date.now() - 5 * DAY));
+    says(two, "Gemini isn't connected, so no emails were written");
+    says(three, "3 drafts written");
+    const r = await run({ collect: finds("q1") });
+    assert.deepEqual([r.status, r.accounts], ["done", { total: 2, updated: 2, failed: 0 }], lines.join("\n"));
+    assert.deepEqual(await Promise.all([0, 1, 2].map(async (i) => (await jobsOf(i)).includes("q1"))), [true, false, true]);
+    // Telegram alerts of theirs don't wait
+    runAs(tenantOf(two), () => db().prepare("INSERT INTO settings (\"key\", value) VALUES ('telegram_chat_id', '5')").run());
+    await run({ collect: finds("q2") });
+    assert.ok((await jobsOf(1)).includes("q1") && (await jobsOf(1)).includes("q2"), "and what it missed came along");
+    runAs(tenantOf(two), () => db().exec("DELETE FROM settings WHERE \"key\" = 'telegram_chat_id'"));
+    // six hours on it has its turn; and right away once somebody opens it
+    await run({ collect: finds("q3") });
+    assert.ok(!(await jobsOf(1)).includes("q3"));
+    await home("UPDATE account_feeds SET checked_at = ? WHERE user_id = ?", iso(Date.now() - 6 * HOUR), two.id);
+    await run({ collect: finds() });
+    assert.ok((await jobsOf(1)).includes("q3"));
+    setAppSetting(`seen:${two.id}`, iso(Date.now()));
+    await run({ collect: finds("q4") });
+    assert.ok((await jobsOf(1)).includes("q4"));
+  } finally {
     delete process.env.FOUNDERLINE_SKIP_IF_RECENT_MIN;
   }
 });

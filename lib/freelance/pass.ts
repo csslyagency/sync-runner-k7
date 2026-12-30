@@ -1,7 +1,8 @@
 import { homeDb, setAppSettings, type UserRow } from "../accounts";
 import { forgetConnection, keepStatements, openDatabase } from "../db";
 import { pool, sleep } from "../runner";
-import { beginRun, endRun, faultCode, isDue, LeaseLost, recordReads, sourceHealth, steady, takeLease, type ReadResult } from "../scheduler";
+import { planNow } from "../db-usage";
+import { beginRun, endRun, faultCode, isDue, lastBegan, LeaseLost, recordReads, sourceHealth, steady, takeLease, type ReadResult } from "../scheduler";
 import { runAs } from "../tenant";
 import { allFreelanceWorkspaces, tenantIn, type Workspace } from "../workspaces";
 import { closedOnCompanyBoards, READERS, sourceCode, SourceError } from "./fetch";
@@ -182,6 +183,13 @@ export async function freelancePass({ log = () => {}, budgetMs = 10 * 60_000, tr
   r.workspaces.total = spaces.length;
   if (!spaces.length) {
     log("Freelance: no freelance workspaces yet.");
+    return { ...r, status: "skipped" };
+  }
+  // nearly out of the month's database reads: the big rounds are made less often (lib/db-usage.ts)
+  const reads0 = planNow();
+  const lastRun = lastBegan("freelance");
+  if (reads0.every && lastRun !== null && started - lastRun < reads0.every * HOUR - 5 * 60_000) {
+    log(`Freelance: waiting, to save database reads (every ${reads0.every} hours until they're enough again).`);
     return { ...r, status: "skipped" };
   }
   const lease = takeLease(LEASE);

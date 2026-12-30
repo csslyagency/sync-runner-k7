@@ -1,6 +1,8 @@
 import { cookies, headers } from "next/headers";
 import { redirect } from "next/navigation";
+import { after } from "next/server";
 import { getUser, tenantOf, type UserRow } from "./accounts";
+import { noteSeen, noteUsage } from "./db-usage";
 import { AUTH_COOKIE, verifySession } from "./auth";
 import { topUpAfterVisit } from "./freelance/wake";
 import { afterFrame, currentTenant, holdForRequest, multiUser, runAs, type Tenant } from "./tenant";
@@ -18,8 +20,21 @@ export async function requireUser({ workspace = "jobs" }: { workspace?: "jobs" |
   // Regular Jobs pages: inside a workspace of client work they'd read and change its data
   if (workspace === "jobs" && t?.workspace) redirect(homeOf(t.workspace));
   // a page opened or reloaded (not a click inside the app, where the menu is already on screen)
-  if ((await headers()).get("sec-fetch-dest") === "document") await afterFrame();
+  if ((await headers()).get("sec-fetch-dest") === "document") {
+    if (t) after(() => seen(t.userId));
+    await afterFrame();
+  }
   return t;
+}
+
+/** After the page is sent: somebody is here (accounts nobody opens are updated less often), and how much of the database plan is used. */
+async function seen(userId: number): Promise<void> {
+  try {
+    noteSeen(userId);
+    await noteUsage();
+  } catch {
+    // a note, never a reason for a page to fail
+  }
 }
 
 /** The same, for the menu around the page and for buttons: nothing to wait for. */
