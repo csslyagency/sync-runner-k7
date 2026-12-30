@@ -1,3 +1,5 @@
+import { keptResumes } from "@/lib/tailored";
+import { sayResumes } from "@/lib/resumes-here";
 import Link from "@/components/Link";
 import { CopyBlock } from "@/components/CopyBlock";
 import { LinkedInRewrite } from "@/components/LinkedInRewrite";
@@ -38,6 +40,7 @@ export default async function FitPage() {
   const resume = loadResume();
   const resumeFile = fileExists(s.resume_path) ? setting("resume_filename") ?? s.resume_path.replace(/^db:|.*\//g, "") : null;
   const linkedinUploaded = Boolean(p.linkedin_text?.trim());
+  const made = keptResumes();
   const versions = resumeVersions();
   const versionCards = (
     [
@@ -164,6 +167,7 @@ export default async function FitPage() {
         <div className="flex flex-wrap items-start justify-between gap-3">
           <div>
             <h2 className="font-semibold">Your resume versions</h2>
+            <p className="mt-1 text-sm font-medium">{sayResumes()}</p>
             <p className="mt-1 max-w-2xl text-sm text-muted">
               Each first email attaches the version that fits the role: AI roles get your AI resume, frontend roles your Frontend one,{" "}
               {versions.backend ? "backend roles your Backend one, " : ""}everything else your Full-stack one.
@@ -176,6 +180,35 @@ export default async function FitPage() {
         </div>
         <ResumeVersions maxMb={uploadMaxMb()} cards={versionCards} />
       </section>
+
+      {made.length > 0 && (
+        <section id="made" className="card scroll-mt-24 p-5 sm:p-6">
+          <h2 className="font-semibold">Resumes made for one job</h2>
+          <p className="mt-1 text-sm text-muted">Each belongs to the application beside it and is kept as it was made.</p>
+          <ul className="mt-3 divide-y divide-line">
+            {made.map((r) => (
+              <li key={r.id} className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2 py-2.5 text-sm">
+                <span className="min-w-0 flex-1 basis-56">
+                  <Link href={`/jobs/${r.item}`} className="block truncate font-medium hover:text-brand-700">
+                    {r.title}
+                  </Link>
+                  <span className="block text-xs text-muted">
+                    {[r.company, `made ${r.at.slice(0, 10)}`, r.applied ? "applied" : null, r.current ? null : "from an earlier version of the listing or your resume"].filter(Boolean).join(" · ")}
+                  </span>
+                </span>
+                <span className="flex gap-2">
+                  <a className="btn btn-sm" href={`/api/tailored?made=${r.id}`} target="_blank" rel="noreferrer" aria-label={`Open the resume for ${r.title}`}>
+                    Open
+                  </a>
+                  <a className="btn btn-sm" href={`/api/tailored?made=${r.id}&save=1`} aria-label={`Download the resume for ${r.title}`}>
+                    Download
+                  </a>
+                </span>
+              </li>
+            ))}
+          </ul>
+        </section>
+      )}
 
       <section className="card space-y-4 p-5 sm:p-6">
         <div>

@@ -1,3 +1,4 @@
+import { sayResumes } from "@/lib/resumes-here";
 import { pickFor, tailorQueued, tailorSettings } from "@/lib/tailored";
 import { after } from "next/server";
 import { aiReady } from "@/lib/ai";
@@ -108,6 +109,7 @@ export async function GET(req: Request, { params }: Ctx) {
         gemini: aiReady(), // "an AI can write" (the name older extensions read)
         claude: claudeReady(),
         resume: Boolean(d.resume(null)),
+        resumes: inJobs() ? sayResumes() : null,
         unconfirmed: unconfirmedAttempts().length,
         ...counts(),
       });
@@ -205,6 +207,7 @@ export async function POST(req: Request, { params }: Ctx) {
         claude: claudeReady() && who.permissions.includes("ai"),
         aiAnswers: s.ai_form_answers && who.permissions.includes("ai") && canAsk(),
         resume: resume ? { filename: resume.filename, label: resume.label } : null,
+        resumes: inJobs() ? sayResumes() : null,
         ...people(who),
         ...counts(),
       });

@@ -1,3 +1,4 @@
+import { tallyIn } from "./sent-tally";
 import type { ImapFlow } from "imapflow";
 import { classifyReply, cleanSnippet, type ReplyKind } from "./replies";
 import { cancelScheduled } from "./mailer";
@@ -209,6 +210,7 @@ export async function syncReplies({ force = false }: { force?: boolean } = {}): 
     messages = await withGmail(async (c) => {
       const lock = await c.getMailboxLock(await allMail(c), { readOnly: true });
       try {
+        await tallyIn(c).catch(() => undefined); // today's count, as Gmail has it: a nice-to-have beside the replies
         const uids = new Set<number>();
         for (let i = 0; i < terms.length; i += 25) {
           const found = await c.search({ gmraw: `from:(${terms.slice(i, i + 25).join(" OR ")}) after:${after}` }, { uid: true });

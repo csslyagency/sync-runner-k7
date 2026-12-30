@@ -3,6 +3,7 @@
  * (lib/session.ts withUser); this file is never called from the browser directly.
  */
 
+import { PERSONAL_LABELS, savePersonal, type Personal } from "@/lib/personal";
 import { wantedSql } from "./freshness";
 import { revalidatePath } from "next/cache";
 import { aiReady, analyzeProfile, applyKit, type ApplyKit, inPlainWords, interviewPrep, type InterviewPrep, type LinkedInRewrite, rewriteLinkedIn } from "@/lib/ai";
@@ -855,6 +856,14 @@ export async function saveAnswersAction(_prev: string | null, form: FormData): P
   saveAnswers(a);
   refreshAll();
   return "Saved. Every job's apply kit now shows these, ready to copy.";
+}
+
+/** Your date of birth, gender and addresses, for forms that ask (lib/personal.ts). */
+export async function savePersonalAction(_prev: string | null, form: FormData): Promise<string> {
+  const wrong = savePersonal(Object.fromEntries((Object.keys(PERSONAL_LABELS) as (keyof Personal)[]).map((k) => [k, String(form.get(k) ?? "")])));
+  if (wrong) return wrong;
+  refreshAll();
+  return "Saved. The extension fills these where a form asks for them.";
 }
 
 // ---------------------------------------------------------------- more job sources (optional free keys)

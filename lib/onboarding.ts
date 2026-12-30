@@ -1,4 +1,4 @@
-import { fileExists } from "./files";
+import { usableResumes } from "./resumes-here";
 import { gasReady } from "./gas";
 import { gmailReady } from "./gmail-account";
 import { getProfile } from "./profile";
@@ -31,7 +31,7 @@ export function setupSteps(): SetupStep[] {
     },
     {
       key: "resume",
-      done: fileExists(s.resume_path) || Boolean(p.resume_text),
+      done: usableResumes().length > 0 || Boolean(p.resume_text),
       title: "Upload your resume",
       body: "A PDF on Best fit. It's attached to first emails and used to tailor each one.",
       href: "/fit",

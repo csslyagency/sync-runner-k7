@@ -1,6 +1,6 @@
 # Apply Helper: what the browser extension does by itself, and what waits for you
 
-The extension fills job applications in your own browser with your ColdDoor details. Version 1.4.1
+The extension fills job applications in your own browser with your ColdDoor details. Version 1.5.0
 works for all three kinds of workspace, says where each answer came from, and counts an application
 only when the site has confirmed it.
 
@@ -146,7 +146,31 @@ same one its email would carry. ColdDoor says which job a file is for, and the e
 that is the job on the page. Without one it attaches nothing and tells you why, or your own resume if you
 chose that. The extension never holds your Claude key.
 
-## Updating to 1.4.1
+## What changed in 1.5.0
+
+- **One upload.** A file name the site shortens ("Asha_Iyer...pdf") or shows in a box you can't type in is
+  recognized, so the file isn't sent again. Before, it could go up five times, and a site that reads each
+  copy (Keka) then showed one "Skill already added" pop-up for every skill.
+- **Pop-ups.** While a form is being filled or submitted, the page's own `alert`, `confirm` and `prompt` are
+  written down instead of shown, and given back right after. "Are you sure?" is answered with no and comes to
+  you. What a pop-up said stands in the job's log when it matters.
+- **One fill at a time** on a page. A second one waits and finds the work done.
+- **Finished pages close** once the site has said the application arrived. Only pages the extension opened,
+  only while they're still on that site, and after five seconds when you're looking at them. Switch it off in
+  the extension's settings.
+- **Pause, Resume, Skip, Stop.** Stop also ends a form that's being filled. A page that doesn't open or stops
+  answering is tried once more after two minutes, then left; the rest of the list goes on.
+- **After a restart** of the browser, jobs that were still in line go on for up to 12 hours. Whatever may have
+  been sent is never sent again.
+- **More fields**: birth date (one box in any format, a date picker, or three lists), gender, current and
+  permanent address, state, PIN code, and a block for each school and job from your resume data. A month,
+  day or subject that isn't written down is left for you.
+- **Up to 60 jobs** in one go. It was 25, so a day's list of 40 was cut short.
+
+Your birth date, gender and addresses come from Profile, "Personal details some forms insist on". They are
+never given to an AI.
+
+## Updating to 1.5.0
 
 1. ColdDoor, Settings, "Browser extension": download it and unzip it.
 2. Put the new `colddoor-extension` folder in the place of the old one.

@@ -1,3 +1,4 @@
+import { dayStart } from "./day";
 import { db, now } from "./db";
 import { draftSql, INTERVIEWS } from "./draft-sql";
 import { Told } from "./told";
@@ -229,7 +230,7 @@ export function outcomes(): Outcomes {
   // one question for all of them: each number used to be its own trip to the database
   const r = db()
     .prepare(
-      `SELECT ${since("start of day")} AS day, ${since("-7 days")} AS week, ${since("-30 days")} AS month, COALESCE(SUM(${sent}), 0) AS sentAll,
+      `SELECT COALESCE(SUM(${sent} AND sent_at >= ? AND julianday(sent_at) <= julianday('now')), 0) AS day, ${since("-7 days")} AS week, ${since("-30 days")} AS month, COALESCE(SUM(${sent}), 0) AS sentAll,
          ${companies(sent)} AS companies, ${companies(is.answered)} AS replied,
          ${INTERVIEWS} AS interviews, ${companies("reply_kind = 'rejection'")} AS rejection,
          ${companies("reply_kind = 'positive'")} AS positive, ${companies("reply_kind = 'info'")} AS info,
@@ -237,7 +238,7 @@ export function outcomes(): Outcomes {
          COALESCE(SUM(${is.approved} OR ${is.planned}), 0) AS pending, COALESCE(SUM(reply_at IS NOT NULL AND reply_seen_at IS NULL), 0) AS unread
        FROM drafts`,
     )
-    .get() as Record<string, number>;
+    .get(new Date(dayStart()).toISOString()) as Record<string, number>;
   const n = (k: string) => Number(r[k] ?? 0);
   return {
     sentToday: n("day"),

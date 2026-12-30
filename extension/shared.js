@@ -1,5 +1,6 @@
 // Settings, the ColdDoor API, and one fill from start to finish. Used by the background worker
 // (popup clicks, the keyboard shortcut) and the options page.
+import { colddoorDialogs } from "./dialogs.js";
 import { colddoorPage } from "./form.js";
 import { colddoorPanel } from "./panel.js";
 import { colddoorWatch } from "./watch.js";
@@ -126,9 +127,20 @@ export async function inFrames(tabId, func, args) {
   }
 }
 
+/** Holds the page's own pop-up messages back, reads what they said, or gives them back (dialogs.js). Never stops a fill. */
+async function dialogs(tabId, mode) {
+  try {
+    const run = chrome.scripting.executeScript({ target: { tabId, allFrames: true }, func: colddoorDialogs, args: [mode], world: "MAIN" });
+    return (await inTime(run, 10_000)).flatMap((r) => r.result ?? []);
+  } catch {
+    return [];
+  }
+}
+const asSaid = (said) => said.map((x) => (x.kind === "alert" ? x.text : `asked “${x.text}”`));
+
 async function panel(tabId, summary) {
   try {
-    await chrome.scripting.executeScript({ target: { tabId, frameIds: [0] }, func: colddoorPanel, args: [summary] });
+    await inTime(chrome.scripting.executeScript({ target: { tabId, frameIds: [0] }, func: colddoorPanel, args: [summary] }), 10_000);
   } catch {}
 }
 
@@ -136,7 +148,7 @@ async function panel(tabId, summary) {
 export async function lookAt(tab, { jobId, workspace } = {}) {
   if (!fillable(tab?.url)) return { error: "Open a job application page, then click the ColdDoor icon." };
   // on a site that doesn't allow tools nothing is read or changed: only its address says which job it is
-  const scans = siteForAll([tab.url]).mode === "hand" ? [] : (await inFrames(tab.id, colddoorPage, ["scan"])).map((r) => r.result).filter(Boolean);
+  const scans = siteForAll([tab.url]).mode === "hand" ? [] : (await inTime(inFrames(tab.id, colddoorPage, ["scan"]), LOOK_MS)).map((r) => r.result).filter(Boolean);
   const top = scans.find((s) => s.top) ?? scans[0];
   const urls = [tab.url, ...scans.map((s) => s.url)];
   const title = [top?.heading, tab.title].filter(Boolean).join(" | ");
@@ -159,8 +171,9 @@ export async function lookAt(tab, { jobId, workspace } = {}) {
 /** Whether the page has a form yet, without asking ColdDoor (for filling as soon as it appears). */
 export async function scanTab(tab) {
   if (!fillable(tab?.url)) return null;
-  const scans = (await inFrames(tab.id, colddoorPage, ["scan"])).map((r) => r.result).filter(Boolean);
+  const scans = (await inTime(inFrames(tab.id, colddoorPage, ["scan"]), LOOK_MS)).map((r) => r.result).filter(Boolean);
   return {
+    reading: scans.some((s) => s.reading),
     fields: scans.reduce((n, s) => n + s.fields, 0),
     resumeInputs: scans.reduce((n, s) => n + s.resumeInputs, 0),
     askable: scans.reduce((n, s) => n + (s.askable ?? 0), 0),
@@ -176,15 +189,17 @@ export async function scanTab(tab) {
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
-/** After a site reads your résumé to fill its form: wait until it has stopped filling (10 s at most). */
+/** After a site reads your résumé to fill its form: wait until it has stopped filling (10 s at most; 35 s while it says it's still reading). */
 async function settled(tab) {
   let last = -1;
   let same = 0;
-  for (let i = 0; i < 14 && same < 3; i++) {
+  for (let i = 0; i < 50 && same < 3; i++) {
     await sleep(700);
-    const n = (await scanTab(tab).catch(() => null))?.answered ?? last;
-    same = n === last ? same + 1 : 0;
+    const now = await scanTab(tab).catch(() => null);
+    const n = now?.answered ?? last;
+    same = n === last && !now?.reading ? same + 1 : 0;
     last = n;
+    if (i >= 13 && !now?.reading) return;
   }
 }
 
@@ -236,6 +251,7 @@ const sum = (reports) => ({
  * on it until the message is closed: wait that long at most, then say so and go on with the next job.
  */
 const PAGE_WAIT_MS = 100_000;
+const LOOK_MS = 20_000; // a look at the page takes a moment, unless a message stands in the way
 const inTime = (job, ms = PAGE_WAIT_MS) => {
   let timer;
   const late = new Promise((_, no) => {
@@ -270,7 +286,22 @@ async function written(path, body, { tries = 4, wait = 7000, onWait, workspace }
  * how: "press" when you pressed Fill on this page, "list" when it fills by itself (opened from ColdDoor,
  * or your list in the background). Some sites allow only the first, and some neither (sites.js).
  */
-export async function fillTab(tab, { jobId, workspace, profileOnly = false, how = "press", onStep } = {}) {
+const onIt = new Map(); // tab → the fill that's on it: a second one waits for the same result
+export function fillTab(tab, o = {}) {
+  const now = onIt.get(tab?.id);
+  if (now) return now;
+  const work = (async () => {
+    await dialogs(tab.id, "hold");
+    try {
+      return await fillOnce(tab, o);
+    } finally {
+      await dialogs(tab.id, "release");
+    }
+  })().finally(() => onIt.delete(tab.id));
+  onIt.set(tab.id, work);
+  return work;
+}
+async function fillOnce(tab, { jobId, workspace, profileOnly = false, how = "press", onStep } = {}) {
   const step = (s) => onStep?.(s);
   const look = await lookAt(tab, { jobId: profileOnly ? undefined : jobId, workspace });
   if (look.error) return look;
@@ -296,6 +327,12 @@ export async function fillTab(tab, { jobId, workspace, profileOnly = false, how 
       resumeNote = e.message;
     }
   }
+  const said1 = []; // what the page's own pop-ups said while it was being filled
+  const tellPage = async () => {
+    const said = asSaid(await dialogs(tab.id, "read"));
+    for (const t of said) if (!said1.includes(t)) said1.push(t);
+    return said;
+  };
   const all = { filled: 0, missing: [], check: [], ai: [], ticked: [], list: [], kept: 0, idNumber: false };
   // "Upload your resume and we'll fill the form" is the only résumé box: it goes first, and the rest
   // is filled once the site has read it (what the site filled in stays)
@@ -303,8 +340,12 @@ export async function fillTab(tab, { jobId, workspace, profileOnly = false, how 
   let resumeWhy = null;
   let resumeRequired;
   const attach = async (first) => {
+    await tellPage();
     const r = sum(await run(tab, "attach", { resume, first }));
     [resumeDone, resumeWhy, resumeRequired] = [r.resume, r.resumeWhy, r.resumeRequired];
+    // "Failed to upload the file.": some sites say so only in a pop-up
+    const bad = (await tellPage()).find((t) => /\b(fail|error|corrupt|unable|invalid|not supported|too large|could ?n[o']t)/i.test(t));
+    if (bad) [resumeDone, resumeWhy] = ["failed", `The site said: “${bad}”`];
     all.list.push(...r.list);
   };
   if (resume && look.autofillBox) {
@@ -313,6 +354,7 @@ export async function fillTab(tab, { jobId, workspace, profileOnly = false, how 
     await attach(true);
     if (resumeDone === "attached") await settled(tab);
   }
+  const holdOn = () => dialogs(tab.id, "hold"); // three minutes more: a long form can take that
   const kitLater = Boolean(look.needsKit && job && (ctx.kit || ctx.gemini || ctx.claudeForms));
   const kitWhy = ctx.kitNote ?? (!job ? "Pick the job in the ColdDoor popup to have it written" : "Connect Gemini or Claude in ColdDoor → Settings to have it written");
   // the form's own questions go to ColdDoor: the sums ("how many years of Java?") always, the rest to the AI if that's on
@@ -336,6 +378,7 @@ export async function fillTab(tab, { jobId, workspace, profileOnly = false, how 
   // the cover letter is written alongside the first answers (Claude or Gemini, once per job)
   const kitJob = kitLater && !ctx.kit ? written("kit", { job: job.id }, { tries: 3, workspace: here }).then((r) => r.kit, (e) => ((kitNote = `Cover letter not written: ${e.message}`), null)) : Promise.resolve(ctx.kit ?? null);
   for (let round = 0; round < 3; round++) {
+    await holdOn();
     const r = sum(await run(tab, "fill", { ...base, again: round > 0 }));
     merge(r);
     if (!r.questions.length) break;
@@ -359,6 +402,7 @@ export async function fillTab(tab, { jobId, workspace, profileOnly = false, how 
       askFailed = true;
       aiNote = `The AI couldn't answer the form's questions: ${error}`;
     }
+    await holdOn();
     const t = sum(await run(tab, "answer", { answers, basis, fields, off, suggest: offered, error: error ? error.slice(0, 120) : null, values: ctx.values }));
     merge(t);
     // each question in the list says why, but one you can type into here shows as a box without it
@@ -379,7 +423,9 @@ export async function fillTab(tab, { jobId, workspace, profileOnly = false, how 
   const mayAttach = !ctx.permissions || ctx.permissions.includes("files");
   if (look.resumeInputs && !mayAttach) resumeNote = "this browser may not attach files (ColdDoor → Settings → Browser extension). Attach it yourself.";
 
-  const note = [resumeNote && `Nothing attached: ${resumeNote}`, resumeDone === "failed" && `${resumeWhy ?? "The file didn't go in"}: attach it yourself.`, kitNote, aiNote].filter(Boolean).join(" ") || null;
+  await tellPage();
+  const popped = said1.filter((t) => !/already (added|exists?|selected)|duplicate/i.test(t) && !resumeWhy?.includes(t)).slice(0, 2).map((t) => `The page said: ${t}`).join(" ") || null;
+  const note = [resumeNote && `Nothing attached: ${resumeNote}`, resumeDone === "failed" && `${resumeWhy ?? "The file didn't go in"}: attach it yourself.`, kitNote, aiNote, popped].filter(Boolean).join(" ") || null;
   const seen = new Set();
   const answered = new Set(all.ai.map((x) => x.label));
   const missing = all.missing.filter((m) => !seen.has(m.id) && seen.add(m.id) && !(answered.has(m.label) && !m.suggested));
@@ -412,6 +458,7 @@ export async function fillTab(tab, { jobId, workspace, profileOnly = false, how 
     resume: resumeDone,
     resumeRequired,
     resumeName: resumeDone === "attached" ? (resume?.filename ?? null) : null,
+    resumeUsed: resumeDone === "attached" && resume ? [resume.filename, resume.label].filter(Boolean).join(" · ").slice(0, 160) : null,
     captcha: now?.captcha ?? look.captcha,
     resumeBox: Boolean(look.resumeInputs),
     pageTitle: look.pageTitle,
@@ -537,7 +584,21 @@ const looks = async (tabId) => (await inFrames(tabId, colddoorPage, ["check", { 
  * step, a sign-in or a CAPTCHA that shows up now comes back to you, and so does silence: "unsure".
  * `pressed`: something may have gone out.
  */
-export async function submitTab(tab, { review = false } = {}) {
+export async function submitTab(tab, o = {}) {
+  await dialogs(tab.id, "hold");
+  try {
+    return await submitOnce(tab, o);
+  } finally {
+    await dialogs(tab.id, "release");
+  }
+}
+/** What the page's pop-ups said after a press, read like the page's own words: that it arrived, or what's wrong. */
+const heard = (said) => {
+  if (!said.length) return [];
+  const got = said.filter((x) => x.kind === "alert" && RECEIVED.test(x.text) && !NOT_YET.test(x.text.slice(0, RECEIVED.exec(x.text).index)));
+  return [{ said: got.map((x) => x.text), errors: said.filter((x) => !got.includes(x)).map((x) => (x.kind === "alert" ? x.text : `it asks “${x.text}”: press Submit on the page yourself`)) }];
+};
+async function submitOnce(tab, { review = false } = {}) {
   const frameId = await formFrame(tab.id, review);
   if (frameId === null) return { state: "no-form", message: "There's no form on that page any more. Open the page and check." };
   const before = await oneFrame(tab.id, frameId, ["check", { words: WORDS }]);
@@ -557,10 +618,13 @@ export async function submitTab(tab, { review = false } = {}) {
   // from here on something may have gone out: whatever goes wrong now, it isn't pressed again by itself
   let last = [];
   let gone = false;
+  const told = [];
   try {
     for (let i = 1; i <= 25; i++) {
       await sleep(1000);
-      const now = await looks(tab.id);
+      told.push(...(await dialogs(tab.id, "read")));
+      const seen = await looks(tab.id);
+      const now = seen.length ? [...seen, ...heard(told)] : seen;
       const t = await chrome.tabs.get(tab.id).catch(() => null);
       if (!t) break; // the page was closed
       if (!now.length) continue; // the page is changing

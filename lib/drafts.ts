@@ -1,3 +1,4 @@
+import { dayStart } from "./day";
 import { pickFor, tailorQueued } from "./tailored";
 import { aiReady, draftEmail, draftFollowup, geminiReady, keptScores, QuotaError, scoreBatch, writerModel, writerTag } from "./ai";
 import { addressUsed, mailboxKey, usedMailboxes } from "./repeat-guard";
@@ -432,7 +433,7 @@ function postsAsking(companyIds: number[], minScore: number): Set<number> {
 
 /** First emails written today (the autopilot's daily budget counts these, so hourly runs don't add up). */
 export function firstDraftsToday(): number {
-  return (db().prepare("SELECT COUNT(*) AS n FROM drafts WHERE kind = 'first' AND julianday(created_at) >= julianday('now', 'start of day')").get() as { n: number }).n;
+  return (db().prepare("SELECT COUNT(*) AS n FROM drafts WHERE kind = 'first' AND created_at >= ?").get(new Date(dayStart()).toISOString()) as { n: number }).n;
 }
 
 /** How long a mail server may stay silent before the email is left for you. */

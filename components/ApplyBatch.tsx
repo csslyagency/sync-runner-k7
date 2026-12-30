@@ -54,7 +54,7 @@ export interface BatchItem {
   url: string;
   /** why it's blocked: the site's terms, or Chrome's permission (that one can be tried again) */
   reason?: "terms" | "permission" | null;
-  status: "queued" | "opening" | "filling" | "ready" | "needs" | "blocked" | "failed" | "closed" | "submitting" | "submitted" | "page" | "unsure";
+  status: "queued" | "opening" | "filling" | "ready" | "needs" | "blocked" | "failed" | "closed" | "submitting" | "submitted" | "page" | "unsure" | "retry" | "skipped";
   message: string | null;
   missing: Missing[];
   check: { label: string; why: string }[];
@@ -73,16 +73,19 @@ export interface BatchItem {
   /** submits itself once it's filled (your switch was on when it started) */
   auto?: boolean;
   sentByItself?: boolean;
+  /** what happened to it, step by step (from 1.5 on) */
+  log?: { at: number; say: string }[];
   /** privacy boxes ticked because you allowed it once for all */
   ticked?: string[];
 }
 
 const WORKING = new Set<BatchItem["status"]>(["queued", "opening", "filling", "submitting"]);
 /** Nothing went out, and it can be started again. */
-export const canRetry = (i: BatchItem) => i.status === "failed" || i.status === "closed" || (i.status === "blocked" && i.reason !== "terms");
+export const canRetry = (i: BatchItem) => i.status === "failed" || i.status === "closed" || i.status === "skipped" || (i.status === "blocked" && i.reason !== "terms");
 
 interface Reply {
   items?: BatchItem[];
+  paused?: boolean;
   error?: string;
   code?: string;
   applied?: { today: number } | null;
@@ -93,7 +96,9 @@ interface Reply {
 export function useBatch(enabled: boolean) {
   const who = useWho();
   const [items, setItems] = useState<Record<number, BatchItem>>({});
+  const [paused, setPaused] = useState(false);
   const take = (r: Reply | null) => {
+    if (r?.items) setPaused(r.paused === true);
     if (r?.items) setItems(Object.fromEntries(r.items.map((i) => [i.job, i])));
   };
   const refresh = useCallback(async () => take(await askExtension<Reply>({ type: "colddoor-state", who }, 4000)), [who]);
@@ -112,7 +117,7 @@ export function useBatch(enabled: boolean) {
     },
     [who],
   );
-  return { items, busy, send, refresh };
+  return { items, busy, paused, send, refresh };
 }
 
 const CHIPS: Record<BatchItem["status"], (i: BatchItem) => [string, "muted" | "good" | "warn"]> = {
@@ -130,6 +135,8 @@ const CHIPS: Record<BatchItem["status"], (i: BatchItem) => [string, "muted" | "g
   page: () => ["Finish it on the page", "warn"],
   closed: () => ["Page closed", "muted"],
   failed: () => ["Couldn't fill it", "warn"],
+  retry: () => ["Trying once more soon", "muted"],
+  skipped: () => ["Skipped", "muted"],
   blocked: (i) => [i.reason === "terms" ? "Apply yourself" : "Couldn't open it", "warn"],
 };
 const TONES = {
@@ -145,6 +152,47 @@ export function StatusChip({ item }: { item: BatchItem }) {
       {WORKING.has(item.status) && <Spinner />}
       {text}
     </span>
+  );
+}
+
+/** How far an application is, from found to finished. What stopped it stands beside it, in the chip. */
+const STAGES = ["Matched", "Resume ready", "Form filled", "Checked", "Submitted", "Confirmed"] as const;
+function stageOf(i: BatchItem): number {
+  if (i.status === "submitted") return 6;
+  if (i.status === "unsure" || i.status === "submitting") return 5;
+  if (i.status === "ready") return 4;
+  if (i.status === "needs" || i.status === "page") return 3;
+  return i.resume === "attached" || i.resume === "kept" ? 2 : 1;
+}
+export function Stages({ item }: { item: BatchItem }) {
+  const at = stageOf(item);
+  return (
+    <ol className="flex flex-wrap items-center gap-x-1.5 gap-y-1 text-[12px]" aria-label={`Stage: ${STAGES[at - 1]}`}>
+      {STAGES.map((s, i) => (
+        <li key={s} className={`flex items-center gap-1.5 ${i < at ? "font-medium text-emerald-700" : "text-muted"}`}>
+          {i > 0 && <span aria-hidden="true">→</span>}
+          {s}
+        </li>
+      ))}
+    </ol>
+  );
+}
+
+/** What happened to it, with the time and the reason: for "why wasn't this one sent?". */
+export function ItemLog({ item }: { item: BatchItem }) {
+  if (!item.log?.length) return null;
+  return (
+    <details>
+      <summary className="cursor-pointer text-xs text-muted">What happened, step by step ({item.log.length})</summary>
+      <ol className="mt-1.5 space-y-0.5 text-xs text-muted">
+        {item.log.map((l, i) => (
+          <li key={i} className="flex gap-2">
+            <time className="shrink-0 tabular-nums">{new Date(l.at).toLocaleString(undefined, { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" })}</time>
+            <span className="min-w-0 break-words">{l.say}</span>
+          </li>
+        ))}
+      </ol>
+    </details>
   );
 }
 
@@ -348,6 +396,7 @@ export function BatchPanel({ item, send, onSubmitted }: { item: BatchItem; send:
 
   return (
     <div className="mb-3 space-y-3 rounded-xl border border-line bg-canvas/60 p-3.5 text-sm sm:ml-12">
+      <Stages item={item} />
       {item.message && <p className={["page", "failed", "blocked"].includes(item.status) ? "text-amber-800" : "text-muted"}>{item.message}</p>}
       {filled && (
         <p className="text-muted">
@@ -428,6 +477,7 @@ export function BatchPanel({ item, send, onSubmitted }: { item: BatchItem; send:
         </label>
       )}
       {item.captcha && <p className="text-xs text-amber-800">This form has a CAPTCHA, so the last step is yours: open the page, solve it and press Submit there.</p>}
+      <ItemLog item={item} />
       {problem && (
         <p role="alert" className="text-xs text-red-700">
           {problem}

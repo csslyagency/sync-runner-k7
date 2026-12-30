@@ -1,7 +1,8 @@
+import { dayKey } from "./day";
 import { db } from "./db";
 
 /**
- * What each day's scheduled runs came up against (table sending_days, one row a day, UTC like the
+ * What each day's scheduled runs came up against (table sending_days, one row for each of your days, like the
  * daily counts). The emails themselves are in the drafts table; this keeps what leaves no trace
  * there: runs with nothing left to write, companies the AI refused, runs while paused. Together
  * they answer "why no more than this a day" (lib/capacity.ts).
@@ -17,7 +18,7 @@ export type DayNotes = Record<Added | Highest, number>;
 
 const EMPTY: DayNotes = { runs: 0, full_runs: 0, no_match: 0, ai_waiting: 0, ai_stopped: 0, held: 0, paused: 0, no_slot: 0, for_you: 0 };
 
-export const today = (at = Date.now()): string => new Date(at).toISOString().slice(0, 10);
+export const today = (at = Date.now()): string => dayKey(at);
 
 /** Adds to today's row. Never stops a run: it's a note about it. */
 export function noteDay(n: Partial<DayNotes>): void {

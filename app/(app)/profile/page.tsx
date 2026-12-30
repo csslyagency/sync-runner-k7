@@ -5,6 +5,8 @@ import { SubmitButton } from "@/components/SubmitButton";
 import Link from "@/components/Link";
 import { Icon, PageHeader } from "@/components/ui";
 import { AnswersForm } from "@/components/AnswersForm";
+import { PersonalForm } from "@/components/PersonalForm";
+import { getPersonal } from "@/lib/personal";
 import { SavedAnswersList, SkillsSection } from "@/components/FormFacts";
 import { aiReady } from "@/lib/ai";
 import { getAnswers } from "@/lib/jobs";
@@ -37,6 +39,11 @@ export default async function ProfilePage() {
         <h2 className="font-semibold">Answers for application forms</h2>
         <p className="mt-1 mb-4 text-sm text-muted">Fill these in once: the browser extension uses them on every application form, and every job&apos;s apply kit shows them with a Copy button.</p>
         <AnswersForm answers={answers} />
+        <div id="personal" className="mt-6 scroll-mt-24 border-t border-line pt-5">
+          <h3 className="text-sm font-semibold">Personal details some forms insist on</h3>
+          <p className="mt-1 mb-3 max-w-3xl text-xs leading-relaxed text-muted">All optional. The extension puts them only in the boxes that ask for exactly that. No AI is given them, and no email or resume uses them.</p>
+          <PersonalForm personal={getPersonal()} />
+        </div>
         <div id="saved" className="mt-6 scroll-mt-24 border-t border-line pt-5">
           <h3 className="text-sm font-semibold">Answers saved from application forms</h3>
           <SavedAnswersList />

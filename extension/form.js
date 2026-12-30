@@ -234,7 +234,8 @@ export function colddoorPage(mode, payload) {
         add({ type: "combo", el: input ?? el, box, input, press, multi: Boolean(frame?.querySelector("[class*='multi-value' i], [class*='is-multi' i]")) || /is-?multi|multiple/i.test(String(frame?.className ?? "")) || el.getAttribute("aria-multiselectable") === "true" }, el, ...within);
         continue;
       }
-      if (type === "search" || el.readOnly || !seen(el)) continue;
+      const picker = el.readOnly && /date|calendar|picker|flatpickr|dob|birth/i.test(`${el.className} ${el.name} ${el.id} ${el.placeholder}`) && !/select|dropdown/i.test(String(el.className));
+      if (type === "search" || (el.readOnly && !picker) || !seen(el)) continue;
       add({ type: tag === "TEXTAREA" ? "long" : ["number", "date", "month", "time", "datetime-local", "email", "tel", "url"].includes(type) ? type : "text", el, box: el }, el);
     }
     return mainForm(out);
@@ -434,6 +435,10 @@ export function colddoorPage(mode, payload) {
     ["linkedin", /\blinked ?in\b(?!.*\b(job|post|ad|hear|find)\b)/, 14],
     ["github", /\bgit ?hub\b/, 14],
     ["website", /\b(portfolio|personal (web ?)?site|web ?site|blog|home ?page)\b/, 12],
+    ["permanent_address", /^(your )?permanent (residential |home )?address( line ?1)?( \(.*\))?$/, 7],
+    ["address", /^(your |full |complete )*(current |present |residential |residence |home |street |mailing |postal |communication |correspondence )*(address|street)( line ?1| ?1)?( \(.*\))?$/, 7],
+    ["state", /^(your |current )*(state|province)( ?(\/|or|and) ?(state|province|region|territory|county))*( you live in| of residence)?$|^region \/ state$/, 7],
+    ["postal_code", /^(your )?(zip|postal|post|pin|area pin)( ?(\/|or) ?(zip|postal|post|pin))* ?-?codes?$|^(zip|pincode|postcode|zipcode)$/, 6],
     ["country", /^(your |current )*country( of residence| you (live|reside) in| \(.*\))?$/, 8],
     ["city", /^(your |current )*(city|town|location \(city\))( of residence| you live in| \(.*\))?$/, 8],
     ["location", /^((what is|what's) your |your )?(current |present |home )*(city|location|residence|place of residence|address|residential address|full address)( \(.*\)| ?[/,&] ?(city|state|country|location))*$|^where (are you|do you) (currently |presently )?(based|live|located|living|reside)( currently| now| at the moment)?$/, 11],
@@ -445,7 +450,7 @@ export function colddoorPage(mode, payload) {
     ["skills", /^(your |key |technical |primary |core |top |relevant |it )*skills?( ?sets?)?( \(.*\)| ?& tools| and tools)?$/, 7],
     ["cover_letter", /\bcover ?letter\b|\bmotivation(al)? letter\b/, 12],
   ];
-  const AUTOCOMPLETE = { "given-name": "first_name", "family-name": "last_name", name: "full_name", email: "email", tel: "phone", "tel-national": "phone", "tel-country-code": "dial_code", "address-level2": "city", "country-name": "country", country: "country" };
+  const AUTOCOMPLETE = { "given-name": "first_name", "family-name": "last_name", name: "full_name", email: "email", tel: "phone", "tel-national": "phone", "tel-country-code": "dial_code", "address-level2": "city", "address-level1": "state", "postal-code": "postal_code", "street-address": "address", "address-line1": "address", "country-name": "country", country: "country" };
   const NAMED = ["first_name", "last_name", "middle_name", "full_name"];
 
   const titles = (f) => ["select", "combo", "radio"].includes(f.type) && listed(f).filter((o) => /^(mr|mrs|ms|miss|dr|prof|mx)\.?$/i.test(o)).length > 1;
@@ -653,6 +658,59 @@ export function colddoorPage(mode, payload) {
     return n < 200 && /inr|₹|^$/i.test(String(P.values?.currency ?? "")) ? Math.round(n * 1e5) : n; // "8": 8 lakhs
   };
 
+  const MONTHS = ["january", "february", "march", "april", "may", "june", "july", "august", "september", "october", "november", "december"];
+  const pad = (n) => String(n).padStart(2, "0");
+  const real = (y, m, d) => {
+    const t = new Date(Date.UTC(y, m - 1, d));
+    return y > 1900 && y < 2100 && t.getUTCFullYear() === y && t.getUTCMonth() === m - 1 && t.getUTCDate() === d ? { y, m, d } : null;
+  };
+  /** "2000-08-15", "15/08/2000", "15 Aug 2000", "Aug 15, 2000" → its parts. Two numbers that could be either way round are day first where you live, unless that can't be. */
+  function dateOf(v) {
+    const t = low(v).replace(/(\d)(st|nd|rd|th)\b/g, "$1");
+    let m = /^(\d{4})[-/.](\d{1,2})[-/.](\d{1,2})/.exec(t);
+    if (m) return real(+m[1], +m[2], +m[3]);
+    m = /^(\d{1,2})[-/. ](\d{1,2})[-/. ](\d{4})$/.exec(t);
+    if (m) return /united states|^us/i.test(String(P.values?.country ?? "")) ? (real(+m[3], +m[1], +m[2]) ?? real(+m[3], +m[2], +m[1])) : (real(+m[3], +m[2], +m[1]) ?? real(+m[3], +m[1], +m[2]));
+    const name = (w) => MONTHS.findIndex((x) => w.length >= 3 && x.startsWith(w)) + 1;
+    m = /^(\d{1,2})[-/. ]+([a-z]+)[-/., ]+(\d{4})$/.exec(t);
+    if (m && name(m[2])) return real(+m[3], name(m[2]), +m[1]);
+    m = /^([a-z]+)[-/. ]+(\d{1,2})[-/., ]+(\d{4})$/.exec(t);
+    return m && name(m[1]) ? real(+m[3], name(m[1]), +m[2]) : null;
+  }
+  const WRITTEN = /\b(d{1,2}|m{1,4}|y{2,4})([-/. ,]+)(d{1,2}|m{1,4}|y{2,4})(?:([-/. ,]+)(d{1,2}|m{1,4}|y{2,4}))?\b/i;
+  /** How a box wants its date ("DD-MMM-YYYY"), from its hint, its small print or what the page's own picker was told. */
+  const wantedDate = (f) => {
+    const says = [f.holder, f.el.getAttribute("data-date-format"), f.el.getAttribute("data-format"), f.el.getAttribute("data-inputmask"), f.help, f.lines?.join(" ")];
+    return says.map((x) => WRITTEN.exec(String(x ?? ""))?.[0]).find((x) => x && /y/i.test(x) && /m/i.test(x)) ?? null;
+  };
+  const writeDate = (how, { y, m, d }) =>
+    how.replace(/y+|m+|d+/gi, (x) => {
+      const n = x.length;
+      if (/y/i.test(x)) return n === 2 ? String(y).slice(2) : String(y);
+      if (/d/i.test(x)) return d == null ? "" : n === 1 ? String(d) : pad(d);
+      const name = MONTHS[m - 1].replace(/^./, (c) => c.toUpperCase());
+      return n >= 4 ? name : n === 3 ? name.slice(0, 3) : n === 1 ? String(m) : pad(m);
+    });
+  /** What a list of days, months or years is a list of, or null. */
+  function datePartOf(options, words = "") {
+    const o = options.map((x) => low(x.text)).filter((t) => t && !CHOOSE.test(t) && !/^(day|month|year|dd|mm|yyyy)$/.test(t));
+    if (/\bmonths?\b|^mm$/.test(words) && !o.length) return "m";
+    if (/\byears?\b|^yyyy$/.test(words) && !o.length) return "y";
+    if (/\bdays?\b|^dd$/.test(words) && !o.length) return "d";
+    if (o.length < 5) return null;
+    const most = (test) => o.filter(test).length > o.length * 0.8;
+    if (most((t) => MONTHS.some((x) => x === t || x.slice(0, 3) === t))) return "m";
+    if (most((t) => /^(19|20)\d{2}$/.test(t))) return "y";
+    if (most((t) => /^\d{1,2}$/.test(t))) return o.length <= 12 ? "m" : o.length >= 28 && o.length <= 31 ? "d" : null;
+    return null;
+  }
+  const bestPart = (options, part, date) => {
+    const n = date[part];
+    if (n == null) return null;
+    const say = part === "m" ? [MONTHS[n - 1], MONTHS[n - 1].slice(0, 3), String(n), pad(n)] : [String(n), pad(n)];
+    return options.find((o) => say.includes(low(o.text)));
+  };
+
   /** Fits a value to a box: numbers only, a date the way the box wants it, its length limit. */
   function fit(f, kind, value) {
     let v = String(value ?? "").trim();
@@ -668,7 +726,7 @@ export function colddoorPage(mode, payload) {
       if (n !== null && /\b(lpa|lakhs?|lacs?)\b/.test(words)) v = String(Math.round(n / 1e3) / 100);
       else if (n !== null && (f.figure || f.type === "number" || /numeric|decimal/.test(f.el.inputMode ?? "") || numberBox(f.el))) v = String(/\b(per month|monthly|a month|in hand)\b/.test(words) ? Math.round(n / 12) : n);
     }
-    if (f.type === "number" || (f.el.inputMode && /numeric|decimal/.test(f.el.inputMode) && !["phone", "dial_code"].includes(kind))) {
+    if ((f.type === "number" || (f.el.inputMode && /numeric|decimal/.test(f.el.inputMode) && !["phone", "dial_code"].includes(kind))) && kind !== "date_of_birth") {
       const n = /-?\d[\d,]*(\.\d+)?/.exec(v);
       if (!n) return null;
       v = n[0].replace(/,/g, "");
@@ -676,11 +734,11 @@ export function colddoorPage(mode, payload) {
       if (f.type === "number" && /^(1|)$/.test(f.el.step || "") && /\./.test(v)) v = String(Math.floor(Number(v)));
       if (f.type === "number" && ((f.el.max !== "" && Number(v) > Number(f.el.max)) || (f.el.min !== "" && Number(v) < Number(f.el.min)))) return null;
     }
-    if (f.type === "date" || f.type === "month" || /\b(dd|mm)[/.-](mm|dd|yyyy)/i.test(f.holder)) {
-      const d = /^\d{4}-\d{2}-\d{2}/.test(v) ? new Date(`${v.slice(0, 10)}T12:00:00`) : new Date(v);
-      if (Number.isNaN(d.getTime())) return null;
-      const [y, m, day] = [d.getFullYear(), String(d.getMonth() + 1).padStart(2, "0"), String(d.getDate()).padStart(2, "0")];
-      v = f.type === "date" ? `${y}-${m}-${day}` : f.type === "month" ? `${y}-${m}` : f.holder.toLowerCase().replace("yyyy", String(y)).replace("mm", m).replace("dd", day).replace("yy", String(y).slice(2)).slice(0, 10);
+    const how = ["text", "tel", "number"].includes(f.type) ? wantedDate(f) : null;
+    if (f.type === "date" || f.type === "month" || (how && dateOf(v)) || kind === "date_of_birth") {
+      const d = dateOf(v);
+      if (!d) return null;
+      v = f.type === "date" ? `${d.y}-${pad(d.m)}-${pad(d.d)}` : f.type === "month" ? `${d.y}-${pad(d.m)}` : writeDate(how ?? "DD/MM/YYYY", d);
     }
     if (f.type !== "long" && f.type !== "rich") v = norm(v);
     if (f.type === "url" && v && !/^https?:/i.test(v)) v = `https://${v}`;
@@ -820,10 +878,18 @@ export function colddoorPage(mode, payload) {
       return now.length ? now : null;
     };
     const plainWord = (x) => low(x).replace(/[\s.]+/g, "").replace(/(?<=\w{2})js$/, "");
+    /** Is it there already, whoever put it there (the site reads a résumé's skills itself)? A second time makes some sites complain. */
+    const there = (t) => {
+      if (word(area(), t)) return true;
+      const tags = [...frame.querySelectorAll("*")].filter((e) => !e.childElementCount && e !== el);
+      return tags.some((e) => plainWord(e.textContent) === plainWord(t)) || [...frame.querySelectorAll("input[type='hidden']")].some((e) => plainWord(e.value) === plainWord(t));
+    };
+    const once = new Set();
+    list = list.filter((t) => plainWord(t) && !once.has(plainWord(t)) && once.add(plainWord(t)));
     const searches = f.type === "combo" || /search/i.test(f.holder);
     for (const t of list) {
       const was = area();
-      if (word(was, t)) {
+      if (there(t)) {
         added.push(t);
         continue;
       }
@@ -869,6 +935,12 @@ export function colddoorPage(mode, payload) {
         return got.length ? got.join(", ") : null;
       }
       if (f.type === "text" || f.type === "long") return put({ ...f, tags: false }, list.join(", "), "");
+    }
+    if (kind === "date_of_birth" && ["select", "combo"].includes(f.type)) {
+      const date = dateOf(v);
+      const options = f.type === "select" ? [...f.el.options].map((o) => ({ el: o, text: norm(o.text) })) : (f.options ?? []);
+      const part = date && datePartOf(options, `${f.plain} ${low(f.holder)}`);
+      return part ? put(f, bestPart(options, part, date)?.text ?? "", "") : null;
     }
     if (f.type === "radio" || f.type === "buttons") {
       const o = best(f.options, v, kind);
@@ -999,7 +1071,12 @@ export function colddoorPage(mode, payload) {
   }
 
   // ------------------------------------------------------------ the résumé
-  const HAS_FILE = /[\p{L}\p{N}_)\]-]{2,}\.(pdf|docx?|rtf|odt)\b/iu; // "Jane_CV.pdf", not "Allowed: .pdf, .doc"
+  // "Jane_CV.pdf" and "Jane_Doe...pdf" (a long name cut short), not "Allowed: .pdf, .doc"
+  const FILE_NAME = "[\\p{L}\\p{N}_)\\]-]{2,}(?:(?:…|\\.{2,3})[\\p{L}\\p{N}_()-]{0,14}\\.?|\\.)(?:pdf|docx?|rtf|odt)\\b";
+  const HAS_FILE = new RegExp(FILE_NAME, "iu");
+  const filesNamed = (t) => String(t).match(new RegExp(FILE_NAME, "giu")) ?? [];
+  /** The words of a box and what stands in its inputs: Keka shows a file's name in one that can't be typed in. */
+  const textOf = (e) => norm(`${e?.innerText ?? ""} ${[...(e?.querySelectorAll?.("input[type='text'], input:not([type])") ?? [])].filter(seen).map((i) => i.value).join(" ")}`);
   const FILE_TROUBLE = /\b(cannot|can't|couldn't|could not|failed|error|try again|unable|undefined|unsupported|not supported|too large|something went wrong)\b/i;
 
   /**
@@ -1029,15 +1106,19 @@ export function colddoorPage(mode, payload) {
       if (!next || next === document.body || next.tagName === "FORM" || (next.innerText ?? "").length > 900) break;
       frame = next;
     }
-    const area = () => norm(frame.isConnected ? frame.innerText : (analyse().find((x) => x.kind === f.kind)?.box.innerText ?? ""));
+    const area = () => (frame.isConnected ? textOf(frame) : textOf(analyse().find((x) => x.kind === f.kind)?.box));
     const quiet = area();
-    const shows = () => stem.length > 2 && low(area()).includes(stem) && !low(quiet).includes(stem);
+    const had = filesNamed(quiet).length;
+    // its name, or one more file name than before: a long name is often cut short ("Jane_Doe...pdf")
+    const shows = () => (stem.length > 2 && low(area()).includes(stem) && !low(quiet).includes(stem)) || filesNamed(area()).length > had;
     const trouble = () => area() !== quiet && FILE_TROUBLE.test(area()) && !FILE_TROUBLE.test(quiet);
     const busy = () => frame.isConnected && [...frame.querySelectorAll("progress, [role='progressbar'], [class*='progress' i], [class*='spinner' i], [class*='loading' i], [class*='uploading' i]")].some(seen);
     const current = () => (f.el.isConnected ? f.el : (analyse().find((x) => x.kind === f.kind)?.el ?? null));
     const until = Date.now() + 30_000; // a site that never finishes an upload doesn't hold up the rest
     const left = (ms) => Math.max(0, Math.min(ms, until - Date.now()));
-    for (let attempt = 0; attempt < 5 && Date.now() < until; attempt++) {
+    // Offered again only to a page that plainly didn't take it. One that did anything with the file isn't given
+    // it twice: some keep every copy, and read each one into the form ("Skill already added", once per skill).
+    for (let attempt = 0; attempt < 3 && Date.now() < until; attempt++) {
       if (attempt) await sleep(left(900 * attempt)); // the page was still getting ready
       if (shows()) return "attached";
       const el = current();
@@ -1056,6 +1137,7 @@ export function colddoorPage(mode, payload) {
         r = await waitFor(() => (shows() ? "shows" : trouble() ? "trouble" : Date.now() - from > 2500 && !busy() ? "quiet" : null), left(25_000));
       }
       if (r === "shows") return "attached";
+      if (r === "quiet" && area() !== quiet && !trouble()) return "attached";
       if (r === null && !busy() && plain && el.files?.length === 1) return "attached";
     }
     if (shows()) return "attached";
@@ -1227,6 +1309,135 @@ export function colddoorPage(mode, payload) {
     return null;
   };
 
+  // ------------------------------------------------------------ a block for each school and job
+  const SCHOOLS = /^(\+ ?)?(add )?(your )?(education\w*|academics?|qualifications?|educational qualifications?)( (details?|history|background|qualifications?|information))?\b/i;
+  const JOBS = /^(\+ ?)?(add )?(your )?((work|employment|professional|job|career|past|previous) (experiences?|history|details?|background|employment)|experience (details?|history)|experiences?$|employment$)/i;
+  const PART_OF = {
+    education: [
+      ["school", /^(name of (the )?)?(institut\w*|school|college|university)( ?(\/|or|and|&) ?(institut\w*|school|college|university))*( name)?( attended)?$/],
+      ["major", /^(major|minor|field of study|speciali[sz]ation|discipline|branch|stream|department|course of study|area of study)( ?(\/|or|&) ?[\w ]+)?$/],
+      ["degree", /^(degree|qualification|course|education|degree ?\/ ?\w+)( (name|type|obtained|title))?$/],
+    ],
+    work: [
+      ["company", /^(company|employer|organi[sz]ation|company ?\/ ?\w+)( name)?$|^name of (the )?(company|employer|organi[sz]ation)$/],
+      ["title", /^(job |occupation |position |your )?(title|designation|role|position|occupation)( ?\/ ?\w+)?$/],
+      ["text", /^(summary|job summary|(job |role )?description|responsibilities|key responsibilities|roles? (and|&) responsibilities)$/],
+      ["current", /^(i )?(am )?(currently|still|presently) (work|employ)\w*( (here|there|in this role|for this company))?$|^(current|present) (job|company|employer|role)$|^i currently work/],
+    ],
+  };
+  /** Under which heading a field stands: a school's, a job's, or neither. The heading is the first line of a box around it. */
+  const headings = new Map();
+  function sectionOf(f) {
+    for (let x = up(f.box), i = 0; x && x !== document.body && x.tagName !== "FORM" && i < 12; x = up(x), i++) {
+      if (!headings.has(x)) {
+        const first = norm(String(x.innerText ?? "").split("\n").find((l) => /\p{L}{2}/u.test(l)));
+        headings.set(x, first.length > 60 ? null : SCHOOLS.test(first) ? "education" : JOBS.test(first) ? "work" : null);
+      }
+      const is = headings.get(x);
+      if (is) return is;
+    }
+    return null;
+  }
+  /** What stands in your résumé for each of those fields: the first block is your latest, and so on. A month that isn't written there stays open. */
+  async function fromHistory(fields, values) {
+    const wants = new Map();
+    const block = { education: { n: 0, seen: new Set() }, work: { n: 0, seen: new Set() } };
+    for (const f of fields) {
+      if (f.type === "file" || f.kind === "captcha") continue;
+      const now = /^(current|present|most recent|latest|last) (company|employer|organi[sz]ation)( name)?$/.test(f.plain) ? "company" : /^(current|present|most recent|latest) (job title|designation|title|role|position)$/.test(f.plain) ? "title" : null;
+      if (now && values.work?.[0]?.[now]) {
+        if (values.work[0].current || !/^(current|present)/.test(f.plain)) wants.set(f, { value: values.work[0][now], kind: "" });
+        continue;
+      }
+      const degreeOf = /^(under ?-?graduat\w*|ug|graduat\w*|bachelor'?s?|college|university)( degree)? (college|university|institut\w*)( name)?$/.test(f.plain);
+      if (degreeOf && values.education?.length === 1) {
+        wants.set(f, { value: values.education[0].school, kind: "" });
+        continue;
+      }
+      const section = sectionOf(f);
+      if (!section) continue;
+      const words = low(`${f.plain} ${f.holder} ${f.attrs}`);
+      if (f.type === "combo" && !f.options?.length && empty(f) && /month|year|mm|yy/.test(words)) f.options = await optionsOf(f);
+      const options = f.type === "select" ? [...f.el.options].map((o) => ({ text: norm(o.text) })) : (f.options ?? []);
+      const b = block[section];
+      let part = PART_OF[section].find(([, re]) => re.test(f.plain))?.[0] ?? null;
+      if (!part) {
+        const piece = datePartOf(options, words) ?? (["date", "month"].includes(f.type) || wantedDate(f) || /\b(date|from|to|start|end|year|duration)\b/.test(f.plain) ? "all" : null);
+        if (!piece || (piece === "all" && ["tick", "radio", "checks", "long"].includes(f.type))) continue;
+        const label = `${f.plain} ${f.attrs}`;
+        const last = /\b(to|end|until|till|graduat\w*|complet\w*|passing|passed|passout|leaving)\b/.test(label);
+        const start = /\b(from|start\w*|begin\w*|join\w*)\b/.test(label);
+        const side = last && !start ? "to" : start && !last ? "from" : b.seen.has(`from.${piece}`) || (section === "education" && piece === "y" && !/month|duration/.test(label) && f.required && fields.filter((g) => g !== f && sectionOf(g) === section && datePartOf(g.type === "select" ? [...g.el.options].map((o) => ({ text: norm(o.text) })) : [], low(g.plain)) === "y").length === 0) ? "to" : "from";
+        part = `${side}.${piece}`;
+      }
+      if (b.seen.has(part)) (b.n++, b.seen.clear());
+      b.seen.add(part);
+      const entry = values[section]?.[b.n];
+      if (!entry) continue;
+      if (!part.includes(".")) {
+        const value = part === "current" ? (entry.current ? "yes" : "") : entry[part];
+        if (norm(value)) wants.set(f, { value, kind: "" });
+        continue;
+      }
+      const [side, piece] = part.split(".");
+      const at = entry[side];
+      if (!at) continue;
+      const date = { y: at.year, m: at.month, d: null };
+      if (piece !== "all") {
+        const o = options.length ? bestPart(options, piece, date)?.text : date[piece];
+        if (o) wants.set(f, { value: String(o), kind: "" });
+        continue;
+      }
+      const how = f.type === "month" ? "YYYY-MM" : wantedDate(f);
+      if (f.type === "month" && date.m) wants.set(f, { value: `${date.y}-${pad(date.m)}-01`, kind: "" });
+      else if (/\byear\b/.test(f.plain) || f.type === "number") wants.set(f, { value: String(date.y), kind: "" });
+      // a day nobody wrote down isn't made up: a box for a whole date stays yours
+      else if (f.type !== "date" && how && !/d/i.test(how) && date.m) wants.set(f, { value: writeDate(how, date), kind: "written" });
+    }
+    return wants;
+  }
+
+  /** The site still says something's wrong with a field that has its value ("This field is required" under a chosen "Yes"). */
+  const complains = (f) => {
+    if ([f.el, f.input, f.press].some((e) => e?.getAttribute?.("aria-invalid") === "true")) return true;
+    const at = f.box.getBoundingClientRect();
+    let box = f.box;
+    for (let i = 0; i < 3 && up(box) && up(box).tagName !== "FORM"; i++) box = up(box);
+    return [...box.querySelectorAll("*")].some((e) => !e.childElementCount && COMPLAINT.test(norm(e.innerText)) && seen(e) && Math.abs(e.getBoundingClientRect().top - at.bottom) < 40 && e.getBoundingClientRect().left < at.right);
+  };
+  /**
+   * Many forms check a field when it's left. One checked while its list was open stays marked empty until it's
+   * looked at again: so it's entered and left once more, and if that doesn't help it's shown to you.
+   */
+  async function recheck(fields) {
+    for (const f of fields) {
+      if (empty(f) || ["file", "tick", "checks"].includes(f.type) || !complains(f)) continue;
+      const el = f.input ?? f.press ?? f.el;
+      focusOn(el);
+      if (f.type === "select" || f.type === "text" || f.type === "long") for (const type of ["input", "change"]) f.el.dispatchEvent(new Event(type, { bubbles: true, composed: true }));
+      leaveField(el);
+      el.blur?.();
+      if (await waitFor(() => !complains(f), 400)) continue;
+      if (f.type === "combo") {
+        const say = chosen(f);
+        const again = say && (await pickInList(f, say, ""));
+        if (again && (leaveField(el), await waitFor(() => !complains(f), 400))) continue;
+      }
+      report.check.push({ label: f.label, why: "The site still marks this one: open the page and choose it again" });
+    }
+  }
+
+  /** Day, month and year as three lists: only the words over them say it's a birth date. */
+  const BIRTH = /\b(date of birth|birth ?date|birthday|dob)\b/;
+  const bornIn = (f) => {
+    if (!["select", "combo"].includes(f.type) || !/^(day|month|year|dd|mm|yyyy|date|)$/.test(f.plain.replace(/ of birth$/, ""))) return false;
+    for (let x = up(f.box), i = 0; x && x !== document.body && x.tagName !== "FORM" && i < 5; x = up(x), i++) {
+      const first = low(String(x.innerText ?? "").split("\n").find((l) => /\p{L}{2}/u.test(l)));
+      if (first.length < 60 && BIRTH.test(first) && !OTHERS.test(first)) return true;
+    }
+    return false;
+  };
+
   async function fill() {
     await ready();
     const fields = analyse();
@@ -1287,8 +1498,18 @@ export function colddoorPage(mode, payload) {
       return f.type === "combo" && f.kind !== "experience_months" && !f.el.dataset.colddoorDone && !best([{ text: `${chosen(f)} ${norm(f.press?.getAttribute?.("aria-label"))}` }], values[f.kind], f.kind) && !word(`${chosen(f)} ${norm(f.press?.getAttribute?.("aria-label"))}`, String(values.country ?? "-"));
     };
 
+    for (const f of fields) if (!f.kind && bornIn(f)) [f.kind, f.born] = ["sensitive", true];
+    const wants = only ? new Map() : await fromHistory(fields, values);
     for (const f of fields) {
-      if (f.type === "file" && !only && f.required && !["resume", "resume_autofill"].includes(f.kind) && empty(f) && !HAS_FILE.test(norm(up(f.box)?.innerText))) {
+      const want = wants.get(f);
+      if (want && empty(f)) {
+        const did = await put(f, want.value, want.kind);
+        if (did) {
+          done(f, did);
+          continue;
+        }
+      }
+      if (f.type === "file" && !only && f.required && !["resume", "resume_autofill"].includes(f.kind) && empty(f) && !HAS_FILE.test(textOf(up(f.box)))) {
         forYou(f, f.kind === "cover_file" ? "They want the cover letter as a file: attach it yourself" : "Attach this file yourself");
         continue;
       }
@@ -1338,7 +1559,7 @@ export function colddoorPage(mode, payload) {
         }
         if (f.kind === "title") {
           // Mr or Ms, from the gender you typed; without it, only when the form insists
-          const g = low(saved.get("gender"));
+          const g = low(saved.get("gender") ?? values.gender);
           const say = /^m(ale|an)?\b/.test(g) ? "Mr" : /^(f|female|woman)\b/.test(g) ? "Ms" : null;
           const list = f.type === "combo" ? await optionsOf(f) : listed(f).map((text) => ({ text }));
           const pick = say ? list.find((o) => low(o.text).replace(".", "") === low(say)) : null;
@@ -1351,7 +1572,18 @@ export function colddoorPage(mode, payload) {
             kept(f);
             continue;
           }
-          const mine = /\b(gender|sex)\b/.test(`${f.plain} ${f.attrs}`) ? (saved.get("gender") ?? null) : /\bpronouns?\b/.test(f.plain) ? (saved.get("pronouns") ?? null) : null;
+          const birth = BIRTH;
+          const born = f.born || birth.test(`${f.plain} ${low(f.help).slice(0, 120)} ${f.attrs}`) && !OTHERS.test(f.plain);
+          if (born) {
+            // yours alone: from your Profile, or typed on an earlier form in other words ("DOB", "Birth date")
+            const mine = values.date_of_birth || [...saved].find(([k, v]) => birth.test(k) && dateOf(v))?.[1];
+            if (mine && f.type === "combo" && !f.options?.length) f.options = await optionsOf(f);
+            const did = mine ? await put(f, mine, "date_of_birth") : null;
+            if (did) done(f, did);
+            else forYou(f, mine ? "It wouldn't take your date of birth: enter it here yourself" : "Your date of birth: type it here, or once on your ColdDoor Profile");
+            continue;
+          }
+          const mine = /\b(gender|sex)\b/.test(`${f.plain} ${f.attrs}`) ? (saved.get("gender") ?? (norm(values.gender) || null)) : /\bpronouns?\b/.test(f.plain) ? (saved.get("pronouns") ?? null) : null;
           const quiet = P.choose === true ? listed(f).find((o) => DECLINE.test(o)) : null;
           const did = (mine && (await put(f, mine, ""))) || (quiet && !/\b(gender|sex)\b/.test(f.plain) ? await put(f, quiet, "") : null);
           if (did) done(f, did);
@@ -1409,6 +1641,7 @@ export function colddoorPage(mode, payload) {
       else if (f.kind && !norm(value) && !["skills", "website", "github"].includes(f.kind)) addMissing(f, "Not in your ColdDoor details yet", { forced: false });
     }
     if (P.resume && !only) await attachResume(fields);
+    if (!only) await recheck(fields);
     return report;
   }
 
@@ -1434,11 +1667,12 @@ export function colddoorPage(mode, payload) {
     report.autofillBox = !boxes.length && auto.length > 0;
     const pool = autofillOnly ? (report.autofillBox ? auto : []) : boxes.length ? boxes : auto;
     if (!pool.length) return;
-    const target = pool.sort((a, b) => Number(b.required) - Number(a.required)).find((f) => empty(f) && !HAS_FILE.test(norm(f.box?.innerText)));
+    const target = pool.sort((a, b) => Number(b.required) - Number(a.required)).find((f) => empty(f) && !f.el.dataset.colddoorFile && !HAS_FILE.test(textOf(f.box)) && !HAS_FILE.test(textOf(up(f.box))));
     if (!target) return void (report.resume = "kept");
     report.resumeRequired = target.required;
     try {
       report.resume = await attach(target, P.resume);
+      if (report.resume === "attached" && target.el.isConnected) target.el.dataset.colddoorFile = "1"; // this box has had it
       mark(target, report.resume === "attached" ? PURPLE : AMBER);
     } catch {
       report.resume = "failed";
@@ -1501,6 +1735,7 @@ export function colddoorPage(mode, payload) {
         guess(f, { value: ["checks", "many", "combo", "radio", "buttons", "select"].includes(f.type) ? standing(f) || did : did, why, options: f.options });
       } else mark(f, BLUE);
     }
+    await recheck(analyse());
     return report;
   }
   async function optionsOf(f) {
@@ -1608,7 +1843,7 @@ export function colddoorPage(mode, payload) {
     for (const f of fields) {
       if (f.kind === "captcha" || !f.required || !empty(f)) continue;
       if (f.type === "file") {
-        if (HAS_FILE.test(norm(up(f.box)?.innerText))) continue;
+        if (HAS_FILE.test(textOf(up(f.box))) || f.el.dataset.colddoorFile) continue;
         if (!["resume", "resume_autofill"].includes(f.kind)) forYou(f, "Attach this file yourself", { forced: true });
         out.push(f.label);
         continue;
@@ -1732,6 +1967,8 @@ export function colddoorPage(mode, payload) {
     report.submit = Boolean(b.pick); // a last step may hold nothing but this
     // what stands on this step, to notice when a form moves on
     report.step = fields.map((f) => f.label).join("|").slice(0, 600);
+    report.reading = all("[class*='loading' i], [class*='loader' i], [class*='spinner' i], [class*='pars' i], [role='progressbar'], p, span, div")
+      .some((e) => !e.childElementCount && /\b(?:pars|read|analy[sz]|extract|process|scann)ing\b.{0,20}\b(?:resume|résumé|cv|file|document)\b/i.test(e.textContent ?? "") && seen(e));
     const m = /\bstep\s*(\d{1,2})\s*(?:of|\/)\s*(\d{1,2})\b/i.exec(String(document.body?.innerText ?? "").slice(0, 20_000));
     report.stepNow = m && Number(m[1]) <= Number(m[2]) ? Number(m[1]) : null;
     report.stepsAll = report.stepNow ? Number(m[2]) : null;
@@ -1748,21 +1985,30 @@ export function colddoorPage(mode, payload) {
     return report;
   }
 
+  /**
+   * One thing at a time on a page. Two fills at once (you pressed Fill while your list was on it, or the browser
+   * restarted the extension halfway) would each type the same things in: the second waits, and finds it done.
+   */
+  const inTurn = (fn) => {
+    const turn = (globalThis.colddoorTurn ?? Promise.resolve()).then(fn);
+    globalThis.colddoorTurn = turn.catch(() => undefined);
+    return turn;
+  };
   if (mode === "scan") return scan();
   // what the filler makes of this page, for tests
   if (mode === "read") return analyse().map((f) => ({ type: f.type, kind: f.kind, label: f.label, required: f.required, empty: empty(f), options: listed(f).slice(0, 12), lines: f.lines, attrs: f.attrs, holder: f.holder }));
   if (mode === "attach") {
-    return (async () => {
+    return inTurn(async () => {
       await ready();
       const fields = analyse();
       report.captcha = hasCaptcha();
       if (P.resume) await attachResume(fields, { autofillOnly: P.first === true });
       return report;
-    })();
+    });
   }
-  if (mode === "fill") return fill();
-  if (mode === "answer") return answer();
-  if (mode === "set") return set();
+  if (mode === "fill") return inTurn(fill);
+  if (mode === "answer") return inTurn(answer);
+  if (mode === "set") return inTurn(set);
   if (mode === "tick") return tick();
   if (mode === "submit") return submit();
   if (mode === "next") return next();

@@ -12,7 +12,9 @@ import { OutboxList } from "@/components/OutboxList";
 import { RunButton } from "@/components/RunButton";
 import { SaveForm } from "@/components/SaveForm";
 import { EmptyState, Icon, PageHeader, Pills } from "@/components/ui";
-import { approvalSender, dailyAllowance, sendBlockers, sendingProvider, senderOptions } from "@/lib/mailer";
+import { MailToday } from "@/components/MailToday";
+import { mailToday } from "@/lib/mail-today";
+import { approvalSender, sendBlockers, sendingProvider, senderOptions } from "@/lib/mailer";
 import { dueFollowups, HISTORY_PAGE, outbox, outboxCounts, outboxIds, settleScheduled, type OutboxTab } from "@/lib/queries";
 import { isRunning } from "@/lib/runner";
 import { settleDue, settleUnsure } from "@/lib/send-state";
@@ -61,7 +63,7 @@ export default async function Outbox({ searchParams }: { searchParams: Promise<{
   const aiOn = aiReady();
   const templates = aiOn ? templateDraftIds().length : 0;
   const blockers = sendBlockers();
-  const allowance = dailyAllowance();
+  const mail = mailToday();
   const sending = isRunning("send");
   const senders = senderOptions()
     .filter((o) => o.verified)
@@ -111,20 +113,8 @@ export default async function Outbox({ searchParams }: { searchParams: Promise<{
                 to send from here. Until then use <strong>Open in Gmail</strong> on an email, press Send there, then <strong>Mark sent</strong>.
               </p>
             )}
-            <div className="mt-3 max-w-md">
-              <div className="flex justify-between text-xs text-muted">
-                <span>Today&apos;s sends</span>
-                <span className="tabular-nums">
-                  {allowance.used} / {allowance.cap}
-                  {allowance.warming ? " (warming up)" : ""}
-                </span>
-              </div>
-              <div className="mt-1 h-2 overflow-hidden rounded-full bg-canvas">
-                <div
-                  className="h-full rounded-full bg-gradient-to-r from-brand-500 to-brand-700"
-                  style={{ width: `${Math.min(100, (allowance.used / Math.max(1, allowance.cap)) * 100)}%` }}
-                />
-              </div>
+            <div className="mt-3 max-w-xl">
+              <MailToday m={mail} />
             </div>
             {blockers.length > 0 && provider && (
               <ul className="mt-3 space-y-1 text-xs text-red-700">
@@ -151,10 +141,10 @@ export default async function Outbox({ searchParams }: { searchParams: Promise<{
               disabled={!provider || blockers.length > 0 || counts.approved === 0 || sending}
               confirmText={
                 provider === "gmail"
-                  ? `Schedule ${counts.approved} approved email(s) from your Gmail? Each gets a time in the founder's working hours, up to ${allowance.left} more in the next 24 hours. You can cancel any of them until it goes out.`
+                  ? `Schedule ${counts.approved} approved email(s) from your Gmail? Each gets a time in the founder's working hours, up to ${mail.left} more today. You can cancel any of them until it goes out.`
                   : provider === "brevo"
-                  ? `Schedule ${counts.approved} approved email(s) through Brevo? Each goes out in the founder's working hours, at least 90 seconds apart, up to ${allowance.left} more today. You can cancel any of them until it goes out.`
-                  : `Send ${counts.approved} approved email(s) from ${sender}? They go out one at a time with pauses, up to ${allowance.left} today.`
+                  ? `Schedule ${counts.approved} approved email(s) through Brevo? Each goes out in the founder's working hours, at least 90 seconds apart, up to ${mail.left} more today. You can cancel any of them until it goes out.`
+                  : `Send ${counts.approved} approved email(s) from ${sender}? They go out one at a time with pauses, up to ${mail.left} today.`
               }
             />
             {sending && provider === "smtp" && (

@@ -54,10 +54,12 @@ export function forgetMailboxSend(ref: string): void {
   if (multiUser()) homeDb().prepare("DELETE FROM mailbox_sends WHERE ref = ?").run(ref);
 }
 
-/** When client work sent from this mailbox, or is going to, from `since` on: what its daily limit counts. */
-export function mailboxTimes(address: string, since: number): number[] {
+/** When client work sent from this mailbox, or is going to, from `since` on: what its daily limit counts. `states`: only those. */
+export function mailboxTimes(address: string, since: number, states: LedgerState[] = ["planned", "sending", "sent", "bounced"]): number[] {
   if (!on(address)) return [];
-  const rows = homeDb().prepare("SELECT at FROM mailbox_sends WHERE mailbox = ? AND at > ? ORDER BY at").all(hash("from", address), new Date(since).toISOString()) as { at: string }[];
+  const rows = homeDb()
+    .prepare("SELECT at FROM mailbox_sends WHERE mailbox = ? AND at > ? AND state IN (SELECT value FROM json_each(?)) ORDER BY at")
+    .all(hash("from", address), new Date(since).toISOString(), JSON.stringify(states)) as { at: string }[];
   return rows.map((r) => Date.parse(r.at)).filter(Number.isFinite);
 }
 

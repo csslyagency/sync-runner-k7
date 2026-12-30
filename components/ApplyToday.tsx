@@ -132,7 +132,11 @@ function Row({ item, onApplied, extReady, filled, send }: { item: ApplyItem; onA
             className="btn btn-sm btn-ghost px-2 text-muted sm:px-3"
             disabled={pending}
             aria-busy={(pending && busyKey === "skip") || undefined}
-            onClick={() => set("skip", "hidden")}
+            onClick={() => {
+              // it stops filling this one, closes its page and goes on with the next
+              if (filled && filled.status !== "submitted") void send({ type: "colddoor-skip", job: item.id });
+              set("skip", "hidden");
+            }}
             title="Not for you: hide this job"
           >
             {pending && busyKey === "skip" && <Spinner />}
@@ -280,7 +284,9 @@ export function ApplyToday({
             <div className="min-w-0 flex-1">
               <p className="text-sm font-semibold">Apply without opening each page</p>
               <p className="mt-0.5 text-xs leading-relaxed text-muted">
-                {batch.busy
+                {batch.paused
+                  ? "Paused: nothing more is opened or submitted until you press Resume."
+                  : batch.busy
                   ? `The extension is opening the pages in the background and filling them: details, résumé and answers.${auto ? " Complete ones are submitted where the site leaves room for that." : ""} You can keep working.`
                   : ready || needs
                     ? `${ready ? `${ready} filled and ready to check` : ""}${ready && needs ? ", " : ""}${needs ? `${needs} need${needs === 1 ? "s" : ""} something from you` : ""}. ${auto ? "These wait for you: a CAPTCHA, an answer only you know, something to check, or a site where pressing Submit is yours." : "Read each one below, then submit it with one click."}`
@@ -305,10 +311,17 @@ export function ApplyToday({
                 {toFill.length ? `${auto ? "Fill and submit" : "Fill"} ${toFill.length === 1 ? "it" : `these ${toFill.length}`} for me` : batch.busy ? "Working…" : "All done"}
               </button>
             )}
-            {batchOk && batch.busy && (
-              <button type="button" className="btn btn-sm" onClick={() => void batch.send({ type: "colddoor-stop" })}>
-                Stop
-              </button>
+            {batchOk && (batch.busy || batch.paused) && (
+              <span className="flex gap-2">
+                {since(ext.version, 5) && (
+                  <button type="button" className="btn btn-sm" onClick={() => void batch.send({ type: batch.paused ? "colddoor-resume" : "colddoor-pause" })}>
+                    {batch.paused ? "Resume" : "Pause"}
+                  </button>
+                )}
+                <button type="button" className="btn btn-sm" onClick={() => void batch.send({ type: "colddoor-stop" })}>
+                  Stop
+                </button>
+              </span>
             )}
           </div>
           {batchOk && (

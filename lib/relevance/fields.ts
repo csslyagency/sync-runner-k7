@@ -496,7 +496,9 @@ function work(post: Post, text: string): Told {
   // "Engineering lead … this is a hands-on role": the lead still builds
   if (best?.role.areas.includes("lead") && /\bengineering leads?\b/i.test(best.said) && HANDS_ON.test(text)) best = { ...best, role: { field: "software", areas: [...best.role.areas.filter((a) => a !== "lead"), "general"] } };
   // "System/Cloud engineer": a half that may be anything isn't another role beside one of its trade that's plain
-  const roles = read.roles.filter((r) => r.sure >= 0.7 || best.sure < 0.9 || r.role.field !== best.role.field).map((r) => (r.said === best.said ? best.role : r.role));
+  // …and "Design engineer – CATIA V5" is one job, of parts: the first half alone would read as web pages
+  const halfOf = (r: (typeof read.roles)[number]) => r !== best && r.role.field === "software" && r.sure < 0.8 && best.role.field === "engineering" && DESIGN_ENGINEER.test(r.said);
+  const roles = read.roles.filter((r) => !halfOf(r)).filter((r) => r.sure >= 0.7 || best.sure < 0.9 || r.role.field !== best.role.field).map((r) => (r.said === best.said ? best.role : r.role));
   const builds = text ? count(text, BUILDS) : 0;
 
   /** the AI-training work is for people who code */
@@ -530,6 +532,12 @@ function work(post: Post, text: string): Told {
   const cats = (post.tags ?? []).map((t) => CATEGORIES.find(([re]) => re.test(t.trim()))?.[1]).filter((f): f is Field => Boolean(f));
   const others = DOES.map(([f, re]) => ({ f, n: text ? count(text, re) : 0 })).sort((a, b) => b.n - a.n)[0];
   if (best?.role.field === "science" && count(text, /\b(?:machine learning|deep learning|llms?|neural networks?|pytorch|transformers?|reinforcement learning)\b/gi) >= 2) return finish({ field: "software", areas: ["ai"] }, 0.7, best.said, "text");
+  // "Design engineer": of web pages where the post talks like that, of parts and tools where it talks of those; else nobody can tell
+  if (best && best.sure < 0.8 && DESIGN_ENGINEER.test(best.said) && best.role.field === "software" && builds < 2) {
+    const parts = count(text, MAKES_PARTS);
+    if (parts >= 1) return finish({ field: "engineering", areas: [] }, 0.8, best.said, "text", [{ field: "engineering", areas: [] }]);
+    return finish(best.role, 0.45, best.said, "title");
+  }
   if (best) {
     // "Engineer", "Product engineer": software when the post talks like it, something else when it plainly doesn't
     if (best.role.field === "software" && !training && builds < 2 && others.n >= 3) return finish({ field: others.f, areas: [] }, 0.65, best.said, "text");
@@ -547,6 +555,9 @@ function work(post: Post, text: string): Told {
   if (others.n >= 3) return finish({ field: others.f, areas: [] }, 0.6, "what the post says you'd do", "text");
   return { ...NOTHING, training };
 }
+
+const DESIGN_ENGINEER = /\bdesign engineers?\b/i;
+const MAKES_PARTS = /\b(?:catia|solidworks|autocad|creo|nx|unigraphics|ansys|hypermesh|gd&t|sheet metal|plastics?|casting|forging|tooling|fixtures?|jigs?|moulds?|molds?|molding|moulding|biw|automotive|aerospace|mechanical|electrical|hvac|piping|harness|pcb|vlsi|rtl|asic|fpga|substation|structural|drawings|bom|2d|3d model\w*)\b/gi;
 
 const FRAMEWORK = /\b(?:react(?:[ .]?js|[- ]native)?|next\.?js|node\.?js|vue(?:\.?js)?|nuxt|angular|svelte|typescript|javascript|django|flask|fastapi|laravel|symfony|ruby on rails|spring boot|flutter|\.net core|graphql|wordpress|shopify|woocommerce|webflow|supabase|firebase)\b/i;
 const ABOUT_IT = /\b(?:courses?|workshops?|lessons?|tutorials?|trainings?|bootcamps?|books?|e-?books?|articles?|content|blogs?|videos?|students?|class(?:es)?|meetups?|community|recruit\w*|sales|marketing|seo|design\w*)\b/i;

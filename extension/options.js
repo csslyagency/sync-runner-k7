@@ -82,9 +82,10 @@ $("disconnect").addEventListener("click", async () => {
 const EVERY_SITE = { origins: ["https://*/*"] };
 
 async function refreshAuto() {
-  const { autoFill = true, autoNext = false } = await chrome.storage.local.get(["autoFill", "autoNext"]);
+  const { autoFill = true, autoNext = false, closeDone = true } = await chrome.storage.local.get(["autoFill", "autoNext", "closeDone"]);
   $("autoFill").checked = autoFill;
   $("autoNext").checked = autoNext;
+  $("closeDone").checked = closeDone;
   const all = await chrome.permissions.contains(EVERY_SITE);
   $("allowAll").hidden = all;
   $("revokeAll").hidden = !all;
@@ -93,7 +94,7 @@ async function refreshAuto() {
     : "Only on careers services for now. On other sites, click the ColdDoor icon (or Alt+Shift+F).";
 }
 
-for (const id of ["autoFill", "autoNext"]) $(id).addEventListener("change", (e) => chrome.storage.local.set({ [id]: e.target.checked }));
+for (const id of ["autoFill", "autoNext", "closeDone"]) $(id).addEventListener("change", (e) => chrome.storage.local.set({ [id]: e.target.checked }));
 
 $("allowAll").addEventListener("click", async () => {
   // asked from your click, as Chrome requires; the extension still only acts on tabs you opened from ColdDoor or clicked it on

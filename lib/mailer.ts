@@ -9,7 +9,7 @@ import { getSecret } from "./secrets";
 import { startRun, sleep, type RunLogger } from "./runner";
 import { getSettings, isWorkAddress, putSetting, setting, smtpConfig } from "./settings";
 import { gmailAddress, gmailPassword, gmailReady } from "./gmail-account";
-import { mailboxTimes } from "./mailbox-ledger";
+import { mailboxTimes, type LedgerState } from "./mailbox-ledger";
 import { gasCancel, gasReady, syncGoogle } from "./gas";
 import { cleanControl } from "./text";
 import { comparedSql, HELD_PREFIX, holdStaleEmails, staleAtBrevo } from "./freshness";
@@ -19,10 +19,14 @@ import type { DraftRow, PersonRow, Settings } from "./types";
 import { tenantBag } from "./tenant";
 import { gmailSentFor, repeatProblem, sentIn } from "./repeat-guard";
 import { noteDay } from "./send-days";
+import { notInGmail } from "./sent-tally";
 import { claimDraft, markUnsure, neverLeft, notReached, oneAtATime, settleClaim, settleUnsure } from "./send-state";
 import { STOPPED_NOTE, stoppedForAll } from "./stop";
 import { CHECK_FIRST } from "./text-checks";
 import { Told } from "./told";
+import { dayEnd, dayStart, knownTimeZone, myZone } from "./day";
+
+export { guessTimeZone, knownTimeZone } from "./day";
 
 /**
  * Sending rules (all enforced here, not just in the UI):
@@ -46,6 +50,8 @@ export type Provider = "brevo" | "smtp" | "gmail";
 const SENT_LIKE = "('scheduled','sent','replied','interview','closed')";
 /** What a sending limit counts: planned, being sent (or not sure), sent, and sent but bounced. */
 const COUNTED = "(status IN ('scheduled','sending','sent','replied','interview','closed') OR (status = 'failed' AND delivery = 'bounced'))";
+/** It really went out: Gmail or Brevo took it (some bounce later). */
+const WENT = "(status IN ('sent','replied','interview','closed') OR (status = 'failed' AND delivery = 'bounced'))";
 const DAY = 86_400_000;
 const WARMUP_START = 30;
 const WARMUP_STEP = 30;
@@ -64,12 +70,9 @@ export function sendingProvider(): Provider | null {
 
 // ---------------------------------------------------------------- daily allowance
 
-const utcDayStart = (t: number) => t - (t % DAY);
-
-/** The sending day is the UTC day, the same on your Mac and on Vercel. */
+/** The sending day begins at midnight where you are (lib/day.ts), the same on your Mac and on Vercel. */
 export function dayBounds(t = Date.now()): { start: string; end: string } {
-  const s = utcDayStart(t);
-  return { start: new Date(s).toISOString(), end: new Date(s + DAY).toISOString() };
+  return { start: new Date(dayStart(t)).toISOString(), end: new Date(dayEnd(t)).toISOString() };
 }
 
 /** When the current sender first sent (Gmail warms up on its own, from its first email), as part of a question about drafts. */
@@ -84,24 +87,17 @@ function firstSendMs(): number | null {
 export const sendCeiling = (s: Settings): number => (s.send_via === "gmail" ? Math.min(s.daily_cap, GMAIL_MAX) : s.daily_cap);
 
 /**
- * Cap for one UTC day: your daily limit, or less while a new sender warms up (Brevo: 30, 60,
+ * Cap for one day: your daily limit, or less while a new sender warms up (Brevo: 30, 60,
  * 90 … a day; Gmail: 20, 30, 40 … a day, and never more than 100).
  */
-export function capForDay(s: Settings, dayStart: number, first: number | null): number {
+export function capForDay(s: Settings, day: number, first: number | null, zone: string): number {
   const gmail = s.send_via === "gmail";
   const ceiling = sendCeiling(s);
   if (!s.warmup) return ceiling;
-  const firstDay = utcDayStart(first ?? dayStart);
-  const idx = Math.max(0, Math.round((dayStart - firstDay) / DAY));
+  const firstDay = dayStart(first ?? day, zone);
+  const idx = Math.max(0, Math.round((day - firstDay) / DAY));
   return Math.min(ceiling, (gmail ? GMAIL_WARMUP_START : WARMUP_START) + (gmail ? GMAIL_WARMUP_STEP : WARMUP_STEP) * idx);
 }
-
-export function sentOn(t = Date.now()): number {
-  const { start, end } = dayBounds(t);
-  return (db().prepare(`SELECT COUNT(*) AS n FROM drafts WHERE ${COUNTED} AND sent_at >= ? AND sent_at < ?`).get(start, end) as { n: number }).n;
-}
-
-export const sentToday = () => sentOn();
 
 /** Sent (or due to go) in the 24 hours before t: what Gmail's limit counts. */
 export function sentInLast24h(t = Date.now()): number {
@@ -113,10 +109,13 @@ export function sentInLast24h(t = Date.now()): number {
   return own + elsewhereFromGmail(t - DAY, t).length;
 }
 
+/** The most from one Gmail in any 24 hours: 100, and no more than the day's number while it warms up. */
+const rollingCap = (s: Settings, cap: number): number => (s.warmup && cap < sendCeiling(s) ? cap : GMAIL_MAX);
+
 /** What your contractor or freelance workspaces send from the same Gmail (lib/mailbox-ledger.ts): one mailbox has one limit. */
-export function elsewhereFromGmail(from: number, to = Infinity): number[] {
+export function elsewhereFromGmail(from: number, to = Infinity, states?: LedgerState[]): number[] {
   if (getSettings().send_via !== "gmail" || !gmailAddress()) return [];
-  return mailboxTimes(gmailAddress(), from).filter((x) => x <= to);
+  return mailboxTimes(gmailAddress(), from, states).filter((x) => x <= to);
 }
 
 /** When this job search sent from its Gmail, or is going to, from `since` on: for client work that shares the mailbox. */
@@ -125,19 +124,50 @@ export function gmailSendTimes(since: number): number[] {
   return rows.map((r) => Date.parse(r.sent_at)).filter(Number.isFinite);
 }
 
-export function dailyAllowance(): { cap: number; used: number; left: number; warming: boolean } {
+export interface Allowance {
+  cap: number;
+  /** went out since your midnight, each email once: this job search's and, from the same Gmail, your client work's */
+  used: number;
+  /** may still go today */
+  left: number;
+  warming: boolean;
+  /** …of `used`, how many your client work sent */
+  elsewhere: number;
+  /** their time has come and nobody has said yet that they went: they hold a place, and aren't counted as sent */
+  waiting: number;
+  /** Gmail only: everything that left it, or was due to, in the last 24 hours, and the most there may be */
+  last24: number | null;
+  most24: number | null;
+}
+
+/**
+ * Today's sending limit and what's left of it. The day is yours, from midnight to midnight, and only emails
+ * that really went out count as sent. Gmail's own limit counts any 24 hours, so that's looked at as well:
+ * it never shows as "today", it only makes `left` smaller.
+ */
+export function dailyAllowance(t = Date.now()): Allowance {
   const s = getSettings();
-  const t = Date.now();
   const gmail = s.send_via === "gmail";
-  // Gmail counts any 24 hours, not a calendar day (support.google.com/mail/answer/22839)
-  const { start, end } = dayBounds(t);
-  const window = gmail ? "sent_at > ? AND sent_at <= ?" : "sent_at >= ? AND sent_at < ?";
+  const { start } = dayBounds(t);
+  const at = new Date(t).toISOString();
+  const missing = notInGmail(start);
   const r = db()
-    .prepare(`SELECT ${firstSendSql(gmail)} AS began, COALESCE(SUM(${COUNTED} AND ${window}), 0) AS n FROM drafts`)
-    .get(...(gmail ? [new Date(t - DAY).toISOString(), new Date(t).toISOString()] : [start, end])) as { began: string | null; n: number };
-  const cap = capForDay(s, utcDayStart(t), r.began ? Date.parse(r.began) : null);
-  const used = Number(r.n) + (gmail ? elsewhereFromGmail(t - DAY, t).length : 0);
-  return { cap, used, left: Math.max(0, cap - used), warming: s.warmup && cap < sendCeiling(s) };
+    .prepare(
+      `SELECT ${firstSendSql(gmail)} AS began,
+         COUNT(DISTINCT CASE WHEN ${WENT} AND sent_at >= ? AND sent_at <= ? AND id NOT IN (SELECT value FROM json_each(?)) THEN COALESCE(NULLIF(message_id, ''), 'd' || id) END) AS went,
+         COALESCE(SUM((status = 'sending' OR (status = 'scheduled' AND sent_at <= ?)) AND sent_at >= ?), 0) AS waiting,
+         COALESCE(SUM(${COUNTED} AND sent_at > ? AND sent_at <= ?), 0) AS day24 FROM drafts`,
+    )
+    .get(start, at, JSON.stringify(missing), at, start, new Date(t - DAY).toISOString(), at) as { began: string | null; went: number; waiting: number; day24: number };
+  const cap = capForDay(s, dayStart(t), r.began ? Date.parse(r.began) : null, myZone());
+  const from = Date.parse(start) - 1;
+  const elsewhere = gmail ? elsewhereFromGmail(from, t, ["sent", "bounced"]).length : 0;
+  const waiting = Number(r.waiting) + missing.length + (gmail ? elsewhereFromGmail(from, t, ["planned", "sending"]).length : 0);
+  const used = Number(r.went) + elsewhere;
+  const last24 = gmail ? Number(r.day24) + elsewhereFromGmail(t - DAY, t).length : null;
+  const most24 = gmail ? rollingCap(s, cap) : null;
+  const left = Math.min(cap - used - waiting, last24 === null ? Infinity : most24! - last24);
+  return { cap, used, left: Math.max(0, left), warming: s.warmup && cap < sendCeiling(s), elsewhere, waiting, last24, most24 };
 }
 
 // ---------------------------------------------------------------- senders
@@ -279,31 +309,6 @@ function draftProblem(d: DraftRow): string | null {
 
 // ---------------------------------------------------------------- recipient time zones
 
-const ZONES: [RegExp, string][] = [
-  [/india|bengaluru|bangalore|mumbai|delhi|gurgaon|gurugram|noida|pune|hyderabad|chennai|kolkata|\bist\b/i, "Asia/Kolkata"],
-  [/singapore|malaysia|kuala lumpur|philippines|manila|indonesia|jakarta|vietnam|hong kong|taiwan/i, "Asia/Singapore"],
-  [/dubai|\buae\b|abu dhabi|saudi|riyadh|qatar|doha|bahrain|oman|kuwait/i, "Asia/Dubai"],
-  [/japan|tokyo|korea|seoul/i, "Asia/Tokyo"],
-  [/australia|sydney|melbourne|new zealand|auckland/i, "Australia/Sydney"],
-  [/israel|tel aviv/i, "Asia/Jerusalem"],
-  [/london|\buk\b|united kingdom|england|scotland|ireland|dublin|lisbon|portugal/i, "Europe/London"],
-  [/berlin|germany|munich|paris|france|amsterdam|netherlands|spain|madrid|barcelona|italy|milan|europe|\beu\b|stockholm|sweden|zurich|switzerland|vienna|austria|poland|warsaw|prague|copenhagen|denmark|oslo|norway|brussels|belgium|finland|helsinki|estonia|tallinn/i, "Europe/Berlin"],
-  [/toronto|new york|nyc|boston|miami|atlanta|washington|philadelphia|montreal|\best\b|eastern time/i, "America/New_York"],
-  [/austin|chicago|dallas|houston|minneapolis|denver|central time/i, "America/Chicago"],
-  [/san francisco|\bsf\b|bay area|palo alto|mountain view|menlo park|oakland|san jose|los angeles|\bla\b|seattle|portland|california|vancouver|\bpst\b|pacific time/i, "America/Los_Angeles"],
-];
-
-/** Best guess at the recipient's time zone from the company and post; US Central when unknown (most posts are US). */
-export function guessTimeZone(text: string): string {
-  return knownTimeZone(text) ?? "America/Chicago";
-}
-
-/** The time zone the text names (a city, country or "Pacific time"), or null when it names none. */
-export function knownTimeZone(text: string): string | null {
-  for (const [re, tz] of ZONES) if (re.test(text)) return tz;
-  return null;
-}
-
 /**
  * Whose working hours an email waits for: the founder's, when their location is known and you
  * chose smart timing; otherwise none (it goes as soon as the day's limit and spacing allow). An
@@ -343,6 +348,8 @@ export interface Slots {
   taken: number[]; // sorted
   perDay: Map<number, number>;
   first: number | null;
+  /** whose midnight begins a day (UTC when it isn't said) */
+  zone?: string;
   /** Gmail's limit pause of the mailbox these belong to, when that isn't this workspace's own (client work) */
   pausedUntil?: number | null;
 }
@@ -351,8 +358,8 @@ export interface Slots {
 export function slotsFrom(times: number[], pausedUntil: number | null = null): Slots {
   const taken = [...times].sort((a, b) => a - b);
   const perDay = new Map<number, number>();
-  for (const t of taken) perDay.set(utcDayStart(t), (perDay.get(utcDayStart(t)) ?? 0) + 1);
-  return { taken, perDay, first: taken[0] ?? null, pausedUntil };
+  for (const t of taken) perDay.set(dayStart(t, "UTC"), (perDay.get(dayStart(t, "UTC")) ?? 0) + 1);
+  return { taken, perDay, first: taken[0] ?? null, zone: "UTC", pausedUntil };
 }
 
 export function loadSlots(): Slots {
@@ -363,8 +370,9 @@ export function loadSlots(): Slots {
     .all(since) as { sent_at: string }[];
   const taken = [...rows.map((r) => Date.parse(r.sent_at)).filter(Number.isFinite), ...elsewhereFromGmail(Date.parse(since))].sort((a, b) => a - b);
   const perDay = new Map<number, number>();
-  for (const t of taken) perDay.set(utcDayStart(t), (perDay.get(utcDayStart(t)) ?? 0) + 1);
-  return { taken, perDay, first: firstSendMs() };
+  const zone = myZone();
+  for (const t of taken) perDay.set(dayStart(t, zone), (perDay.get(dayStart(t, zone)) ?? 0) + 1);
+  return { taken, perDay, first: firstSendMs(), zone };
 }
 
 function nearestGapConflict(taken: number[], t: number): number | null {
@@ -398,11 +406,13 @@ function countIn(taken: number[], from: number, to: number): { n: number; first:
 
 /**
  * Earliest send time for one email: recipient's working hours, under the day's cap, 90 s+ from any
- * other. From Gmail also: never more than the cap in any 24 hours (Gmail's own limit counts a
- * rolling 24 hours, not a calendar day), and nothing while Gmail's limit is reached.
+ * other. From Gmail also: never more than 100 in any 24 hours (Gmail's own limit counts a rolling
+ * 24 hours, not a calendar day; while a new Gmail warms up, its day's number), and nothing while
+ * Gmail's limit is reached.
  */
 export function findSlot(slots: Slots, tz: string | null, s: Settings, from = Date.now()): number | null {
   const gmail = s.send_via === "gmail";
+  const zone = slots.zone ?? "UTC";
   const pause = gmail ? (slots.pausedUntil === undefined ? gmailLimitUntil(from) : slots.pausedUntil) : null;
   const start = Math.max(from + 3 * 60_000, pause ?? 0);
   const limit = Math.max(from, pause ?? 0) + HORIZON_MS;
@@ -414,17 +424,18 @@ export function findSlot(slots: Slots, tz: string | null, s: Settings, from = Da
       while (inWindow(t, tz, s) && inWindow(t - 60_000, tz, s)) t -= 60_000;
       continue;
     }
-    const day = utcDayStart(t);
-    const cap = capForDay(s, day, slots.first ?? utcDayStart(from));
+    const day = dayStart(t, zone);
+    const cap = capForDay(s, day, slots.first ?? dayStart(from, zone), zone);
     if ((slots.perDay.get(day) ?? 0) >= cap) {
-      t = day + DAY + Math.floor(Math.random() * 60_000);
+      t = dayEnd(day, zone) + Math.floor(Math.random() * 60_000);
       continue;
     }
     if (gmail) {
       const w = countIn(slots.taken, t - DAY, t);
-      if (w.n >= cap) {
+      const most = rollingCap(s, cap);
+      if (w.n >= most) {
         // the earliest time the 24 hours before it hold one fewer
-        t = slots.taken[w.first + (w.n - cap)] + DAY + 1000 + Math.floor(Math.random() * 60_000);
+        t = slots.taken[w.first + (w.n - most)] + DAY + 1000 + Math.floor(Math.random() * 60_000);
         continue;
       }
     }
@@ -442,7 +453,8 @@ function takeSlot(slots: Slots, t: number) {
   const i = slots.taken.findIndex((x) => x > t);
   if (i < 0) slots.taken.push(t);
   else slots.taken.splice(i, 0, t);
-  slots.perDay.set(utcDayStart(t), (slots.perDay.get(utcDayStart(t)) ?? 0) + 1);
+  const day = dayStart(t, slots.zone ?? "UTC");
+  slots.perDay.set(day, (slots.perDay.get(day) ?? 0) + 1);
   slots.first ??= t;
 }
 

@@ -7,7 +7,8 @@ import { workFile } from "./freelance/work-file";
 import { canPrintPdf, printPdf } from "./pdf";
 import { pdfText } from "./pdftext";
 import { loadResume, pickVariant, renderHtml, type Resume } from "./resume";
-import { resumeVersions, VERSION_LABELS, VERSIONS } from "./resume-versions";
+import { resumeVersions, type VERSIONS } from "./resume-versions";
+import { usableResumes } from "./resumes-here";
 import { getSettings, putSetting, setting } from "./settings";
 import { applyEdits, EDITS, forModel, PARTS_OF, resumeFrom, splitTop, type Change, type Checked, type Edits, type PartsOf } from "./tailor-check";
 import { currentTenant, tenantBag } from "./tenant";
@@ -66,9 +67,7 @@ export function bases(): Base[] {
     return f ? [{ id: "work", label: f.name }] : [];
   }
   const out: Base[] = [];
-  if (getSettings().resume_path) out.push({ id: "main", label: `Your main resume (${setting("resume_filename") || "PDF"})` });
-  const all = resumeVersions();
-  for (const v of VERSIONS) if (all[v]) out.push({ id: v, label: `Your ${VERSION_LABELS[v]} version` });
+  for (const r of usableResumes()) out.push({ id: r.id, label: r.id === "main" ? `Your main resume (${r.filename || "PDF"})` : `Your ${r.label} version` });
   if (setting("resume_json")) out.push({ id: "data", label: "The resume data on the Best fit page" });
   return out;
 }
@@ -173,6 +172,36 @@ export function pickFor(kind: Kind, id: number | null): Pick {
   if (!s.auto || s.fallback === "original") return { use: "original" };
   return { use: "wait", why: `its tailored resume isn't ready: ${stateOf(kind, id).why || "it hasn't been made yet"}` };
 }
+
+export interface Kept {
+  id: number;
+  item: number;
+  title: string;
+  company: string;
+  at: string;
+  /** still the one that would go along */
+  current: boolean;
+  /** Submit was pressed or an email went out with one for this listing */
+  applied: boolean;
+}
+/** Every tailored résumé made in this workspace that still has its file, newest first: to read or download again. */
+export function keptResumes(most = 60): Kept[] {
+  const kind = kindHere();
+  const rows = db()
+    .prepare(
+      kind === "job"
+        ? `SELECT t.id, t.item_id AS item, t.ref, COALESCE(j.title, 'Role') AS title, COALESCE(c.name, '') AS company, t.updated_at AS at, m.status IN ('applied','interview','offer','rejected') AS applied
+             FROM tailored t LEFT JOIN jobs j ON j.id = t.item_id LEFT JOIN companies c ON c.id = j.company_id LEFT JOIN job_marks m ON m.job_id = t.item_id
+            WHERE t.kind = 'job' AND t.status = 'ready' AND t.ref IS NOT NULL ORDER BY t.updated_at DESC, t.id DESC LIMIT ?`
+        : `SELECT t.id, t.item_id AS item, t.ref, COALESCE(o.title, 'Listing') AS title, COALESCE(o.client, '') AS company, t.updated_at AS at, o.status = 'applied' AS applied
+             FROM tailored t LEFT JOIN opportunities o ON o.id = t.item_id
+            WHERE t.kind = 'work' AND t.status = 'ready' AND t.ref IS NOT NULL ORDER BY t.updated_at DESC, t.id DESC LIMIT ?`,
+    )
+    .all(most) as (Omit<Kept, "current" | "applied"> & { ref: string; applied: number | null })[];
+  return rows.map(({ ref, applied, ...r }) => ({ ...r, applied: Boolean(applied), current: tailoredFor(kind, r.item)?.ref === ref }));
+}
+/** One of them, by its own number: only out of this workspace's database. */
+export const keptFile = (id: number): string | null => (db().prepare("SELECT ref FROM tailored WHERE id = ? AND kind = ? AND status = 'ready'").get(id, kindHere()) as { ref: string | null } | undefined)?.ref ?? null;
 
 export interface State {
   status: "none" | "making" | "ready" | "failed" | "stale" | "needs";
