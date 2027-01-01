@@ -1,3 +1,4 @@
+import { yearsRead } from "../freelance/facts";
 import { get } from "../freelance/fetch";
 import type { RunLogger } from "../runner";
 import {
@@ -42,13 +43,10 @@ const SALARY_RE = /([$€£₹]\s?\d)|(\d+\s?[kK]\b)|\b(salary|equity|lpa|lakh|o
 const REMOTE_RE = /\b(remote|onsite|on-site|on site|hybrid|in[-\s]office|in[-\s]person|wfh|distributed)\b/i;
 const URL_RE = /(https?:\/\/\S+|www\.\S+|\b[a-z0-9-]+\.(com|io|ai|co|dev|app|org|net|so|xyz|tech|sh|inc|health|bio|fm|us|uk|de|in)\b\/?\S*)/i;
 
+/** The years a post requires, as the list shows them. Read the same way everywhere: a wish isn't a requirement. */
 export function experienceAsk(text: string): string | null {
-  let max = 0;
-  for (const m of text.matchAll(/(\d{1,2})\s*\+?\s*(?:-\s*\d{1,2}\s*)?(?:years?|yrs?)\b(?:\s+of)?(?:\s+\w+){0,4}?\s+(?:experience|exp\b)/gi)) {
-    const n = Number(m[1]);
-    if (n > max && n < 30) max = n;
-  }
-  return max ? `${max}+ years` : null;
+  const { years, to } = yearsRead(text);
+  return years ? (to ? `${years}–${to} years` : `${years}+ years`) : null;
 }
 
 function founderHint(text: string): boolean {

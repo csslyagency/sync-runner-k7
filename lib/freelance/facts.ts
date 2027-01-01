@@ -305,13 +305,45 @@ export function hoursIn(text: string): number | null {
 /** "Nice to have:", "Preferred qualifications": what follows is wished for, not required, until the next heading. */
 const WISHED = /\b(?:nice[- ]to[- ]haves?|bonus(?: points)?|preferred|preferably|ideally|desirable|desired|good to have|(?:is|as|are|be) an? (?:strong |big |real |definite )?(?:plus|advantage|bonus)|a plus|would be (?:great|nice|a plus|an advantage))\b/i;
 const NEEDED = /\b(?:require[ds]?|requirements?|must|minimum|at least|mandatory|essential|need(?:ed)?|basic qualifications|you have)\b/i;
-/** Is the mention at `from`..`to` only wished for? By its own sentence, else by the heading over it. */
+/**
+ * A wish said before the mention that covers it: "ideally 5+ years", "Preferred qualifications … 4+ years".
+ * Not the end of the item before, where a page's line breaks were lost: "MBA a plus 7+ years of …".
+ */
+const WISHED_BEFORE = /\b(?:nice[- ]to[- ]haves?|bonus points|good to have|ideally|preferably)\b|\b(?:preferred|desired|desirable|bonus)\b(?=\s*(?::|(?:qualifications?|skills?|experience|requirements?|attributes?)\b))|^\W*(?:preferred|desired|desirable|bonus)\b/gi;
+/** A heading after it that asks again. */
+const ASKS_AGAIN = /\b(?:requirements|(?:required|basic|minimum) (?:qualifications|skills|experience)|what (?:you['’]ll|you will|we) need|must[- ]haves?)\b/i;
+/** A word that wishes for what comes after it ("ideally in banking"), not for what was said before it. */
+const WISHES_AHEAD = /^(?:preferably|ideally)\b/i;
+/** The wish is for something else: "8+ years of experience, with software engineering experience preferred". */
+const ANOTHER_THING = /\b(?:with|including|experience|knowledge|familiarity|background|degree|skills?|ability|exposure)\b/i;
+/**
+ * Is the mention at `from`..`to` only wished for? By its own sentence, else by the heading over it. A wish
+ * in the same sentence counts only when it's about this mention, not about what stands beside it.
+ */
 function wished(t: string, from: number, to: number): boolean {
   const start = Math.max(t.lastIndexOf("\n", from - 1), t.lastIndexOf(". ", from - 1), t.lastIndexOf(";", from - 1)) + 1;
   const ends = [t.indexOf("\n", to), t.indexOf(". ", to), t.indexOf(";", to)].filter((n) => n >= 0);
-  const own = t.slice(start, ends.length ? Math.min(...ends) : t.length).slice(0, 400);
-  if (WISHED.test(own)) return !/\b(?:must|required|mandatory)\b/i.test(own);
-  const heading = t.slice(0, start).split("\n").reverse().slice(0, 14).find((l) => l.trim().length > 2 && l.trim().length < 60 && (/:\s*$/.test(l) || WISHED.test(l) || NEEDED.test(l)) && !/^\s*[-•*·]/.test(l));
+  const end = ends.length ? Math.min(...ends) : t.length;
+  const own = t.slice(Math.max(start, from - 300), Math.min(end, to + 200));
+  const before = t.slice(Math.max(start, from - 300), from);
+  const after = t.slice(to, Math.min(end, to + 200));
+  if (!/\b(?:must|required|mandatory)\b/i.test(own)) {
+    const said = [...before.matchAll(WISHED_BEFORE)].at(-1);
+    if (said && !ASKS_AGAIN.test(before.slice(said.index + said[0].length + 16))) return true;
+    const w = WISHED.exec(after);
+    if (w) {
+      const [lead, rest] = [after.slice(0, w.index), after.slice(w.index)];
+      const ahead = WISHES_AHEAD.test(rest) && /[\p{L}\p{N}]/u.test(rest.replace(WISHES_AHEAD, ""));
+      const cut = lead.indexOf(",");
+      // "…, React is a plus": that part has a subject of its own
+      const other = cut >= 0 && (ANOTHER_THING.test(lead.slice(cut)) || (/^(?:is|are|be|as)\b/i.test(rest) && /[\p{L}\p{N}]/u.test(lead.slice(lead.lastIndexOf(",")))));
+      if (!ahead && !other) return true;
+    }
+  }
+  if (WISHED.test(own) && /\b(?:must|required|mandatory|minimum|at least)\b/i.test(own)) return false;
+  // "JD ● Minimum of 8 years": a new part that starts on this very line, so an older heading doesn't cover it
+  if (/^\s*[\p{L}][\p{L} ]{1,30}\s*[●•▪]/u.test(t.slice(start, from))) return false;
+  const heading = t.slice(0, start).split("\n").reverse().slice(0, 14).find((l) => l.trim().length > 2 && l.trim().length < 60 && (/:\s*$/.test(l) || WISHED.test(l) || NEEDED.test(l)) && !/^\s*[-•*·]/.test(l) && !(/[.!?]\s*$/.test(l) && l.trim().split(/\s+/).length > 3));
   return Boolean(heading && WISHED.test(heading) && !NEEDED.test(heading));
 }
 
@@ -324,8 +356,10 @@ export interface YearsRead {
   soft: number | null;
 }
 
+/** "5+ years", "3 to 5 yrs", "five (5) years", at the end of what's looked at. */
+const YEARS_SAID = new RegExp(`(?<![\\w.$€£])(${NUM})(?:\\s?\\(\\d{1,2}\\+?\\))?\\s?(?:(?:-|–|—|to)\\s?(${NUM}))?\\s?\\+?\\s?(?:or more |plus )?(?:years?|yrs?)\\b['’]?$`, "i");
 export function yearsRead(text: string): YearsRead {
-  const t = text.slice(0, 6000);
+  const t = text.slice(0, 20_000); // long posts ask for it near the end
   let years: number | null = null;
   let most: number | null = null;
   let soft = 0;
@@ -333,19 +367,26 @@ export function yearsRead(text: string): YearsRead {
     if (wished(t, at, end)) soft = Math.max(soft, n);
     else if (years === null || n > years) (years = n), (most = to);
   };
-  for (const m of t.matchAll(new RegExp(`(?<![\\w.$€£])(${NUM})\\s?(?:(?:-|–|—|to)\\s?(${NUM}))?\\s?\\+?\\s?(?:or more )?(?:years?|yrs?)\\b['’]?`, "gi"))) {
+  // the word first, then the number right before it: a long post has thousands of places a number could start
+  for (const y of t.matchAll(/(?:years?|yrs?)\b['’]?/gi)) {
+    const from = Math.max(0, y.index - 50);
+    const m = YEARS_SAID.exec(t.slice(from, y.index + y[0].length));
+    if (!m) continue;
+    m.index += from;
     const n = toNumber(m[1]);
     if (n === null || n > 25) continue;
     const before = t.slice(Math.max(0, m.index - 60), m.index);
     const after = t.slice(m.index + m[0].length, m.index + m[0].length + 70);
     if (/^\W{0,3}(?:old|contract|fixed|term|ago|warranty|in business|engagement|visa|agreement|lease|programme|program|plan|of (?:\w+ )?(?:study|studies|college|university|school|age|funding|runway|operation|growth|history|age))\b/i.test(after)) continue;
-    if (/\b(?:we(?:'ve| have)|our (?:team|company|agency|studio)|founded|for (?:over|more than)?|over the (?:last|past)|last|past|celebrating|the company)\W{0,25}$/i.test(before) && !/\bexperience\b/i.test(after.slice(0, 30))) continue;
+    // "our company has 15 years of experience": theirs, whatever comes after it
+    if (/\b(?:we(?:['’]ve| have| bring)|(?:our|the) (?:team|company|agency|studio|firm|founders?) (?:has|have|brings?))(?: (?:over|more than|nearly|almost|about))?\W{0,3}$/i.test(before)) continue;
+    if (/\b(?:we(?:'ve| have)|our (?:team|company|agency|studio)|founded|(?<!\b(?:looking|searching|hiring|asking|need) )for (?:over|more than)?|over the (?:last|past)|last|past|celebrating|the company)\W{0,25}$/i.test(before) && !/\bexperience\b/i.test(after.slice(0, 30))) continue;
     const asked =
-      (/\+/.test(m[0]) && !/\b(?:for|over|than|our|we|the|last|past)\W{0,3}$/i.test(before)) ||
+      (/\+|\bplus\b/i.test(m[0]) && !/(?<!\b(?:looking|searching|hiring|asking|need) )\b(?:for|over|than|our|we|the|last|past)\W{0,3}$/i.test(before)) ||
       /^ (?:behind you|under your belt)\b/i.test(after) ||
       /\b(?:exp(?:erience)?|background|practi[cs]e|track record|post[- ]qualif\w*|pqe|working|building|with|as an?|doing|writing|using|developing|designing|managing)\b/i.test(after) ||
       /^\W{0,3}(?:minimum|min\b|required|or more|plus\b|(?:of|in|as|with) [\p{L}])/iu.test(after) ||
-      /\b(?:exp(?:erience)?|minimum(?: of)?|at least|min\.?|must have|requires?|requirements?:?|need|you have|you've got|you bring)\W{0,14}$/i.test(before);
+      /\b(?:exp(?:erience)?|minimum(?: of)?|at least|min\.?|must have|require[sd]?|requirements?:?|need|you have|you've got|you bring)\W{0,14}$/i.test(before);
     if (!asked) continue;
     const to = toNumber(m[2]);
     // "up to 2 years", "no more than 3 years": the most, not the least

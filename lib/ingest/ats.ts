@@ -8,9 +8,9 @@ import { wantsPlace, wantsTitle } from "../relevance/asking";
 import { visaLabel } from "../relevance/open";
 import { experienceAsk } from "./hn";
 import { fetchKeka, fetchWorkday, fetchZohoRecruit, touchJob } from "./ats-more";
-import { robotsAllows } from "../robots";
+import { mayRead, robotsAllows } from "../robots";
 import { jobPostingsIn, type PostingLike } from "./jsonld";
-import { checkedWithinDays, closeUnseen, lastChecked, markChecked, upsertCompany, upsertJob } from "./store";
+import { checkedWithinDays, closeUnseen, lastChecked, markChecked, postedBefore, upsertCompany, upsertJob } from "./store";
 
 /**
  * Company job boards: the hiring systems startups use for their own careers pages.
@@ -109,6 +109,8 @@ interface BoardJob {
   text: string;
   experience?: string | null;
   touchOnly?: boolean; // already stored: just mark it as still open
+  /** where the posting day comes from, when not from the feed (firstPosted) */
+  posted?: "page";
 }
 
 interface BoardResult {
@@ -965,6 +967,27 @@ export interface BoardRead {
   companyId: number | null;
 }
 
+/** Systems whose feed gives the day an opening was last put up, while its own page says when it was first posted. */
+const DATED_AGAIN = new Set<Provider>(["breezy"]);
+const PAGES_A_READ = 15;
+/**
+ * The posting day from the opening's own page (schema.org's datePosted, what the employer tells search
+ * engines), where the feed's day may be a later one. Only an earlier day is taken, each page is opened
+ * once in thirty days, and one that can't be read changes nothing.
+ */
+export async function firstPosted(provider: Provider, slug: string, jobs: BoardJob[]): Promise<void> {
+  if (!DATED_AGAIN.has(provider)) return;
+  const due = jobs.filter((j) => Number.isFinite(parseDate(j.postedAt)) && !checkedWithinDays("posted", sourceIdFor(provider, slug, j.id), 30)).slice(0, PAGES_A_READ);
+  await pool(due, 2, async (j) => {
+    if (!(await mayRead(j.url))) return;
+    const page = await getText(j.url, { timeoutMs: 15_000, maxBytes: 3_000_000 });
+    if (!page.ok) return;
+    markChecked("posted", sourceIdFor(provider, slug, j.id), true);
+    const said = parseDate(jobPostingsIn(page.text, j.url)[0]?.postedAt ?? null);
+    if (Number.isFinite(said) && said < parseDate(j.postedAt) - 86_400_000) (j.postedAt = new Date(said).toISOString()), (j.posted = "page");
+  });
+}
+
 /**
  * Reads one board, stores its relevant openings and closes the ones it no longer lists.
  * A board that fails (or asks us to slow down) changes nothing. With requireJobs, an empty
@@ -1008,6 +1031,7 @@ export async function readBoard(
       companyCache.set(key, companyId);
     }
     out.companyId = companyId;
+    await firstPosted(r.provider, r.slug, kept);
     for (const j of kept) {
       const p = wantsPlace(j);
       upsertJob({
@@ -1028,6 +1052,7 @@ export async function readBoard(
         poster: null,
         board: key,
       });
+      if (j.posted === "page" && j.postedAt) postedBefore(r.provider, sourceIdFor(r.provider, r.slug, j.id), new Date(parseDate(j.postedAt)).toISOString());
     }
     out.kept = kept.length;
   }

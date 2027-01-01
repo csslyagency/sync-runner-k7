@@ -323,7 +323,7 @@ function listed(p: Prepared, me: Me, kind: OpportunityClass | null = null) {
 }
 
 /** Bump when the rules for kinds, facts or fit change: a workspace's listings are then read again by them, once. */
-const RULES = "6";
+const RULES = "7";
 
 /** Listings compared by an older version's rules are compared again, once, before anything is done with them. */
 export function byPresentRules(at = Date.now()): void {

@@ -159,6 +159,11 @@ export function markChecked(source: string, key: string, ok: boolean, note: stri
     .run(source, key, now(), ok ? 1 : 0, note);
 }
 
+/** An opening turns out to have been posted before the day its board gave: the earlier day counts. */
+export function postedBefore(source: string, sourceId: string, postedAt: string): void {
+  db().prepare("UPDATE jobs SET posted_at = @at WHERE source = @source AND source_id = @id AND posted_at > @at").run({ at: postedAt, source, id: sourceId });
+}
+
 export function checkedWithinDays(source: string, key: string, days: number): boolean {
   const c = lastChecked(source, key);
   return Boolean(c && Date.now() - Date.parse(c.checked_at) < days * 86_400_000);
