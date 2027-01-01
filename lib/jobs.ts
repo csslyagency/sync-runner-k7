@@ -1,12 +1,13 @@
+import crypto from "node:crypto";
 import { bandsSql, type YearBand } from "./relevance/years";
-import { askedYearsSql, comparedNow, outSql, recentJobSql, wantedSql } from "./freshness";
+import { askedYearsSql, comparedNow, maxJobAgeDays, outSql, wantedSql } from "./freshness";
 import { isReason } from "./relevance/judge";
 import { unpackReading } from "./relevance/read";
 import { sortedFrom, type Sorted } from "./relevance/sorted";
 import { MODE, officeElsewhere, officeIn, remoteFor, VISA_HELP } from "./relevance/sql";
 import { db, now, parseJson } from "./db";
 import { COMPARED_AT } from "./score";
-import { putSetting, setting } from "./settings";
+import { deleteSetting, putSetting, setting } from "./settings";
 import { ATS_SOURCE_LIST, BOARD_SOURCES } from "./sources";
 import type { JobRow } from "./types";
 import { tenantBag } from "./tenant";
@@ -100,8 +101,7 @@ function where(f: JobFilters): { sql: string; args: (string | number)[] } {
   else if (f.tab === "applied") parts.push("m.status IN ('applied','interview','offer','rejected')");
   else {
     parts.push("(m.status IS NULL OR m.status NOT IN ('hidden','applied','interview','offer','rejected'))");
-    parts.push(NOT_A_REPEAT); // one copy of each role
-    parts.push(recentJobSql("j")); // older ones are hidden (Settings), saved and applied stay in their tabs
+    parts.push(NOT_A_REPEAT); // one copy of each role; older ones are hidden too (spans, below), saved and applied stay in their tabs
     parts.push(f.only === "out" ? outSql("j") : wantedSql("j"));
   }
   if (f.only === "wanted") parts.push("(j.rule_reasons LIKE '%+ What you look for%' OR j.rule_reasons LIKE '%+ Close to what you look for%')");
@@ -132,8 +132,7 @@ function where(f: JobFilters): { sql: string; args: (string | number)[] } {
     args.push(f.exp);
   }
   if (f.years?.length) parts.push(bandsSql(f.years, asked.years, asked.to));
-  if (f.days) {
-    // by its own posting time: a role that doesn't say isn't "posted in the last hour" because it was found then
+  if (f.days && f.tab !== "all") {
     parts.push("julianday(j.posted_at) > julianday('now', ?)");
     args.push(`-${Math.round(f.days * 24 * 60)} minutes`);
   }
@@ -160,78 +159,136 @@ function where(f: JobFilters): { sql: string; args: (string | number)[] } {
 
 export const JOBS_PAGE = 30;
 
-// Counting scans every matching job, and Turso bills rows scanned, so totals are cached briefly: until the
-// jobs are compared again (after you save your preferences, say), on whichever server that was.
-type GlobalWithCounts = { __flJobCounts?: Map<string, { at: number; n: number }>; __flSorted?: { at: number; s: Sorted }; __flCounted?: string };
-const COUNT_TTL_MS = 10 * 60_000;
-function counted(): GlobalWithCounts {
-  const kept = tenantBag<GlobalWithCounts>();
-  const compared = setting(COMPARED_AT) ?? "";
-  if (kept.__flCounted !== compared) clearJobCounts();
-  kept.__flCounted = compared;
-  return kept;
+// Counting goes through every matching job, and Turso's plan counts each one looked at. So totals are kept for some minutes,
+// in the database, where every server finds them (each used to count again for itself); until the jobs are compared again
+// (after you save your preferences, say), an update brings new ones, or you mark one.
+const COUNTS_KEY = "list_counts";
+const COUNT_TTL_MS = 30 * 60_000;
+interface Counts {
+  /** which comparing they belong to */
+  of: string;
+  n: Record<string, [at: number, value: unknown]>;
 }
-function cachedCount(key: string, compute: () => number): number {
-  const m = (counted().__flJobCounts ??= new Map());
-  const hit = m.get(key);
-  if (hit && Date.now() - hit.at < COUNT_TTL_MS) return hit.n;
-  const n = compute();
-  m.set(key, { at: Date.now(), n });
-  return n;
+type GlobalWithCounts = { __flCounts?: Counts };
+function counts(): Counts {
+  const kept = tenantBag<GlobalWithCounts>();
+  const of = setting(COMPARED_AT) ?? "";
+  const stored = parseJson<Counts | null>(setting(COUNTS_KEY), null);
+  // what this server counted a moment ago may not be in the settings it read before that; anything older is as the database has it
+  const mine = kept.__flCounts?.of === of ? Object.fromEntries(Object.entries(kept.__flCounts.n).filter(([, [at]]) => Date.now() - at < 5_000)) : {};
+  return (kept.__flCounts = { of, n: { ...(stored?.of === of && stored.n && typeof stored.n === "object" ? stored.n : {}), ...mine } });
+}
+const keyOf = (what: string): string => crypto.createHash("sha1").update(what).digest("base64url").slice(0, 14);
+function kept<T>(what: string, compute: () => T, ttl = COUNT_TTL_MS): T {
+  const key = keyOf(what);
+  const c = counts();
+  const hit = c.n[key];
+  if (hit && Date.now() - hit[0] < ttl) return hit[1] as T;
+  const value = compute();
+  const fresh = Object.entries(c.n).filter(([, [at]]) => Date.now() - at < 30 * 60_000).slice(-40); // each search of your own has one: only the latest
+  c.n = { ...Object.fromEntries(fresh), [key]: [Date.now(), value] };
+  putSetting(COUNTS_KEY, JSON.stringify(c));
+  return value;
 }
 export function clearJobCounts() {
-  const kept = tenantBag<GlobalWithCounts>();
-  kept.__flJobCounts?.clear();
-  delete kept.__flSorted;
+  delete tenantBag<GlobalWithCounts>().__flCounts;
+  if (setting(COUNTS_KEY)) deleteSetting(COUNTS_KEY);
 }
 
-/** By when it was posted, whichever source it's from; the better match when two were posted together; the ones that don't say come last, the latest found first. */
-export const NEWEST = "julianday(j.posted_at) IS NULL, julianday(j.posted_at) DESC, COALESCE(j.rule_score, 0) DESC, j.created_at DESC, j.id DESC";
+/**
+ * The open jobs by the day they were posted, as idx_jobs_newest has them: the ones that say it, then the ones that don't
+ * (they count as posted when they were found, and come last). With your age limit (Settings), or the days you picked.
+ */
+function spans(f: Pick<JobFilters, "days">, at = Date.now()): { sql: string; args: string[] }[] {
+  const age = maxJobAgeDays();
+  const from = (days: number) => new Date(at - days * 86_400_000).toISOString();
+  const days = Math.min(age || Infinity, f.days ?? Infinity);
+  const dated = Number.isFinite(days) ? { sql: "j.posted_at > ?", args: [from(days)] } : { sql: "j.posted_at > ''", args: [] };
+  // a role that doesn't say isn't "posted in the last hour" because it was found then
+  if (f.days) return [dated];
+  return [dated, age ? { sql: "j.posted_at IS NULL AND j.created_at > ?", args: [from(age)] } : { sql: "j.posted_at IS NULL", args: [] }];
+}
+type Asked = { sql: string; args: (string | number)[] };
+const FROM = "jobs j INDEXED BY idx_jobs_newest JOIN companies c ON c.id = j.company_id LEFT JOIN job_marks m ON m.job_id = j.id";
+/** How many of each span there are. */
+const sizes = (w: Asked, f: Pick<JobFilters, "days">): number[] =>
+  spans(f).map((s, i) =>
+    kept(`list:${i}:${maxJobAgeDays()}:${f.days ?? ""}:${w.sql}:${JSON.stringify(w.args)}`, () => (db().prepare(`SELECT COUNT(*) AS n FROM ${FROM} WHERE ${s.sql} AND ${w.sql}`).get(...s.args, ...w.args) as { n: number }).n),
+  );
+
+/** What each order goes by. Newest: by when it was posted, whichever source it's from; the better match when two were posted together. */
+const ORDER: Record<JobFilters["sort"], string> = {
+  new: "posted DESC, score DESC, came DESC, id DESC", // the ones that don't say come after these (spans)
+  added: "came DESC, score DESC, id DESC",
+  match: "j.rule_score DESC, COALESCE(posted, came) DESC, id DESC",
+};
+const KEYS = "j.id AS id, j.posted_at AS posted, j.created_at AS came, COALESCE(j.rule_score, 0) AS score";
+
+/** The jobs of one page, in order. */
+function pageOf(f: JobFilters, w: Asked, of: number[]): number[] {
+  const conn = db();
+  const skip = (Math.max(1, f.page) - 1) * JOBS_PAGE;
+  const ids = (sql: string, args: unknown[]) => (conn.prepare(sql).all(...args) as { id: number }[]).map((r) => r.id);
+  if (f.tab !== "all") {
+    // your own marks are few: from them to their jobs
+    return ids(`SELECT ${KEYS} FROM job_marks m CROSS JOIN jobs j ON j.id = m.job_id JOIN companies c ON c.id = j.company_id WHERE ${w.sql} ORDER BY ${f.sort === "new" ? "posted IS NULL, " : ""}${ORDER[f.sort]} LIMIT ? OFFSET ?`, [...w.args, JOBS_PAGE, skip]);
+  }
+  const parts = spans(f);
+  if (f.sort !== "new") {
+    // these two are kept in an order of their own as well: a page is found from the top down, again after a few dozen or hundred
+    const by = FROM.replace("idx_jobs_newest", f.sort === "match" ? "idx_jobs_open_score" : "idx_jobs_created");
+    return ids(`SELECT ${KEYS} FROM ${by} WHERE (${parts.map((s) => `(${s.sql})`).join(" OR ")}) AND ${w.sql} ORDER BY ${ORDER[f.sort]} LIMIT ? OFFSET ?`, [...parts.flatMap((s) => s.args), ...w.args, JOBS_PAGE, skip]);
+  }
+  // newest first is the order they're kept in: a page is found after a few dozen jobs, however many there are
+  const page: number[] = [];
+  let past = skip;
+  for (const [i, s] of parts.entries()) {
+    const need = JOBS_PAGE - page.length;
+    if (!need) break;
+    if (past > 0 && past >= of[i]) {
+      past -= of[i];
+      continue;
+    }
+    page.push(...ids(`SELECT ${KEYS} FROM ${FROM} WHERE ${s.sql} AND ${w.sql} ORDER BY ${ORDER.new} LIMIT ? OFFSET ?`, [...s.args, ...w.args, need, past]));
+    past = 0;
+  }
+  return page;
+}
 
 export function listJobs(f: JobFilters): { rows: JobListRow[]; total: number } {
   const w = where(f);
-  const order =
-    f.sort === "new"
-      ? NEWEST
-      : f.sort === "added"
-        ? "j.created_at DESC, j.rule_score DESC"
-        : "COALESCE(j.rule_score, 0) DESC, COALESCE(j.posted_at, j.created_at) DESC";
   const conn = db();
-  const rows = conn
-    .prepare(
-      // the 30 roles first, then what's shown about them (not every matching role's details)
-      `WITH page AS (
-         SELECT j.id FROM jobs j JOIN companies c ON c.id = j.company_id LEFT JOIN job_marks m ON m.job_id = j.id
-         WHERE ${w.sql} ORDER BY ${order} LIMIT ? OFFSET ?)
-       SELECT j.id, j.title, j.location, j.remote, j.visa, j.salary, j.experience, j.url, j.apply_url, j.posted_at, j.created_at,
+  const of = f.tab === "all" ? sizes(w, f) : [(conn.prepare(`SELECT COUNT(*) AS n FROM job_marks m CROSS JOIN jobs j ON j.id = m.job_id JOIN companies c ON c.id = j.company_id WHERE ${w.sql}`).get(...w.args) as { n: number }).n];
+  const page = pageOf(f, w, of);
+  // the 30 roles first, then what's shown about them (not every matching role's details)
+  const rows = page.length
+    ? (conn
+        .prepare(
+          `SELECT j.id, j.title, j.location, j.remote, j.visa, j.salary, j.experience, j.url, j.apply_url, j.posted_at, j.created_at,
               j.rule_score, j.rule_reasons, j.source, j.verdict, j.verdict_why, j.verdict_code, j.fit_parts, j.reading, j.ai_reading, c.country AS company_country, c.location AS company_place, c.id AS company_id, c."key" AS company_key, c.name AS company, c.one_liner, c.batch, c.website, m.status AS mark,
-              EXISTS (SELECT 1 FROM people p WHERE p.company_id = c.id AND p.email IS NOT NULL) AS has_contact
-       FROM page JOIN jobs j ON j.id = page.id JOIN companies c ON c.id = j.company_id LEFT JOIN job_marks m ON m.job_id = j.id
-       ORDER BY ${order}`,
-    )
-    .all(...w.args, JOBS_PAGE, (Math.max(1, f.page) - 1) * JOBS_PAGE) as JobListRow[];
-  const total =
-    f.tab === "all"
-      ? cachedCount(`list:${w.sql}:${JSON.stringify(w.args)}`, () =>
-          (conn.prepare(`SELECT COUNT(*) AS n FROM jobs j JOIN companies c ON c.id = j.company_id LEFT JOIN job_marks m ON m.job_id = j.id WHERE ${w.sql}`).get(...w.args) as { n: number }).n,
+              EXISTS (SELECT 1 FROM people pp WHERE pp.company_id = c.id AND pp.email IS NOT NULL) AS has_contact
+       FROM json_each(?) AS p CROSS JOIN jobs j ON j.id = p.value JOIN companies c ON c.id = j.company_id LEFT JOIN job_marks m ON m.job_id = j.id
+       ORDER BY p.key`,
         )
-      : (conn.prepare(`SELECT COUNT(*) AS n FROM jobs j JOIN companies c ON c.id = j.company_id LEFT JOIN job_marks m ON m.job_id = j.id WHERE ${w.sql}`).get(...w.args) as { n: number }).n;
-  return { rows, total };
+        .all(JSON.stringify(page)) as JobListRow[])
+    : [];
+  return { rows, total: of.reduce((a, n) => a + n, 0) };
 }
 
-/** How every open job came out (lib/relevance/judge.ts): counted from the index alone, and kept for a few minutes. */
+/** How every open job came out (lib/relevance/judge.ts): counted from the index alone, and kept like the other totals. */
 export function sortedJobs(): Sorted {
-  const kept = counted();
-  if (kept.__flSorted && Date.now() - kept.__flSorted.at < COUNT_TTL_MS) return kept.__flSorted.s;
-  const rows = db().prepare("SELECT verdict, verdict_code AS code, COUNT(*) AS n FROM jobs WHERE closed_at IS NULL GROUP BY 1, 2").all() as { verdict: string | null; code: string | null; n: number }[];
-  const s = sortedFrom(comparedNow() ? rows : rows.map((r) => ({ ...r, verdict: null })));
-  kept.__flSorted = { at: Date.now(), s };
-  return s;
+  const now = comparedNow();
+  const rows = kept("sorted", () => db().prepare("SELECT verdict, verdict_code AS code, COUNT(*) AS n FROM jobs WHERE closed_at IS NULL GROUP BY 1, 2").all() as { verdict: string | null; code: string | null; n: number }[]);
+  return sortedFrom(now ? rows : rows.map((r) => ({ ...r, verdict: null })));
 }
 
 /** How many current roles aren't for you by your preferences. */
 export const leftOutCount = (): number =>
-  cachedCount("out", () => (db().prepare(`SELECT COUNT(*) AS n FROM jobs j JOIN companies c ON c.id = j.company_id WHERE j.closed_at IS NULL AND c.status != 'skipped' AND ${recentJobSql("j")} AND ${outSql("j")}`).get() as { n: number }).n);
+  spans({ days: null }).reduce(
+    (n, s, i) =>
+      n + kept(`out:${i}:${maxJobAgeDays()}:${outSql("j")}`, () => (db().prepare(`SELECT COUNT(*) AS n FROM jobs j INDEXED BY idx_jobs_newest JOIN companies c ON c.id = j.company_id WHERE j.closed_at IS NULL AND c.status != 'skipped' AND ${s.sql} AND ${outSql("j")}`).get(...s.args) as { n: number }).n),
+    0,
+  );
 
 /** The list as it opens: no search, no filter. */
 const UNFILTERED: JobFilters = { tab: "all", q: "", where: "", mode: "", exp: null, days: null, added: null, min: 0, source: "", sort: "new", page: 1 };
@@ -239,17 +296,7 @@ const UNFILTERED: JobFilters = { tab: "all", q: "", where: "", mode: "", exp: nu
 export function jobTabCounts(): Record<JobTab, number> {
   const conn = db();
   // the same question as the unfiltered list's own total: asked once for both
-  const w = where(UNFILTERED);
-  const all = cachedCount(`list:${w.sql}:${JSON.stringify(w.args)}`, () =>
-    (
-      conn
-        .prepare(
-          `SELECT COUNT(*) AS n FROM jobs j JOIN companies c ON c.id = j.company_id LEFT JOIN job_marks m ON m.job_id = j.id
-           WHERE j.closed_at IS NULL AND c.status != 'skipped' AND (m.status IS NULL OR m.status NOT IN ('hidden','applied','interview','offer','rejected')) AND ${NOT_A_REPEAT} AND ${recentJobSql("j")} AND ${wantedSql("j")}`,
-        )
-        .get() as { n: number }
-    ).n,
-  );
+  const all = sizes(where(UNFILTERED), UNFILTERED).reduce((a, n) => a + n, 0);
   const r = conn
     .prepare(
       `SELECT (SELECT COUNT(*) FROM job_marks WHERE status = 'saved') AS saved_n,
@@ -387,14 +434,7 @@ export function saveAnswers(a: ApplyAnswers) {
   putSetting("apply_answers", JSON.stringify(a));
 }
 
-// ---------------------------------------------------------------- where the open roles come from (cached 30 min)
+// ---------------------------------------------------------------- where the open roles come from (kept 30 min)
 
-type GlobalWithSources = { __flSources?: { at: number; value: { source: string; n: number }[] } };
-
-export function sourceBreakdown(): { source: string; n: number }[] {
-  const g = tenantBag<GlobalWithSources>();
-  if (g.__flSources && Date.now() - g.__flSources.at < 30 * 60_000) return g.__flSources.value;
-  const value = db().prepare(`SELECT source, COUNT(*) AS n FROM jobs WHERE closed_at IS NULL AND ${wantedSql("jobs")} GROUP BY source ORDER BY n DESC`).all() as { source: string; n: number }[];
-  g.__flSources = { at: Date.now(), value };
-  return value;
-}
+export const sourceBreakdown = (): { source: string; n: number }[] =>
+  kept(`sources:${wantedSql("jobs")}`, () => db().prepare(`SELECT source, COUNT(*) AS n FROM jobs WHERE closed_at IS NULL AND ${wantedSql("jobs")} GROUP BY source ORDER BY n DESC`).all() as { source: string; n: number }[], 30 * 60_000);

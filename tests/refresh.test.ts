@@ -242,7 +242,7 @@ test("a catalogue and an account nobody opened since the release are brought up 
   for (const t of [catalogue, third]) {
     // as the version before this one left it
     runAs(t, () => {
-      db().exec("DROP INDEX idx_jobs_verdict; DROP INDEX idx_jobs_counted; DROP TABLE watched_companies;");
+      db().exec("DROP INDEX idx_jobs_verdict; DROP INDEX idx_jobs_newest; DROP INDEX idx_jobs_counted; DROP TABLE watched_companies;");
       for (const c of ["reading", "reading_v", "reading_of", "verdict", "verdict_why", "verdict_code", "fit_parts", "ai_reading", "access", "from_country"]) db().exec(`ALTER TABLE jobs DROP COLUMN ${c}`);
       db().exec(`UPDATE settings SET value = '20' WHERE "key" = 'schema_version'`);
     });

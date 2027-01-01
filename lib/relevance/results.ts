@@ -44,7 +44,7 @@ export function jobAttempts(at = Date.now(), days = 365): Attempt[] {
        UNION ALL
        SELECT COALESCE(m.applied_at, m.updated_at), CASE WHEN EXISTS (SELECT 1 FROM apply_attempts a WHERE a.job_id = j.id AND a.state = 'confirmed') THEN 'form' ELSE 'link' END, ${mark}, ${far}, ${job}
          FROM job_marks m JOIN jobs j ON j.id = m.job_id JOIN companies c ON c.id = j.company_id
-        WHERE m.status IN ('applied', 'interview', 'offer', 'rejected') AND COALESCE(m.applied_at, m.updated_at) >= ? AND NOT EXISTS (SELECT 1 FROM drafts d WHERE d.job_id = j.id AND d.kind = 'first' AND ${mine.went})
+        WHERE m.status IN ('applied', 'interview', 'offer', 'rejected') AND COALESCE(m.applied_at, m.updated_at) >= ? AND NOT EXISTS (SELECT 1 FROM drafts d INDEXED BY idx_drafts_job WHERE d.job_id = j.id AND d.kind = 'first' AND ${mine.went})
        LIMIT 6000`,
     )
     .all(since, new Date(at).toISOString(), since) as Row[];

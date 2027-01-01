@@ -1,6 +1,6 @@
 import dns from "node:dns/promises";
 import { db, now } from "./db";
-import { freshJobSql } from "./freshness";
+import { freshJobSql, ITS_JOBS } from "./freshness";
 import { getText } from "./http";
 import { mayRead } from "./robots";
 import { pool, type RunLogger } from "./runner";
@@ -191,7 +191,7 @@ export function domainCandidates(limit: number): { key: string; score: number }[
       `SELECT c."key" AS "key", COALESCE(c.ai_score, c.best_score, 0) AS score FROM companies c
        WHERE c.status != 'skipped' AND (c.domain IS NULL OR c.domain = '')
          AND NOT EXISTS (SELECT 1 FROM drafts d WHERE d.company_id = c.id AND d.kind = 'first')
-         AND EXISTS (SELECT 1 FROM jobs j WHERE j.company_id = c.id AND ${freshJobSql("j")} AND (j.rule_score >= ? OR c.ai_score >= ?))
+         AND EXISTS (SELECT 1 FROM ${ITS_JOBS} WHERE j.company_id = c.id AND ${freshJobSql("j")} AND (j.rule_score >= ? OR c.ai_score >= ?))
        ORDER BY score DESC LIMIT ?`,
     )
     .all(min, min, limit) as { key: string; score: number }[];

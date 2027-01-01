@@ -76,6 +76,14 @@ export function comparedNow(): boolean {
 }
 /** SQL: compared with what you look for, and not left out. What nobody has sorted yet isn't shown as if it were yours. */
 export const wantedSql = (alias = "j"): string => (comparedNow() ? `(${alias}.verdict IS NOT NULL AND COALESCE(${alias}.rule_score, 0) > ${LEFT_OUT})` : "0");
+/**
+ * For "has this company a job that…": its own jobs, by the index that starts with the company. Without the name the engine
+ * Turso runs (SQLite 3.45) takes the index made for counting verdicts, which begins with "still open", and goes through
+ * thousands of other companies' jobs for each company: 65 million rows for one look at the Dashboard (1 January 2027;
+ * tests/plans.test.ts asks it about every such statement).
+ */
+export const ITS_JOBS = "jobs j INDEXED BY idx_jobs_company_open";
+
 /** SQL: it isn't for you, and its reasons say why. */
 export const outSql = (alias = "j"): string => (comparedNow() ? `${alias}.verdict = 'out'` : "0");
 /** SQL: passed every check. */
@@ -158,7 +166,7 @@ export function staleReason(j: JobDates, kind: "first" | "followup" = "first"): 
 
 /** SQL: does the company hire for your kind of work, by the roles it lists? "yes" when one is for you, however old; "no" when none is; "unsaid" when it lists none. */
 export const hiresYouSql = (id: string): string =>
-  `CASE WHEN NOT EXISTS (SELECT 1 FROM jobs o WHERE o.company_id = ${id} AND o.closed_at IS NULL) THEN 'unsaid' WHEN EXISTS (SELECT 1 FROM jobs o WHERE o.company_id = ${id} AND o.closed_at IS NULL AND ${mayActSql("o")}) THEN 'yes' ELSE 'no' END`;
+  `CASE WHEN NOT EXISTS (SELECT 1 FROM jobs o INDEXED BY idx_jobs_company_open WHERE o.company_id = ${id} AND o.closed_at IS NULL) THEN 'unsaid' WHEN EXISTS (SELECT 1 FROM jobs o INDEXED BY idx_jobs_company_open WHERE o.company_id = ${id} AND o.closed_at IS NULL AND ${mayActSql("o")}) THEN 'yes' ELSE 'no' END`;
 
 /** A listing's own two numbers, for a jobs table under the given alias. */
 export const askedYearsSql = (alias = "j") => ({ years: `(${alias}.reading->>'$.years')`, to: `(${alias}.reading->>'$.yearsTo')` });

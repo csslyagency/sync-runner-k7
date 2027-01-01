@@ -41,7 +41,6 @@ interface Compared extends JobLike {
   company_name: string;
   company_country: string | null;
   company_place: string | null;
-  board_roles: number;
 }
 
 /** Words only this person has (skills the list doesn't know, words they leave out) are looked for in the texts: only those that have one are read. */
@@ -75,11 +74,12 @@ export function rescoreAll(at = Date.now(), only?: number[]): Rescored {
   const jobs = conn
     .prepare(
       `SELECT j.id, j.company_id, j.title, j.location, j.source, j.salary, j.posted_at, j.contact_emails, j.apply_url, j.url, j.reading, j.reading_v, j.ai_reading, j.rule_score, j.rule_reasons, j.verdict, j.verdict_why, j.verdict_code, j.fit_parts, j.access, j.from_country,
-              c.name AS company_name, c.country AS company_country, c.location AS company_place,
-              (SELECT COUNT(*) FROM jobs b WHERE b.company_id = j.company_id AND b.source IN ('himalayas','remoteok','remotive','wwr')) AS board_roles
+              c.name AS company_name, c.country AS company_country, c.location AS company_place
        FROM jobs j JOIN companies c ON c.id = j.company_id WHERE j.closed_at IS NULL ${some}`,
     )
     .all(...(only ? [JSON.stringify(only)] : [])) as Compared[];
+  // how many roles each company has on the shared boards: one pass over them, where a question for every job read a large company's jobs once for each of them
+  const shared = new Map((conn.prepare("SELECT company_id, COUNT(*) AS n FROM jobs WHERE source IN ('himalayas','remoteok','remotive','wwr') GROUP BY company_id").all() as { company_id: number; n: number }[]).map((r) => [r.company_id, r.n]));
   const reach = new Map<number, { reachable: boolean; founder: boolean }>();
   for (const p of conn.prepare("SELECT company_id, email_status, is_founder FROM people").all() as { company_id: number; email_status: string; is_founder: number }[]) {
     const r = reach.get(p.company_id) ?? { reachable: false, founder: false };
@@ -99,7 +99,7 @@ export function rescoreAll(at = Date.now(), only?: number[]): Rescored {
     }
     // what the AI found in the few the rules couldn't place, each point with the listing's words (dropped when the listing changes)
     const reading = withAi(read, aiReadingOf(j.ai_reading));
-    const d = judgeJob(j, reading, me, { companyName: j.company_name, companyCountry: j.company_country, companyPlace: j.company_place, boardRoles: j.board_roles, reachable: reach.get(j.company_id)?.reachable, text: texts.get(j.id) }, at);
+    const d = judgeJob(j, reading, me, { companyName: j.company_name, companyCountry: j.company_country, companyPlace: j.company_place, boardRoles: shared.get(j.company_id) ?? 0, reachable: reach.get(j.company_id)?.reachable, text: texts.get(j.id) }, at);
     sorted[d.verdict]++;
     const next = { rule_score: keptScore(d), rule_reasons: JSON.stringify(reasonLines(d)), verdict: d.verdict, verdict_why: JSON.stringify(d.why), verdict_code: d.code, fit_parts: packParts(d.parts), access: d.access, from_country: d.from };
     if (KEPT.every((k) => next[k] === j[k])) continue;

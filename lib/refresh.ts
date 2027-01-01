@@ -458,7 +458,7 @@ export async function refreshAll({ fast = false, sources: picked = [], emails: p
         // …or while it went back: then it's all compared once more, over there
         if ((await askedThere()) !== askedHere()) await steady(() => runAs(w.remote, () => (invalidateSettings(), void rescoreAll())));
         saveFeed(w.u.id, { cursor: seq, filled: w.filled, jobs: w.jobs });
-        await steady(() => w.client.execute(`DELETE FROM settings WHERE "key" = 'stats_cache'`));
+        await steady(() => w.client.execute(`DELETE FROM settings WHERE "key" IN ('stats_cache', 'list_counts')`));
         // the refresh shows up in this person's own history (Dashboard, Matches, Settings)
         if (!inHistory.has(w.u.id))
           await w.client.execute({
