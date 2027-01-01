@@ -230,3 +230,18 @@ test("the day's list: a site that wants you there in person is marked, at most a
     assert.equal(apply.applyToday().items.length, 13);
     apply.setApplyPerDay(10);
   }));
+
+test("a day's list asked for before the jobs are compared stays open, and fills once they are", () =>
+  runAs(me, () => {
+    arrives();
+    arrives();
+    settings.putSetting("compare_due", `${new Date().toISOString()} x`);
+    settings.deleteSetting("apply_list");
+    assert.equal(apply.applyToday().items.length, 0);
+    assert.equal(settings.setting("apply_list"), null, "nothing is settled for the day");
+    settings.deleteSetting("compare_due");
+    score.rescoreAll();
+    // also one that an earlier version had settled as empty
+    settings.putSetting("apply_list", JSON.stringify({ day: apply.applyToday().day, ids: [] }));
+    assert.equal(apply.applyToday().items.length, 2);
+  }));

@@ -160,9 +160,12 @@ export function applyToday(): ApplyToday {
   const target = applyPerDay();
   const day = dayKey(Date.now(), myZone());
   let stored = parseJson<Stored | null>(setting("apply_list"), null);
-  if (!stored || stored.day !== day) {
-    stored = { day, ids: pick(target, jobsInTheAir()) };
-    putSetting("apply_list", JSON.stringify(stored));
+  // an empty one isn't a choice: it was picked while the jobs waited to be compared (after a release, or a save), or when nothing fitted yet
+  if (!stored || stored.day !== day || (!stored.ids.length && target > 0)) {
+    const ids = comparedNow() ? pick(target, jobsInTheAir()) : [];
+    const had = stored?.day === day;
+    stored = { day, ids };
+    if (ids.length || (!had && comparedNow())) putSetting("apply_list", JSON.stringify(stored));
   }
   return { day, target, items: load(stored.ids), counts: appliedCounts() };
 }
