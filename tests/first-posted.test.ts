@@ -54,3 +54,21 @@ test("put up again: the first day counts, each page is opened once, and what can
   await read();
   assert.equal(rows().again, day(80).slice(0, 10), "put up once more: still the first day");
 });
+
+test("a feed without days: the page's own day, a page without one leaves it unknown, and nothing is made up", async () => {
+  const { firstPosted } = await import("../lib/ingest/ats");
+  const { runAs } = await import("../lib/tenant");
+  const job = (id: string, postedAt: string | null = null) => ({ id, title: "Software Engineer", url: `https://acme.pinpointhq.com/p/${id}`, location: "", remoteFlag: null, postedAt, text: "" });
+  pages = { dated: said("2026-12-20"), undated: "<h1>Software Engineer</h1>", future: said("2099-01-01"), own: said(day(300)) };
+  const jobs = [job("dated"), job("undated"), job("future"), job("own", day(3)), job("gone")];
+  asked = [];
+  await runAs(catalogue, () => firstPosted("pinpoint", "acme", jobs));
+  assert.deepEqual(jobs.map((j) => j.postedAt?.slice(0, 10) ?? null), ["2026-12-20", null, null, day(3).slice(0, 10), null]);
+  assert.ok(!asked.includes("/p/own"), "a feed that gives a day is believed there");
+  asked = [];
+  await runAs(catalogue, () => firstPosted("pinpoint", "acme", [job("dated"), job("undated"), job("gone")]));
+  assert.deepEqual(asked.filter((p) => p.startsWith("/p/")), ["/p/gone"], "each page once in thirty days");
+  asked = [];
+  await runAs(catalogue, () => firstPosted("greenhouse", "acme", [job("x")]));
+  assert.equal(asked.length, 0, "only the systems known to need it");
+});

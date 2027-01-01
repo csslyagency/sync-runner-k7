@@ -9,6 +9,7 @@ import { READING } from "./relevance/read";
 import { getSettings, putSetting, setting } from "./settings";
 import type { RunLogger } from "./runner";
 import { tenantBag } from "./tenant";
+import { wrongGreeting } from "./text";
 import type { JobRow } from "./types";
 
 /**
@@ -59,12 +60,21 @@ export const LEFT_OUT = -1;
 export const isOut = (j: Partial<Pick<JobRow, "rule_score">>): boolean => (j.rule_score ?? 0) <= LEFT_OUT;
 
 const READ_BY = "jobs_read_by";
+/** Set while the jobs wait to be compared with what was just saved (lib/score.ts). */
+export const COMPARE_DUE = "compare_due";
+/** How long ago that was asked, in ms; null when nothing is due. */
+export function compareDueFor(at = Date.now()): number | null {
+  const due = Date.parse((setting(COMPARE_DUE) ?? "").split(" ")[0]);
+  return Number.isFinite(due) ? at - due : null;
+}
+
 /**
  * Are the open jobs here sorted by the present rules? After a release that changes them the next refresh does it,
  * for all in one go. Until then what the older rules let through is shown nowhere, counted nowhere, and nothing is
  * done with it by itself; saved and applied jobs stay where they are.
  */
 export function comparedNow(): boolean {
+  if (setting(COMPARE_DUE)) return false; // what they look for was just changed, and the jobs are being compared with it
   const bag = tenantBag<{ __flReadBy?: number }>();
   if (bag.__flReadBy === READING) return true;
   if (setting(READ_BY) !== String(READING)) {
@@ -79,7 +89,7 @@ export const wantedSql = (alias = "j"): string => (comparedNow() ? `(${alias}.ve
 /**
  * For "has this company a job that…": its own jobs, by the index that starts with the company. Without the name the engine
  * Turso runs (SQLite 3.45) takes the index made for counting verdicts, which begins with "still open", and goes through
- * thousands of other companies' jobs for each company: 65 million rows for one look at the Dashboard (1 January 2027;
+ * thousands of other companies' jobs for each company: 16 million rows for one look at the Dashboard (1 January 2027;
  * tests/plans.test.ts asks it about every such statement).
  */
 export const ITS_JOBS = "jobs j INDEXED BY idx_jobs_company_open";
@@ -214,6 +224,8 @@ interface Waiting extends JobDates, Unread {
   sent_at: string | null;
   approved_by: string | null;
   company: string;
+  /** how it begins, for whom it greets */
+  opens: string;
 }
 /**
  * The approved and planned emails that shouldn't go out as things stand, each with why. One you
@@ -221,11 +233,11 @@ interface Waiting extends JobDates, Unread {
  * held back, it goes: you looked. One ColdDoor approved has to pass today what let it approve it then.
  * `later`: only its role isn't compared yet, so it waits and isn't given back.
  */
-function notNow(): { r: Waiting; why: string; later: boolean }[] {
+function notNow(): { r: Waiting; why: string; later: boolean; fix?: string }[] {
   const rows = db()
     .prepare(
       `SELECT d.id, d.kind, d.status, d.provider, d.provider_ref, d.message_id, d.sent_at, d.job_id, d.approved_by, j.source, j.posted_at, j.created_at, j.closed_at, j.rule_score, j.verdict, j.verdict_why, ${askedYearsCols()}, m.status AS mark,
-              CASE WHEN d.job_id IS NULL AND d.kind = 'first' THEN ${hiresYouSql("d.company_id")} ELSE '' END AS hires_you, c.name AS company
+              CASE WHEN d.job_id IS NULL AND d.kind = 'first' THEN ${hiresYouSql("d.company_id")} ELSE '' END AS hires_you, c.name AS company, substr(d.body, 1, 80) AS opens
        FROM drafts d JOIN companies c ON c.id = d.company_id LEFT JOIN jobs j ON j.id = d.job_id LEFT JOIN job_marks m ON m.job_id = d.job_id
        WHERE d.status IN ('approved', 'scheduled') AND COALESCE(d.error, '') NOT LIKE ? AND NOT (COALESCE(d.approved_by, '') = 'you' AND d.held_at IS NOT NULL)`,
     )
@@ -238,6 +250,8 @@ function notNow(): { r: Waiting; why: string; later: boolean }[] {
     if (!sorted) r.rule_score = r.verdict = r.verdict_why = null;
     const stale = r.job_id === null ? null : staleReason(r, r.kind);
     if (stale) return [{ r, why: stale, later: false }];
+    const greets = r.kind === "first" ? wrongGreeting(r.opens) : null;
+    if (greets) return [{ r, why: `it greets “${greets}”, which isn't anybody's name`, later: false, fix: "Put the right name there" }];
     if (r.kind !== "first" || r.approved_by === "you") return [];
     if (!sorted) return [{ r, why: "the role hasn't been compared with your preferences yet", later: true }];
     const file = r.job_id === null ? null : pickFor("job", r.job_id);
@@ -266,12 +280,12 @@ export function holdStaleEmails(log: RunLogger = () => {}, back: ReadonlySet<num
         `UPDATE drafts SET status = ?, sent_at = NULL, provider_ref = NULL, message_id = NULL, error = COALESCE(?, error), held_at = COALESCE(?, held_at), updated_at = ? WHERE id = ? AND status IN ('approved','scheduled')`,
       )
       .run(to, error, at, now(), id).changes > 0;
-  for (const { r, why, later } of notNow()) {
+  for (const { r, why, later, fix } of notNow()) {
     if (r.status === "scheduled" && r.provider === "brevo" && !back.has(r.id)) continue;
     if (r.status === "scheduled" && r.provider_ref === "gas" && (r.sent_at ?? "") <= soon) continue; // Google may be sending it now
     if (later) {
       if (r.status === "scheduled" && set(r.id, "approved", null)) log(`  ${r.company}: waits until its role is compared with your preferences`);
-    } else if (r.kind === "followup" ? set(r.id, "skipped", `Not sent: ${why}.`) : set(r.id, "draft", `${HELD_PREFIX} ${why}. ${r.job_id === null ? "Look at the company" : "Check it's still open"}, then approve it again, or rewrite it.`, now())) {
+    } else if (r.kind === "followup" ? set(r.id, "skipped", `Not sent: ${why}.`) : set(r.id, "draft", `${HELD_PREFIX} ${why}. ${fix ?? (r.job_id === null ? "Look at the company" : "Check it's still open")}, then approve it again, or rewrite it.`, now())) {
       held++;
       log(`  ${r.company}: ${r.kind === "followup" ? "follow-up skipped" : "held back"} (${why})`);
     }

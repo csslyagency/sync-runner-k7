@@ -1,6 +1,6 @@
 import crypto from "node:crypto";
 import { bandsSql, type YearBand } from "./relevance/years";
-import { askedYearsSql, comparedNow, maxJobAgeDays, outSql, wantedSql } from "./freshness";
+import { askedYearsSql, comparedNow, maxJobAgeDays, outSql, recentJobSql, wantedSql } from "./freshness";
 import { isReason } from "./relevance/judge";
 import { unpackReading } from "./relevance/read";
 import { sortedFrom, type Sorted } from "./relevance/sorted";
@@ -85,14 +85,16 @@ const CITY: Record<string, string> = {
 const quoted = (xs: string[]) => xs.map((x) => `'${x.replace(/'/g, "''")}'`).join(",");
 
 /**
- * The same role found on two sources (HN and the company's board, say) shows once: the freshest
- * copy, one that says when it was posted before one that doesn't, and none once you've applied to
- * either copy (so nobody applies twice).
+ * The same role found on two sources, or in several places, shows once: the copy that's most for you
+ * ("Engineer" in Pune, not the newer one in Texas), then the freshest, one that says when it was posted
+ * before one that doesn't; and none once you've applied to either copy (so nobody applies twice).
  */
-const NOT_A_REPEAT = `NOT EXISTS (SELECT 1 FROM jobs j2 LEFT JOIN job_marks m2 ON m2.job_id = j2.id
+const RANK = (t: string) => `CASE ${t}.verdict WHEN 'fit' THEN 2 WHEN 'review' THEN 1 ELSE 0 END`;
+const notARepeat = () => `NOT EXISTS (SELECT 1 FROM jobs j2 LEFT JOIN job_marks m2 ON m2.job_id = j2.id
   WHERE j2.company_id = j.company_id AND j2.id <> j.id AND lower(trim(COALESCE(j2.title, ''))) = lower(trim(COALESCE(j.title, ''))) AND COALESCE(j.title, '') <> ''
     AND (m2.status IN ('applied','interview','offer','rejected')
-         OR (j2.closed_at IS NULL AND (j2.posted_at IS NOT NULL, COALESCE(j2.posted_at, j2.created_at), j2.id) > (j.posted_at IS NOT NULL, COALESCE(j.posted_at, j.created_at), j.id))))`;
+         OR (j2.closed_at IS NULL AND ${recentJobSql("j2")}
+             AND (${RANK("j2")}, j2.posted_at IS NOT NULL, COALESCE(j2.posted_at, j2.created_at), j2.id) > (${RANK("j")}, j.posted_at IS NOT NULL, COALESCE(j.posted_at, j.created_at), j.id))))`;
 
 function where(f: JobFilters): { sql: string; args: (string | number)[] } {
   const parts = ["j.closed_at IS NULL", "c.status != 'skipped'"];
@@ -101,7 +103,7 @@ function where(f: JobFilters): { sql: string; args: (string | number)[] } {
   else if (f.tab === "applied") parts.push("m.status IN ('applied','interview','offer','rejected')");
   else {
     parts.push("(m.status IS NULL OR m.status NOT IN ('hidden','applied','interview','offer','rejected'))");
-    parts.push(NOT_A_REPEAT); // one copy of each role; older ones are hidden too (spans, below), saved and applied stay in their tabs
+    parts.push(notARepeat()); // one copy of each role; older ones are hidden too (spans, below), saved and applied stay in their tabs
     parts.push(f.only === "out" ? outSql("j") : wantedSql("j"));
   }
   if (f.only === "wanted") parts.push("(j.rule_reasons LIKE '%+ What you look for%' OR j.rule_reasons LIKE '%+ Close to what you look for%')");
@@ -202,7 +204,7 @@ export function clearJobCounts() {
 function spans(f: Pick<JobFilters, "days">, at = Date.now()): { sql: string; args: string[] }[] {
   const age = maxJobAgeDays();
   const from = (days: number) => new Date(at - days * 86_400_000).toISOString();
-  const days = Math.min(age || Infinity, f.days ?? Infinity);
+  const days = Math.min(age || Infinity, f.days || Infinity);
   const dated = Number.isFinite(days) ? { sql: "j.posted_at > ?", args: [from(days)] } : { sql: "j.posted_at > ''", args: [] };
   // a role that doesn't say isn't "posted in the last hour" because it was found then
   if (f.days) return [dated];
@@ -289,6 +291,24 @@ export const leftOutCount = (): number =>
       n + kept(`out:${i}:${maxJobAgeDays()}:${outSql("j")}`, () => (db().prepare(`SELECT COUNT(*) AS n FROM jobs j INDEXED BY idx_jobs_newest JOIN companies c ON c.id = j.company_id WHERE j.closed_at IS NULL AND c.status != 'skipped' AND ${s.sql} AND ${outSql("j")}`).get(...s.args) as { n: number }).n),
     0,
   );
+
+/** Roles for you that the list leaves out for their age alone (Settings → Latest jobs first): each once, and none whose newer copy is on the list. */
+export const olderCount = (): number => {
+  if (!maxJobAgeDays()) return 0;
+  const same = "lower(trim(COALESCE(j.title, '')))";
+  return kept(`older:${maxJobAgeDays()}`, () =>
+    (
+      db()
+        .prepare(
+          `SELECT COUNT(DISTINCT j.company_id || '|' || ${same}) AS n FROM jobs j JOIN companies c ON c.id = j.company_id LEFT JOIN job_marks m ON m.job_id = j.id
+           WHERE j.closed_at IS NULL AND c.status != 'skipped' AND m.status IS NULL AND NOT (${recentJobSql("j")}) AND ${wantedSql("j")}
+             AND NOT EXISTS (SELECT 1 FROM jobs j2 LEFT JOIN job_marks m2 ON m2.job_id = j2.id WHERE j2.company_id = j.company_id AND lower(trim(COALESCE(j2.title, ''))) = ${same}
+                             AND (m2.status IS NOT NULL OR (j2.closed_at IS NULL AND ${recentJobSql("j2")} AND ${wantedSql("j2")})))`,
+        )
+        .get() as { n: number }
+    ).n,
+  );
+};
 
 /** The list as it opens: no search, no filter. */
 const UNFILTERED: JobFilters = { tab: "all", q: "", where: "", mode: "", exp: null, days: null, added: null, min: 0, source: "", sort: "new", page: 1 };

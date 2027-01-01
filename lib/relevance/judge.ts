@@ -1,11 +1,13 @@
 import { freshness, type Freshness } from "../bands";
 import { countryName, hoursApart, type Country } from "../places";
 import { leftOut } from "../roles";
+import { hasWord } from "../text";
 import { JOB_MODES, JOB_TYPES } from "../wishes";
 import { suits, type Suits } from "./aim";
 import { INDUSTRIES } from "./industries";
 import { lessonFor, traitsOf } from "./learning";
 import { accessOf, homeOf, openFor, type Access, type Openness, type Tag } from "./open";
+import { lacksMust } from "./must";
 import type { Reading } from "./read";
 import { sayYears } from "./years";
 import { LEVELS } from "./read";
@@ -41,6 +43,7 @@ export const REASONS = {
   years: "Asks for more years than your limit",
   level: "Years or level",
   skills: "None of the skills you require",
+  needs: "Must have a skill you don't name",
   middleman: "Recruiter or staffing firm",
   least: "Under your lowest fit",
 } as const;
@@ -148,17 +151,6 @@ const CHANNEL: Record<Candidate["channel"], { part: number; say: string }> = {
   none: { part: 0.1, say: "no way to apply was found" },
 };
 
-const wordRes = new Map<string, RegExp>();
-/** Is this word in the text, as a word of its own? */
-export function hasWord(text: string, word: string): boolean {
-  let re = wordRes.get(word);
-  if (!re) {
-    if (wordRes.size > 2000) wordRes.clear();
-    wordRes.set(word, (re = new RegExp(`(?<![\\p{L}\\p{N}])${word.trim().toLowerCase().replace(/[.*+?^${}()|[\]\\]/g, "\\$&").replace(/\s+/g, "\\s+")}(?![\\p{L}\\p{N}])`, "iu")));
-  }
-  return re.test(text);
-}
-
 export function judge(c: Candidate, me: Seeker, extra: Extra = {}, at = Date.now()): Judged {
   const { reading: r } = c;
   const no: Said[] = [];
@@ -209,6 +201,7 @@ export function judge(c: Candidate, me: Seeker, extra: Extra = {}, at = Date.now
   const skills = [...mine, ...own];
   const named = (x: string) => r.skills.includes(x) || (c.text ? hasWord(`${c.title}\n${c.text}`, x) : false);
   if (me.required.length && !me.required.some(named)) ask("skills", `It names none of the skills you require (${me.required.slice(0, 4).join(", ")}).`);
+  if (r.must && lacksMust(r.must, me.skills, me.own)) out("needs", `It says you must have “${r.must}”, which your profile doesn't name.`);
   const wanted = me.preferred.filter(named);
   const share = !me.skills.size && !me.own.length ? null : !r.skills.length && !own.length ? null : Math.min(1, skills.length / Math.max(2, Math.min(6, r.skills.length + own.length)));
   const work = Math.min(1, s.part * (share === null ? 0.9 : 0.62 + 0.38 * share) + Math.min(0.12, wanted.length * 0.04) + (r.industries.some((x) => me.industries.includes(x)) ? 0.06 : 0));

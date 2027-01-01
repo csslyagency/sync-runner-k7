@@ -49,6 +49,24 @@ const jobsOf = async (i: number): Promise<string[]> => {
 };
 const home = async (sql: string, ...args: unknown[]) => (await accounts).homeDb().prepare(sql).run(...(args as never[]));
 
+/** What the catalogue has on record about today's full refresh. */
+const fullToday = async (...was: string[]) => {
+  const { runAs } = await tenant;
+  const { db } = await dbm;
+  runAs({ userId: 0, email: "c", name: "c", role: "admin", dbUrl: process.env.FOUNDERLINE_CATALOG_DB_URL!, secretMaterial: "c" }, () => {
+    db().exec("DELETE FROM runs WHERE kind = 'full' OR message LIKE 'full%'");
+    for (const s of was) db().prepare("INSERT INTO runs (kind, status, message, started_at) VALUES ('full', ?, 'Full refresh', ?)").run(s, iso(Date.now()));
+  });
+};
+
+/** What's then done to the catalogue by hand was done by a run of an earlier version: that leaves its line among the runs, and knows nothing of a kept copy. */
+const byAnEarlierVersion = async () => {
+  const { runAs } = await tenant;
+  const { db } = await dbm;
+  runAs({ userId: 0, email: "c", name: "c", role: "admin", dbUrl: process.env.FOUNDERLINE_CATALOG_DB_URL!, secretMaterial: "c" }, () =>
+    db().prepare("INSERT INTO runs (kind, status, message, started_at) VALUES ('ingest', 'done', 'an earlier version', ?)").run(iso(Date.now() - 3 * HOUR)));
+};
+
 before(async () => {
   for (const [i, url] of urls.entries())
     await home("INSERT INTO users (email, name, role, password_hash, db_name, db_url, created_at) VALUES (?, ?, ?, 'none$google', ?, ?, ?)", `p${i}@example.test`, `Person ${i}`, i ? "member" : "admin", `fl-u-test${i}`, url, iso(Date.now()));
@@ -103,6 +121,7 @@ test("an account that was away when a job closed learns of it once it's back", a
 test("a quick run that leaves the accounts for later loses nothing either", async () => {
   process.env.FOUNDERLINE_READ_BUDGET = "0"; // this month's reads are used up
   process.env.FOUNDERLINE_SKIP_IF_RECENT_MIN = "0";
+  await fullToday("done");
   try {
     const quick = await run({ fast: true, sources: [], collect: finds("j4") });
     assert.equal(quick.accounts.updated, 0);
@@ -147,6 +166,33 @@ test("an account nobody opens, that does nothing by itself, is brought up to dat
     await run({ collect: finds("q4") });
     assert.ok((await jobsOf(1)).includes("q4"));
   } finally {
+    delete process.env.FOUNDERLINE_SKIP_IF_RECENT_MIN;
+  }
+});
+
+test("the day's full refresh keeps its time: the first run that comes by does it, and GitHub's late one has nothing left to do", async () => {
+  process.env.FOUNDERLINE_SKIP_IF_RECENT_MIN = "0";
+  const asked: string[][] = [];
+  const watch: Collect = async (log, sources, o) => (asked.push([...sources!]), finds("day")(log, sources, o));
+  const isFull = () => asked.at(-1)!.includes("ats");
+  try {
+    await fullToday();
+    assert.match((await run({ fast: true, sources: [], collect: watch })).message, /^full/);
+    assert.ok(isFull() && lines.some((l) => /Today's full refresh is due/.test(l)));
+    assert.match((await run({ fast: true, sources: [], collect: watch })).message, /^fast/);
+    assert.ok(!isFull(), "once a day");
+    process.env.GITHUB_EVENT_NAME = "schedule";
+    assert.match((await run({ sources: [], collect: watch })).message, /^fast/, "the late one is a quick look");
+    // one that failed is tried again, three times at most
+    delete process.env.GITHUB_EVENT_NAME;
+    await fullToday("failed", "failed");
+    await run({ fast: true, sources: [], collect: watch });
+    assert.ok(isFull());
+    await fullToday("failed", "failed", "failed");
+    await run({ fast: true, sources: [], collect: watch });
+    assert.ok(!isFull());
+  } finally {
+    delete process.env.GITHUB_EVENT_NAME;
     delete process.env.FOUNDERLINE_SKIP_IF_RECENT_MIN;
   }
 });
@@ -208,6 +254,7 @@ test("what a listing says of itself is read once, in the catalogue; new rules se
   assert.deepEqual([mine.reading, mine.reading_v], [there.reading, READING]);
   assert.ok(mine.verdict, "compared for its owner");
   // a new version of the rules: every listing is read again, and only that travels
+  await byAnEarlierVersion();
   for (const t of [catalogue, person]) runAs(t, () => db().prepare("UPDATE jobs SET reading = NULL, reading_v = 0, verdict = NULL").run());
   await run({ collect: finds("r1") });
   assert.match(lines.join("\n"), /Read what \d+ new or changed listings say of themselves/);
@@ -239,10 +286,11 @@ test("a catalogue and an account nobody opened since the release are brought up 
   const { runAs } = await tenant;
   const { db, forgetConnection } = await dbm;
   const [catalogue, third] = [CATALOGUE(), await personOf(2)];
+  await byAnEarlierVersion();
   for (const t of [catalogue, third]) {
     // as the version before this one left it
     runAs(t, () => {
-      db().exec("DROP INDEX idx_jobs_verdict; DROP INDEX idx_jobs_newest; DROP INDEX idx_jobs_counted; DROP TABLE watched_companies;");
+      db().exec("DROP INDEX idx_jobs_verdict; DROP INDEX idx_jobs_same_kind; DROP INDEX idx_jobs_newest; DROP INDEX idx_jobs_counted; DROP TABLE watched_companies;");
       for (const c of ["reading", "reading_v", "reading_of", "verdict", "verdict_why", "verdict_code", "fit_parts", "ai_reading", "access", "from_country"]) db().exec(`ALTER TABLE jobs DROP COLUMN ${c}`);
       db().exec(`UPDATE settings SET value = '20' WHERE "key" = 'schema_version'`);
     });
@@ -261,6 +309,7 @@ test("a listing changed by a version that knows nothing of readings is read agai
   const { runAs } = await tenant;
   const { db } = await dbm;
   const before = await kept(CATALOGUE(), "u1");
+  await byAnEarlierVersion();
   runAs(CATALOGUE(), () => db().prepare("UPDATE jobs SET text = 'You must live in Canada. TypeScript code.' WHERE source_id = 'u1'").run()); // it leaves the reading as it was
   await run({ collect: finds() });
   const after = await kept(CATALOGUE(), "u1");
@@ -351,6 +400,7 @@ test("jobs that closed before anybody read them are read once, for the company d
   const { readJobs } = await import("../lib/relevance/regular");
   const [me, day] = [await personOf(0), iso(Date.now() - 3 * DAY)];
   // as the version before readings left them
+  await byAnEarlierVersion();
   for (const t of [CATALOGUE(), ...(await Promise.all([0, 1, 2].map(personOf)))])
     runAs(t, () => db().prepare("UPDATE jobs SET closed_at = ?, reading = NULL, reading_v = NULL, reading_of = NULL, verdict = NULL WHERE source_id IN ('j3', 'j4')").run(day));
   // comparing everything again on the website opens none of them: nobody is shown a closed job as a match
@@ -438,4 +488,114 @@ test("the company directory fills from the same run, the boards of watched compa
   }
   assert.ok(asked.some((u) => /ashby/.test(u) && /wide/.test(u)), asked.join());
   assert.ok(lines.some((l) => /^Watched companies: 1 boards read/.test(l)), lines.join("\n"));
+});
+
+/** Every row of the catalogue and of the copy the last run left, side by side; "last seen" stamps and the run's own notes aside. */
+const bothCopies = async () => {
+  const Database = (await import("libsql")).default;
+  const read = (file: string) => {
+    const d = new Database(file, { readonly: true });
+    const out = Object.fromEntries(
+      ["companies", "people", "jobs", "source_checks"].map((t) => [t, (d.prepare(`SELECT * FROM ${t} ORDER BY rowid`).all() as Record<string, unknown>[]).map((r) => Object.fromEntries(Object.entries(r).filter(([k]) => !["last_seen_at", "updated_at", "_metadata"].includes(k)).sort()))]),
+    );
+    d.close();
+    return out;
+  };
+  return { there: read(process.env.FOUNDERLINE_CATALOG_DB_URL!.replace(/^file:/, "")), here: read(process.env.FOUNDERLINE_CATALOG_WORK!) };
+};
+const catalogToken = async (set?: string) => {
+  const Database = (await import("libsql")).default;
+  const d = new Database(process.env.FOUNDERLINE_CATALOG_DB_URL!.replace(/^file:/, ""));
+  if (set !== undefined) d.prepare(`INSERT OR REPLACE INTO settings ("key", value) VALUES ('work_copy', ?)`).run(set);
+  const v = (d.prepare(`SELECT value FROM settings WHERE "key" = 'work_copy'`).get() as { value: string } | undefined)?.value ?? null;
+  d.close();
+  return v;
+};
+const copied = () => Number(/Pulled (\d+) rows/.exec(lines.find((l) => l.startsWith("Pulled ")) ?? "")?.[1]);
+const again = () => !lines.some((l) => /not copied again/.test(l));
+
+test("the catalogue is copied once, and the next runs go on from that copy, as long as it's the same row for row", async () => {
+  await fullToday("done");
+  await catalogToken("");
+  process.env.FOUNDERLINE_SKIP_IF_RECENT_MIN = "0";
+  await run({ collect: finds("keep1", "keep2"), fast: true });
+  assert.ok(again(), "the first run copies everything");
+  const whole = copied();
+  assert.deepEqual((await bothCopies()).here, (await bothCopies()).there);
+  const token = await catalogToken();
+  assert.ok(token);
+  try {
+    const r = await run({ collect: finds("keep3"), fast: true });
+    assert.equal(r.jobs, 1, "only what's new, though nothing was copied again");
+    assert.ok(!again() && copied() < whole / 2, `${copied()} of ${whole}`);
+    for (const i of [0, 1, 2]) assert.ok((await jobsOf(i)).includes("keep3"));
+    assert.notEqual(await catalogToken(), token, "a new one with every run that sends something");
+    // a company that's merged into another stays in the catalogue, hidden: the copy has it too, and its key isn't free
+    const merges: Collect = async (log, sources, o) => {
+      const { db } = await dbm;
+      const at = iso(Date.now());
+      const twin = Number(db().prepare(`INSERT INTO companies ("key", name, domain, website, created_at, updated_at) VALUES ('keep1 twin', 'Company keep1', 'keep1.example.test', 'https://keep1.example.test', ?, ?)`).run(at, at).lastInsertRowid);
+      db().prepare("UPDATE companies SET best_score = 50 WHERE id = ?").run(twin);
+      return finds("keep4")(log, sources, o);
+    };
+    await run({ collect: merges, fast: true });
+    const gone: Collect = async (log, sources, o) => {
+      const { db } = await dbm;
+      db().prepare(`DELETE FROM companies WHERE "key" = 'keep1 twin'`).run();
+      return finds("keep5")(log, sources, o);
+    };
+    await run({ collect: gone, fast: true });
+    const both = await bothCopies();
+    assert.ok(both.there.companies.some((c) => c.key === "keep1 twin" && c.best_score === null), "hidden, not deleted");
+    assert.deepEqual(both.here, both.there);
+    await run({ collect: closes("keep2"), fast: true });
+    assert.ok(!again());
+    assert.deepEqual((await bothCopies()).here, (await bothCopies()).there);
+
+    // somebody else's run sent something meanwhile, or this one's was cut off: everything is copied again
+    await catalogToken("another-run");
+    await run({ collect: finds("keep6"), fast: true });
+    assert.ok(again() && copied() > whole / 2);
+    await run({ collect: finds(), fast: true });
+    assert.ok(!again());
+    await byAnEarlierVersion();
+    await run({ collect: finds(), fast: true });
+    assert.ok(again(), "after a step back and forward again");
+    await assert.rejects(run({ collect: async () => { throw new Error("cut off"); }, fast: true }));
+    await run({ collect: finds("keep7"), fast: true });
+    assert.deepEqual((await bothCopies()).here, (await bothCopies()).there);
+    // and the daily full run always copies everything
+    await fullToday();
+    await run({ collect: finds("keep8"), sources: undefined });
+    assert.ok(again());
+  } finally {
+    delete process.env.FOUNDERLINE_SKIP_IF_RECENT_MIN;
+  }
+});
+
+test("the kept copy is sealed: nothing of it can be read, and one that was changed or cut isn't used", async () => {
+  const k = await import("../lib/kept-copy");
+  const words = Buffer.from("Company keep1 · jobs@example.test ".repeat(500));
+  const sealed = k.seal(words, "a secret");
+  assert.ok(!sealed.includes("example.test") && !sealed.includes("keep1") && sealed.length < words.length);
+  assert.deepEqual(k.unseal(sealed, "a secret"), words);
+  assert.equal(k.unseal(sealed, "another"), null);
+  const bent = Buffer.from(sealed);
+  bent[60] ^= 1;
+  assert.equal(k.unseal(bent, "a secret"), null);
+  assert.equal(k.unseal(sealed.subarray(0, 50), "a secret"), null);
+  // from one runner to the next, by way of a file
+  const fs = await import("node:fs");
+  const was = { ...process.env };
+  process.env.FOUNDERLINE_KEEP_COPY = path.join(dir, "kept", "copy.bin");
+  process.env.FOUNDERLINE_GROUP_TOKEN = "made-up";
+  try {
+    const here = fs.readFileSync(process.env.FOUNDERLINE_CATALOG_WORK!);
+    assert.ok(k.keepForNext());
+    for (const end of ["", "-wal", "-shm"]) fs.rmSync(`${process.env.FOUNDERLINE_CATALOG_WORK}${end}`, { force: true });
+    assert.ok(k.openKept());
+    assert.deepEqual(fs.readFileSync(process.env.FOUNDERLINE_CATALOG_WORK!), here);
+  } finally {
+    process.env = was;
+  }
 });

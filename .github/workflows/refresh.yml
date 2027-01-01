@@ -53,9 +53,19 @@ jobs:
           path: data/directory.db
           key: directory-${{ github.run_id }}
           restore-keys: directory-
+      # the job catalogue as the last run left it, so that this one reads only what's new from the database
+      # (lib/kept-copy.ts). Sealed with ColdDoor's own secret, as anyone may read a public repository's cache;
+      # no account is in it. When it isn't there, or isn't the same any more, everything is copied as before.
+      - uses: actions/cache/restore@v4
+        with:
+          path: data/catalog-copy.bin
+          key: catalog-${{ github.run_id }}
+          restore-keys: catalog-
       - name: Find jobs
+        id: jobs
         timeout-minutes: 45
         env:
+          FOUNDERLINE_KEEP_COPY: data/catalog-copy.bin
           ACCOUNTS: ${{ vars.FOUNDERLINE_MULTI_USER }}
           # one shared database (before accounts)
           TURSO_DATABASE_URL: ${{ secrets.TURSO_DATABASE_URL }}
@@ -97,6 +107,11 @@ jobs:
           FOUNDERLINE_GROUP_TOKEN: ${{ secrets.FOUNDERLINE_GROUP_TOKEN }}
           COLDDOOR_KEY_SECRET: ${{ secrets.COLDDOOR_KEY_SECRET }} # optional, see lib/secrets.ts
         run: npx tsx scripts/freelance-pass.ts
+      - uses: actions/cache/save@v4
+        if: steps.jobs.outcome == 'success' && hashFiles('data/catalog-copy.bin') != ''
+        with:
+          path: data/catalog-copy.bin
+          key: catalog-${{ github.run_id }}
       - uses: actions/cache/save@v4
         if: always() && hashFiles('data/directory.db') != ''
         with:

@@ -23,6 +23,8 @@
     "@fontsource/arimo": "^5.3.1",
     "@google/genai": "^3.9.0",
     "@sparticuz/chromium": "^147.0.0",
+    "hyparquet": "^1.35.4",
+    "hyparquet-compressors": "^1.1.6",
     "imapflow": "^2.12.2",
     "libsql": "^0.5.29",
     "next": "^16.5.3",
@@ -40,6 +42,7 @@
     "@types/nodemailer": "^8.0.2",
     "@types/react": "^19.3.3",
     "@types/react-dom": "^19.3.0",
+    "hyparquet-writer": "^0.18.13",
     "tailwindcss": "^4.3.5",
     "tsx": "^4.23.15",
     "typescript": "^7.0.2"

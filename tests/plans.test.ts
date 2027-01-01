@@ -71,6 +71,7 @@ test("no statement goes through every job, company, person or email again for ea
       for (const more of [{}, { sort: "match" }, { sort: "added" }, { tab: "saved" }, { tab: "applied" }, { only: "out" }, { only: "check", sort: "match" }, { days: 1 }, { q: "co" }, { where: "home", home: ["IN"] }]) jobs.listJobs({ ...list, ...more } as never);
       jobs.jobTabCounts();
       jobs.leftOutCount();
+      jobs.olderCount();
       jobs.sortedJobs();
       jobs.sourceBreakdown();
     } finally {

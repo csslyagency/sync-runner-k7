@@ -23,7 +23,7 @@ import { formAnswersTemplate, FUNDING_NEWS, matchTemplate, PERSONAL_APPLICATION,
 import { getSecret } from "./secrets";
 import { getSettings, putSetting, setting } from "./settings";
 import type { CompanyRow, JobRow, PersonRow, Profile, ProfileAnalysis, Settings } from "./types";
-import { firstName, hideContacts, hideKeys, truncate } from "./text";
+import { greetingName, hideContacts, hideKeys, truncate } from "./text";
 import { tenantBag } from "./tenant";
 import { wishesOf, wishRoles } from "./wishes";
 import { sentenceOf, Told } from "./told";
@@ -810,7 +810,7 @@ export interface Written {
 
 /** One personal email. Returns the model that wrote it (the fallback model once the main one's daily quota is used). */
 export async function draftEmail(p: Profile, s: Settings, { company, job, person }: DraftInput, { me = myFacts(p, s), fresh = false }: WriteOptions = {}): Promise<Written & { subject: string }> {
-  const greetingName = person && !/inbox|\(HN\)/i.test(person.full_name) ? firstName(person.full_name) : `${company.name} team`;
+  const greet = greetingName(person?.full_name, company.name);
   // which country they work from, whether the post takes people there, how far apart the hours are: by rules, never guessed
   const stands = job ? standing(withAi(unpackReading(job.reading) ?? readJob(job), aiReadingOf(job.ai_reading)), regularSeeker({ profile: p, prefs: getPrefs() }), "candidate") : NO_STANDS;
   const prompt = `${candidateBlock(p)}
@@ -824,7 +824,7 @@ ${company.funding || company.funded_at ? `Recently raised: ${company.funding ?? 
 </company>
 
 <recipient>
-Greet as: ${asData(greetingName)}
+Greet as: ${asData(greet)}
 ${person ? asData(`${person.full_name}, ${person.title ?? ""}\n${person.bio ? truncate(person.bio, 500) : ""}`) : "Unknown"}
 </recipient>
 

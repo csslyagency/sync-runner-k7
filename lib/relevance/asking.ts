@@ -36,6 +36,10 @@ export interface Asking {
   top: number;
   /** countries somebody would move to and wants to see offices in, also when a listing doesn't mention a visa */
   abroad: Country[];
+  /** the most years of experience a listing may require before nobody here would take it; unset: nobody has said */
+  cap?: number;
+  /** every skill anybody here names; compared here only, never asked of a source. Unset: nobody names any */
+  skills?: string[];
 }
 
 /** What a field is searched by when nobody named a title of it. */
@@ -73,6 +77,8 @@ export function askOf(people: Seeker[]): Asking {
     near: people.some((p) => p.aim.mode === "broad"),
     top: Math.max(0, ...people.map((p) => p.top)),
     abroad: [...new Set(people.flatMap((p) => (p.where.relocate === "ask" ? p.countries : [])))],
+    ...(people.length && { cap: Math.max(...people.map((p) => p.cap)) }),
+    ...(people.some((p) => p.skills.size || p.own.length) && { skills: [...new Set(people.flatMap((p) => [...p.skills, ...p.own]))].sort() }),
   };
 }
 
@@ -81,6 +87,8 @@ const both = <T>(a: T[], b: T[]): T[] => [...new Set([...a, ...b])];
 export const together = (a: Asking, b: Asking): Asking => ({
   fields: both(a.fields, b.fields), unsaid: a.unsaid || b.unsaid, unplaced: a.unplaced || b.unplaced, roles: onceEach([...a.roles, ...b.roles]), homes: both(a.homes, b.homes),
   moves: a.moves || b.moves, training: a.training || b.training, near: a.near || b.near, top: Math.max(a.top, b.top), abroad: both(a.abroad, b.abroad),
+  ...(a.cap !== undefined && b.cap !== undefined && { cap: Math.max(a.cap, b.cap) }),
+  ...((a.skills || b.skills) && { skills: both(a.skills ?? [], b.skills ?? []).sort() }),
 });
 
 /** What the job search goes by when nobody has said anything: software roles, as ColdDoor always looked for, wherever they're open to. */

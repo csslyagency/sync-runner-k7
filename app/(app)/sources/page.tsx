@@ -28,7 +28,8 @@ export default async function JobSourcesPage() {
   const health = me ? sourceStates("jobs") : undefined;
   const adzuna = keyOn("adzuna_app_id");
   const jooble = owner ? keyOn("jooble_api_key") : Boolean(health?.has("jooble"));
-  const list = JOB_SOURCES.map((s) => ((s.id === "jooble" && jooble) || (s.id === "linkedinalerts" && alerts) ? { ...s, status: "integrated" as const } : s));
+  const google = owner ? keyOn("jsearch_api_key") : Boolean(health?.has("jsearch"));
+  const list = JOB_SOURCES.map((s) => ((s.id === "jooble" && jooble) || (s.id === "jsearch" && google) || (s.id === "linkedinalerts" && alerts) ? { ...s, status: "integrated" as const } : s));
   return (
     <div className="space-y-6">
       <PageHeader
@@ -43,6 +44,7 @@ export default async function JobSourcesPage() {
         extra={{
           linkedinalerts: link("/settings#connections", alerts ? "On: change it in Settings" : "Switch it on in Settings"),
           jooble: owner ? link("/settings#sources", jooble ? "Your key is in Settings" : "Add the free key in Settings") : null,
+          jsearch: owner ? link("/settings#sources", google ? "Your key is in Settings" : "Add the free key in Settings") : null,
           adzuna: owner ? link("/settings#sources", adzuna ? "A key is in use: see the note in Settings" : "See the note in Settings first") : null,
         }}
       />

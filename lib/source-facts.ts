@@ -79,6 +79,18 @@ export const FACTS = {
     applying: FORM,
     tested: "Live run of 22 Dec 2026: 47,403 boards known, 38,171 read so far, 1,102 with roles. All 19 hiring systems answered a plain request on 23 Dec.",
   },
+  openlist: {
+    docs: ["https://www.stapply.ai/terms", "https://data.stapply.ai"],
+    checked: "2027-01-01",
+    method: "Its free list of open jobs, made anew each day. ColdDoor takes seven hiring systems of large companies from it that it doesn't read itself: Workday, Phenom, Oracle, Eightfold, Darwinbox, TalentBrew and Avature. Nothing is asked of those systems. Wellfound, Personio and SmartRecruiters are in the list too and aren't taken, as their own rules keep programs out.",
+    auth: "None",
+    cost: "Free. Its paid API isn't used.",
+    quota: "None stated; looked at once an hour and read only when it has changed",
+    keep: "Everything but the postings' own words is CC0 1.0, for job boards too. The words belong to the employers.",
+    credit: "None asked for these systems; each opening links to the employer's own page",
+    applying: "On the employer's own page, where many ask for an account first. The extension hasn't been tried on these forms yet.",
+    tested: "Read in full on 1 January 2027 into a throwaway database: of 2.1 million openings in the seven files, 2,459 at 486 companies were kept for a made-up full-stack developer in India. The live site hasn't read it yet.",
+  },
   hn: {
     docs: ["https://github.com/HackerNews/API", "https://hn.algolia.com/api"],
     checked: D23,
@@ -278,7 +290,7 @@ export const FACTS = {
     method: "Google for Jobs through the JSearch API on RapidAPI, under that vendor's terms. The permitted way to see roles posted on LinkedIn, Naukri and Indeed.",
     auth: "Your own free RapidAPI key",
     cost: "Free plan, no card. ColdDoor never moves you to a paid one.",
-    quota: "200 requests a month; ColdDoor uses at most 6 a day and stops when RapidAPI says the plan is used up",
+    quota: "200 requests a month on the free plan. A workspace uses at most 6 a day, Regular Jobs 4, and both stop when RapidAPI says the plan is used up. One key used in both shares its month",
     keep: "Roles of the last three days, linked to where they were posted",
     credit: "“Google for Jobs”, and the site it was posted on",
     applying: "Where the job was posted",
@@ -395,6 +407,7 @@ export type FactsId = keyof typeof FACTS;
 /** What each is called, and where it lives. */
 const WHO: Record<FactsId, [name: string, site: string]> = {
   boards: ["Company job boards", "https://colddoor.vercel.app/jobs"],
+  openlist: ["Large companies' job list (Stapply)", "https://data.stapply.ai"],
   hn: ["Hacker News", "https://news.ycombinator.com"],
   himalayas: ["Himalayas", "https://himalayas.app"],
   jobicy: ["Jobicy", "https://jobicy.com"],
@@ -480,12 +493,14 @@ export const HIRING_SYSTEMS: { name: string; docs: string | null; says: string }
   { name: "Recruitee", docs: "https://docs.recruitee.com/reference/offers", says: "Documented for reading without a key" },
   { name: "Gem", docs: "https://api.gem.com/job_board/v0/reference", says: "A public job-board API; its page needs a browser" },
   { name: "Manatal", docs: "https://developers.manatal.com/reference/getting-started", says: "Has a documented career-page API, and that is what's read. The terms of the career pages themselves rule tools out, so the browser extension leaves their forms to you" },
-  { name: "Comeet", docs: "https://developers.comeet.com/reference/careers-api-overview", says: "Its API needs the company's token, so the public careers page is read" },
-  { name: "JOIN", docs: "https://docs.join.com/reference", says: "Its API needs the company's token, so the public careers page is read" },
+  { name: "Comeet", docs: "https://developers.comeet.com/reference/careers-api-overview", says: "Its API needs the company's token, so the public careers page is read. Where it gives no posting day, the day on the opening's own page counts" },
+  { name: "JOIN", docs: "https://docs.join.com/reference", says: "Its API needs the company's token, so the public careers page is read. The posting day comes from the opening's own page" },
   ...["Breezy HR", "Keka", "Zoho Recruit", "Workday", "Teamtailor", "BambooHR", "Rippling", "Jobvite", "Pinpoint", "JazzHR"].map((name) => ({
     name,
     docs: null,
-    says: "Nothing found on reading its public careers pages by program; robots.txt allows the addresses read",
+    says: `Nothing found on reading its public careers pages by program; robots.txt allows the addresses read${
+      name === "Breezy HR" ? ". Its feed renews the day of an old opening, so the day on the opening's own page counts when it's earlier" : name === "Pinpoint" || name === "JazzHR" ? ". Its feed gives no posting day, so it comes from the opening's own page, where that has one" : ""
+    }`,
   })),
   { name: "Other companies' own careers pages", docs: null, says: "Openings marked up for search engines, where the site's robots.txt allows it" },
 ];

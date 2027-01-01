@@ -2,6 +2,7 @@ import { after, NextResponse } from "next/server";
 import { cronAllowed } from "@/lib/cron-key";
 import { canPassHere, TRIGGER_AFTER_MS, topUp } from "@/lib/freelance/wake";
 import { noteUsage } from "@/lib/db-usage";
+import { ownerWatch } from "@/lib/owner-watch";
 import { lastBegan } from "@/lib/scheduler";
 import { multiUser } from "@/lib/tenant";
 
@@ -17,7 +18,7 @@ export const maxDuration = 300;
 async function handle(req: Request) {
   if (!cronAllowed(req, ["COLDDOOR_TRIGGER_KEY", "CRON_SECRET"])) return new NextResponse("Unauthorized", { status: 401 });
   if (!multiUser() || !canPassHere()) return NextResponse.json({ ok: false, reason: "not set up here" }, { status: 503 });
-  after(() => noteUsage().then(() => undefined, () => undefined)); // the clock that comes by most often: the plan's real count for every run
+  after(() => noteUsage().then(() => ownerWatch()).then(() => undefined, () => undefined)); // the clock that comes by most often: the plan's real count for every run
   const last = lastBegan("freelance");
   if (last !== null && Date.now() - last < TRIGGER_AFTER_MS) return NextResponse.json({ ok: true, started: false, reason: "one began a moment ago" });
   after(() => topUp("web_cron", TRIGGER_AFTER_MS).then(() => undefined, () => undefined));

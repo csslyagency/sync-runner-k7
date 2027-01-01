@@ -115,7 +115,7 @@ const L = "a-z0-9+#.";
 const any = (words: string) => new RegExp(`(?<![${L}])(?:${words})(?![a-z0-9+#])`, "i");
 
 /** Someone who builds: what they build is said by the words around it. */
-const BUILDER = any("engineers?|engineering|eng|developers?|devs?|programmers?|programming|coders?|coding|swe|sde ?[1-3i]*|sdet|architects?|hackers?|technologists?|mts|member of (?:the )?technical staff|software development|web development|app development|desenvolvedor\\w*|programador\\w*|desarrollador\\w*|\\w*entwickler\\w*|d[ée]veloppeu\\w+|ingenier[oa] de software|engenheir\\w+ de software");
+const BUILDER = any("engineers?|engineering|eng|developers?|devs?|programmers?|programming|coders?|coding|swe|sde ?[1-3i]*|sdet|architects?|hackers?|technologists?|mts|member of (?:the )?technical staff|software development|web development|app development|desenvolvedor\\w*|programador\\w*|desarrollador\\w*|\\w*entwickler\\w*|d[ée]veloppeu\\w+|ing[ée]nieure? (?:logiciels?|d[ée]veloppement|back[- ]?end|front[- ]?end|full[- ]?stack|informatique)|ingenier[oa] de software|engenheir\\w+ de software");
 /** Words that name a corner of software work, so they do for a role by themselves ("Backend, ML and DevOps"). */
 const SOFTWARE_WORDS = any("full[- ]?stack|front[- ]?end|back[- ]?end|devops|sre|mlops|infra|fde|machine learning|ml(?:[/ ]ai)?|ai/ml|llms?|founding engineer|web dev|cto|technical (?:co-?)?founder|(?:tech|technical|development|engineering) leads?|(?:qa|software|app|web|game|automation|manual|software qa) testers?|shopify|wordpress|webflow|woocommerce|magento");
 
@@ -123,10 +123,10 @@ const SOFTWARE_WORDS = any("full[- ]?stack|front[- ]?end|back[- ]?end|devops|sre
 const SAID: [Field, RegExp][] = [
   // …ones with a builder's word in them that aren't builders
   ["data", any("(?:statistical|biostatistical|sas|clinical sas|clinical statistical) programm(?:ers?|ing)")],
-  ["health", any("(?:medical|clinical|inpatient|outpatient|hospital|hcc|icd|risk adjustment|certified) (?:coders?|coding)|coding (?:auditor|compliance)")],
+  ["health", any("(?:medical|clinical|inpatient|outpatient|hospital|hcc|icd|risk adjustment|certified) (?:coders?|coding)|(?:obstetrics|emergency department|radiology|surgery|surgical|pathology|anesthesia|pro-?fee|drg|hospital|inpatient|outpatient)(?: [\\w-]+){0,2} (?:coders?|coding)|coding (?:auditor|compliance)")],
   ["teaching", any("(?:curriculum|training|course|e-?learning|learning|program(?:me)?) developers?|instructional design\\w*|learning (?:experience )?design\\w*")],
   ["writing", any("(?:content|item|assessment|test(?: item)?|question|story|narrative) (?:developers?|writers?|editors?)")],
-  ["sales", any("business develop\\w*|sales (?:development|engineer\\w*|architect\\w*)|pre-?sales(?: \\w+){0,2}|value engineer\\w*|(?:solutions?|presales) consult\\w*|(?:strategic )?partnerships?|corporate partnerships?")],
+  ["sales", any("business develop\\w*|sales develop(?:ment|ers?)|sales (?:engineer\\w*|architect\\w*)|pre-?sales(?: \\w+){0,2}|value engineer\\w*|(?:solutions?|presales) consult\\w*|(?:strategic )?partnerships?|corporate partnerships?")],
   ["finance", any("corporate development|real estate develop\\w*|property develop\\w*|land develop\\w*|revenue account\\w*|(?:financial|fund|cost|project) account\\w*|quantity surveyors?")],
   ["people", any("(?:people|talent|organi[sz]ational|leadership|workforce) (?:development|operations|partners?|acquisition|management)|technical (?:recruiters?|sourcers?)|interview engineers?|(?:technical |engineering )?interviewers?")],
   ["marketing", any("growth hack\\w*|marketing (?:automation|operations|technology) (?:engineers?|developers?|specialists?)|(?:technical )?seo (?:engineers?|developers?)")],
@@ -165,7 +165,7 @@ const SOMEBODY = /(?:er|or|ist|ant|ian|ee|ive|ent|ess|yst|ead|head|rep|bdr|sdr|n
 
 /** With "engineer" (or "design", "technician"): engineering of things you can touch. */
 const TOUCHABLE = any(
-  "astrodynamics|payloads?|spacecraft|satellites?|roadway|stormwater|geolog\\w+|epc|aec|hse|ehs|flight|shielding|composites?|circuits?|airport|building(?= engineers?)|improvement|supply chain|mechanical|electrical|electronics?|civil|chemical|structural|hardware|manufacturing|industrial|process|materials?|petroleum|mining|coastal|mines?|nuclear|aerospace|aeronautical|avionics|automotive|marine|naval|biomedical|environmental|geotechnical|drainage|water|hydraulics?|hvac|piping|power systems?|substation|transmission|protection|controls?|instrumentation|plc|scada|packaging|tooling|welding|cnc|cad|cae|bim|pcb|rf|radar|antenna|optical|photonics?|acoustic|analog|mixed[- ]signal|asic|rtl|vlsi|soc|chips?|semiconductor|yield|design verif\\w+|silicon|metallurg\\w+|thermal|combustion|propulsion|building services|construction|highway|traffic|railway|bridge|surveying|estimat\\w+|facilities|plant|maintenance|production(?! engineering)|quality(?! assurance)|validation|(?<!site )reliability(?= engineer\\w*$)|commissioning|energy|solar|wind|battery|agricultural|food|textile|sanitary|fire protection|safety|geospatial|geophysical|mineral|in training",
+  "avionics|fib(?:er|re)(?: optics?)?|procurement|purchasing|sourcing|(?<!data )warehouse|warehousing|functional safety|product (?:safety|compliance)|(?<!(?:ai|trust and|trust &|content|online) )safety|regulatory|robots?|cam|astrodynamics|payloads?|spacecraft|satellites?|roadway|stormwater|geolog\\w+|epc|aec|hse|ehs|flight|shielding|composites?|circuits?|airport|building(?= engineers?)|improvement|supply chain|mechanical|electrical|electronics?|civil|chemical|structural|hardware|manufacturing|industrial|process|materials?|petroleum|mining|coastal|mines?|nuclear|aerospace|aeronautical|avionics|automotive|marine|naval|biomedical|environmental|geotechnical|drainage|water|hydraulics?|hvac|piping|power systems?|substation|transmission|protection|controls?|instrumentation|plc|scada|packaging|tooling|welding|cnc|cad|cae|bim|pcb|rf|radar|antenna|optical|opto-?electronics?|photonics?|acoustic|analog|mixed[- ]signal|asic|rtl|vlsi|soc|chips?|semiconductor|yield|design verif\\w+|silicon|metallurg\\w+|thermal|combustion|propulsion|building services|construction|highway|traffic|railway|bridge|surveying|estimat\\w+|facilities|plant|maintenance|production(?! engineering)|quality(?! assurance)|validation|(?<!site )reliability(?= engineer\\w*$)|commissioning|energy|solar|wind|battery|agricultural|food|textile|sanitary|fire protection|safety|geospatial|geophysical|mineral|space systems?|assembly operations?|marine|building automation|building management systems?|(?<!(?:web|cloud|micro|data|platform|managed) )service(?= engineers?\\b)|in training",
 );
 /** …unless one of these is there too: then it's software after all ("Software reliability", "Manufacturing software engineer"). */
 const SOFTWARE_SURE = any(
@@ -288,6 +288,7 @@ function phrase(raw: string, around: string): { role: Role; sure: number } | nul
     // "Engineering recruiter", "Software sales manager": the last word says who somebody is. "Finance developer" builds.
     const who = SAID.slice(NOT_BUILDERS).map(([f, re]) => ({ f, m: [...p.matchAll(new RegExp(re, "gi"))].at(-1) })).find(({ m }) => m && m.index > last.index && SOMEBODY.test(m[0]));
     if (who && !/^engineering (?:managers?|leads?|leaders?|directors?|heads?)/i.test(p.slice(last.index))) return { role: { field: who.f, areas: [] }, sure: 0.9 };
+    if (/\b(?:product|regulatory|functional|machine(?:ry)?|robot) (?:safety|compliance)\b/i.test(p) && !/\bsoftware\b/i.test(p)) return { role: { field: "engineering", areas: [] }, sure: 0.9 };
     if (TOUCHABLE.test(p) && !SOFTWARE_SURE.test(p)) return { role: { field: "engineering", areas: [] }, sure: 0.9 };
     // writing prompts isn't building: the post has to speak of the software around them
     if (/\bprompt engineer/i.test(p) && !SOFTWARE_SURE.test(p.replace(/\b(?:prompts?|gen ?ai|ai|a\.i\.|llms?|generative)\b/gi, " "))) return software(0.6);
@@ -336,7 +337,7 @@ const titleCache = new Map<string, Read>();
 const plain = (s: string) => s.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, "");
 
 function readTitle(raw: string, client = ""): Read {
-  const title = tidy(raw).slice(0, 240);
+  const title = tidy(raw).slice(0, 240).replace(/\bS\/4 ?HANA\b/gi, "S4HANA"); // one name, not two halves
   const key = `${title}\n${client}`;
   const had = titleCache.get(key);
   if (had) return had;
@@ -488,6 +489,16 @@ export function workOf(post: Post): Work {
   return { ...work(post, text), builds: text ? count(text, BUILDS) : 0, thin: text.trim().length < 300 };
 }
 
+/** Seen on a real list of "software" jobs (1 January 2027). */
+const PLAINLY: [Field, RegExp][] = [
+  ["sales", /\bsales (?:&|and|\/|\+) (?:service|applications?|support) engineers?\b/i],
+  ["engineering", /\b(?:plc|scada|hmi|dcs|hvac|cad process(?:es)?|(?:post|pre)-?silicon|energy modell?ing|electrical panels?|switchgears?)\b|\b(?:electrical|mechanical|civil|chemical|structural) engineers?\b/i],
+  ["marketing", /\be-?commerce (?:specialists?|managers?|executives?|consultants?|associates?|assistants?|coordinators?|analysts?)\b/i],
+  ["people", /\bworkday (?:talent|payroll|hcm|benefits|recruiting)\b/i],
+  ["support", /\bservice desk\b|\b(?:booking|reservations?|call cent(?:er|re)) agents?\b/i],
+  ["teaching", /\b(?:master|corporate|technical|soft skills|machine learning|ml|data|cloud) trainers?\b/i],
+];
+const MADE_OF_PARTS = /\b(?:avionics|physical design|(?:device|wafer|etch|litho\w*) process|process integration|memory compiler|eda infrastructure|layout engineers?)\b/i;
 function work(post: Post, text: string): Told {
   const title = post.title ?? "";
   const read = readTitle(title, post.client);
@@ -498,8 +509,19 @@ function work(post: Post, text: string): Told {
   // "System/Cloud engineer": a half that may be anything isn't another role beside one of its trade that's plain
   // …and "Design engineer – CATIA V5" is one job, of parts: the first half alone would read as web pages
   const halfOf = (r: (typeof read.roles)[number]) => r !== best && r.role.field === "software" && r.sure < 0.8 && best.role.field === "engineering" && DESIGN_ENGINEER.test(r.said);
-  const roles = read.roles.filter((r) => !halfOf(r)).filter((r) => r.sure >= 0.7 || best.sure < 0.9 || r.role.field !== best.role.field).map((r) => (r.said === best.said ? best.role : r.role));
+  let roles = read.roles.filter((r) => !halfOf(r)).filter((r) => r.sure >= 0.7 || best.sure < 0.9 || r.role.field !== best.role.field).map((r) => (r.said === best.said ? best.role : r.role));
   const builds = text ? count(text, BUILDS) : 0;
+  // "Sr engineer – Procurement": the plain half is the same job as the one that says what it is, not software beside it
+  // …while "Solution architect – Banking" says for whom
+  const OWN_WORK: Field[] = ["engineering", "operations", "sales", "trades", "support"];
+  if (best && OWN_WORK.includes(best.role.field) && best.sure >= 0.9 && !(builds >= 6 && WRITES_CODE.test(text)) && roles.length > 1 && /\s[-–—|:]\s?|[-–—:]\s|\(/.test(title) && !/\b(?:and|or)\b|[,/&+]/i.test(title)) {
+    const plain = (r: (typeof read.roles)[number]) => r.role.field === "software" && r.sure < 0.7;
+    if (read.roles.filter((r) => r.role.field === "software").every(plain)) roles = roles.filter((r) => r.field !== "software");
+  }
+
+  // "Operation & Maintenance engineer", "L1/L2 support engineer", "Architect / Civil engineer": one job of that trade. Its first
+  // half alone would read as any engineer, and so as software. ("Engineers & Sales" are two jobs, and stay two.)
+  if (best && roles.length > 1 && OWN_WORK.includes(best.role.field) && best.sure >= 0.85 && /\b(?:engineers?|technicians?)\b/i.test(best.said) && !(builds >= 6 && WRITES_CODE.test(text)) && read.roles.filter((r) => r.role.field === "software").every((r) => r.sure < 0.7)) roles = roles.filter((r) => r.field !== "software");
 
   /** the AI-training work is for people who code */
   const coder = builds >= 3 || /\b(?:cod(?:e|ing)|software|programm\w+|developers?|python|javascript|typescript|full[- ]?stack|front[- ]?end|back[- ]?end|swe)\b/i.test(title);
@@ -509,6 +531,18 @@ function work(post: Post, text: string): Told {
     if (training && role.field !== "ai_training") return { field: "ai_training", areas: [], roles: [{ field: "ai_training", areas: [] }], sure: 0.85, said, by, training };
     return { ...role, roles: all, sure, said: said.slice(0, 90), by, training };
   };
+
+  // chips and aircraft, in words software shares ("integration", "design", "compiler"): its own field unless the title says code
+  const made = MADE_OF_PARTS.exec(title);
+  if (made && !/\b(?:software|firmware|full[- ]?stack|front[- ]?end|back[- ]?end|web|cloud|developers?|programmers?|data|ai|ml)\b/i.test(title)) return finish({ field: "engineering", areas: [] }, 0.9, made[0], "title", [{ field: "engineering", areas: [] }]);
+
+  if (/\b(?:leadership|youth) developers?\b/i.test(title)) return finish({ field: "people", areas: [] }, 0.9, title, "title", [{ field: "people", areas: [] }]);
+  // words software shares with another trade, where the title as a whole leaves no doubt
+  if (!/\b(?:software|firmware|full[- ]?stack|front[- ]?end|back[- ]?end|web|developers?|programmers?|python|java(?:script)?|typescript)\b/i.test(title))
+    for (const [field, re] of PLAINLY) {
+      const m = re.exec(title);
+      if (m) return finish({ field, areas: [] }, 0.9, m[0], "title", [{ field, areas: [] }]);
+    }
 
   // "Laravel bug fixes", "React contract role 7": nothing but software is made with these, unless it's taught or written about
   if (!best && !training && FRAMEWORK.test(title) && !ABOUT_IT.test(title)) return finish({ field: "software", areas: IN_AREA.filter(([, re]) => re.test(title)).map(([a]) => a).slice(0, 2) }, 0.7, title.slice(0, 80), "title");
@@ -540,7 +574,11 @@ function work(post: Post, text: string): Told {
   }
   if (best) {
     // "Engineer", "Product engineer": software when the post talks like it, something else when it plainly doesn't
-    if (best.role.field === "software" && !training && builds < 2 && others.n >= 3) return finish({ field: others.f, areas: [] }, 0.65, best.said, "text");
+    if (best.role.field === "software" && !training && builds < 2 && others.n >= 3) return finish({ field: others.f, areas: [] }, 0.65, best.said, "text", [{ field: others.f, areas: [] }]);
+    // "Systems engineer" at a robot maker: machines, unless the post has somebody write the software
+    const machines = best.role.field === "software" && !SOFTWARE_SURE.test(best.said) ? count(text, MACHINES) : 0;
+    const duties = machines >= 3 ? withoutUs(text) : "";
+    if (machines >= 3 && machines > count(duties, BUILDS) && !WRITES_CODE.test(duties)) return finish({ field: "engineering", areas: [] }, 0.8, best.said, "text", [{ field: "engineering", areas: [] }]);
     // "Salesforce administrator", "Security analyst", "AI implementation manager": they build only when the post says so outright
     const runs = best.role.field === "software" && RUNS_IT.test(title) && !BUILDER.test(title) && !SOFTWARE_WORDS.test(title);
     if (runs) return builds >= 6 && WRITES_CODE.test(text) ? finish(best.role, 0.8, best.said, "text") : finish(best.role, 0.55, best.said, "title");
@@ -556,6 +594,10 @@ function work(post: Post, text: string): Told {
   return { ...NOTHING, training };
 }
 
+/** A post without what the company says of itself ("We build a software platform…"): what's left is the work. */
+const withoutUs = (text: string): string => text.split(/(?<=[.!?])\s+|\n+/).filter((s) => !/^\W*(?:we|our|us|about us|founded|backed by)\b/i.test(s) || /\byou(?:['’]ll| will|r)?\b/i.test(s)).join("\n");
+/** Said of work on machines and the places they stand in. */
+const MACHINES = /\b(?:robots?|robotics?|amrs?|agvs?|mechatronics?|mechanical|electrical|electro-?mechanical|actuators?|motors?|sensors?|plcs?|scada|conveyors?|wiring|harness(?:es)?|commissioning|fmea|hazard analys[ie]s|iso 1\d{4}|iec 6\d{4}|ce marking|machinery|payloads?|autocad|solidworks|site surveys?|manufacturing|assembly line|warehouse automation|sortation|test laborator(?:y|ies)|subsystems?)\b/gi;
 const DESIGN_ENGINEER = /\bdesign engineers?\b/i;
 const MAKES_PARTS = /\b(?:catia|solidworks|autocad|creo|nx|unigraphics|ansys|hypermesh|gd&t|sheet metal|plastics?|casting|forging|tooling|fixtures?|jigs?|moulds?|molds?|molding|moulding|biw|automotive|aerospace|mechanical|electrical|hvac|piping|harness|pcb|vlsi|rtl|asic|fpga|substation|structural|drawings|bom|2d|3d model\w*)\b/gi;
 

@@ -1,13 +1,13 @@
 import { YearsChips } from "@/components/YearsChips";
 import { bandsOf } from "@/lib/relevance/years";
-import { comparedNow } from "@/lib/freshness";
+import { comparedNow, maxJobAgeDays } from "@/lib/freshness";
 import Link from "@/components/Link";
 import { FilterForm } from "@/components/FilterForm";
 import { JobCard } from "@/components/JobCard";
 import { Select } from "@/components/Select";
 import { EmptyState, Icon, PageHeader, Pills } from "@/components/ui";
 import { inBands } from "@/lib/bands";
-import { jobTabCounts, JOBS_PAGE, leftOutCount, listJobs, sortedJobs, sourceBreakdown, type JobFilters, type JobTab } from "@/lib/jobs";
+import { jobTabCounts, JOBS_PAGE, leftOutCount, listJobs, olderCount, sortedJobs, sourceBreakdown, type JobFilters, type JobTab } from "@/lib/jobs";
 import { pipelinePrefs } from "@/lib/pipeline";
 import { countryName, type Country } from "@/lib/places";
 import { getProfile } from "@/lib/profile";
@@ -126,6 +126,7 @@ export default async function JobsPage({ searchParams }: { searchParams: Promise
   const looks = wishesOf(getProfile().preferences.wishes);
   const said = sayWishes(looks);
   const out = leftOutCount();
+  const older = f.tab === "all" && f.only !== "out" ? olderCount() : 0;
   const sorted = f.only === "out" || f.only === "check" ? sortedJobs() : null;
   const counts = jobTabCounts();
   const bySource = sourceBreakdown();
@@ -254,6 +255,15 @@ export default async function JobsPage({ searchParams }: { searchParams: Promise
           <span className="text-muted">
             <strong className="text-ink">{total.toLocaleString()}</strong> {f.tab === "saved" ? "saved" : f.tab === "applied" ? "applied" : total === 1 ? "open role" : "open roles"}
             {f.days ? ", counting only roles that say when they were posted" : ""}
+            {older > 0 && (
+              <>
+                {". "}
+                {older.toLocaleString()} more for you {older === 1 ? "was" : "were"} posted over {maxJobAgeDays()} days ago and {older === 1 ? "is" : "are"} hidden.{" "}
+                <Link href="/settings#latest-first" className="font-medium text-brand-600 hover:underline">
+                  Change the age limit
+                </Link>
+              </>
+            )}
           </span>
           <span className="flex items-center gap-2">
             <span className="text-xs text-muted">Sort</span>

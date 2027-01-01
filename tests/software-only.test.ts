@@ -245,3 +245,25 @@ test("whoever chooses another profession, or leaves something out, is asked for 
     assert.equal(store.listOpportunities(any).total, SOFTWARE.length - 1);
   });
 });
+
+test("machines, purchasing and what's sold before a sale aren't software work, whatever the company says of itself", async () => {
+  const { workOf } = await import("../lib/relevance/fields");
+  const { levelOf } = await import("../lib/relevance/read").then((m) => ({ levelOf: (title: string) => m.readPost({ title, text: "", location: "" }).level }));
+  const US = "We build a software platform with AI, Python and the cloud for warehouses. ";
+  const other: [string, string][] = [
+    ["Functional Safety & Product Compliance Engineer", `${US}Own safety engineering of our robots: hazard analysis, ISO 13849, CE marking and test laboratories.`],
+    ["Sr Engineer- Procurement (R&D)", `${US}Buy mechanical and electrical parts, negotiate with suppliers.`],
+    ["Systems Engineering", `${US}Own the integration of a robotic subsystem: motion, sensors, motors, commissioning and FMEA with the manufacturing team.`],
+    ["Solutions Engineer", `${US}Produce AutoCAD layouts of robots, conveyors and stations, run site surveys, answer RFPs with Sales.`],
+    ["Robot Safety Engineer", ""], ["Purchasing Engineer", ""], ["Warehouse Systems Engineer", ""], ["Pre-Sales Engineer", ""], ["Autodesk CAM Programmer", ""], ["Insurance Sales Developer", ""], ["School Computer Tutor", ""], ["Content Developer", ""],
+  ];
+  const soft = (title: string, text = "") => workOf({ title, text }).roles.some((r) => r.field === "software");
+  for (const [title, text] of other) assert.ok(!soft(title, text), title);
+  const ours: [string, string][] = [
+    ["Software Engineer, Warehouse Robotics", "Write Python services for our robots, review code, ship features."], ["Software Engineer, Insurance", ""], ["Data Warehouse Engineer", ""], ["AI Safety Engineer", ""], ["Trust and Safety Software Engineer", ""],
+    ["Systems Engineer", "You'll write code in Go for our robots' backend, build APIs and review pull requests. Motors, sensors and robots are around you."], ["Solution Architect - Banking", ""], ["Ingénieur logiciel", ""], ["Analytics Engineer - Marketing", ""],
+  ];
+  for (const [title, text] of ours) assert.ok(soft(title, text), title);
+  for (const t of ["Stage - Software Engineer (H/F)", "Stage en développement web", "Stagiaire développeur", "Alternance - Développeur web"]) assert.equal(levelOf(t), "intern", t);
+  for (const t of ["Stage Manager", "Software Engineer, early-stage startup", "Multi-stage pipeline engineer"]) assert.notEqual(levelOf(t), "intern", t);
+});

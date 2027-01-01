@@ -425,7 +425,7 @@ test("the worker was stopped while filling: that one is filled again, once", asy
 test("the worker was stopped right after Submit: not sure, told to ColdDoor, never pressed again", async () => {
   await connect();
   autoOn();
-  const r = role();
+  const r = role({ after: "silent" });
   b.page(r.url).onPress = () => b.kill();
   await b.say({ type: "colddoor-batch", submit: true, jobs: [r] });
   await b.until(() => b.page(r.url).presses, "Submit");
@@ -733,6 +733,72 @@ test("a finished page closes only if ColdDoor opened it, you're still on it, and
   await b.inside({ type: "applied", tabId: tab, job: own.job });
   await wait(60);
   assert.ok(b.tabOf(own.url), "never one of yours");
+});
+
+test("stopped right after Submit, while the page already said thank you: read then, counted once, and closed", async () => {
+  await connect();
+  autoOn();
+  const r = role();
+  b.page(r.url).onPress = () => b.kill();
+  await b.say({ type: "colddoor-batch", submit: true, jobs: [r] });
+  await b.until(() => b.page(r.url).presses, "Submit");
+  await b.start();
+  b.store.session.batch.items[r.job].at -= 4 * 60_000;
+  b.alarm("batch");
+  await b.until(async () => (await b.list())[r.job].status === "submitted", "the page's words");
+  await b.until(() => !b.tabOf(r.url), "its tab to close");
+  assert.deepEqual([last(r)!.state, b.page(r.url).presses, applied(r)], ["confirmed", 1, "applied"]);
+});
+
+test("whose tab it is outlives the worker: marked applied in ColdDoor, or stopped just before closing", async () => {
+  await connect();
+  const [marked, slow, elsewhere] = [role({ after: "silent" }), role(), role({ after: "silent" })];
+  for (const r of [marked, elsewhere]) {
+    await b.say({ type: "colddoor-open", job: r.job, url: r.url });
+    await b.until(() => b.page(r.url).box?.done, "the fill");
+  }
+  const mine = b.openTab(`${marked.url}?mine`).id;
+  b.kill();
+  b.store.session = {}; // an update of the extension forgets this browser session
+  await b.start();
+  await b.say({ type: "colddoor-applied", job: marked.job, workspace: 0, applied: true });
+  await b.until(() => ![...b.tabs.values()].some((t) => t.url === marked.url), "the marked one to close");
+  assert.ok(b.tabs.has(mine), "the same page, opened by you, stays");
+  // one you've taken somewhere else since is yours
+  const gone = b.tabOf(elsewhere.url)!;
+  gone.url = "https://boards.another.example/reading";
+  await b.say({ type: "colddoor-applied", job: elsewhere.job, workspace: 0, applied: true });
+  await wait(80);
+  assert.ok(b.tabs.has(gone.id));
+  // stopped in the seconds you're given to read it
+  await b.say({ type: "colddoor-open", job: slow.job, url: slow.url });
+  await b.until(() => b.page(slow.url).box?.done, "the fill");
+  const tab = b.tabOf(slow.url)!;
+  tab.active = true;
+  b.page(slow.url).sent = true;
+  void b.inside({ type: "page-says" }, tab.id);
+  await b.until(() => Object.values(b.store.local.tabs as Record<string, { state: string }>).some((t) => t.state === "closing"), "it to be written down");
+  b.kill();
+  for (const t of Object.values(b.store.local.tabs as Record<string, { closeAt?: number }>)) t.closeAt = Date.now() - 1;
+  await b.start();
+  await b.until(() => !b.tabs.has(tab.id), "the next worker to close it");
+});
+
+test("an employer's Apply that opens a tab of its own: filled there, both close, and a page you opened to read stays", async () => {
+  await connect();
+  const r = role();
+  const ad = r.url.replace(/(\d+)$/, "ad/$1");
+  b.pages[ad] = { heading: "About this role", applyButton: true };
+  await b.say({ type: "colddoor-open", job: r.job, url: ad });
+  const from = b.tabOf(ad)!;
+  const form = b.openFrom(from.id, r.url);
+  await b.until(() => b.page(r.url).box?.done, "the fill in the new tab");
+  const policy = b.openFrom(form.id, "https://boards.greenhouse.io/acme/privacy");
+  b.page(r.url).sent = true;
+  await b.inside({ type: "page-says" }, form.id);
+  await b.until(() => !b.tabs.has(form.id) && !b.tabs.has(from.id), "both tabs to close");
+  assert.ok(b.tabs.has(policy.id));
+  assert.equal(applied(r), "applied");
 });
 
 test("a page's own pop-ups don't hold anything up: a skill that's there already is nothing, a question is yours", async () => {

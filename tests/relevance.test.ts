@@ -61,6 +61,25 @@ test("a word like AI, software or technical in a title doesn't make it an engine
   }
 });
 
+test("what a real list showed as software and wasn't (1 January 2027), beside what it was right about", () => {
+  const others = [
+    ["Obstetrics (OB) Emergency Department Remote Coder", "health"], ["Sales & Service Engineer", "sales"], ["SALES & APPLICATION ENGINEER- Fresher", "sales"], ["Architect / Civil Engineer (m/f/d) for Cultural Properties", "engineering"],
+    ["L1/L2 Support Engineer", "support"], ["Operation & Maintenance Engineer", "engineering"], ["Application Engineer (Building HVAC and Energy Modelling)", "engineering"], ["AUTOMATION ENGINEER (ABB PLC Programming and Automation Systems)", "engineering"],
+    ["Senior Optoelectronics Engineer", "engineering"], ["Robotics Electrical Engineer", "engineering"], ["Project Engineer Building Automation", "engineering"], ["Trainee Service Engineer / Trainee Service Technician", "engineering"], ["PCIe Verification and Validation Engineer", "engineering"],
+    ["Ecommerce Specialist for Shein", "marketing"], ["Senior E-Commerce Manager (Shopify)", "marketing"], ["Master Trainer – AI & Data Analytics", "teaching"], ["Youth-Focused Leadership Developer - Eastern and Southern Africa", "people"], ["Online | Hotel Booking Agent | No Experience Needed", "support"],
+    ["Infra, Service Desk, & Asset Management Head", "support"],
+  ] as const;
+  for (const [title, field] of others) {
+    assert.equal(workOf({ title }).field, field, title);
+    assert.equal(see({ title, location: "Worldwide", text: "Work from anywhere in the world." }).verdict, "out", title);
+  }
+  for (const title of ["Frontend & Backend Engineer", "Full Stack / Backend Developer", "DevOps & Platform Engineer", "Software & Infrastructure Engineer", "Web/Mobile Application Developer", "E-commerce Developer (Shopify)", "Cloud Service Engineer", "Senior Java/Kotlin Engineer (e-commerce)", "Software Engineer with Customer Support", "Robotics Software Engineer", "Electrical Grid Software Developer", "AI & Machine Learning Engineer", "Application Software Engineer"])
+    assert.equal(workOf({ title, text: BUILDS }).field, "software", title);
+  for (const title of ["Sales Engineer-Junior Officer/Junior Engineer-Electric Motors Department", "Engineer / Sr. Engineer - Assembly Operations (Casing Assembly)"]) assert.equal(see({ title, location: "Pune, India", text: "Drive daily production." }).verdict, "out", title);
+  // two jobs in one post are still two
+  assert.ok(workOf({ title: "Engineers & Sales" }).roles.some((r) => r.field === "software"));
+});
+
 test("the roles software work goes by, spelled every way", () => {
   const titles = [
     "Software Engineer", "Software Developer", "SDE II", "Application Developer", "Product Engineer", "Full-Stack Engineer", "Fullstack Developer (React/Node)", "Frontend Engineer", "Front End Developer", "React Engineer", "Next.js Developer", "JavaScript Developer",
@@ -430,4 +449,13 @@ test("strict: a title that names a language or framework you have is close to yo
   // the reason names everything you look for, not one of it
   assert.match(post("Customer Support Agent").why[0], /you look for software work or finance and accounting/);
   assert.equal(post("Bookkeeper").verdict, "fit");
+});
+
+test("anywhere in one country isn't anywhere; years in a title count before a number further down", () => {
+  const where = (location: string) => readPost({ title: "Software Engineer", text: BUILDS, location }).open;
+  for (const l of ["Remote - Anywhere, USA, United States", "Remote, Anywhere in the United States", "Anywhere, USA (Remote)"]) assert.deepEqual([where(l).anywhere, where(l).only], [false, ["US"]], l);
+  for (const l of ["Remote - Anywhere", "Anywhere in the world", "Remote (US or anywhere)", "Remote - Anywhere / USA", "Remote, worldwide"]) assert.equal(where(l).anywhere, true, l);
+  const years = (title: string, text: string, experience: string | null = null) => { const r = readPost({ title, text, location: "Pune, India", experience }); return [r.years, r.yearsTo]; };
+  assert.deepEqual(years("Senior Software Engineer (C++) 5-10 Years", "2-5 years of experience as a lead.", "2–5 years"), [5, 10]);
+  assert.deepEqual(years("Software Engineer", "2-5 years of experience."), [2, 5]);
 });

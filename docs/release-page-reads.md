@@ -8,7 +8,8 @@ hours. In December the plan ran out on the 30th.
 - **The Dashboard**, the first time in ten minutes, asked for every company with a good score whether it has an open job
   for you. Since the release of 25 December the engine Turso runs (SQLite 3.45) answered that with an index made for
   something else, one that begins with "still open": it went through other companies' jobs again for each company.
-  About 65 million rows for one look. **All startups** and **Matches** had the same fault: about a million each.
+  15.9 million rows for one look by Turso's own list of queries, seven times that day. **All startups** and **Matches** had
+  the same fault: about half a million each.
 - **The menu loaded pages by itself.** Six pages, the Dashboard among them, after opening any page; and after every button
   press each page whose link the mouse had ever rested on.
 - **Saving Preferences** counted each company's jobs again for each of its jobs.
@@ -38,3 +39,11 @@ Dashboard was measured right after it had been opened, when its numbers are kept
 - A page is loaded ahead only while the mouse rests on its link.
 
 Two indexes are added (`idx_jobs_newest`, `idx_drafts_job`); nothing is removed or rewritten.
+
+## What Turso counted afterwards (live since 1 January 2027, 17:49 UTC)
+
+| | rows |
+|---|---|
+| One Dashboard look before, the company counts alone | 15,920,000 |
+| The next 15 minutes: about 28 pages, one of them the Dashboard with nothing kept, and the two new indexes built | 459,516 |
+| The first 33 minutes, every database together: about 70 pages and one scheduled update | 828,651 |

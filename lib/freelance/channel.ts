@@ -25,7 +25,7 @@ export interface Route {
 
 /** Careers pages with an application form of their own. */
 const FORMS =
-  /(^|\.)(greenhouse\.io|lever\.co|ashbyhq\.com|workable\.com|recruitee\.com|keka\.com|personio\.(de|com)|smartrecruiters\.com|breezy\.hr|teamtailor\.com|bamboohr\.com|rippling\.com|gem\.com|jobvite\.com|pinpointhq\.com|comeet\.com|join\.com|careers-page\.com|applytojob\.com|myworkdayjobs\.com|workday\.com|icims\.com|zohorecruit\.(com|in|eu))$/i;
+  /(^|\.)(greenhouse\.io|lever\.co|ashbyhq\.com|workable\.com|recruitee\.com|keka\.com|personio\.(de|com)|smartrecruiters\.com|breezy\.hr|teamtailor\.com|bamboohr\.com|rippling\.com|gem\.com|jobvite\.com|pinpointhq\.com|comeet\.com|join\.com|careers-page\.com|applytojob\.com|myworkdayjobs\.com|workday\.com|icims\.com|myworkdaysite\.com|oraclecloud\.com|eightfold\.ai|darwinbox\.(?:com|in)|avature\.net|phenompeople\.com|talentbrew\.com|radancy\.(?:com|net)|successfactors\.(?:com|eu)|taleo\.net|dayforcehcm\.com|zohorecruit\.(com|in|eu))$/i;
 
 /** Work goes through these places' own pages: their rules don't allow it any other way. */
 const MARKETS: [RegExp, string][] = [

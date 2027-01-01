@@ -11,6 +11,7 @@ import { visaLabel } from "../relevance/open";
 import { boardsIn, parseDate, readBoard, type Provider } from "./ats";
 import { experienceAsk } from "./hn";
 import { robotsAllows } from "../robots";
+import { BOARD_HOURS, moodOf } from "./names";
 import { upsertCompany, upsertJob } from "./store";
 
 /**
@@ -202,6 +203,17 @@ interface DirBoard {
   kept: number | null;
 }
 
+/** Boards put aside for two weeks by an earlier version come back at the present rhythm, spread over its days. */
+function sooner(): void {
+  const wait = `CASE WHEN COALESCE(total, 0) > 0 THEN ${BOARD_HOURS.quiet} ELSE ${BOARD_HOURS.empty} END`;
+  state()
+    .prepare(
+      `UPDATE boards SET next_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now', '+' || (abs(random()) % (${wait})) || ' hours')
+       WHERE origin != 'daily' AND status = 200 AND COALESCE(kept, 0) = 0 AND julianday(next_at) - julianday('now') > (${wait}) / 24.0 * 1.1`,
+    )
+    .run();
+}
+
 /** This run's slice: boards with roles that are due, then never-read ones (by priority), then due quiet ones. */
 function pickBoards(max: number, daily: Set<string>): { picked: DirBoard[]; live: number; fresh: number; recheck: number } {
   const st = state();
@@ -231,6 +243,7 @@ function pickBoards(max: number, daily: Set<string>): { picked: DirBoard[]; live
   const unread = `checked_at IS NULL AND (next_at IS NULL OR next_at <= ?)`;
   let fresh = take(st.prepare(`SELECT ${cols} FROM boards WHERE ${unread} AND priority >= 100 ORDER BY random() LIMIT 1000`).all(t) as DirBoard[], max);
   for (const [, provider] of STAPPLY_ATS) {
+    if (provider === "workday") continue; // it soon asks to slow down: new ones come with the open list instead (open-list.ts); those already read go on
     const room = (PER_RUN_CAP[provider] ?? DEFAULT_CAP) - (counts.get(provider) ?? 0);
     if (room <= 0 || picked.length >= max) continue;
     fresh += take(st.prepare(`SELECT ${cols} FROM boards WHERE ${unread} AND provider = ? ORDER BY random() LIMIT ?`).all(t, provider, room + 50) as DirBoard[], room);
@@ -517,6 +530,7 @@ export async function collectDirectory(
   await readVcJobs(log, maxVcPages, maxAgeDays);
 
   const daily = await readDaily();
+  sooner();
   const { picked, live, fresh, recheck } = pickBoards(maxBoards, daily);
   if (!picked.length) return empty;
   log(`Board directory: reading ${picked.length} boards (${live} with roles, ${fresh} for the first time, ${recheck} quiet ones due again)…`);
@@ -532,7 +546,7 @@ export async function collectDirectory(
       return;
     }
     const next =
-      r.status === 200 ? (r.kept > 0 || r.touched ? later(20 * 3_600_000) : later(14 * DAY)) : r.status === 404 || r.status === 410 ? later(60 * DAY) : later(3 * DAY);
+      r.status === 200 ? later(BOARD_HOURS[moodOf(r)] * 3_600_000 * (0.9 + Math.random() * 0.15)) : r.status === 404 || r.status === 410 ? later(60 * DAY) : later(3 * DAY);
     // a board that had roles and now fails keeps its old count, so it is retried like a live one
     save.run(now(), r.status, r.status === 200 ? r.total : null, r.status === 200 ? r.kept : (b.kept ?? 0), next, b.key);
     if (r.kept) {
@@ -540,7 +554,7 @@ export async function collectDirectory(
       kept += r.kept;
     }
   });
-  const totals = st.prepare("SELECT COUNT(*) AS known, SUM(checked_at IS NOT NULL) AS checked, SUM(kept > 0) AS live FROM boards WHERE origin != 'daily'").get() as {
+  const totals = st.prepare("SELECT COUNT(*) AS known, SUM(checked_at IS NOT NULL) AS checked, SUM(kept > 0) AS live FROM boards WHERE origin != 'daily' AND NOT (provider = 'workday' AND checked_at IS NULL)").get() as {
     known: number;
     checked: number;
     live: number;

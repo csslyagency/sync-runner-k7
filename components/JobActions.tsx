@@ -6,6 +6,8 @@ import type { JobMark } from "@/lib/jobs";
 import { useRefreshSoon } from "./refresh-soon";
 import { Icon, Spinner } from "./ui";
 import { usePress } from "./press";
+import { tellApplied } from "./tell-extension";
+import { useWho } from "./workspace-here";
 
 /** What was said about a job: shown at once, and set again when the server says something else (so "Outcome" appears once a job was marked applied, without a reload). */
 function useMark(mark: JobMark | null) {
@@ -23,6 +25,7 @@ export function JobActions({ jobId, mark, compact }: { jobId: number; mark: JobM
   const [state, setState] = useMark(mark);
   const [pending, press] = usePress();
   const refreshSoon = useRefreshSoon();
+  const who = useWho();
   // the button that was pressed shows the wheel until the server has saved (the others stay disabled)
   const [busyKey, setBusyKey] = useState<"save" | "applied" | "hide" | null>(null);
   if (!pending && busyKey !== null) setBusyKey(null); // the transition has ended: forget it
@@ -31,7 +34,14 @@ export function JobActions({ jobId, mark, compact }: { jobId: number; mark: JobM
     const prev = state;
     setState(next);
     setBusyKey(key);
-    press(() => setJobMarkAction(jobId, next).then(refreshSoon), () => setState(prev));
+    press(
+      async () => {
+        await setJobMarkAction(jobId, next);
+        if (key === "applied") tellApplied(jobId, 0, next === "applied", who);
+        refreshSoon();
+      },
+      () => setState(prev),
+    );
   };
   const applied = state === "applied" || state === "interview" || state === "offer" || state === "rejected";
   const sm = compact ? "btn-sm" : "";

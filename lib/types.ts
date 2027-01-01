@@ -138,6 +138,13 @@ export type JobSource =
   | "join"
   | "manatal"
   | "jazzhr"
+  | "phenom" // this one to "avature": from Stapply's open list (lib/ingest/open-list.ts)
+  | "oracle"
+  | "eightfold"
+  | "darwinbox"
+  | "talentbrew"
+  | "avature"
+  | "jsearch" // Google for Jobs
   | "vcboard" // a VC firm's portfolio job board (Getro), for roles on the company's own page
   | "adzuna"
   | "jooble"

@@ -9,6 +9,7 @@ import { decodeEntities, stripTags, truncate } from "../text";
 import { now } from "../db";
 import { closeGone, keepRole, lookAt, pause, type Look, type SourceOutcome } from "./found";
 import { BOARDS, BOARD_IDS, type BoardId } from "./names";
+import { lastChecked, markChecked } from "./store";
 
 /**
  * Free job-search APIs, each with the user's own free key (Settings → More job sources), searched for
@@ -16,6 +17,7 @@ import { BOARDS, BOARD_IDS, type BoardId } from "./names";
  * link (their terms ask for that) and are closed when they stop appearing.
  * - Adzuna: GET /v1/api/jobs/{country}/search/{page}, app_id + app_key
  * - Jooble: POST /api/{key}
+ * - Google for Jobs (JSearch on RapidAPI, lib/freelance/jsearch.ts): two searches twice a day
  */
 
 /** What to search for: the job titles people are after, a dozen at most (a title, nothing about them). */
@@ -136,6 +138,45 @@ async function jooble(look: Look, words: string[]): Promise<void> {
   }
 }
 
+/** Two searches a read and no more: 124 a month of a free key's 200. What follows is asked for in later reads. */
+const GOOGLE_SEARCHES = 2;
+const GOOGLE_EVERY_MS = 11 * 3_600_000;
+
+async function google(look: Look, words: string[]): Promise<void> {
+  const { JSEARCH_COUNTRIES, jsearchAsk } = await import("../freelance/jsearch");
+  const last = lastChecked("jsearch", "jobs");
+  if (last && Date.now() - Date.parse(last.checked_at) < GOOGLE_EVERY_MS) return; // however often somebody presses "update"
+  const countries = apiCountries(JSEARCH_COUNTRIES.map(([c]) => c.toUpperCase()));
+  // a role near home, then the same one from anywhere
+  const asks: Record<string, string>[] = words.flatMap((query) => countries.flatMap((c): Record<string, string>[] => [{ query, country: c.toLowerCase() }, { query, country: c.toLowerCase(), work_from_home: "true" }]));
+  if (!asks.length) return;
+  const turn = Number(last?.note) || 0;
+  let done = 0;
+  try {
+    for (; done < Math.min(GOOGLE_SEARCHES, asks.length); done++) {
+      for (const f of await jsearchAsk(getSecret("jsearch_api_key")!, { ...asks[(turn + done) % asks.length], date_posted: "3days", employment_types: "FULLTIME", num_pages: "1" })) {
+        if (!f.client || !wantsTitle(f.title)) continue;
+        look.add({
+          source: "jsearch",
+          sourceId: f.externalId,
+          company: f.client,
+          title: f.title,
+          url: f.url,
+          applyUrl: f.applyUrl,
+          postedAt: f.postedAt,
+          remote: remoteOf(f.title, f.location, f.text),
+          location: f.location,
+          salary: null, // it names no currency
+          text: f.text,
+          website: null,
+        });
+      }
+    }
+  } finally {
+    markChecked("jsearch", "jobs", done > 0, String((turn + done) % 27_720));
+  }
+}
+
 /** Reads the job APIs that are due and have a key. `read`: how many answered; 0 of 0 when no key is set. */
 export async function collectApis(
   log: RunLogger,
@@ -145,6 +186,7 @@ export async function collectApis(
   const readers: Partial<Record<BoardId, (look: Look, words: string[]) => Promise<void>>> = {
     ...(getSecret("adzuna_app_id") && getSecret("adzuna_app_key") && { adzuna }),
     ...(getSecret("jooble_api_key") && { jooble }),
+    ...(getSecret("jsearch_api_key") && { jsearch: google }),
   };
   const ids = only.filter((id) => readers[id]);
   if (!ids.length) return { jobs: 0, read: 0, keys: 0 };
@@ -179,4 +221,13 @@ export async function testJooble(key: string): Promise<boolean> {
   } catch {
     return false;
   }
+}
+
+/** One search, which also counts as one of the month's. What's wrong with the key, or null. */
+export async function testGoogle(key: string): Promise<string | null> {
+  const { jsearchAsk, JSearchError } = await import("../freelance/jsearch");
+  return jsearchAsk(key, { query: "developer", country: "in", num_pages: "1" }).then(
+    () => null,
+    (e: unknown) => (e instanceof JSearchError ? e.message : "RapidAPI couldn't be reached just now. Try again in a minute."),
+  );
 }

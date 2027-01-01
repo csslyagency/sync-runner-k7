@@ -267,10 +267,8 @@ export function fromJSearchJob(j: JJob): Found | null {
   };
 }
 
-/** One search (one request): counted when RapidAPI answers it. */
-export async function jsearchSearch(key: string, params: Record<string, string>): Promise<Found[]> {
-  const room = jsearchRoom();
-  if (room) throw new JSearchError(`Not asked: ${room}.`, "limit");
+/** One request and its answer, whoever's key it is. */
+export async function jsearchAsk(key: string, params: Record<string, string>, told: { refused?: (h: Headers) => void; answered?: (h: Headers) => void } = {}): Promise<Found[]> {
   const r = await fetch(address(`https://${JSEARCH_HOST}/search?${new URLSearchParams(params)}`), {
     headers: { "X-RapidAPI-Key": key, "X-RapidAPI-Host": JSEARCH_HOST, Accept: "application/json" },
     signal: AbortSignal.timeout(45_000),
@@ -278,11 +276,11 @@ export async function jsearchSearch(key: string, params: Record<string, string>)
   if (r.status === 401 || r.status === 403)
     throw new JSearchError("RapidAPI refused the key. Use the X-RapidAPI-Key of an app that's subscribed to JSearch (its free Basic plan is enough).", "key");
   if (r.status === 429) {
-    noteProviderCount(r.headers);
+    told.refused?.(r.headers);
     throw new JSearchError("RapidAPI says the plan's requests are used up for now.", "limit");
   }
   if (!r.ok) throw new JSearchError(`JSearch answered ${r.status}.`, "other");
-  noteRequest(r.headers);
+  told.answered?.(r.headers);
   const body = (await r.json().catch(() => null)) as { status?: string; error?: { message?: string }; data?: JJob[] | { jobs?: JJob[] } } | null;
   if (!body || body.status === "ERROR") throw new JSearchError(`JSearch couldn't search (${plainText(String(body?.error?.message ?? "no answer"), 100)}).`, "other");
   const jobs = Array.isArray(body.data) ? body.data : (body.data?.jobs ?? []);
@@ -290,6 +288,13 @@ export async function jsearchSearch(key: string, params: Record<string, string>)
     const f = fromJSearchJob(j);
     return f ? [f] : [];
   });
+}
+
+/** One search (one request): counted when RapidAPI answers it. */
+export async function jsearchSearch(key: string, params: Record<string, string>): Promise<Found[]> {
+  const room = jsearchRoom();
+  if (room) throw new JSearchError(`Not asked: ${room}.`, "limit");
+  return jsearchAsk(key, params, { refused: noteProviderCount, answered: noteRequest });
 }
 
 /**

@@ -18,6 +18,7 @@ export const JOB_SOURCES: SourceInfo[] = [
     everyMinutes: SOURCE_EVERY.directory,
     note: "A slice every hour: pages with roles about daily, quiet ones every two weeks.",
   }),
+  source("openlist", "integrated", "Roles like yours at large companies, in your country or remote", { everyMinutes: SOURCE_EVERY.openlist, note: "The list itself is new once a day." }),
   source("hn", "integrated", "Founders' and engineers' own hiring posts, often with an address to write to, and YC startups' job ads", { everyMinutes: SOURCE_EVERY.hn }),
   source("himalayas", "integrated", "Remote roles like yours, open worldwide or to your country", board("himalayas")),
   source("weworkremotely", "integrated", "Remote roles, from the categories of your field", board("wwr")),
@@ -32,6 +33,7 @@ export const JOB_SOURCES: SourceInfo[] = [
   // ---- need something first
   source("linkedinalerts", "credentials", "The jobs in the alert emails LinkedIn already sends you"),
   source("jooble", "credentials", "Listings from many sites, in your country", board("jooble")),
+  source("jsearch", "credentials", "Full-time roles posted on LinkedIn, Naukri, Indeed and companies' own sites", board("jsearch")),
   source("adzuna", "permission", "Listings from many sites, in your country", { ...board("adzuna"), note: "A key works, but whoever adds it must agree the licence with Adzuna first." }),
   source("ycpages", "permission", "Founders' names and roles at YC startups", { note: "YC startups' ads still come from Hacker News, and the startups ColdDoor knows are followed on their own careers pages." }),
   // ---- a search to open yourself

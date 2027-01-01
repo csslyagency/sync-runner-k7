@@ -1,5 +1,6 @@
 import { yearsRead, type YearsRead } from "../freelance/facts";
 import { skillsIn } from "../skills";
+import { mustHave } from "./must";
 import { typesSaid, type JobType } from "../wishes";
 import { workOf, type Work } from "./fields";
 import { industriesIn, type Industry } from "./industries";
@@ -13,7 +14,7 @@ import { openOf, type OpenTo } from "./open";
  */
 
 /** Bump when any of the rules read here change: every listing is then read again, once. */
-export const READING = 5;
+export const READING = 6;
 
 export const LEVELS = { intern: "Internship", junior: "Junior", mid: "Mid-level", senior: "Senior", lead: "Lead or staff", head: "Head or director" } as const;
 export type Level = keyof typeof LEVELS;
@@ -36,6 +37,8 @@ export interface Reading {
   /** words that show a recruiter or a staffing firm between you and the employer */
   middleman: string;
   industries: Industry[];
+  /** the one skill it says somebody must have, when it has a line for that (must.ts) */
+  must?: string;
 }
 
 export interface ReadPost {
@@ -54,6 +57,8 @@ export interface ReadPost {
 /** The level a title names, the highest first ("Senior lead engineer" leads). */
 export function levelIn(title: string): Level | null {
   const t = title.toLowerCase();
+  // French: "Stage - Software Engineer", "Stagiaire développeur", "Alternance"; "Stage manager" and "early-stage" are something else
+  if (/^\W*stage\b(?=\s*[-–:(]|\s+(?:en|de|d['’]|pfe|ing[ée]nieur|d[ée]veloppeu))|\b(?:stagiaires?|alternance|alternante?s?)\b/.test(t)) return "intern";
   if (/\b(?:intern(?:ship)?s?|working student|werkstudent\w*|co-?op|trainee|apprentice\w*)\b/.test(t)) return "intern";
   if (/\b(?:chief|c[etpi]o|vp|vice president|head|director)\b/.test(t)) return "head";
   if (/\b(?:staff|principal|distinguished|lead|(?:engineering|development|team|software|technical) manager|manager,? (?:software|engineering|development)|architect)\b/.test(t)) return "lead";
@@ -66,6 +71,9 @@ export function levelIn(title: string): Level | null {
 /** The board's own field first; what the words say beside it is kept only as a wish. Never from the title's level. */
 function yearsAsked(p: ReadPost): YearsRead {
   const col = p.experience ?? "";
+  // "Senior engineer (C++) 5-10 years": what the title itself says counts before a number further down
+  const named = /(?<![\d.])(\d{1,2})\s*(?:(?:-|–|to)\s*(\d{1,2})\s*\+?|\+)\s*(?:years?|yrs?)\b/i.exec(p.title);
+  if (named && Number(named[1]) <= 25) return { years: Number(named[1]), to: Number(named[2]) > Number(named[1]) ? Number(named[2]) : null, soft: null };
   if (/any|new grad/i.test(col)) return { years: 0, to: null, soft: null };
   const m = /(\d{1,2})(?:\s*(?:-|–|to)\s*(\d{1,2}))?\s*\+?/.exec(col);
   if (!m) return yearsRead(`${p.title}\n${p.text}`);
@@ -79,6 +87,7 @@ export function readPost(p: ReadPost): Reading {
   const text = p.text ?? "";
   const all = `${p.title}\n${text}`;
   const asked = yearsAsked(p);
+  const must = mustHave(text);
   return {
     work: workOf({ title: p.title, text, tags: p.tags, client: p.client }),
     open: openOf(p),
@@ -90,6 +99,7 @@ export function readPost(p: ReadPost): Reading {
     kinds: [...typesSaid(`${p.title}${p.employment ? ` (${p.employment})` : ""}`, text)],
     middleman: MIDDLEMAN.exec(text)?.[0].slice(0, 60) ?? "",
     industries: industriesIn(p.title, text),
+    ...(must && { must }),
   };
 }
 

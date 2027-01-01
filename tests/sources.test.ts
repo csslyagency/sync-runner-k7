@@ -20,7 +20,7 @@ test("every platform is said once per product, with where its rules are and when
     assert.equal(new Set(list.map((s) => s.id)).size, list.length, what);
     for (const s of list) {
       const f = FACTS[s.id];
-      assert.match(f.checked, /^2026-12-\d\d$/, s.name);
+      assert.match(f.checked, /^(?:2026-12|2027-\d\d)-\d\d$/, s.name);
       assert.ok(f.docs.length && f.docs.every((d) => d.startsWith("https://")), s.name);
       for (const [k, v] of Object.entries(f)) assert.ok(v.length > 0, `${s.name}: ${k}`);
       if (s.status === "integrated") assert.ok(s.everyMinutes && s.everyMinutes >= 20, `${s.name} has a pace`);

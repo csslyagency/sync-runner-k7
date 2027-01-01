@@ -9,7 +9,7 @@ import { lastBegan } from "../scheduler";
  */
 
 /** A pass this recent is enough: nothing to top up. */
-export const VISIT_AFTER_MS = 45 * 60_000;
+export const VISIT_AFTER_MS = 80 * 60_000; // later than an hourly run ever is: a pass here holds up the pages of whoever is looking
 export const TRIGGER_AFTER_MS = 10 * 60_000;
 /** Vercel stops a function after 5 minutes; workspaces not reached go first next time. */
 const BUDGET_MS = 3 * 60_000;

@@ -1,4 +1,4 @@
-import { deleteUserAction, resetPasswordAction, setSignupsAction, setUserRoleAction, setUserStatusAction, stopForAllAction } from "@/app/actions";
+import { deleteUserAction, resetPasswordAction, setSignupsAction, setUserRoleAction, setUserStatusAction, stopForAllAction, stopReadsAction } from "@/app/actions";
 import { SeatLimitForm } from "@/components/AccountForms";
 import { GoogleSetup } from "@/components/GoogleSetup";
 import { LocalTime, ServerButton } from "@/components/Connections";
@@ -10,6 +10,7 @@ import { googleClient, redirectUri } from "@/lib/google-auth";
 import { requestOrigin } from "@/lib/origin";
 import { resetTrouble } from "@/lib/password-reset";
 import { requireAdmin } from "@/lib/session";
+import { planNow, readsStopped } from "@/lib/db-usage";
 import { stoppedForAll } from "@/lib/stop";
 
 export const metadata = { title: "Admin" };
@@ -23,6 +24,8 @@ export default async function AdminPage() {
   const open = signupsOpen();
   const usage = await tursoUsage();
   const stopped = stoppedForAll();
+  const noReads = readsStopped();
+  const reads = planNow();
   const google = googleClient();
   const noCodes = resetTrouble();
   const redirect = redirectUri(await requestOrigin());
@@ -69,6 +72,38 @@ export default async function AdminPage() {
             className={`btn btn-sm ${stopped ? "btn-primary" : "btn-danger"}`}
             confirmText={stopped ? undefined : "Stop all automatic writing and sending, for everyone? Planned emails go back to Approved."}
           />
+        </div>
+      </Card>
+
+      <Card className="p-5 sm:p-6">
+        <div className="flex flex-wrap items-start justify-between gap-4">
+          <div className="min-w-0 flex-1 basis-72">
+            <h2 className="font-semibold">Database reads in the background</h2>
+            <p className="mt-1 text-sm leading-relaxed text-muted">
+              {noReads ? (
+                <>
+                  <strong className="text-ink">Stopped since <LocalWhen iso={noReads} />.</strong> No new jobs are looked for. Pages, planned emails and replies go on.
+                </>
+              ) : reads.level === "stop" ? (
+                <>
+                  <strong className="text-ink">Stopped by itself: the month&apos;s free reads are all but used.</strong> It starts again <LocalWhen iso={reads.resets} />. Pages, planned emails and replies go on.
+                </>
+              ) : (
+                <>
+                  ColdDoor shares what&apos;s left of the month&apos;s free reads over the days that are left, goes slower on a day that used its share, and stops looking for jobs by itself at 97%.
+                  {reads.today && ` Today: ${(reads.today.used / 1e6).toFixed(1)} of ${(reads.today.share / 1e6).toFixed(1)} million.`} This stops it now.
+                </>
+              )}
+            </p>
+          </div>
+          {(noReads || reads.level !== "stop") && (
+            <ServerButton
+              action={stopReadsAction.bind(null, !noReads)}
+              label={noReads ? "Look for jobs again" : "Stop looking for jobs"}
+              className={`btn btn-sm ${noReads ? "btn-primary" : ""}`}
+              confirmText={noReads ? undefined : "Stop looking for new jobs, for everyone? Pages and planned emails go on."}
+            />
+          )}
         </div>
       </Card>
 

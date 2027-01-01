@@ -7,6 +7,7 @@ import { colddoorWatch } from "./watch.js";
 import { NOT_YET, RECEIVED } from "./received.js";
 import { mayDo, siteForAll } from "./sites.js";
 import { signsOf, verdict } from "./states.js";
+import { saidAtFirst } from "./tabs.js";
 
 export const DEFAULT_SERVER = "https://colddoor.vercel.app";
 const REGULAR = { id: 0, name: "Regular Jobs", mode: null };
@@ -165,8 +166,22 @@ export async function lookAt(tab, { jobId, workspace } = {}) {
     needsKit: scans.some((s) => s.needsKit),
     autofillBox: scans.some((s) => s.autofillBox),
     captcha: scans.some((s) => s.captcha),
+    account: isAccount(scans),
   };
 }
+
+/** A sign-in or sign-up page, and no frame of it holds an application form as well. */
+const isAccount = (scans) => scans.some((s) => s.account) && !scans.some((s) => !s.account && (s.resumeInputs || s.fields > 2));
+export const signInFirst = (url) => {
+  const host = (() => {
+    try {
+      return new URL(url).hostname.replace(/^www\./, "");
+    } catch {
+      return "This site";
+    }
+  })();
+  return `${host} shows its application only to people with an account there. Open the page and sign in yourself (ColdDoor never fills a sign-up form), then fill it again.`;
+};
 
 /** Whether the page has a form yet, without asking ColdDoor (for filling as soon as it appears). */
 export async function scanTab(tab) {
@@ -179,6 +194,7 @@ export async function scanTab(tab) {
     askable: scans.reduce((n, s) => n + (s.askable ?? 0), 0),
     answered: scans.reduce((n, s) => n + (s.answered ?? 0), 0),
     captcha: scans.some((s) => s.captcha),
+    account: isAccount(scans),
     steps: scans.some((s) => s.steps),
     submit: scans.some((s) => s.submit),
     step: scans.map((s) => s.step).filter(Boolean).join("||"),
@@ -309,6 +325,7 @@ async function fillOnce(tab, { jobId, workspace, profileOnly = false, how = "pre
   const job = profileOnly ? null : ctx.job;
   if (!mayDo(site, how)) return { error: site.mode === "press" ? `On ${site.name}, open the form and press Fill in the ColdDoor popup yourself (or Alt+Shift+F).` : site.why, terms: true, site, ctx };
   const here = look.workspace;
+  if (look.account) return { error: signInFirst(tab.url), signIn: true, site, ctx };
   if (!look.fields && !look.resumeInputs && !look.askable) {
     return { error: "No application form on this page yet. Open the Apply step (the page with the form), then try again.", ctx };
   }
@@ -482,6 +499,7 @@ async function fillOnce(tab, { jobId, workspace, profileOnly = false, how = "pre
   };
   await panel(tab.id, summary);
   await keepSummary(tab.id, summary);
+  await saidAtFirst(tab.id, said);
   return { ...summary, ctx };
 }
 
@@ -563,13 +581,13 @@ export async function setMissing(tab, { answers = [], keep = true, job, workspac
 
 // ------------------------------------------------------------ Submit, when you press it in ColdDoor
 
-/** The frame that holds the application form (it's often inside another page). review: its last step, which may hold only the Submit button. */
-async function formFrame(tabId, review = false) {
+/** The frame that holds the application form (it's often inside another page). last: a last step may hold only the résumé that's in already, or only the Submit button. */
+async function formFrame(tabId, last = false) {
   const scans = (await inFrames(tabId, colddoorPage, ["scan"])).filter((r) => r.result);
   const size = ({ result: r }) => r.fields + r.resumeInputs + r.answered;
   scans.sort((a, b) => size(b) - size(a));
   if (scans[0] && size(scans[0]) > 0) return scans[0].frameId;
-  return (review && scans.find((s) => s.result.submit)?.frameId) ?? null;
+  return last ? (scans.find((s) => s.result.submit)?.frameId ?? null) : null;
 }
 const oneFrame = async (tabId, frameId, args) =>
   (await chrome.scripting.executeScript({ target: { tabId, frameIds: [frameId] }, func: colddoorPage, args, world: "ISOLATED" }))[0]?.result ?? null;
@@ -598,11 +616,18 @@ const heard = (said) => {
   const got = said.filter((x) => x.kind === "alert" && RECEIVED.test(x.text) && !NOT_YET.test(x.text.slice(0, RECEIVED.exec(x.text).index)));
   return [{ said: got.map((x) => x.text), errors: said.filter((x) => !got.includes(x)).map((x) => (x.kind === "alert" ? x.text : `it asks “${x.text}”: press Submit on the page yourself`)) }];
 };
-async function submitOnce(tab, { review = false } = {}) {
-  const frameId = await formFrame(tab.id, review);
-  if (frameId === null) return { state: "no-form", message: "There's no form on that page any more. Open the page and check." };
-  const before = await oneFrame(tab.id, frameId, ["check", { words: WORDS }]);
-  const saidBefore = { ...before, said: (await looks(tab.id)).flatMap((c) => c.said ?? []) };
+async function submitOnce(tab) {
+  let frameId = null;
+  let saidBefore;
+  try {
+    frameId = await formFrame(tab.id, true);
+    if (frameId === null) return { state: "no-form", message: "There's no form on that page any more. Open the page and check." };
+    const before = await oneFrame(tab.id, frameId, ["check", { words: WORDS }]);
+    saidBefore = { ...before, said: (await looks(tab.id)).flatMap((c) => c.said ?? []) };
+  } catch {
+    // before anything was pressed: nothing can have gone out
+    return { state: "failed", message: "The page didn't answer, so Submit wasn't pressed. Open the page and submit it yourself." };
+  }
   const r = await oneFrame(tab.id, frameId, ["submit"]);
   if (!r) return { state: "failed", message: "Couldn't press Submit there. Open the page and submit it yourself." };
   if (r.state === "missing") return { state: "missing", missing: r.missing, message: `Still empty: ${r.empty.slice(0, 5).join(", ")}` };
@@ -651,6 +676,13 @@ export async function saidOn(tab, before = []) {
   const now = await looks(tab.id);
   const v = verdict({ said: before }, now);
   return v ? { ...v, evidence: evidence(tab, null, now, false, v) } : null;
+}
+
+/** What the page says about applications right now; from here on it tells us when that changes. */
+export async function wordsOn(tabId) {
+  const said = (await looks(tabId)).flatMap((c) => c.said ?? []);
+  void watch(tabId);
+  return said;
 }
 
 /** Has the page tell us when its text changes to say that something was received (you may press Submit there yourself). */
@@ -743,12 +775,13 @@ export async function forgetFill(tabId) {
  * Opens the next role on today's apply list in this tab (Dashboard order, roles you skipped with
  * Next left out), and fills it when it loads. You still check the form and press Submit there.
  */
-export async function openNextJob(tabId, currentJob) {
+export async function openNextJob(tabId, currentJob, before = null) {
   const { opened = [] } = await chrome.storage.session.get("opened");
   const skip = [...new Set([currentJob, ...opened].filter(Boolean))].slice(-150);
   const r = await api("next", { method: "POST", workspace: 0, body: { skip } }); // the list is Regular Jobs'
   if (!r.job || !r.url) return { job: null, message: "That's everything on today's list. Add more on ColdDoor's Dashboard." };
   await chrome.storage.session.set({ opened: [...skip, r.job.id].slice(-150) });
+  await before?.(r);
   await expectFill(tabId, r.job.id);
   await chrome.tabs.update(tabId, { url: r.url });
   return { job: r.job };

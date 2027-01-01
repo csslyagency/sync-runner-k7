@@ -1,6 +1,7 @@
 import { after, NextResponse } from "next/server";
 import { cronAllowed } from "@/lib/cron-key";
 import { noteUsage } from "@/lib/db-usage";
+import { ownerWatch } from "@/lib/owner-watch";
 
 export const dynamic = "force-dynamic";
 export const maxDuration = 300;
@@ -39,12 +40,12 @@ export async function GET(req: Request) {
   const { tellIfStale } = await import("@/lib/alerts");
   const { keepBlockedDomains } = await import("@/lib/settings");
   keepBlockedDomains(); // the scheduled runs elsewhere follow the same rule
-  after(() => noteUsage().then(() => undefined, () => undefined));
+  after(() => noteUsage().then(() => ownerWatch()).then(() => undefined, () => undefined));
   const results: Record<string, unknown> = {};
   for (const u of listUsers().filter((x) => x.status === "active")) {
     try {
       results[`user ${u.id}`] = runAs(tenantOf(u), once);
-      after(() => runAs(tenantOf(u), tellIfStale).then(() => undefined, () => undefined));
+      if (u.role !== "admin") after(() => runAs(tenantOf(u), tellIfStale).then(() => undefined, () => undefined));
     } catch (err) {
       results[`user ${u.id}`] = { error: err instanceof Error ? err.message : String(err) };
     }

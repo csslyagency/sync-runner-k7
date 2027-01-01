@@ -11,7 +11,7 @@ import { pool, type RunLogger } from "./runner";
 import { getSettings } from "./settings";
 import { HOSTED_BUDGET_S, isHosted } from "./hosted";
 import { buildTailoredPdf, loadResume, resumeAvailable } from "./resume";
-import { firstName } from "./text";
+import { greetingName } from "./text";
 import { bouncedAddress } from "./delivery";
 import { postAsks } from "./post-asks";
 import { askedYearsCols, freshJobSql, hiresYouSql, isFreshJob, ITS_JOBS, mayAct, mayActSql, wantedSql, whyNotUnread, yearsMaySql, yearsMe, yearsStop } from "./freshness";
@@ -77,7 +77,7 @@ export function companyBundle(companyId: number) {
 
 /** No-AI fallback: a decent, honest email built from your proof points and the post. */
 export function templateDraft(p: Profile, s: Settings, company: CompanyRow, job: JobRow | null, person: PersonRow | null) {
-  const greet = person && !/inbox|\(HN\)/i.test(person.full_name) ? firstName(person.full_name) : `${company.name} team`;
+  const greet = greetingName(person?.full_name, company.name);
   const role = job?.title && !/see post/i.test(job.title) ? job.title.split(" / ")[0] : "software engineer";
   const proofs = p.proof_points
     .split("\n")
@@ -630,7 +630,7 @@ export async function createFollowup(parentId: number, { requireAi = false }: { 
   const company = conn.prepare("SELECT * FROM companies WHERE id = ?").get(parent.company_id) as CompanyRow;
   const p = getProfile();
   const s = getSettings();
-  const greet = parent.to_name && !/inbox|\(HN\)/i.test(parent.to_name) ? firstName(parent.to_name) : `${company.name} team`;
+  const greet = greetingName(parent.to_name, company.name);
   let body: string;
   let by = "template";
   let note: string | null = null;
@@ -695,7 +695,7 @@ export async function rewriteDraft(draftId: number): Promise<{ subject: string; 
   let jobId = d.job_id;
   if (d.kind === "followup") {
     const parent = d.parent_id ? (conn.prepare("SELECT * FROM drafts WHERE id = ?").get(d.parent_id) as DraftRow | undefined) : undefined;
-    const greet = d.to_name && !/inbox|\(HN\)/i.test(d.to_name) ? firstName(d.to_name) : `${company.name} team`;
+    const greet = greetingName(d.to_name, company.name);
     const out = await draftFollowup(p, s, { subject: parent?.subject ?? d.subject, body: parent?.body ?? "", company: company.name, firstName: greet, sentAt: parent?.sent_at }, { fresh: true });
     body = out.body;
     model = out.model;

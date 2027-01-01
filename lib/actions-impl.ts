@@ -6,6 +6,7 @@
 import { PERSONAL_LABELS, savePersonal, type Personal } from "@/lib/personal";
 import { wantedSql } from "./freshness";
 import { revalidatePath } from "next/cache";
+import { after } from "next/server";
 import { aiReady, analyzeProfile, applyKit, type ApplyKit, inPlainWords, interviewPrep, type InterviewPrep, type LinkedInRewrite, rewriteLinkedIn } from "@/lib/ai";
 import { noteAiChange } from "@/lib/ai-usage";
 import { ANSWER_LABELS, cachedAi, jobDetail, saveAi, saveAnswers, setJobMark, type ApplyAnswers, type JobMark } from "@/lib/jobs";
@@ -13,7 +14,7 @@ import { cachedSenders, checkKey, clearBrevoCache, createSender, refreshBrevo, v
 import { getSecret, setSecret } from "@/lib/secrets";
 import { removeResumeVersion, saveResumeVersion, VERSION_LABELS, type ResumeChoice } from "@/lib/resume-versions";
 import type { Variant } from "@/lib/resume";
-import { testAdzuna, testJooble } from "@/lib/ingest/apis";
+import { testAdzuna, testGoogle, testJooble } from "@/lib/ingest/apis";
 import { putFile } from "@/lib/files";
 import { keywordDemand } from "@/lib/fit";
 import { PDF_PAGES, pdfText } from "@/lib/pdftext";
@@ -32,6 +33,7 @@ import { aiScoreTop, createDrafts, createFollowup, nextCompaniesToDraft, noteAft
 import { refreshStartups } from "@/lib/ingest";
 import type { Source } from "@/lib/ingest/names";
 import { approveDrafts, cancelScheduled, recallPlanned, startSendQueue, stopSending } from "@/lib/mailer";
+import { stopReads } from "@/lib/db-usage";
 import { stopForAll } from "@/lib/stop";
 import { settleByHand, settleUnsure } from "@/lib/send-state";
 import { getProfile, NO_YEARS_LIMIT, saveProfile } from "@/lib/profile";
@@ -39,7 +41,7 @@ import { startRun, pool } from "@/lib/runner";
 import { wishesFromForm } from "@/lib/wishes";
 import { prefsFromForm } from "@/lib/relevance/prefs";
 import { getPrefs, savePrefs } from "@/lib/relevance/regular";
-import { rescoreAll } from "@/lib/score";
+import { askToCompare, compareWhatsDue, rescoreAll, sameAsCompared, type Rescored } from "@/lib/score";
 import { runScheduledNow, setHourly, setSchedule } from "@/lib/schedule";
 import { isHosted } from "@/lib/hosted";
 import { DEFAULT_SETTINGS, deleteSetting, getSettings, isWorkAddress, putSetting, saveSettings } from "@/lib/settings";
@@ -79,6 +81,22 @@ import { sentenceOf, Told } from "./told";
 const refreshAll = () => {
   revalidatePath("/", "layout");
 };
+
+/**
+ * After a save: nothing at all when it changes none of what jobs are compared by; on the website the comparing
+ * goes on after the answer (null), and until it's done nothing is shown or done by the old one; elsewhere at once.
+ */
+function compareSoon(again = false): Rescored | null {
+  const same = again ? null : sameAsCompared();
+  if (same) return same;
+  if (!isHosted()) return rescoreAll();
+  askToCompare();
+  const me = currentTenant();
+  after(async () => {
+    await (me ? runAs(me, compareWhatsDue) : compareWhatsDue()).catch(() => null); // still due then: the next page goes on with it
+  });
+  return null;
+}
 
 // ---------------------------------------------------------------- background runs
 
@@ -320,7 +338,7 @@ export async function stopSendingAction(): Promise<void> {
 // ---------------------------------------------------------------- quick mutations
 
 export async function rescoreAction(): Promise<void> {
-  rescoreAll();
+  compareSoon(true);
   refreshAll();
 }
 
@@ -475,7 +493,7 @@ export async function saveProfileAction(form: FormData): Promise<void> {
     proof_points: String(form.get("proof_points") ?? ""),
     preferences: prefs,
   });
-  rescoreAll();
+  compareSoon();
   refreshAll();
 }
 
@@ -501,9 +519,13 @@ export async function saveWishesAction(_prev: string | null, form: FormData): Pr
     },
   });
   savePrefs({ ...prefs, maxYears: null });
-  const n = rescoreAll();
+  const n = compareSoon();
   refreshAll();
-  return [`Saved. Every role was compared again: ${n.for.fit.toLocaleString("en")} for you, ${n.for.review.toLocaleString("en")} to check first, ${n.for.out.toLocaleString("en")} not.`, n.waiting ? `${n.waiting.toLocaleString("en")} more are compared with the next update.` : "", ...r.notes, ...more.notes].filter(Boolean).join(" ");
+  const notes = [...r.notes, ...more.notes];
+  if (!n) return ["Saved. Your jobs are being compared with it now: the lists are back in a few seconds, and you can go on meanwhile.", ...notes].filter(Boolean).join(" ");
+  const counts = `${n.for.fit.toLocaleString("en")} for you, ${n.for.review.toLocaleString("en")} to check first, ${n.for.out.toLocaleString("en")} not.`;
+  const said = n.companies ? `Saved. Every role was compared again: ${counts}` : `Saved. It doesn't change which roles fit you: ${counts}`;
+  return [said, n.waiting ? `${n.waiting.toLocaleString("en")} more are compared with the next update.` : "", ...r.notes, ...more.notes].filter(Boolean).join(" ");
 }
 
 /**
@@ -888,10 +910,19 @@ export async function saveSourceKeysAction(_prev: string | null, form: FormData)
     refreshAll();
     return "Jooble connected. New India roles arrive with the next update.";
   }
+  if (which === "jsearch") {
+    const key = String(form.get("api_key") ?? "").trim();
+    if (key.length < 20) return "Paste the whole X-RapidAPI-Key from RapidAPI.";
+    const wrong = await testGoogle(key);
+    if (wrong) return wrong;
+    setSecret("jsearch_api_key", key);
+    refreshAll();
+    return "Google for Jobs connected. New roles arrive with the next update, twice a day.";
+  }
   return "Unknown source";
 }
 
-export async function removeSourceKeyAction(which: "adzuna" | "jooble"): Promise<void> {
+export async function removeSourceKeyAction(which: "adzuna" | "jooble" | "jsearch"): Promise<void> {
   const conn = db();
   if (which === "adzuna") {
     setSecret("adzuna_app_id", null);
@@ -902,8 +933,8 @@ export async function removeSourceKeyAction(which: "adzuna" | "jooble"): Promise
     conn.prepare("DELETE FROM job_ai WHERE job_id IN (SELECT id FROM jobs WHERE source = 'adzuna')").run();
     conn.prepare("DELETE FROM jobs WHERE source = 'adzuna'").run();
   } else {
-    setSecret("jooble_api_key", null);
-    conn.prepare("UPDATE jobs SET closed_at = ? WHERE source = 'jooble' AND closed_at IS NULL").run(now());
+    setSecret(which === "jsearch" ? "jsearch_api_key" : "jooble_api_key", null);
+    conn.prepare("UPDATE jobs SET closed_at = ? WHERE source = ? AND closed_at IS NULL").run(now(), which === "jsearch" ? "jsearch" : "jooble");
   }
   refreshAll();
 }
@@ -947,6 +978,14 @@ export async function setSignupsAction(open: boolean): Promise<string> {
   setAppSetting("signups", open ? "open" : "closed");
   refreshAll();
   return open ? "Sign-ups are open." : "Sign-ups are closed.";
+}
+
+/** Nothing in the background reads the databases any more, or again (lib/db-usage.ts). Pages and planned emails go on. */
+export async function stopReadsAction(on: boolean): Promise<string> {
+  assertAdmin();
+  stopReads(on === true);
+  refreshAll();
+  return on === true ? "Stopped. No new jobs are looked for until you switch it on again." : "On again: the next run looks for jobs.";
 }
 
 /**

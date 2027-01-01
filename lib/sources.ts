@@ -32,13 +32,20 @@ export const SOURCE_LABEL: Record<string, string> = {
   join: "Careers page (JOIN)",
   manatal: "Careers page (Manatal)",
   jazzhr: "Careers page (JazzHR)",
+  phenom: "Careers page (Phenom)",
+  oracle: "Careers page (Oracle)",
+  eightfold: "Careers page (Eightfold)",
+  darwinbox: "Careers page (Darwinbox)",
+  talentbrew: "Careers page (TalentBrew)",
+  avature: "Careers page (Avature)",
   vcboard: "VC portfolio job board",
   careers: "Company careers page",
   adzuna: "Adzuna",
   jooble: "Jooble",
+  jsearch: "Google for Jobs",
 };
 
-export const BOARD_SOURCES = ["himalayas", "remoteok", "remotive", "wwr", "jobicy", "workingnomads", "workablejobs", "arbeitnow", "fourdayweek", "vcboard", "adzuna", "jooble"];
+export const BOARD_SOURCES = ["himalayas", "remoteok", "remotive", "wwr", "jobicy", "workingnomads", "workablejobs", "arbeitnow", "fourdayweek", "vcboard", "adzuna", "jooble", "jsearch"];
 export const ATS_SOURCE_LIST = [
   "greenhouse",
   "lever",
@@ -61,6 +68,12 @@ export const ATS_SOURCE_LIST = [
   "join",
   "manatal",
   "jazzhr",
+  "phenom",
+  "oracle",
+  "eightfold",
+  "darwinbox",
+  "talentbrew",
+  "avature",
   "careers",
 ];
 
@@ -91,5 +104,6 @@ export const SOURCE_HOME: Record<string, string> = {
   fourdayweek: "https://4dayweek.io",
   adzuna: "https://www.adzuna.in",
   jooble: "https://in.jooble.org",
+  jsearch: "https://www.google.com/search?q=jobs",
 };
 

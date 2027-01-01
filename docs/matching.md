@@ -63,6 +63,11 @@ for whoever hadn't said, so those lists filled with everybody's work.) Three way
 What you leave out, and places closed to you, stay out in all three. So does paid work on training data for
 AI, which builds nothing, unless you tick it. Any profession somebody picks works the same way.
 
+**One must-have.** Some very large employers give thousands of openings one title ("Custom Software Engineer")
+and name the job only in a line of its own: "Must have skills : Node.js". That skill is shown beside the title,
+and an opening whose must-have isn't among your skills is not for you, with that reason (`must.ts`). Only this
+labelled line counts, general words ("Full Stack Development") hold nobody back, and neither does an empty profile.
+
 **When these rules change**, every listing is read and compared again by the next scheduled run
 (`READING` in `read.ts`, `RULES` in `lib/freelance/store.ts`). Until then lists, counts, alerts, emails and
 applications leave out what the older rules let through (`comparedNow`, `comparedByPresentRules`); saved,
@@ -195,8 +200,11 @@ then says *Not needed*.
   older change puts the listing among the older ones.
 - A posting time in the future by up to a day is a time zone or a clock: it counts as now. Later than
   that, it is unknown.
-- The same role from two places shows once: the copy that says when it was posted, then the newest.
-- Jobs older than your limit are hidden (7 days unless you change it), and the limits for writing
+- The same role from two places, or in several towns, shows once: the copy that's most for you, then one
+  that says when it was posted, then the newest. (Until 1 January 2027 the newest copy won even when it
+  wasn't for you, so "Engineer" in Pune disappeared behind "Engineer" in Texas: 7 of 77 suitable roles in
+  that day's check of real boards.)
+- Jobs older than your limit are hidden (7 days unless you change it; the Jobs page says how many), and the limits for writing
   emails are unchanged (3 weeks; 45 days for a company's own board). *Only roles posted within (hours)*
   in Settings → *Latest jobs first* narrows automatic writing and sending, for example to 72.
 - The Jobs page opens with the newest first. Settings → *Latest jobs first* can make it the best match.

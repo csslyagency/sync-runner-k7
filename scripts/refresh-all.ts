@@ -37,12 +37,16 @@ async function main() {
   const number = (name: string, d: number) => Number(new RegExp(`^--${name}=(\\d+)$`).exec(argv.find((a) => a.startsWith(`--${name}=`)) ?? "")?.[1] ?? d);
   await waitForNetwork();
   console.log(`--- refresh for every account ${new Date().toISOString()}`);
+  const { keepForNext, openKept } = await import("../lib/kept-copy");
+  const say = (l: string) => console.log(l);
+  openKept(say);
   const r = await refreshAll({
     fast: argv.includes("--fast"),
     emails: number("emails", 60),
     sources: argv.filter((a): a is Source => (ALL_SOURCES as string[]).includes(a)),
     log: (l) => console.log(l),
   });
+  if (r.status === "done" || r.status === "partial") keepForNext(say);
   if (r.status !== "skipped") console.log(`\n${r.status}: ${r.message}`);
   if (argv.includes("--autopilot")) {
     const { autopilotAll } = await import("../lib/autopilot-all");

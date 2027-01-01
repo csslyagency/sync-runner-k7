@@ -302,7 +302,8 @@ interface At {
 }
 /** "NYC or remote", "Remote (US) | Berlin", "Athens, Greece / REMOTE": what the remote part is open to is said beside it. */
 function readLocation(location: string, isRemote: boolean): At {
-  const line = location.replace(HOURS, " ");
+  // "Remote - Anywhere, USA": anywhere in that country, not in the world
+  const line = location.replace(HOURS, " ").replace(/\banywhere\b[\s,–-]+(?=(?:in )?(?:the )?([^|;•·/()]{2,60}))/giu, (m, after: string) => (/^(?:or|and|worldwide|global\w*|the world)\b/i.test(after) || !placesIn(after).countries.length ? m : ""));
   const all = placesIn(line);
   const remoteHere = /\bremote\b/i.test(location) && !/\b(?:no|not) (?:\w+ )?remote\b|\bpotentially remote\b|\bsome remote\b/i.test(location);
   if (!remoteHere && !isRemote) return { places: all, town: "", townIn: [], remote: false };

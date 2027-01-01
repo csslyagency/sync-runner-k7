@@ -25,8 +25,8 @@ export function ArrivedButtons({ job, url, onSaid }: { job: number; url: string 
     start(async () => {
       try {
         await settleAttemptAction(here.id, job, arrived);
-        // the extension's own list follows (it holds Regular Jobs only)
-        if (!here.id) void askExtension({ type: "colddoor-said", job, arrived, who });
+        // the extension's own list follows, and the page it opened for it closes once it arrived
+        void askExtension({ type: "colddoor-said", job, workspace: here.id, arrived, who });
         onSaid?.(arrived);
         refreshSoon();
       } catch (e) {

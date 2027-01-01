@@ -278,7 +278,7 @@ function siteOf(host: string): string {
   return parts.slice(twoPart ? -3 : -2).join(".");
 }
 
-const ATS_HOSTS = /(greenhouse\.io|lever\.co|ashbyhq\.com|workable\.com|recruitee\.com|keka\.com|zohorecruit\.|personio\.|smartrecruiters\.com|breezy\.hr|teamtailor\.com|bamboohr\.com|rippling\.com|gem\.com|jobvite\.com|pinpointhq\.com|comeet\.com|join\.com|careers-page\.com|applytojob\.com|myworkdayjobs\.com|workday\.com)$/i;
+const ATS_HOSTS = /(greenhouse\.io|lever\.co|ashbyhq\.com|workable\.com|recruitee\.com|keka\.com|zohorecruit\.|personio\.|smartrecruiters\.com|breezy\.hr|teamtailor\.com|bamboohr\.com|rippling\.com|gem\.com|jobvite\.com|pinpointhq\.com|comeet\.com|join\.com|careers-page\.com|applytojob\.com|myworkdayjobs\.com|workday\.com|myworkdaysite\.com|oraclecloud\.com|eightfold\.ai|darwinbox\.(?:com|in)|avature\.net|phenompeople\.com|talentbrew\.com|radancy\.(?:com|net)|successfactors\.(?:com|eu)|taleo\.net|dayforcehcm\.com)$/i;
 
 export interface PageMatch {
   job: ExtJob | null; // the one this page is (confident)

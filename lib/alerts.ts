@@ -334,7 +334,7 @@ export async function detectBoard(
   const known = db()
     .prepare(
       `SELECT j.board FROM jobs j JOIN companies c ON c.id = j.company_id
-       WHERE lower(c.name) = lower(?) AND j.board LIKE '%:%' AND j.source IN (${readable.map(() => "?").join(",")})
+       WHERE lower(c.name) = lower(?) AND j.board LIKE '%:%' AND j.board NOT LIKE 'stapply:%' AND j.source IN (${readable.map(() => "?").join(",")})
        ORDER BY j.last_seen_at DESC LIMIT 1`,
     )
     .get(text, ...readable) as { board: string } | undefined;
@@ -515,8 +515,10 @@ export async function runJobAlerts(log: RunLogger = () => {}): Promise<{ sent: n
     args.push(...mine, picked.reduce((a, c) => (c.added_at < a ? c.added_at : a), picked[0].added_at));
   }
   if (p.everywhere && p.since) {
-    where.push("j.created_at >= ?");
-    args.push(p.since > new Date(Date.now() - 3 * 86_400_000).toISOString() ? p.since : new Date(Date.now() - 3 * 86_400_000).toISOString());
+    // what came with the open list may be weeks old the day it's first seen here: only what was posted in these days is news
+    where.push("(j.created_at >= ? AND (COALESCE(j.board, '') NOT LIKE 'stapply:%' OR j.posted_at >= ?))");
+    const from = p.since > new Date(Date.now() - 3 * 86_400_000).toISOString() ? p.since : new Date(Date.now() - 3 * 86_400_000).toISOString();
+    args.push(from, from);
   }
   if (!where.length) return none;
   const rows = conn

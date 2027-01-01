@@ -22,12 +22,13 @@ test("regular checks: how often, when next, nothing wrong", async () => {
   assert.equal(s.runs[0].ms, 2 * MIN);
 });
 
-test("a hole counts while it's still open, and three hours of nothing is stale", async () => {
+test("a hole counts while it's still open, and two hours of nothing is stale", async () => {
   const { stageReport } = await health;
   const s = stageReport("jobs", runs([200, 440, 460, 700]), null, NOW);
   assert.equal(s.day.longestGapMin, 240);
   assert.equal(s.stale, true);
-  assert.equal(stageReport("jobs", runs([170, 190]), null, NOW).stale, false);
+  assert.equal(stageReport("jobs", runs([125, 190]), null, NOW).stale, false);
+  assert.equal(stageReport("jobs", runs([135, 190]), null, NOW).stale, true);
   assert.equal(stageReport("jobs", runs([300, 320]), null, NOW).day.longestGapMin, 300, "the one that's open now");
 });
 

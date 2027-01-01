@@ -53,6 +53,7 @@ const CITIES: Record<Country, string> = {
   SG: "", MY: "kuala lumpur|penang", ID: "jakarta|bali", TH: "bangkok|chiang mai", VN: "ho chi minh city|hanoi|saigon|da nang", PH: "manila|cebu|makati|taguig", HK: "", CN: "shanghai|beijing|shenzhen|guangzhou|hangzhou|dalian|chengdu|nanjing", JP: "tokyo|osaka|kyoto", KR: "seoul", TW: "taipei",
   AU: "sydney|melbourne|brisbane|perth|adelaide|canberra|gold coast|hobart|new south wales|queensland|western australia|south australia|tasmania", NZ: "auckland|wellington|christchurch", BR: "são paulo|sao paulo|rio de janeiro|belo horizonte|florianópolis|curitiba", AR: "buenos aires|córdoba", CL: "santiago", CO: "bogotá|bogota|medellín|medellin", PE: "lima", UY: "montevideo", MX: "mexico city|guadalajara|monterrey|cdmx", CR: "san josé, costa rica",
 };
+const TOWNS = new Set(Object.values(CITIES).flatMap((x) => x.split("|")));
 const US_STATES =
   "alabama|alaska|arizona|arkansas|california|colorado|connecticut|delaware|florida|hawaii|idaho|illinois|indiana|iowa|kansas|kentucky|louisiana|maine|maryland|massachusetts|michigan|minnesota|mississippi|missouri|montana|nebraska|nevada|new hampshire|new jersey|new mexico|north carolina|north dakota|ohio|oklahoma|oregon|pennsylvania|rhode island|south carolina|south dakota|tennessee|texas|utah|vermont|virginia|washington state|west virginia|wisconsin|wyoming";
 const US_CODES = /^(AL|AK|AZ|AR|CA|CO|CT|DE|DC|FL|GA|HI|ID|IL|IN|IA|KS|KY|LA|ME|MD|MA|MI|MN|MS|MO|MT|NE|NV|NH|NJ|NM|NY|NC|ND|OH|OK|OR|PA|RI|SC|SD|TN|TX|UT|VT|VA|WA|WV|WI|WY)$/;
@@ -138,7 +139,9 @@ export interface Places {
   named: string[];
 }
 
-const ANYWHERE = /\b(anywhere(?! in\b)|worldwide|world[- ]wide|global(?:ly)?|any (?:country|location)|all over the world|anywhere in the world|work from anywhere|international(?:ly)?)\b/i;
+/** "International House", "Bonifacio Global City", "Global Village Tech Park": a building or a quarter, not the world. */
+const NAMED = String.raw`(?! (?:city|village|house|airport|tech\w*|parks?|drive|plaza|cent(?:re|er)s?|towers?|building|business|financial|finance|blvd|boulevard|road|street|st|parkway|trade|hq|headquarters|hub|campus|gateway|square|foundries)\b)`;
+const ANYWHERE = new RegExp(String.raw`\b(anywhere(?! in\b)|worldwide|world[- ]wide|global(?:ly)?${NAMED}|any (?:country|location)|all over the world|anywhere in the world|work from anywhere|international(?:ly)?${NAMED})\b`, "i");
 const NOISE = /\b(remote(?:ly)?|hybrid|on[- ]?site|in[- ]office|office|only|based|within|residents?|candidates?|applicants?|citizens?|time ?zones?|hours?|anywhere in|the|from|in|must be|preferred|preferably|ideally|open to|full[- ]?time|part[- ]?time|contract(?:or)?|flexible|home|work|first|friendly|or nearby|area|region|metro)\b/gi;
 
 /** The places a location line names: "Remote (US or Canada)", "Berlin, Germany", "LATAM · Europe", "USA Only". */
@@ -179,7 +182,7 @@ export function placesIn(location: string): Places {
       else if (CA_CODES.test(word) && parts.length > 1) add(["CA"], word);
       else {
         // words around a place: "United States remote", "Greater London"
-        const inside = insideOf(word);
+        const inside = insideOf(word) ?? dashed(word);
         if (inside) add(inside.codes, inside.word);
         last = inside?.codes.length === 1 ? inside.codes[0] : null;
         town = !inside && word.length > 2 && /^\p{Lu}/u.test(word);
@@ -203,6 +206,26 @@ function insideOf(words: string): { codes: Country[]; word: string } | null {
       if (code && (v.length > 3 || part === part.toUpperCase())) return { codes: [code], word: part };
     }
   return null;
+}
+
+/**
+ * "India-Pune", "US-TX-Austin", "SGP-Singapore 38 Maxwell Road": how large employers' hiring systems write a place,
+ * the country in front. Only a country counts here, never a town: "Winston-Salem" isn't the Salem in India.
+ */
+function dashed(word: string): { codes: Country[]; word: string } | null {
+  const parts = word.split(/[-–—]/).map((p) => p.trim()).filter(Boolean);
+  if (parts.length < 2) return null;
+  const of = parts.map((p) => lookup().get(p.toLowerCase()) ?? null);
+  if (of[0] && of.every((c) => c === of[0])) return { codes: [of[0]], word }; // "Mumbai-Pune"
+  const inUs = of.includes("US");
+  for (const [i, part] of parts.entries()) {
+    const first = part.split(" ")[0];
+    const name = [part, first].find((x) => x.length > 3 && !TOWNS.has(x.toLowerCase()) && countryCode(x));
+    if (name) return countryCode(name) === "GE" && inUs ? { codes: ["US"], word: part } : { codes: [countryCode(name)!], word: name };
+    // a code only in front, and none that's a state too ("CA-San Francisco", "IN-Gary")
+    if (i === 0 && /^[A-Z]{2,3}$/.test(part) && !US_CODES.test(part) && countryCode(part)) return { codes: [countryCode(part)!], word: part };
+  }
+  return inUs ? { codes: ["US"], word } : null;
 }
 
 /** May someone who works from one of `mine` take it, going by the places it names? */

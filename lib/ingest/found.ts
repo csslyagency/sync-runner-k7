@@ -135,12 +135,12 @@ export function keepRole(c: Candidate, maxText = 6000): boolean {
 }
 
 /** Their lists are in no date order, so one read can't show what's gone: a role goes after days without being seen. */
-const UNDATED = new Set<BoardId>(["workablejobs", "fourdayweek", "jooble"]);
-const UNSEEN_DAYS = 4;
+const UNSEEN_DAYS: Partial<Record<BoardId, number>> = { workablejobs: 4, fourdayweek: 4, jooble: 4, jsearch: 14 }; // the last one's searches take a week of turns
 
 /** Closes the roles this read should have shown and didn't. `started`: when this round of reads began. */
 export function closeGone(seen: Seen, started: string): number {
   if (!seen.found.length || seen.outcome.count === null) return 0; // an empty answer is more likely an outage than zero jobs
   if (seen.from !== null) return closeUnseen({ source: seen.id, postedAfter: seen.from ? new Date(seen.from).toISOString() : undefined }, started);
-  return UNDATED.has(seen.id) ? closeUnseen({ source: seen.id }, new Date(Date.parse(started) - UNSEEN_DAYS * 86_400_000).toISOString()) : 0;
+  const days = UNSEEN_DAYS[seen.id];
+  return days ? closeUnseen({ source: seen.id }, new Date(Date.parse(started) - days * 86_400_000).toISOString()) : 0;
 }

@@ -9,9 +9,10 @@
 // happens: the list, that Submit is about to be pressed, and what ColdDoor still has to be told.
 import {
   allAnswers, answersOf, api, connect, DEFAULT_SERVER, expectFill, fillTab, forgetFill, getConfig, lookAt, nextStep, openNextJob, pendingFills, redraw, saidOn, scanTab,
-  setConfig, setMissing, showField, showNote, showProblem, submitTab, summaryOf,
+  setConfig, setMissing, showField, signInFirst, showNote, showProblem, submitTab, summaryOf, wordsOn,
 } from "./shared.js";
 import { mayDo, siteFor } from "./sites.js";
+import { closeDue, finishTabs, follow, followerOf, forgetTab, forgetTabs, formIn, own, ownedBy, saidAtFirst, siteOf } from "./tabs.js";
 import { afterFill, canStart, move, restored, resultOf, slim } from "./states.js";
 
 // ColdDoor's own pages, which may talk to the extension (also listed under externally_connectable in the manifest)
@@ -80,7 +81,7 @@ function fromInside(msg, tabId, inPage) {
         const r = await fillTab(t, { jobId: msg.job, workspace: msg.workspace ?? (await about(t)).workspace, profileOnly: msg.profileOnly });
         const item = await itemOn(t.id);
         if (item && !r.error) await patchItem(item.job, afterFill(r));
-        if (!r.error) await forgetFill(t.id);
+        if (!r.error) for (const id of [t.id, ...(await formIn(t.id, t.url))]) await forgetFill(id);
         return r;
       });
     case "step":
@@ -104,7 +105,7 @@ function fromInside(msg, tabId, inPage) {
           })
         : null;
     case "next":
-      return tabId ? which().then(({ job, workspace }) => openNextJob(tabId, workspace ? undefined : job)) : null;
+      return tabId ? which().then(({ job, workspace }) => goNext(tabId, workspace ? undefined : job)) : null;
     case "search":
       return api(`search?q=${encodeURIComponent(msg.q ?? "")}`, { workspace: msg.workspace });
     case "me":
@@ -114,6 +115,13 @@ function fromInside(msg, tabId, inPage) {
     default:
       return null;
   }
+}
+
+/** The next role of today's list in this same tab: if ColdDoor opened the tab, it's that role's from now on. */
+async function goNext(tabId, job) {
+  const mine = await ownedBy(tabId);
+  const r = await openNextJob(tabId, job, (next) => mine && own(tabId, { job: next.job.id, url: next.url, dash: mine.dash }));
+  return r;
 }
 
 const cleanAnswers = (list) =>
@@ -128,7 +136,7 @@ async function sayApplied(job, workspace, applied, tabId) {
   const r = await api("applied", { method: "POST", workspace, body: { job, applied } });
   if (!workspace) await patchItem(job, applied ? { status: "submitted", message: "You submitted it." } : { status: "closed", message: "You took “applied” back." });
   if (tabId) await redraw(tabId, { applied, ...(applied && { attempt: null }) });
-  if (applied) await closeDone(tabId);
+  if (applied) await finishTabs({ tabId, job, workspace });
   return r;
 }
 
@@ -138,7 +146,7 @@ async function sayArrived(job, workspace, arrived, tabId) {
   const r = await api("confirm", { method: "POST", workspace, body: { job, arrived } });
   if (!workspace) await saidHere(job, arrived);
   if (tabId) await redraw(tabId, { attempt: null, applied: arrived });
-  if (arrived) await closeDone(tabId);
+  if (arrived) await finishTabs({ tabId, job, workspace });
   return r;
 }
 const saidHere = (job, arrived) => patchItem(job, arrived ? { status: "submitted", message: "You said it arrived." } : { status: "closed", message: "You said it didn't arrive. Fill it again to send it once more." });
@@ -167,8 +175,8 @@ chrome.runtime.onMessageExternal.addListener((msg, sender, sendResponse) => {
     );
   }
   if (msg.type === "colddoor-connect") return reply(connectTo(origin, msg), sendResponse);
-  if (!/^colddoor-(open|batch|answers|submit|step|show|field|drop|skip|pause|resume|stop|state|said)$/.test(msg.type)) return false;
-  return reply(fromColdDoor(msg, origin), sendResponse);
+  if (!/^colddoor-(open|batch|answers|submit|step|show|field|drop|skip|pause|resume|stop|state|said|applied)$/.test(msg.type)) return false;
+  return reply(fromColdDoor(msg, origin, sender.tab?.id ?? null), sendResponse);
 });
 
 /** Settings → Connect. The page gives a code that works once; the key it's swapped for never touches a page. */
@@ -189,7 +197,7 @@ async function connectTo(origin, msg) {
 }
 
 /** Everything else a ColdDoor page asks for: only for the account it's signed in to. */
-async function fromColdDoor(msg, origin) {
+async function fromColdDoor(msg, origin, from) {
   const c = await getConfig();
   if (!c.key || c.server !== origin) return { error: c.ended ?? "Connect the extension to this ColdDoor first.", code: "not-connected" };
   if (typeof msg.who === "string") {
@@ -204,12 +212,12 @@ async function fromColdDoor(msg, origin) {
     if (!c.workspaces.some((w) => w.id === workspace)) return { error: "This browser isn't connected to this workspace. Tick it in Settings → Browser extension.", code: "workspace-not-allowed" };
     const tab = await chrome.tabs.create({ url: msg.url, active: true });
     if (tab.id) {
+      await own(tab.id, { job, workspace, url: msg.url, dash: from });
       await expectFill(tab.id, job, workspace);
-      await ourTab(tab.id);
     }
     return { ok: true };
   }
-  if (msg.type === "colddoor-batch") return addToBatch(Array.isArray(msg.jobs) ? msg.jobs : [], msg.submit === true);
+  if (msg.type === "colddoor-batch") return addToBatch(Array.isArray(msg.jobs) ? msg.jobs : [], msg.submit === true, from);
   if (msg.type === "colddoor-stop") return stopBatch();
   if (msg.type === "colddoor-pause") return pauseBatch(true);
   if (msg.type === "colddoor-resume") return pauseBatch(false);
@@ -222,38 +230,19 @@ async function fromColdDoor(msg, origin) {
   if (msg.type === "colddoor-answers") return answerItem(job, cleanAnswers(msg.answers), msg.keep !== false);
   if (msg.type === "colddoor-step") return stepItem(job);
   if (msg.type === "colddoor-said") {
-    await saidHere(job, msg.arrived === true); // the page has told ColdDoor itself
+    const workspace = Number.isInteger(msg.workspace) ? msg.workspace : 0;
+    if (!workspace) await saidHere(job, msg.arrived === true); // the page has told ColdDoor itself
+    if (msg.arrived === true) void finishTabs({ job, workspace });
+    return batchView();
+  }
+  if (msg.type === "colddoor-applied") {
+    // you marked it in ColdDoor (or took that back), and ColdDoor has it: the list follows, and the page isn't needed any more
+    const workspace = Number.isInteger(msg.workspace) ? msg.workspace : 0;
+    if (!workspace) await patchItem(job, msg.applied === false ? { status: "closed", message: "You took “applied” back." } : { status: "submitted", message: "You marked it as applied in ColdDoor." });
+    if (msg.applied !== false) void finishTabs({ job, workspace });
     return batchView();
   }
   return submitItem(job);
-}
-
-// ------------------------------------------------------------ the tabs ColdDoor opened itself
-
-const siteOf = (url) => hostOf(url).split(".").slice(-2).join(".");
-/** Remembers a tab as one the extension opened, for this browser session: only those are ever closed by it. */
-async function ourTab(tabId) {
-  const { ours = [] } = await chrome.storage.session.get("ours");
-  await chrome.storage.session.set({ ours: [...ours.filter((id) => id !== tabId), tabId].slice(-300) });
-}
-const CLOSE_AFTER_MS = 5000;
-/**
- * An application is confirmed and written down: its page isn't needed any more. A tab you opened yourself stays,
- * and so does one you've gone somewhere else in. The one in front of you gives you a moment to read it first.
- */
-async function closeDone(tabId) {
-  if (!tabId) return;
-  const { closeDone: on = true } = await chrome.storage.local.get("closeDone");
-  const { ours = [] } = await chrome.storage.session.get("ours");
-  if (!on || !ours.includes(tabId)) return;
-  const was = await chrome.tabs.get(tabId).catch(() => null);
-  if (!was) return;
-  if (was.active) await sleep(CLOSE_AFTER_MS);
-  const now = await chrome.tabs.get(tabId).catch(() => null);
-  if (!now || (was.url && now.url && siteOf(was.url) !== siteOf(now.url))) return;
-  const item = await itemOn(tabId);
-  if (item) await patchItem(item.job, { tabId: null });
-  await chrome.tabs.remove(tabId).catch(() => undefined);
 }
 
 // ------------------------------------------------------------ your list, kept through restarts
@@ -310,7 +299,7 @@ const itemOn = async (tabId) => Object.values((await getBatch()).items).find((i)
 /** What ColdDoor shows: every job on the run, in order (no tab ids). */
 async function batchView() {
   const b = await getBatch();
-  return { paused: b.paused === true, items: b.order.map((id) => b.items[id]).filter(Boolean).map(({ tabId, who: _who, ...i }) => ({ ...i, open: Boolean(tabId) })) };
+  return { paused: b.paused === true, items: b.order.map((id) => b.items[id]).filter(Boolean).map(({ tabId, who: _who, dash: _dash, ...i }) => ({ ...i, open: Boolean(tabId) })) };
 }
 
 /**
@@ -336,9 +325,8 @@ async function skipItem(job) {
   if (busy.has(job) || item.status === "submitting") return { ...(await batchView()), error: "It's being submitted right now. Wait a moment." };
   await patchItem(job, { status: "skipped", auto: false, message: "You skipped this one." });
   if (item.tabId && (await itemOf(job))?.status === "skipped") {
-    const { ours = [] } = await chrome.storage.session.get("ours");
     await patchItem(job, { tabId: null });
-    if (ours.includes(item.tabId)) await chrome.tabs.remove(item.tabId).catch(() => undefined);
+    await finishTabs({ tabId: item.tabId, cancel: true });
   }
   void runBatch();
   return batchView();
@@ -361,16 +349,18 @@ const NO_ACCESS = "Chrome doesn't let the extension fill this site yet: in the e
 const OPEN_IT = (site) => `On ${site.name}, open the page and press Fill in the ColdDoor popup yourself (or Alt+Shift+F).`;
 
 const MOST_AT_ONCE = 60; // a day's list has 40 at most, and more can be added to it
-async function addToBatch(jobs, submit) {
+async function addToBatch(jobs, submit, dash = null) {
   const { who } = await getConfig();
   await change((b) => {
     b.paused = false; // you started it
     for (const j of jobs.slice(0, MOST_AT_ONCE)) {
       if (!j || !Number.isInteger(j.job) || j.job <= 0 || typeof j.url !== "string" || !openable(j.url) || !canStart(b.items[j.job])) continue;
+      const old = b.items[j.job]?.tabId;
+      if (old) void finishTabs({ tabId: old, cancel: true }); // started again: the page of the last try isn't needed
       const site = siteFor(hostOf(j.url));
       const ok = mayDo(site, "list");
       b.items[j.job] = {
-        job: j.job, url: j.url, title: String(j.title ?? "").slice(0, 200), company: String(j.company ?? "").slice(0, 120), who, workspace: 0, auto: submit, tabId: null,
+        job: j.job, url: j.url, title: String(j.title ?? "").slice(0, 200), company: String(j.company ?? "").slice(0, 120), who, workspace: 0, auto: submit, tabId: null, dash,
         status: ok ? "queued" : "blocked", reason: ok ? null : "terms", message: ok ? null : site.mode === "press" ? OPEN_IT(site) : site.why, missing: [], check: [], ai: [], list: [], filled: 0, tries: 0, at: Date.now(), log: [{ at: Date.now(), say: ok ? "In line" : "Can't be opened by ColdDoor" }],
       };
       if (!b.order.includes(j.job)) b.order.push(j.job);
@@ -404,6 +394,7 @@ async function runBatch() {
     if (i.status === "submitting") {
       await patchItem(i.job, { status: "unsure", auto: false, message: "Submit was pressed, but ColdDoor couldn't see what happened. Open the page, or look for a confirmation email." });
       await tell({ job: i.job, attempt: i.attempt, result: "unknown", evidence: { page: i.url, signs: ["The extension was stopped right after Submit was pressed"] } });
+      if (i.tabId) await noticeArrived(i.tabId); // its page may have said so in the meantime
     }
   }
   const items = await list();
@@ -424,6 +415,7 @@ async function couldnt(job, message) {
 }
 chrome.alarms?.onAlarm.addListener((a) => {
   if (a.name === "batch") void runBatch();
+  if (a.name === "tabs") void closeDue();
   if (a.name === "daily") void tellAgain().then(dailyStart).then(runBatch);
 });
 
@@ -490,7 +482,7 @@ async function dailyStart() {
 const keepDaily = () => chrome.alarms?.create("daily", { delayInMinutes: 1, periodInMinutes: 20 });
 chrome.runtime.onStartup?.addListener(() => {
   void keepDaily();
-  void open();
+  void forgetTabs().then(open);
 });
 
 // ------------------------------------------------------------ filling one job of the list
@@ -509,13 +501,17 @@ async function loaded(tabId) {
 /** On a job description page: opens its Apply step (one plain "Apply" link or button). */
 function pressApply() {
   const text = (e) => (e.innerText || e.value || e.getAttribute("aria-label") || "").replace(/\s+/g, " ").trim().toLowerCase();
-  const ok = /^(apply|apply now|apply here|apply online|apply for (this )?(job|role|position)|apply to (this )?(job|role|position)|start (your )?application|i'?m interested|apply with resume)$/;
-  const e = [...document.querySelectorAll("a, button, [role='button'], input[type='button']")].find((x) => {
+  const ok = /^(apply|apply now|apply here|apply online|apply for (this )?(job|role|position)|apply to (this )?(job|role|position)|start (your )?application|i'?m interested|apply with resume|(jetzt |online )?bewerben|postuler|je postule|(nu |direct )?solliciteren|solliciteer( nu| direct)?|aplicar( ahora)?|postular(me|se)?|inscribirme|candidatar-se|candidatar|candidatati|candidati( ora)?|invia candidatura|aplikuj( teraz)?|ansök( nu)?|sök jobbet|søk( nå| på stillingen)?|ansøg( nu)?|hae paikkaa)$/;
+  const toThem = /^apply (to|at) (?!.*\b(linkedin|indeed|xing|seek)\b)[^.!?]{2,40}$/; // "Apply to Acme"
+  const all = [...document.querySelectorAll("a, button, [role='button'], input[type='button']")].filter((x) => {
     const r = x.getBoundingClientRect();
-    return ok.test(text(x)) && r.width > 5 && r.height > 5 && !/linkedin|indeed|google|facebook|seek/i.test(`${x.href ?? ""} ${x.className}`);
+    return (ok.test(text(x)) || toThem.test(text(x))) && r.width > 5 && r.height > 5 && !/linkedin|indeed|google|facebook|seek/i.test(`${x.href ?? ""} ${x.className}`);
   });
+  // some sites (Recruitee) have a tab named "Apply" beside the button: the button first, and a tab opens when the mouse goes down on it
+  const e = all.find((x) => x.getAttribute("role") !== "tab") ?? all[0];
   if (!e) return false;
   if (e.tagName === "A") e.removeAttribute("target"); // stay in this tab
+  if (e.getAttribute("role") === "tab") e.dispatchEvent(new MouseEvent("mousedown", { bubbles: true, cancelable: true, button: 0 }));
   e.click();
   return true;
 }
@@ -542,7 +538,7 @@ async function fillItemOnce(job) {
     let tab = item.tabId ? await chrome.tabs.get(item.tabId).catch(() => null) : null;
     if (!tab) {
       tab = await chrome.tabs.create({ url: item.url, active: false });
-      await ourTab(tab.id);
+      await own(tab.id, { job, url: item.url, dash: item.dash });
       await patchItem(job, { tabId: tab.id });
     }
     tab = await loaded(tab.id);
@@ -557,14 +553,26 @@ async function fillItemOnce(job) {
     for (let i = 0; i < 12 && !form; i++) {
       if (await over()) return;
       const scan = await scanTab(await chrome.tabs.get(tab.id)).catch(() => null);
-      if (scan && (scan.fields || scan.resumeInputs || scan.askable)) form = scan;
+      if (scan?.account) return stop("blocked", signInFirst((await chrome.tabs.get(tab.id)).url), "sign-in"); // its tab stays open for you
+      // one box alone may be a job alert or a newsletter beside the Apply button: that's pressed first
+      if (scan && (scan.resumeInputs || scan.fields > 1 || scan.askable > 1 || (i > 3 && (scan.fields || scan.askable)))) form = scan;
       else if (i === 2 && !pressed) {
         pressed = Boolean((await chrome.scripting.executeScript({ target: { tabId: tab.id }, func: pressApply }).catch(() => []))[0]?.result);
         if (pressed) await loaded(tab.id);
-      } else await sleep(1500);
+      } else {
+        await sleep(1500);
+        // its Apply opened the form in a tab of its own: that's the one to fill
+        const other = pressed ? await followerOf(tab.id) : null;
+        const there = other && (await loaded(other));
+        if (there?.url && mayDo(siteFor(hostOf(there.url)), "list") && (await chrome.permissions.contains({ origins: [`${new URL(there.url).origin}/*`] }))) {
+          tab = there;
+          await patchItem(job, { tabId: tab.id });
+        }
+      }
     }
     if (!form) return stop("failed", "No application form found on that page. Open it and press its Apply button; the extension fills the form there.");
     await patchItem(job, { status: "filling" });
+    await formIn(tab.id, (await chrome.tabs.get(tab.id)).url);
     const first = await fillTab(await chrome.tabs.get(tab.id), { jobId: job, workspace: 0, how: "list" });
     if (await over()) return;
     if (first.error) return stop(first.terms ? "blocked" : "failed", first.error, first.terms ? "terms" : null);
@@ -575,7 +583,7 @@ async function fillItemOnce(job) {
     await finish(job, last);
   } catch (e) {
     // once Submit may have been pressed, it's yours to check: never filled and sent again by itself
-    if ((await itemOf(job))?.status === "submitting") await patchItem(job, { status: "unsure", auto: false, message: "Submit was pressed, but something stopped after it. Open the page, or look for a confirmation email." });
+    if ((await itemOf(job))?.status === "submitting") await patchItem(job, { status: "unsure", auto: false, message: `Submit was pressed, but something stopped after it${e?.message ? ` (${String(e.message).slice(0, 120)})` : ""}. Open the page, or look for a confirmation email.` });
     else await couldnt(job, e?.message || "Couldn't fill this one. Open it and use the ColdDoor icon there.");
   }
 }
@@ -736,7 +744,7 @@ async function dropItem(job) {
     delete b.items[job];
     b.order = b.order.filter((id) => id !== job);
   });
-  if (item?.tabId) await chrome.tabs.remove(item.tabId).catch(() => undefined);
+  if (item?.tabId) await finishTabs({ tabId: item.tabId, cancel: true });
   return batchView();
 }
 
@@ -782,18 +790,13 @@ const submitItem = (job, { auto = false } = {}) =>
         return batchView();
       }
       await chrome.alarms.create("batch", { periodInMinutes: 0.5 }); // if the browser stops this worker now, it's picked up as "not sure"
-      const r = await submitTab(tab, { review: what.review === true });
+      const r = await submitTab(tab);
       const result = resultOf(r);
       const told = await tell({ job, attempt, result, proof: r.proof ?? null, evidence: r.evidence ?? null });
       if (result === "submitted" && (told?.state ?? "confirmed") === "confirmed") {
         await patchItem(job, { status: "submitted", message: `The site said: “${r.proof}”`, sentByItself: auto, auto: false });
-        if (auto) {
-          await patchItem(job, { tabId: null });
-          await chrome.tabs.remove(tab.id).catch(() => undefined); // confirmed and written down: its page isn't needed
-        } else {
-          await redraw(tab.id, { applied: true, attempt: null, note: `The site said: “${r.proof}”` });
-          void closeDone(tab.id);
-        }
+        await redraw(tab.id, { applied: true, attempt: null, note: `The site said: “${r.proof}”` }).catch(() => undefined);
+        void finishTabs({ tabId: tab.id }); // confirmed and written down: its page isn't needed
         return { ...(await batchView()), applied: told?.applied ?? null };
       }
       if (result !== "not-sent") {
@@ -830,9 +833,10 @@ async function noteUnsure(tabId, v) {
 async function noteArrived(tabId, v) {
   const s = await summaryOf(tabId);
   const item = await itemOn(tabId);
-  const job = s?.job?.id ?? item?.job;
+  const mine = await ownedBy(tabId);
+  const job = s?.job?.id ?? item?.job ?? mine?.job;
   if (!job) return;
-  const workspace = s?.workspace ?? 0;
+  const workspace = s?.job ? (s.workspace ?? 0) : item ? 0 : (mine?.workspace ?? 0);
   let attempt = item?.status === "unsure" ? item.attempt : null;
   try {
     attempt ??= await writeDown(s, job, workspace);
@@ -843,24 +847,51 @@ async function noteArrived(tabId, v) {
   }
   if (item && !workspace) await patchItem(item.job, { status: "submitted", message: `The site said: “${v.proof}”`, auto: false });
   await redraw(tabId, { applied: true, attempt: null, note: `The site said: “${v.proof}”` });
-  await closeDone(tabId);
+  await formIn(tabId, v.evidence?.page);
+  await finishTabs({ tabId });
 }
 
-/** A page that was filled has changed: does it say by now that the application arrived? */
+/** The same opening still, by its address: /acme/jobs/4312/apply leads to /acme/jobs/4312/thanks, not to another job's page. */
+const sameOpening = (from, to) => {
+  try {
+    if (siteOf(from) !== siteOf(to)) return false;
+    const parts = (u) => `${new URL(u).pathname}/${new URL(u).search}`.toLowerCase().split(/[/?&=]+/).filter(Boolean);
+    const [a, b] = [parts(from), parts(to)];
+    const ids = a.filter((x) => /\d{3,}|[0-9a-f]{8}-/.test(x)); // the opening's own number, where its address has one
+    return ids.length ? ids.some((x) => b.includes(x)) : a.slice(0, 2).join("/") === b.slice(0, 2).join("/");
+  } catch {
+    return false;
+  }
+};
+/** A page that was filled, or that ColdDoor opened and only you could fill, has changed: does it say by now that the application arrived? */
 async function noticeArrived(tabId) {
   const s = await summaryOf(tabId);
   const item = await itemOn(tabId);
-  if (!s?.job || s.applied || item?.status === "submitting" || busy.has(item?.job)) return;
+  const mine = s?.job ? null : await ownedBy(tabId);
+  if ((!s?.job && !mine?.said) || s?.applied || mine?.state === "closing" || item?.status === "submitting" || busy.has(item?.job)) return false;
   const tab = await chrome.tabs.get(tabId).catch(() => null);
-  if (!tab?.url || siteFor(hostOf(tab.url)).mode === "hand") return;
-  const v = await saidOn(tab, s.said ?? []).catch(() => null);
-  if (v) await noteArrived(tabId, v).catch(() => undefined);
+  if (!tab?.url || siteFor(hostOf(tab.url)).mode === "hand") return false;
+  if (!s?.job && !sameOpening(mine.url, tab.url)) return false; // you may have gone to another opening: then it's for you to say
+  const v = await saidOn(tab, s?.said ?? mine.said).catch(() => null);
+  if (!v) return false;
+  await noteArrived(tabId, v).catch(() => undefined);
+  return true;
 }
 
 // ------------------------------------------------------------ tabs that come, change and go
 
+/** An employer's "Apply" that opens the form in a tab of its own: that tab is filled, and belongs to the application too. */
+chrome.tabs.onCreated?.addListener(async (tab) => {
+  if (!tab.id || !tab.openerTabId) return;
+  const mine = await follow(tab.id, tab.openerTabId);
+  if (mine && (await pendingFills())[tab.openerTabId]) {
+    await expectFill(tab.id, mine.job, mine.workspace);
+    changed(tab.id); // it may have loaded already
+  }
+});
 chrome.tabs.onRemoved.addListener(async (tabId) => {
   void forgetFill(tabId);
+  void forgetTab(tabId);
   const item = await itemOn(tabId);
   if (!item) return;
   // one that was sent, or may have been, stays what it is
@@ -891,8 +922,10 @@ async function autoFill(tabId) {
     for (let i = 0; i < 8; i++) {
       // the form often appears a moment after the page has loaded
       const scan = await scanTab(tab).catch(() => null);
+      if (scan?.account) return showNote(tabId, "Sign in here first. Once you're in and the application is open, ColdDoor fills it (or press Alt+Shift+F).");
       if (scan && (scan.fields || scan.resumeInputs || scan.askable)) {
         await forgetFill(tabId); // once per job: "Fill again" in the popup does it again
+        for (const id of await formIn(tabId, tab.url)) await forgetFill(id); // the page it came from isn't waited for any more
         const r = await fillTab(tab, { jobId: pending.job, workspace: pending.workspace ?? 0, how: "list" });
         if (r?.error) await showProblem(tabId, r.error);
         return;
@@ -902,6 +935,7 @@ async function autoFill(tabId) {
       if (!tab?.url) return;
     }
     // a job description page: the form comes with its Apply step, and this tab is still waiting for it
+    await saidAtFirst(tabId, await wordsOn(tabId)); // should you fill it in yourself: only words that aren't there yet count
     await showNote(tabId, "When you open the Apply step, ColdDoor fills the form for you (or press Alt+Shift+F).");
   } catch (e) {
     await showProblem(tabId, e?.message || "Couldn't fill this page. Click the ColdDoor icon instead.");
@@ -910,7 +944,7 @@ async function autoFill(tabId) {
   }
 }
 
-const changed = (tabId) => void autoFill(tabId).then(() => noticeArrived(tabId));
+const changed = (tabId) => void noticeArrived(tabId).then((done) => done || autoFill(tabId).then(() => noticeArrived(tabId)));
 chrome.tabs.onUpdated.addListener((tabId, info) => {
   if (info.status === "complete") changed(tabId);
   else if (info.url) setTimeout(() => changed(tabId), 2000); // an Apply step that changes the page without loading a new one
@@ -925,11 +959,13 @@ chrome.commands.onCommand.addListener(async (command, tab) => {
     if (r?.error && r.site?.mode !== "hand") await showProblem(target.id, r.error);
     const item = await itemOn(target.id);
     if (item && !r.error) await patchItem(item.job, afterFill(r));
-    if (!r.error) await forgetFill(target.id);
+    if (!r.error) for (const id of [target.id, ...(await formIn(target.id, target.url))]) await forgetFill(id);
   } catch (e) {
     await showProblem(target.id, e?.message || "Something went wrong. Try the ColdDoor icon instead.");
   }
 });
+
+void closeDue(); // what was about to close when the browser stopped this worker
 
 // the key is for the extension's own pages, never for scripts in a web page
 chrome.storage.local.setAccessLevel?.({ accessLevel: "TRUSTED_CONTEXTS" })?.catch?.(() => undefined);

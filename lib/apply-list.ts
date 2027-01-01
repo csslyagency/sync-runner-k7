@@ -1,4 +1,5 @@
 import { jobsInTheAir } from "./apply-attempts";
+import { mayDo, siteOf } from "./apply-sites";
 import { db, parseJson } from "./db";
 import { comparedNow, fitSql, maxJobAgeDays } from "./freshness";
 import type { JobMark } from "./jobs";
@@ -56,6 +57,18 @@ export interface ApplyItem {
   mark: JobMark | null;
   /** Submit was pressed for it, and nobody knows whether it arrived: not filled again until you've said */
   open: boolean;
+  /** how the extension may fill its form: with your whole list, only on a page you've opened, or not at all (the site takes applications from its own members, or rules tools out) */
+  fills: "list" | "press" | "no";
+  /** why not, for you to read */
+  yourself: string | null;
+}
+
+/** What the extension may do on a job's page, by its site's rule (extension/sites.js). */
+function filling(url: string | null): Pick<ApplyItem, "fills" | "yourself"> {
+  if (!url || !/^https?:\/\//i.test(url)) return { fills: "no", yourself: null };
+  const site = siteOf([url]);
+  if (mayDo(site, "list")) return { fills: "list", yourself: null };
+  return mayDo(site, "press") ? { fills: "press", yourself: null } : { fills: "no", yourself: site.why };
 }
 
 interface Stored {
@@ -63,7 +76,13 @@ interface Stored {
   ids: number[];
 }
 
-/** Picks up to n roles to apply to: saved first, then the best of those that passed every check; fresh, one per company, never a company you applied to. */
+/** Of a day's list, at most one in so many is on a site where you have to apply by hand, while there are others. */
+const BY_HAND_ONE_IN = 4;
+
+/**
+ * Picks up to n roles to apply to: saved first, then the best of those that passed every check; fresh, one
+ * per company, never a company you applied to.
+ */
 function pick(n: number, except: Set<number>): number[] {
   if (n <= 0) return [];
   const rows = db()
@@ -77,11 +96,11 @@ function pick(n: number, except: Set<number>): number[] {
            AND j.company_id NOT IN (SELECT j2.company_id FROM job_marks m2 JOIN jobs j2 ON j2.id = m2.job_id WHERE m2.status IN ('applied','interview','offer','rejected'))
          ORDER BY m.status = 'saved' DESC, COALESCE(j.rule_score, 0) DESC, COALESCE(j.posted_at, j.created_at) DESC
          LIMIT 400)
-       SELECT j.id, j.company_id FROM best JOIN jobs j ON j.id = best.id LEFT JOIN job_marks m ON m.job_id = j.id
+       SELECT j.id, j.company_id, COALESCE(j.apply_url, j.url) AS url, m.status = 'saved' AS saved FROM best JOIN jobs j ON j.id = best.id LEFT JOIN job_marks m ON m.job_id = j.id
        WHERE COALESCE(j.apply_url, j.url) IS NOT NULL
        ORDER BY m.status = 'saved' DESC, COALESCE(j.rule_score, 0) DESC, COALESCE(j.posted_at, j.created_at) DESC`,
     )
-    .all(`-${maxJobAgeDays() || 30} days`) as { id: number; company_id: number }[];
+    .all(`-${maxJobAgeDays() || 30} days`) as { id: number; company_id: number; url: string; saved: number | null }[];
   const taken = new Set<number>(); // companies already on the list
   if (except.size) {
     const ids = [...except];
@@ -89,12 +108,19 @@ function pick(n: number, except: Set<number>): number[] {
     for (const r of db().prepare(`SELECT company_id FROM jobs WHERE id IN (${placeholders})`).all(...ids) as { company_id: number }[]) taken.add(r.company_id);
   }
   const out: number[] = [];
-  for (const r of rows) {
-    if (out.length >= n) break;
-    if (except.has(r.id) || taken.has(r.company_id)) continue;
+  const take = (r: { id: number; company_id: number }) => {
+    if (out.length >= n || except.has(r.id) || taken.has(r.company_id)) return false;
     taken.add(r.company_id);
-    out.push(r.id);
+    return out.push(r.id) > 0;
+  };
+  let byHand = Math.ceil(n / BY_HAND_ONE_IN);
+  const later: typeof rows = [];
+  for (const r of rows) {
+    const hand = !r.saved && filling(r.url).fills === "no";
+    if (hand && byHand <= 0) later.push(r);
+    else if (take(r) && hand) byHand--;
   }
+  for (const r of later) take(r); // nothing else left: better these than a short list
   return out;
 }
 
@@ -111,7 +137,7 @@ function load(ids: number[]): ApplyItem[] {
     )
     .all(...ids) as (ApplyItem & { closed_at: string | null; age: number | null; verdict: string | null })[];
   const inTheAir = jobsInTheAir();
-  const byId = new Map(rows.map((r) => [r.id, { ...r, open: inTheAir.has(r.id) }]));
+  const byId = new Map(rows.map((r) => [r.id, { ...r, open: inTheAir.has(r.id), ...filling(r.apply) }]));
   const maxAge = maxJobAgeDays();
   // what you applied to stays with its tick; one that went past your age limit since it was picked goes, and so does one that turned out not to be for you
   const yours = (r: ApplyItem) => Boolean(r.mark && r.mark !== "saved" && r.mark !== "hidden");
@@ -161,6 +187,6 @@ export const toApply = (): ApplyItem[] => applyToday().items.filter((i) => Boole
  */
 export function nextOnApplyList(skip: number[]): ApplyItem | null {
   const seen = new Set(skip);
-  const find = () => toApply().find((i) => !seen.has(i.id)) ?? null;
+  const find = () => toApply().find((i) => i.fills !== "no" && !seen.has(i.id)) ?? null;
   return find() ?? (addToApplyToday(5) > 0 ? find() : null);
 }

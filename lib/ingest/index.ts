@@ -13,6 +13,7 @@ import { collectBoards } from "./boards";
 import { collectDirectory } from "./directory";
 import type { SourceOutcome } from "./found";
 import { collectFunding } from "./funding";
+import { collectOpenList } from "./open-list";
 import { collectHackerNews } from "./hn";
 import { collectJobAds } from "./hn-jobs";
 import { mergeDuplicateCompanies } from "./store";
@@ -95,11 +96,22 @@ async function collect(log: RunLogger, sources: Source[], { catalog = false, onS
     return r.jobs;
   });
   await step("directory", async () => {
+    // the companies with roles for somebody here, a few hours apart; the daily run reads them all
+    if (!sources.includes("ats")) {
+      const b = await collectCompanyBoards(log, { maxAgeDays: s.board_max_age_days, between: true });
+      if (b.boards) log(`Company job boards since this morning: ${b.boards} read, ${b.withJobs} with relevant openings (${b.jobs} roles)`);
+    }
     // a slice of the ~56,000-board directory and the VC portfolio job boards each run (Mac only)
     // GitHub's runs read a bigger slice (FOUNDERLINE_DIRECTORY_BOARDS); the default suits a laptop
     const d = await collectDirectory(log, { maxAgeDays: s.board_max_age_days, maxBoards: Number(process.env.FOUNDERLINE_DIRECTORY_BOARDS) || undefined });
     if (d.read) parts.push(`Board directory: ${d.kept} roles from ${d.withJobs} of ${d.read} boards (${d.checked.toLocaleString()} of ${d.known.toLocaleString()} read so far)`);
     return d.kept;
+  });
+  await step("openlist", async () => {
+    // large companies' hiring systems, from a list made anew each day: nothing to do until it has changed
+    const o = await collectOpenList(log, { maxAgeDays: s.board_max_age_days });
+    if (o.files) parts.push(`Open job list: ${o.kept} new roles${o.waiting || o.more ? " (more with the next run)" : ""}`);
+    return o.kept;
   });
   await step("funding", async () => {
     // startups that just raised money: their site is checked for a careers page and published addresses,

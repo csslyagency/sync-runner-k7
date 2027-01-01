@@ -8,6 +8,7 @@ import type { JobMark } from "@/lib/jobs";
 import { BatchPanel, canRetry, StatusChip, useBatch, type BatchItem } from "./ApplyBatch";
 import { ArrivedButtons } from "./DidItArrive";
 import { askExtension } from "./extension-bridge";
+import { tellApplied } from "./tell-extension";
 import { useRefreshSoon } from "./refresh-soon";
 import { Avatar, Icon, Spinner } from "./ui";
 import { since, useExtension } from "./useExtension";
@@ -45,7 +46,11 @@ function Row({ item, onApplied, extReady, filled, send }: { item: ApplyItem; onA
     setBusyKey(key);
     if (done(next) !== done(prev)) onApplied(done(next) ? 1 : -1);
     press(
-      () => setJobMarkAction(item.id, next).then(refreshSoon),
+      async () => {
+        await setJobMarkAction(item.id, next);
+        if (key === "applied") tellApplied(item.id, 0, done(next), who);
+        refreshSoon();
+      },
       () => {
         setMark(prev);
         if (done(next) !== done(prev)) onApplied(done(next) ? -1 : 1);
@@ -74,6 +79,12 @@ function Row({ item, onApplied, extReady, filled, send }: { item: ApplyItem; onA
           <p className="truncate text-xs font-medium text-muted">
             {item.company}
             {item.place && <span className="text-faint"> · {item.place}</span>}
+            {!applied && item.yourself && (
+              <span className="text-amber-700" title={item.yourself}>
+                {" "}
+                · Apply there yourself
+              </span>
+            )}
           </p>
           <Link href={`/jobs/${item.id}`} className={`block truncate text-[15px] font-semibold leading-snug hover:text-brand-700 ${applied ? "line-through decoration-emerald-500/60" : ""}`}>
             {item.title}
@@ -98,9 +109,9 @@ function Row({ item, onApplied, extReady, filled, send }: { item: ApplyItem; onA
             href={item.apply}
             target="_blank"
             rel="noreferrer"
-            title={extReady ? "Opens their application page; the ColdDoor extension fills it (you press Submit)" : "Opens their application page: click the ColdDoor extension there to fill it"}
+            title={item.yourself ?? (extReady ? "Opens their application page; the ColdDoor extension fills it (you press Submit)" : "Opens their application page: click the ColdDoor extension there to fill it")}
             onClick={(e) => {
-              if (!extReady || !item.apply) return; // a plain link
+              if (!extReady || !item.apply || item.fills === "no") return; // a plain link
               e.preventDefault();
               const url = item.apply;
               // the extension opens it and fills the form when it appears; a plain tab if it doesn't answer
@@ -229,7 +240,8 @@ export function ApplyToday({
   const countApplied = useCallback((d: number) => setToday((t) => Math.max(0, t + d)), []);
   const share = target > 0 ? Math.min(1, today / target) : 0;
   // every role on the list that isn't applied to, not already filled, and on a page the extension can open
-  const toFill = items.filter((i) => i.apply && /^https?:/i.test(i.apply) && !done(i.mark) && i.mark !== "hidden" && !i.open && (!batch.items[i.id] || canRetry(batch.items[i.id])));
+  const toFill = items.filter((i) => i.apply && i.fills === "list" && /^https?:/i.test(i.apply) && !done(i.mark) && i.mark !== "hidden" && !i.open && (!batch.items[i.id] || canRetry(batch.items[i.id])));
+  const byHand = items.filter((i) => i.fills !== "list" && i.apply && !done(i.mark) && i.mark !== "hidden" && !i.open).length;
   const fillAll = async () => {
     setStarting(true);
     try {
@@ -324,6 +336,12 @@ export function ApplyToday({
               </span>
             )}
           </div>
+          {batchOk && byHand > 0 && (
+            <p className="mt-2 text-xs leading-relaxed text-muted">
+              {byHand === 1 ? "One role here is" : `${byHand} roles here are`} on a site that wants you there in person (a login of its own, or terms that rule tools out), so {byHand === 1 ? "it isn't" : "they aren't"} in this count: open{" "}
+              {byHand === 1 ? "it" : "them"} with Apply.
+            </p>
+          )}
           {batchOk && (
             <div className="mt-3 space-y-2 border-t border-brand-100 pt-3 text-xs leading-relaxed">
               <label className="flex items-start gap-2">

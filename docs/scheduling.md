@@ -13,6 +13,11 @@ shows how it really went: times between checks, failures, sources, queues.
 | What client-work workspaces do by themselves: send planned letters, settle unsure ones, write and check where that's switched on | the same script, then `lib/freelance/work-pass.ts` | right after the listings, for workspaces whose time has come | lease `freelance-work`, and each workspace's own lock | 6 min |
 | Everyone's email autopilot | `scripts/autopilot-all.ts` → `lib/autopilot-all.ts` | when new jobs arrived, else once an hour | lease `autopilots`, and each account's own lock | 25 min |
 
+The job search goes on from the catalogue's copy the last run left (sealed, in the Actions cache; lib/kept-copy.ts), so a
+run that finds little reads little. Everything is copied again once a day, and whenever the catalogue says the copy isn't
+the same. How often accounts are updated follows the day's share of database reads (lib/db-usage.ts): at the usual pace
+while today is within it, every 3 or 6 hours once it isn't, and not at all past 97% of the month.
+
 They are independent: each has its own lease, its own record and its own checkpoint per account or
 workspace (`account_feeds`, `workspace_feeds`). A run that is killed, or an account whose database
 doesn't answer, loses nothing: the next run carries on from the checkpoint. A lease that isn't
@@ -25,17 +30,46 @@ The daily run reads companies' own boards for 18 minutes at most, the ones with 
 then whichever wasn't read for longest. The rest waits for the next day: the whole search has 45 minutes and is
 saved at its end, so one that's cut off keeps nothing (it happened on 25 December 2026, with 8,055 boards due).
 
+## How often a company's own board is read
+
+| A board that… | is read again after |
+|---|---|
+| put up a job for somebody here in the last week | 3 hours |
+| has jobs for somebody here, none of them new | 8 hours |
+| hires, but for other work | 3 days |
+| lists nothing | 7 days |
+
+At most 1,500 directory boards a run, 150 of one hiring system (Lever 50), and five minutes for the tracked companies.
+Health shows how soon new jobs are really seen.
+
+**Large companies' hiring systems** (Workday, Oracle, Phenom, Eightfold, Darwinbox, TalentBrew, Avature) come from a
+list Stapply makes anew each day (`lib/ingest/open-list.ts`, docs/sources.md). The hourly run looks whether a
+system's file has changed and reads only those: about a gigabyte on a day when all have, a few minutes. At most
+6,000 openings are read and 1,500 added in a run, and no file is begun after ten minutes; the rest follow an hour
+later, so the first day takes three or four runs. Of one role at one employer two copies are kept. A file with fewer
+than 60% of its usual rows closes nothing. Workday boards are no longer tried one by one: Workday soon asks a
+program to slow down, and none of them was ever read that way. Those already being read go on.
+
+## What the owner is told
+
+`lib/owner-watch.ts`, asked by every run and by the website's clocks: when this month's database reads pass 50% and 80%
+of the plan (`FOUNDERLINE_USAGE_ALERTS`), and when no good run was made for two hours, with the reason. Each once, on
+Telegram when it's connected, and on the Dashboard. If the database itself is blocked nothing can be read or sent from
+it: then GitHub's own email about a failed run is the sign.
+
 ## What starts them
 
 1. **cron-job.org** (free) asks GitHub to start the workflow *Refresh and autopilot*. This is what
    keeps the 20 minutes.
+   The day's **full** refresh needs no clock of its own: the first run after 00:37 UTC (06:07 in India) does it, whoever
+   started it, and the full run GitHub starts hours later finds nothing left to do. It's tried three times at most.
 2. **GitHub's own schedule** is a spare. GitHub says it may delay runs and drop them under load; in
    December 2026 about 6 of 72 a day really started.
 3. **Someone opening a freelance page** starts the freelance pass on the website, after the page is
-   sent, when the last one began more than 45 minutes ago.
+   sent, when the last one began more than 80 minutes ago.
 4. **`/api/cron/freelance`** on the website does the same for an outside clock (optional, below).
 5. **Vercel's daily cron** (07:00 India time) runs the autopilot of anyone it hasn't run for in 2
-   hours, and tells people with Telegram connected when no jobs have been looked for in 3 hours.
+   hours, and tells people with Telegram connected when no jobs have been looked for in 2 hours.
 
 Whatever starts a run, an extra one does no harm: it leaves when another holds the lease or began a
 moment ago, and reads only sources that are due.

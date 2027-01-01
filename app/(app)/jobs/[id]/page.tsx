@@ -1,3 +1,4 @@
+import { ApplyLink } from "@/components/ApplyLink";
 import { TailoredPanel } from "@/components/Tailored";
 import { stateOf } from "@/lib/tailored";
 import Link from "@/components/Link";
@@ -96,9 +97,9 @@ export default async function JobPage({ params }: { params: Promise<{ id: string
         </div>
         <div className="mt-4 grid grid-cols-3 gap-2 sm:flex sm:flex-wrap sm:items-center">
           {apply && (
-            <a className="btn btn-primary col-span-3" href={apply} target="_blank" rel="noreferrer">
+            <ApplyLink job={j.id} url={apply} className="btn btn-primary col-span-3">
               Apply on their site <Icon name="external" className="h-3.5 w-3.5" />
-            </a>
+            </ApplyLink>
           )}
           <JobActions jobId={j.id} mark={j.mark} />
         </div>

@@ -188,6 +188,10 @@ export async function freelancePass({ log = () => {}, budgetMs = 10 * 60_000, tr
   // nearly out of the month's database reads: the big rounds are made less often (lib/db-usage.ts)
   const reads0 = planNow();
   const lastRun = lastBegan("freelance");
+  if (reads0.level === "stop") {
+    log("Freelance: database reads in the background are stopped.");
+    return { ...r, status: "skipped" };
+  }
   if (reads0.every && lastRun !== null && started - lastRun < reads0.every * HOUR - 5 * 60_000) {
     log(`Freelance: waiting, to save database reads (every ${reads0.every} hours until they're enough again).`);
     return { ...r, status: "skipped" };

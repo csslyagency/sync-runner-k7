@@ -9,6 +9,7 @@ import {
   isGenericEmail,
   isPersonalDomain,
   truncate,
+  isPersonsName,
 } from "../text";
 import { db, now } from "../db";
 import { remoteLabel } from "../relevance/asking";
@@ -61,7 +62,8 @@ function nameFromEmail(email: string): string | null {
   const parts = local.split(/[._-]/).filter(Boolean);
   if (!parts.length || parts.some((p) => !/^[a-z]{2,15}$/.test(p))) return null;
   if (parts.length === 1 && parts[0].length < 3) return null;
-  return parts.slice(0, 2).map((p) => p[0].toUpperCase() + p.slice(1)).join(" ");
+  const name = parts.slice(0, 2).map((p) => p[0].toUpperCase() + p.slice(1)).join(" ");
+  return isPersonsName(name) ? name : null; // ceo@ and the like are somebody's, but say nobody's name
 }
 
 export interface ParsedHnPost {

@@ -123,7 +123,7 @@ export function domainOf(url: string | null | undefined): string | null {
 
 /** Hosts that are not a company's own site (job boards, link shorteners, socials). */
 const NOT_COMPANY_HOSTS =
-  /(^|\.)(news\.ycombinator\.com|ycombinator\.com|workatastartup\.com|greenhouse\.io|lever\.co|ashbyhq\.com|workable\.com|recruitee\.com|breezy\.hr|bamboohr\.com|rippling\.com|smartrecruiters\.com|wellfound\.com|angel\.co|linkedin\.com|twitter\.com|x\.com|github\.com|gitlab\.com|notion\.site|notion\.so|google\.com|docs\.google\.com|forms\.gle|bit\.ly|calendly\.com|typeform\.com|airtable\.com|youtube\.com|medium\.com|substack\.com|jobs\.gem\.com|gem\.com|dover\.com|join\.com|personio\.de|personio\.com|teamtailor\.com|homerun\.co|jobvite\.com|icims\.com|myworkdayjobs\.com|paylocity\.com|apply\.workable\.com|trinethire\.com|pinpointhq\.com|deel\.com|welcometothejungle\.com|otta\.com|hn\.algolia\.com|grnh\.se|lnkd\.in|t\.co|tinyurl\.com|loom\.com|discord\.gg|discord\.com|hire\.withgoogle\.com|zohorecruit\.com|freshteam\.com|keka\.com|careers\.hireology\.com)$/i;
+  /(^|\.)(news\.ycombinator\.com|ycombinator\.com|workatastartup\.com|greenhouse\.io|lever\.co|ashbyhq\.com|workable\.com|recruitee\.com|breezy\.hr|bamboohr\.com|rippling\.com|smartrecruiters\.com|wellfound\.com|angel\.co|linkedin\.com|twitter\.com|x\.com|github\.com|gitlab\.com|notion\.site|notion\.so|google\.com|docs\.google\.com|forms\.gle|bit\.ly|calendly\.com|typeform\.com|airtable\.com|youtube\.com|medium\.com|substack\.com|jobs\.gem\.com|gem\.com|dover\.com|join\.com|personio\.de|personio\.com|teamtailor\.com|homerun\.co|jobvite\.com|icims\.com|myworkdayjobs\.com|myworkdaysite\.com|oraclecloud\.com|eightfold\.ai|darwinbox\.(?:com|in)|avature\.net|phenompeople\.com|talentbrew\.com|radancy\.(?:com|net)|successfactors\.(?:com|eu)|taleo\.net|dayforcehcm\.com|paylocity\.com|apply\.workable\.com|trinethire\.com|pinpointhq\.com|deel\.com|welcometothejungle\.com|otta\.com|hn\.algolia\.com|grnh\.se|lnkd\.in|t\.co|tinyurl\.com|loom\.com|discord\.gg|discord\.com|hire\.withgoogle\.com|zohorecruit\.com|freshteam\.com|keka\.com|careers\.hireology\.com)$/i;
 
 export function isCompanyHost(host: string): boolean {
   return !NOT_COMPANY_HOSTS.test(host);
@@ -136,6 +136,34 @@ export function companyKey(name: string, domain: string | null): string {
     .replace(/\(.*?\)/g, "")
     .replace(/[^a-z0-9]+/g, "-")
     .replace(/^-|-$/g, "");
+}
+
+/** What an address is for, or somebody's job: "Ceo", read out of ceo@company.com, is nobody's name. */
+const NOT_A_NAME =
+  /^(?:ceo|cto|coo|cfo|cpo|cmo|vp|md|founders?|co-?founders?|owner|director|manager|president|partner|hr|admin|administrator|info|hello|hey|hi|mail|email|office|team|staff|careers?|jobs?|work|hiring|hire|recruit(?:er|ers|ing|ment)?|talent|people|apply|join|contact|support|help|sales|marketing|press|media|legal|finance|billing|dev|devs|developers?|engineering|eng|tech|product|design|cv|resumes?|noreply|no-?reply|sir|madam|dear|there|unknown|none|null|undefined|n\/?a)$/i;
+export const isPersonsName = (full: string | null | undefined): boolean => {
+  const name = (full ?? "").trim();
+  return Boolean(name) && !/inbox|\(HN\)|@|\d/i.test(name) && !NOT_A_NAME.test(name.split(/\s+/)[0].replace(/[.,]+$/, ""));
+};
+/** A company as people say it: without its legal form and its number in a register. One that's only described ("Audio/Video Collaboration company") has no name to use. */
+export function companyInWords(name: string): string {
+  const said = name
+    .replace(/\s*[([][^)\]]*[)\]]\s*$/g, "")
+    .replace(/[\s,.-]*\b(?:company|registration|reg\.?|registered)\s*(?:no|nr|number|num)\b\.?\s*:?\s*[\w-]*\d[\w-]*.*$/i, "")
+    .replace(/(?:[\s,]+(?:inc|llc|llp|ltd|limited|gmbh|pvt|private|plc|s\.?r\.?l|pte|pty|corp|corporation)\b\.?)+\s*$/i, "")
+    .trim();
+  return /\s(?:company|startup|start-up|firm|business|organi[sz]ation|client)$/.test(said) || said.length < 2 ? "" : said;
+}
+/** Whom an email greets: the person, when that's a person; else the company's team; else nobody by name. */
+export function greetingName(person: string | null | undefined, company: string): string {
+  if (isPersonsName(person)) return firstName(person!);
+  const said = companyInWords(company);
+  return said ? `${said} team` : "there";
+}
+/** An email that greets somebody by what isn't a name: what it says there, or null. */
+export function wrongGreeting(body: string): string | null {
+  const m = /^\s*(?:hi|hello|hey|dear)\s+([^\n,]{1,60}),/i.exec(body);
+  return m && !/^(?:there|team|all|hiring (?:team|manager))$/i.test(m[1].trim()) && NOT_A_NAME.test(m[1].trim()) ? m[1].trim() : null;
 }
 
 export function firstName(full: string): string {
@@ -193,4 +221,15 @@ export function cleanControl(text: string): string {
   return text
     .replace(/ [\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f] /g, " · ")
     .replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/g, "");
+}
+
+const wordRes = new Map<string, RegExp>();
+/** Is this word in the text, as a word of its own? */
+export function hasWord(text: string, word: string): boolean {
+  let re = wordRes.get(word);
+  if (!re) {
+    if (wordRes.size > 2000) wordRes.clear();
+    wordRes.set(word, (re = new RegExp(`(?<![\\p{L}\\p{N}])${word.trim().toLowerCase().replace(/[.*+?^${}()|[\]\\]/g, "\\$&").replace(/\s+/g, "\\s+")}(?![\\p{L}\\p{N}])`, "iu")));
+  }
+  return re.test(text);
 }

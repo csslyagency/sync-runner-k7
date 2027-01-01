@@ -5,7 +5,9 @@ import { pool, type RunLogger } from "../runner";
 import { decodeEntities, extractEmails, isGenericEmail, stripTags, truncate } from "../text";
 import type { CompanyRow, JobSource } from "../types";
 import { wantsPlace, wantsTitle } from "../relevance/asking";
+import { titled } from "../relevance/must";
 import { visaLabel } from "../relevance/open";
+import { BOARD_HOURS, moodOf } from "./names";
 import { experienceAsk } from "./hn";
 import { fetchKeka, fetchWorkday, fetchZohoRecruit, touchJob } from "./ats-more";
 import { mayRead, robotsAllows } from "../robots";
@@ -864,16 +866,20 @@ export const ATS_SOURCES = BOARD_SOURCES;
  * 25 Dec 2026 8,055 boards were due at once, many of them on systems that may only be asked slowly.
  */
 const BOARDS_FOR = 18 * 60_000;
+/** …and between two daily runs: those with roles are about 1,250, a third of them each hour. */
+const BETWEEN_FOR = 5 * 60_000;
 
 export interface BoardsRound {
   maxAgeDays?: number;
   /** no further board is begun after this long */
   forMs?: number;
+  /** between two daily runs: only the boards with roles for somebody here, each when its turn comes (BOARD_HOURS) */
+  between?: boolean;
   /** tests bring their own */
   read?: typeof readBoard;
 }
 
-export async function collectCompanyBoards(log: RunLogger, { maxAgeDays = 30, forMs = BOARDS_FOR, read = readBoard }: BoardsRound = {}): Promise<{ boards: number; withJobs: number; jobs: number }> {
+export async function collectCompanyBoards(log: RunLogger, { maxAgeDays = 30, between = false, forMs = between ? BETWEEN_FOR : BOARDS_FOR, read = readBoard }: BoardsRound = {}): Promise<{ boards: number; withJobs: number; jobs: number }> {
   // The seed list is large (~400 KB), so it loads only when a refresh runs, not with every page.
   const seed = (await import("./ats-seed.json")).default as { known: Record<string, string[]>; probe: string[]; names: Record<string, string> };
   const names = seed.names;
@@ -887,7 +893,7 @@ export async function collectCompanyBoards(log: RunLogger, { maxAgeDays = 30, fo
 
   // Slugs whose provider we don't know yet: try Greenhouse, Lever and Ashby once, then remember (re-tried monthly).
   const toProbe: BoardRef[] = [];
-  for (const slug of seed.probe as string[]) {
+  for (const slug of between ? [] : (seed.probe as string[])) {
     for (const provider of ["greenhouse", "lever", "ashby"] as Provider[]) {
       const key = `${provider}:${slug.toLowerCase()}`;
       if (refs.has(key)) continue;
@@ -917,11 +923,14 @@ export async function collectCompanyBoards(log: RunLogger, { maxAgeDays = 30, fo
       return false;
     }
     if (q && !q.ok) had.add(r);
+    // a few minutes early counts, as the runs don't start at the same minute every time
+    if (between && !(q && !q.ok && Date.now() - Date.parse(c?.checked_at ?? "") > BOARD_HOURS[q.note === "hot" ? "hot" : "warm"] * 3_600_000 - 10 * 60_000)) return false;
     last.set(r, c?.checked_at ?? "");
     return true;
   });
   all.sort((a, b) => Number(had.has(b)) - Number(had.has(a)) || last.get(a)!.localeCompare(last.get(b)!));
-  if (quietSkipped) log(`Skipping ${quietSkipped} boards that had no relevant roles in the last 3 days (read again every third day)`);
+  if (quietSkipped && !between) log(`Skipping ${quietSkipped} boards that had no relevant roles in the last 3 days (read again every third day)`);
+  if (between && !all.length) return { boards: 0, withJobs: 0, jobs: 0 };
   log(`Reading ${all.length} company job boards${toProbe.length ? ` (+${toProbe.length} probes)` : ""}…`);
 
   let withJobs = 0;
@@ -944,7 +953,7 @@ export async function collectCompanyBoards(log: RunLogger, { maxAgeDays = 30, fo
     markChecked("atsboard", key, res.status === 200, r.name);
     if (res.status !== 200) return;
     // remember quiet boards (no relevant roles) so they're read every third day instead of daily
-    markChecked("atsquiet", key, res.kept === 0 && !res.touched);
+    markChecked("atsquiet", key, res.kept === 0 && !res.touched, moodOf(res));
     if (res.kept) {
       withJobs++;
       jobsKept += res.kept;
@@ -952,7 +961,7 @@ export async function collectCompanyBoards(log: RunLogger, { maxAgeDays = 30, fo
     done++;
     if (done % 100 === 0) log(`  ${done}/${work.length} boards read · ${withJobs} with relevant openings (${jobsKept} roles)`);
   });
-  if (begun < work.length) log(`Time's up for boards: ${work.length - begun} wait for the next daily run, first in line after the ones with roles`);
+  if (begun < work.length) log(`Time's up for boards: ${work.length - begun} wait for the next ${between ? "look" : "daily run"}, first in line after the ones with roles`);
   return { boards: Math.min(begun, all.length), withJobs, jobs: jobsKept };
 }
 
@@ -962,29 +971,34 @@ export interface BoardRead {
   total: number;
   /** relevant ones stored: recent, the work somebody here looks for, and open to them (lib/relevance/asking.ts) */
   kept: number;
+  /** …of those, posted in the last week */
+  recent: number;
   /** openings already stored that were only marked as still open */
   touched: boolean;
   companyId: number | null;
 }
 
-/** Systems whose feed gives the day an opening was last put up, while its own page says when it was first posted. */
-const DATED_AGAIN = new Set<Provider>(["breezy"]);
+/**
+ * Systems whose own pages know the posting day better than their feed: Breezy's feed gives the day an opening was
+ * last put up; Pinpoint's, JOIN's, JazzHR's and now and then Comeet's give none at all.
+ */
+const DATED_ON_PAGE = new Set<Provider>(["breezy", "pinpoint", "join", "jazzhr", "comeet"]);
 const PAGES_A_READ = 15;
 /**
  * The posting day from the opening's own page (schema.org's datePosted, what the employer tells search
- * engines), where the feed's day may be a later one. Only an earlier day is taken, each page is opened
- * once in thirty days, and one that can't be read changes nothing.
+ * engines), where the feed has none or may have a later one. Only an earlier day is taken, each page is opened
+ * once in thirty days, and one that can't be read changes nothing: no day is ever made up.
  */
 export async function firstPosted(provider: Provider, slug: string, jobs: BoardJob[]): Promise<void> {
-  if (!DATED_AGAIN.has(provider)) return;
-  const due = jobs.filter((j) => Number.isFinite(parseDate(j.postedAt)) && !checkedWithinDays("posted", sourceIdFor(provider, slug, j.id), 30)).slice(0, PAGES_A_READ);
+  if (!DATED_ON_PAGE.has(provider)) return;
+  const due = jobs.filter((j) => (provider === "breezy" ? Number.isFinite(parseDate(j.postedAt)) : !j.postedAt) && !checkedWithinDays("posted", sourceIdFor(provider, slug, j.id), 30)).slice(0, PAGES_A_READ);
   await pool(due, 2, async (j) => {
     if (!(await mayRead(j.url))) return;
     const page = await getText(j.url, { timeoutMs: 15_000, maxBytes: 3_000_000 });
     if (!page.ok) return;
     markChecked("posted", sourceIdFor(provider, slug, j.id), true);
     const said = parseDate(jobPostingsIn(page.text, j.url)[0]?.postedAt ?? null);
-    if (Number.isFinite(said) && said < parseDate(j.postedAt) - 86_400_000) (j.postedAt = new Date(said).toISOString()), (j.posted = "page");
+    if (Number.isFinite(said) && said <= Date.now() + 86_400_000 && (!j.postedAt || said < parseDate(j.postedAt) - 86_400_000)) (j.postedAt = new Date(said).toISOString()), (j.posted = "page");
   });
 }
 
@@ -1005,7 +1019,7 @@ export async function readBoard(
   } catch {
     res = { status: 0, company: null, jobs: [] };
   }
-  const out: BoardRead = { status: res.status, total: res.jobs.length, kept: 0, touched: false, companyId: r.companyId };
+  const out: BoardRead = { status: res.status, total: res.jobs.length, kept: 0, recent: 0, touched: false, companyId: r.companyId };
   if (res.status !== 200 || (requireJobs && res.jobs.length === 0)) return out;
   for (const j of res.jobs) if (j.touchOnly) touchJob(r.provider, sourceIdFor(r.provider, r.slug, j.id));
   out.touched = res.jobs.some((j) => j.touchOnly);
@@ -1038,7 +1052,7 @@ export async function readBoard(
         source: r.provider,
         source_id: sourceIdFor(r.provider, r.slug, j.id),
         company_id: companyId,
-        title: truncate(j.title, 200),
+        title: truncate(titled(j.title, j.text), 200),
         location: truncate(j.location || "", 160) || null,
         remote: p.remote,
         visa: visaLabel(j.text),
@@ -1055,6 +1069,7 @@ export async function readBoard(
       if (j.posted === "page" && j.postedAt) postedBefore(r.provider, sourceIdFor(r.provider, r.slug, j.id), new Date(parseDate(j.postedAt)).toISOString());
     }
     out.kept = kept.length;
+    out.recent = kept.filter((j) => Date.now() - parseDate(j.postedAt) < 7 * 86_400_000).length;
   }
   closeUnseen({ board: key }, started);
   return out;

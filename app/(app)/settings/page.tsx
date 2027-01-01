@@ -86,6 +86,7 @@ export default async function SettingsPage() {
   const gmail = { ...replyStatus(), source: secretSource("gmail_app_password") };
   const gmailGuess = /@(gmail|googlemail)\.com$/i.test(s.sender_email) ? s.sender_email : "";
   const adzunaOn = secretSource("adzuna_app_id") !== null && secretSource("adzuna_app_id") !== "unreadable";
+  const googleOn = secretSource("jsearch_api_key") !== null && secretSource("jsearch_api_key") !== "unreadable";
   const joobleOn = secretSource("jooble_api_key") !== null && secretSource("jooble_api_key") !== "unreadable";
   const account = cachedAccount();
   const senders = cachedSenders();
@@ -419,8 +420,8 @@ export default async function SettingsPage() {
           <div>
             <h2 className="font-semibold">More job sources (optional, free keys)</h2>
             <p className="mt-1 max-w-2xl text-sm text-muted">
-              ColdDoor already reads Hacker News (YC startups&apos; job ads too), remote boards and companies&apos; own careers pages with no keys. These two job-search APIs add many more India
-              roles; each needs a free key of your own, and they appear under Jobs after the next refresh.
+              ColdDoor already reads Hacker News (YC startups&apos; job ads too), remote boards and companies&apos; own careers pages with no keys. These three job-search APIs add more roles,
+              many of them in India; each needs a free key of your own, and they appear under Jobs after the next refresh.
               {accounts ? " As the owner, your keys read these jobs once for everyone; nobody else sees the keys." : ""}{" "}
               <Link href="/sources" className="font-medium text-brand-600 hover:underline">
                 Every source, and what each allows
@@ -454,6 +455,17 @@ export default async function SettingsPage() {
               ; it arrives by email.
             </p>
             <SourceKeyForm which="jooble" connected={joobleOn} />
+          </div>
+          <div className="rounded-2xl border border-line p-4">
+            <p className="text-sm font-semibold">Google for Jobs (JSearch)</p>
+            <p className="mt-0.5 mb-3 text-xs text-muted">
+              Full-time roles posted on LinkedIn, Naukri, Indeed and companies&apos; own sites, as Google lists them. Subscribe to the free Basic plan on{" "}
+              <a className="font-medium text-brand-600 hover:underline" href="https://rapidapi.com/letscrape-6bRBa3QguO5/api/jsearch/pricing" target="_blank" rel="noreferrer">
+                RapidAPI
+              </a>{" "}
+              and copy the X-RapidAPI-Key. ColdDoor makes two searches twice a day, about 124 a month. Connecting uses one. A key that a Contractor or Freelance workspace uses too shares its month with this.
+            </p>
+            <SourceKeyForm which="jsearch" connected={googleOn} />
           </div>
         </div>
       </Card>
@@ -842,8 +854,8 @@ export default async function SettingsPage() {
               <SubmitButton label="Save" />
               <p className="w-full text-xs text-muted">
                 Every account is updated when new jobs come in, and fully once an hour. Checking every 20 minutes reads about three times as many database rows as
-                hourly (roughly 200 million a month for one account; Turso&apos;s free plan allows about 500 million and stops past it), so the refresh falls back to
-                hourly by itself when a month&apos;s reads head past 300 million.
+                hourly. Turso&apos;s free plan allows 500 million a month and stops past it: Health shows how many are used, and the refresh slows down by itself when a month&apos;s
+                reads head past the plan. How often it really runs depends on the outside clock (cron-job.org); Health shows that too.
               </p>
             </SaveForm>
           )}

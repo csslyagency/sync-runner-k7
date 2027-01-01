@@ -11,7 +11,8 @@ import type { FitView } from "@/lib/relevance/fit-facts";
 import { FillWithColdDoor } from "./FillWithColdDoor";
 import { Badges, FitFacts, Verdict, WhyFit } from "./Fit";
 import { Icon, Spinner } from "./ui";
-import { useHere } from "./workspace-here";
+import { tellApplied } from "./tell-extension";
+import { useHere, useWho } from "./workspace-here";
 import { usePress } from "./press";
 
 /** Said once by the server and kept: a minute later the browser would say something else (suppressHydrationWarning where it's shown). */
@@ -76,7 +77,12 @@ export function OpportunityCard({ o, view, detailed = false }: { o: Opportunity;
   const [problem, setProblem] = useState<string | null>(null);
   const [pending, press] = usePress(setProblem);
   const [writing, pressWrite] = usePress(setProblem);
-  const set = (status: string) => press(() => setOpportunityStatusAction(here.id, o.id, status));
+  const who = useWho();
+  const set = (status: string) =>
+    press(async () => {
+      await setOpportunityStatusAction(here.id, o.id, status);
+      if (status === "applied") tellApplied(o.id, here.id, true, who);
+    });
   const write = () =>
     pressWrite(async () => {
       const why = await writeProposalAction(here.id, o.id); // opens the editor when it's written

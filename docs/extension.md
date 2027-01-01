@@ -1,6 +1,6 @@
 # Apply Helper: what the browser extension does by itself, and what waits for you
 
-The extension fills job applications in your own browser with your ColdDoor details. Version 1.5.0
+The extension fills job applications in your own browser with your ColdDoor details. Version 1.6.0
 works for all three kinds of workspace, says where each answer came from, and counts an application
 only when the site has confirmed it.
 
@@ -170,7 +170,27 @@ chose that. The extension never holds your Claude key.
 Your birth date, gender and addresses come from Profile, "Personal details some forms insist on". They are
 never given to an AI.
 
-## Updating to 1.5.0
+## What changed in 1.6.0
+
+- **Which tab belongs to which application** is written down on disk (`extension/tabs.js`): the job, the workspace,
+  the ColdDoor page it was started from, and the sites it has been on. It used to live in memory, so an update of the
+  extension forgot it and the tabs stayed open.
+- **When a tab closes.** Only after the application is confirmed and recorded: the site said so in its own words, or
+  you said so (in the page's box, with "It arrived", or with "Mark applied" in ColdDoor, which the extension now
+  hears). In front of you it waits five seconds, and then ColdDoor's page comes back to the front. If the browser
+  stops the extension in those seconds, the next start closes it.
+- **When it stays.** A CAPTCHA, a sign-in, an open question, an error, no clear answer; a tab you opened yourself; one
+  that has gone to another site since; one whose address the browser doesn't show the extension (a site you haven't
+  allowed). "Close a page once its application is confirmed" in its settings switches closing off.
+- **Apply that opens a tab of its own**: the form there is filled, and both tabs close at the end. A page you open
+  from there to read (a privacy policy) stays.
+- **A form only you could fill**: when the site then says thank you on the same opening's pages, it counts.
+- **Sign-up and sign-in pages are never filled.** Himalayas shows its applications only to members, so its jobs say
+  "Sign in there first" and the tab stays for you. Sign in once in that browser, then fill again.
+- **A last step with nothing but the resume** can be submitted. Before, it ended as "not sure it arrived" although
+  nothing had been pressed.
+
+## Updating to 1.6.0
 
 1. ColdDoor, Settings, "Browser extension": download it and unzip it.
 2. Put the new `colddoor-extension` folder in the place of the old one.
@@ -180,7 +200,7 @@ never given to an AI.
 5. Your old connection keeps working for the job search. To use it for client work, connect again in
    Settings and tick those workspaces.
 
-Until you do this, version 1.3.0 still fills forms and still submits when you press the button, but it no
+Until you do this, the older version keeps working as it did. Version 1.3.0 still fills forms and still submits when you press the button, but it no
 longer submits by itself: it can't tell ColdDoor which site it's on, so the site's rule can't be checked.
 
 To make the file: `npm run pack-extension` writes `public/colddoor-extension.zip`.

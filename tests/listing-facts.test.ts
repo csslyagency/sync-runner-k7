@@ -202,6 +202,12 @@ test("long or hostile text takes a few milliseconds, never seconds", () => {
 
 test("a state after a town is that state, not the country with the same two letters", () => {
   const at = (l: string) => placesIn(l).countries.join();
+  // large employers' hiring systems put the country in front of a dash; a town after one proves nothing
+  for (const [l, want] of [["India-Pune", "IN"], ["China-Shanghai", "CN"], ["SGP-Singapore- 38 Maxwell Road", "SG"], ["DE-Germany-Home Office", "DE"], ["US-TX-Austin", "US"], ["Philippines-Bonifacio Global City-Taguig", "PH"], ["Mumbai-Pune", "IN"], ["IN-Bangalore", "IN"],
+    ["Winston-Salem, NC", "US"], ["Winston-Salem", ""], ["Dallas-Fort Worth", "US"], ["Georgia-Atlanta", "US"], ["CA-San Francisco", "US"], ["Tel Aviv-Yafo, Israel", "IL"], ["Stratford-upon-Avon, UK", "GB"], ["Guinea-Bissau", "GW"], ["Baden-Württemberg, Germany", "DE"]] as const) assert.equal(at(l), want, l);
+  // a house or a quarter with the world in its name isn't the world
+  for (const l of ["Sydney, International House, 3 Sussex St", "Philippines-Bonifacio Global City-Taguig", "International Tech Park, Bangalore", "Global Village, Bengaluru", "Manila, International Trade Center"]) assert.equal(placesIn(l).anywhere, false, l);
+  for (const l of ["Global", "Remote, global", "International", "Worldwide", "Anywhere", "Remote - Global (any time zone)"]) assert.equal(placesIn(l).anywhere, true, l);
   assert.deepEqual(["Carlsbad, CA", "Crystal City, VA", "Naperville, IL", "Someplace, GA", "King of Prussia, PA"].map(at), ["US", "US", "US", "US", "US"]);
   assert.deepEqual(["Toronto, CA", "Tel Aviv, IL", "Bogota, CO", "Casablanca, MA", "Walldorf, DE", "Bangalore, IN"].map(at), ["CA", "IL", "CO", "MA", "DE", "IN"], "a town we know keeps its country");
 });

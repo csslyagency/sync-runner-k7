@@ -4,7 +4,7 @@ import path from "node:path";
 import { homeDb, listUsers, tenantOf, type UserRow, noteHomes } from "./accounts";
 import { boardKey, readWatched, recordBoardChecks, runJobAlerts, type WatchedBoard } from "./alerts";
 import { enrichCompanies, enrichmentCandidates } from "./contacts";
-import { connectionLost, db } from "./db";
+import { connectionLost, db, SCHEMA_VERSION } from "./db";
 import { domainCandidates, findDomains } from "./domains";
 import { refreshStartups, type SourceOutcome } from "./ingest";
 import { ALL_SOURCES, BOARDS, BOARD_IDS, SOURCE_EVERY, SOURCE_NAMES, ycPagesAllowed, type BoardId, type Source } from "./ingest/names";
@@ -17,11 +17,14 @@ import { learnJobs } from "./relevance/results";
 import type { Seeker } from "./relevance/seeker";
 import { allFreelanceWorkspaces } from "./workspaces";
 import { pool, sleep } from "./runner";
+import { ATS_SOURCE_LIST } from "./sources";
 import { beginRun, dueNow, endRun, faultCode, LeaseLost, recordReads, sourceHealth, steady, takeLease, type Lease } from "./scheduler";
 import { rescoreAll } from "./score";
 import { getSecret } from "./secrets";
 import { invalidateSettings, setting } from "./settings";
-import { changedRows, fingerprints, pullToWorkCopy, pushFromWorkCopy } from "./sync";
+import { COMPARE_DUE } from "./freshness";
+import { changedRows, fingerprints, forgetKept, KEPT_TOKEN, keepCopy, keptCopy, pullToWorkCopy, pushFromWorkCopy, setAside } from "./sync";
+import { workFile } from "./kept-copy";
 import { runAs, type Tenant } from "./tenant";
 import { noteCompanies } from "./companies/build";
 import { gatherNews } from "./companies/watch";
@@ -126,7 +129,7 @@ function noteFailure(id: number, err: unknown): void {
 
 type Conn = ReturnType<typeof db>;
 /** The keys of these jobs come from someone's own account with the service, and go with it. */
-const OWN_KEY = new Set(["adzuna", "jooble"]);
+const OWN_KEY = new Set(["adzuna", "jooble", "jsearch"]);
 
 /**
  * Open jobs of the catalogue this account hasn't got, and ones it still shows that are gone there.
@@ -148,6 +151,36 @@ export function missingJobs(master: Conn, mine: Conn): number[] {
 const byIds = (conn: Conn, table: "companies" | "jobs" | "people", ids: Iterable<number>): Row[] =>
   conn.prepare(`SELECT * FROM ${table} WHERE id IN (SELECT value FROM json_each(?))`).all(JSON.stringify([...ids])) as Row[];
 
+// ---------------------------------------------------------------- how soon a new opening is seen
+
+/**
+ * From its posting to ColdDoor seeing it, in tenths of an hour: for openings on companies' own boards that came in the
+ * last week and say their time, not only their day. Boards seen for the first time bring old openings, so those posted
+ * more than two weeks before don't count. Worked out on the run's own copy, which costs the database nothing.
+ */
+export function seenAfter(conn: { prepare(sql: string): { all(...a: unknown[]): unknown[] } }): { lagJobs: number; lagHalf: number; lagMost: number } | Record<string, never> {
+  const rows = conn
+    .prepare(
+      `SELECT (julianday(created_at) - julianday(posted_at)) * 240 AS lag FROM jobs
+       WHERE source IN (${ATS_SOURCE_LIST.map((s) => `'${s}'`).join(", ")}) AND COALESCE(board, '') NOT LIKE 'stapply:%' AND julianday(created_at) > julianday('now', '-7 days')
+         AND posted_at LIKE '%T%' AND posted_at NOT LIKE '%T00:00:00%' AND julianday(created_at) - julianday(posted_at) BETWEEN 0 AND 14 ORDER BY lag`,
+    )
+    .all() as { lag: number }[];
+  if (rows.length < 10) return {};
+  const at = (share: number) => Math.round(rows[Math.min(rows.length - 1, Math.floor(rows.length * share))].lag);
+  return { lagJobs: rows.length, lagHalf: at(0.5), lagMost: at(0.95) };
+}
+
+// ---------------------------------------------------------------- the daily full run
+
+/** When the day of full refreshes began: 00:37 UTC, today or yesterday. */
+export const fullDay = (at: number): string => {
+  const shift = 37 * 60_000;
+  return new Date(Math.floor((at - shift) / (24 * HOUR)) * 24 * HOUR + shift).toISOString();
+};
+/** None done yet today, and it hasn't been tried in vain three times. */
+export const fullIsDue = (today: string[]): boolean => !today.includes("done") && today.length < 3;
+
 // ---------------------------------------------------------------- the refresh
 
 export async function refreshAll({ fast = false, sources: picked = [], emails: perPerson = 60, log = () => {}, collect = refreshStartups, lookUp = { sites: findDomains, emails: enrichCompanies }, patienceMs = 5_000 }: RefreshOptions = {}): Promise<RefreshResult> {
@@ -162,7 +195,21 @@ export async function refreshAll({ fast = false, sources: picked = [], emails: p
   // Two triggers can fire close together (the outside trigger and GitHub's own schedule): a quick
   // refresh right after another one, or a full one soon after another full one, has nothing new to
   // do, so it stops at once.
-  const full = !fast && !picked.length;
+  let full = !fast && !picked.length;
+  // The daily full run keeps its time (00:37 UTC, 06:07 in India) even though GitHub's own clock starts it six hours
+  // late: the first run after that minute does it, whoever started it, and the late one then has nothing left to do.
+  const dayBegan = fullDay(begun);
+  const fullsToday = ((await ask("SELECT status FROM runs WHERE started_at >= ? AND (kind = 'full' OR (kind = 'ingest' AND status = 'done' AND message LIKE 'full%'))", [dayBegan])).rows as unknown as { status: string }[]).map((r) => String(r.status));
+  if (full && process.env.GITHUB_EVENT_NAME === "schedule" && fullsToday.includes("done")) {
+    log("The full refresh of today is done already.");
+    full = false;
+    fast = true;
+  } else if (fast && !picked.length && fullIsDue(fullsToday)) {
+    log("Today's full refresh is due: this run does it.");
+    full = true;
+    fast = false;
+    perPerson = Math.max(perPerson, 80);
+  }
   // how often the owner wants new jobs checked (Settings), 20 minutes unless set
   const owner0 = listUsers().find((u) => u.status === "active" && u.role === "admin");
   const fetchMinutes = Math.max(10, Math.min(120, Number(owner0 ? runAs(tenantOf(owner0), () => setting("fetch_minutes")) : null) || 20));
@@ -177,6 +224,11 @@ export async function refreshAll({ fast = false, sources: picked = [], emails: p
       log(`Skipped: a ${full ? "full " : ""}refresh started at ${recent.rows[0][0]}, a short while ago.`);
       return none;
     }
+  }
+  // the plan's reads are all but gone (or the owner stopped them): what's left is for the pages and the planned emails
+  if (planNow().level === "stop") {
+    log("Skipped: database reads in the background are stopped (Admin says why, and until when).");
+    return none;
   }
   const lease: Lease | null = takeLease(LEASE, 10 * 60_000);
   if (!lease) {
@@ -198,6 +250,7 @@ export async function refreshAll({ fast = false, sources: picked = [], emails: p
   let readSoFar = 0;
   const millions = (n: number) => `${(n / 1e6).toFixed(1)}M`;
   let runId = 0;
+  let fullId = 0;
   const outcomes: SourceOutcome[] = [];
   let noted = false;
   const known = sourceHealth("jobs");
@@ -208,19 +261,26 @@ export async function refreshAll({ fast = false, sources: picked = [], emails: p
     await ask("UPDATE runs SET status = 'failed', message = 'Interrupted', finished_at = ? WHERE kind = 'ingest' AND status = 'running'", [new Date().toISOString()]);
     await ask(CHANGES);
     // the hourly pass: every account updated, the board directory and funding news read
-    const lastAccounts = await ask("SELECT finished_at FROM runs WHERE kind = 'accounts' AND status = 'done' ORDER BY id DESC LIMIT 1");
+    const lastAccounts = await ask("SELECT started_at FROM runs WHERE kind = 'accounts' AND status = 'done' ORDER BY id DESC LIMIT 1");
     // rows read this month: by Turso's own count when the website has asked it, else from this script's copies
     readSoFar = Number((await ask(`SELECT value FROM settings WHERE "key" = ?`, [readKey])).rows[0]?.[0] ?? 0);
     const plan = planNow(readSoFar);
     const readsOk = plan.level === "fine";
-    const wait = plan.every ? plan.every * HOUR - 5 * 60_000 : 55 * 60_000;
+    // counted from when the last one began: from its end, an hourly run found it "not due" every second time
+    const wait = plan.every ? plan.every * HOUR - 5 * 60_000 : 50 * 60_000;
+    if (full && plan.level === "last") {
+      log("The month's database reads are nearly used up: today's full refresh is left out.");
+      full = false;
+      fast = true;
+    }
+    if (full) fullId = Number((await ask("INSERT INTO runs (kind, status, message, started_at) VALUES ('full', 'running', 'Full refresh', ?) RETURNING id", [new Date(begun).toISOString()])).rows[0]?.[0] ?? 0);
     // the daily full run keeps its turn unless the month is nearly used up
     const accountsDue = (!fast && plan.level !== "last") || !lastAccounts.rows.length || Date.now() - Date.parse(String(lastAccounts.rows[0][0])) > wait;
     runId = Number((await catalog.execute({ sql: "INSERT INTO runs (kind, status, message, started_at) VALUES ('ingest', 'running', 'Refreshing every account', ?) RETURNING id", args: [new Date().toISOString()] })).rows[0][0]);
 
     // a source that keeps failing rests between tries; the daily full refresh tries every one
     const resting = (s: Source) => fast && (known.get(s)?.failures ?? 0) > 0 && Date.parse(known.get(s)?.next_due_at ?? "") > Date.now();
-    const wanted: Source[] = picked.length ? picked : fast ? (accountsDue ? ["hn", "boards", "apis", "funding", "directory"] : ["hn", "boards", "apis"]) : ALL_SOURCES.filter((s) => s !== "yc" || ycPagesAllowed());
+    const wanted: Source[] = picked.length ? picked : fast ? (accountsDue ? ["hn", "boards", "apis", "funding", "directory", "openlist"] : ["hn", "boards", "apis"]) : ALL_SOURCES.filter((s) => s !== "yc" || ycPagesAllowed());
     // the remote boards and job APIs, one by one: each has its own interval; the daily full run also tries the
     // ones that failed, and reads the long lists all the way down
     const boards = dueNow(BOARD_IDS, known, { failing: full });
@@ -230,11 +290,19 @@ export async function refreshAll({ fast = false, sources: picked = [], emails: p
     for (const s of wanted) if (resting(s)) log(`${SOURCE_NAMES[s]}: resting after ${known.get(s)!.failures} failed reads`);
 
     // ------------------------------------------------------------ 1. jobs, once, into the catalogue
-    const work = process.env.FOUNDERLINE_CATALOG_WORK?.trim() || path.join(process.cwd(), "data", "catalog-work.db");
+    const work = workFile();
     fs.mkdirSync(path.dirname(work), { recursive: true });
     const catalogTenant: Tenant = { userId: 0, email: "catalog", name: "Job catalogue", role: "admin", dbUrl: CATALOG_URL, secretMaterial: "catalog", localPath: work };
     const master = runAs(catalogTenant, () => db());
-    pulled += await steady(() => pullToWorkCopy(catalog, master, log, undefined, () => runAs({ ...catalogTenant, localPath: undefined }, () => void db())));
+    // the last run's copy, when the catalogue says it's still the same (lib/kept-copy.ts): only the small tables are read again. The full run copies everything.
+    const kept = full ? null : keptCopy(master, SCHEMA_VERSION);
+    const says = kept ? (await ask(`SELECT (SELECT value FROM settings WHERE "key" = ?), (SELECT MAX(id) FROM runs WHERE kind = 'ingest' AND id < ?)`, [KEPT_TOKEN, runId])).rows[0] : null;
+    const same = kept && says && String(says[0] ?? "") === kept.token && Number(says[1]) === kept.run;
+    const copiedAt = same ? kept.at : new Date().toISOString();
+    if (!same) forgetKept(master);
+    pulled += await steady(() => pullToWorkCopy(catalog, master, log, same ? ["settings", "profile"] : undefined, () => runAs({ ...catalogTenant, localPath: undefined }, () => void db())));
+    setAside(master);
+    if (same) log("The catalogue hasn't changed since the last run's copy of it: not copied again");
     users = listUsers().filter((u) => u.status === "active");
     const lent = lendKeys(users.find((u) => u.role === "admin"));
     // Job alerts: everyone's watched companies (one read per board, quick runs too), into the catalogue
@@ -309,6 +377,7 @@ export async function refreshAll({ fast = false, sources: picked = [], emails: p
     const companiesOf = () => new Map((master.prepare("SELECT * FROM companies").all() as Row[]).map((r) => [Number(r.id), r]));
     counts.companies = found1.companies.length;
     counts.jobs = found1.jobs.length;
+    Object.assign(counts, seenAfter(master));
     counts.people = found1.people.length;
     log(`Catalogue: ${summary}`);
     log(`Changed this run: ${found1.companies.length} companies, ${found1.jobs.length} jobs, ${found1.people.length} contacts`);
@@ -321,7 +390,11 @@ export async function refreshAll({ fast = false, sources: picked = [], emails: p
       const p = [...new Set([...ids(found1.people), ...(found2?.people ?? [])])];
       if (c.length || p.length || found1.jobs.length)
         await ask("INSERT OR REPLACE INTO catalog_changes (seq, at, companies, jobs, people) VALUES (?, ?, ?, ?, ?)", [seq, since, JSON.stringify(c), JSON.stringify(ids(found1.jobs)), JSON.stringify(p)]);
+      await ask(`DELETE FROM settings WHERE "key" = ?`, [KEPT_TOKEN]); // until everything has arrived, no copy is the same as the catalogue
+      forgetKept(master);
       await steady(() => pushFromWorkCopy(catalog, master, since, log)); // the same rows twice are the same rows
+      const token = crypto.randomUUID();
+      if (keepCopy(master, { token, at: copiedAt, schema: SCHEMA_VERSION, run: runId })) await ask(`INSERT OR REPLACE INTO settings ("key", value) VALUES (?, ?)`, [KEPT_TOKEN, token]);
       await ask("DELETE FROM catalog_changes WHERE seq < ?", [Date.now() - CHANGES_KEPT]);
       noteReads(outcomes); // only now: a source counts as read once its jobs are kept
       noted = true;
@@ -459,6 +532,9 @@ export async function refreshAll({ fast = false, sources: picked = [], emails: p
         if ((await askedThere()) !== askedHere()) await steady(() => runAs(w.remote, () => (invalidateSettings(), void rescoreAll())));
         saveFeed(w.u.id, { cursor: seq, filled: w.filled, jobs: w.jobs });
         await steady(() => w.client.execute(`DELETE FROM settings WHERE "key" IN ('stats_cache', 'list_counts')`));
+        // a save whose comparing was cut off: it's done with this one
+        const due = runAs(w.local, () => setting(COMPARE_DUE));
+        if (due) await steady(() => w.client.execute({ sql: `DELETE FROM settings WHERE "key" = ? AND value = ?`, args: [COMPARE_DUE, due] }));
         // the refresh shows up in this person's own history (Dashboard, Matches, Settings)
         if (!inHistory.has(w.u.id))
           await w.client.execute({
@@ -529,6 +605,8 @@ export async function refreshAll({ fast = false, sources: picked = [], emails: p
       }
     };
     if (!noted) await quietly(() => noteReads(outcomes.filter((o) => o.count === null)));
+    if (fullId) await quietly(() => ask("UPDATE runs SET status = ?, finished_at = ? WHERE id = ?", [status === "failed" ? "failed" : "done", new Date().toISOString(), fullId]));
+    if (fullId) await quietly(() => ask("DELETE FROM runs WHERE kind = 'full' AND id NOT IN (SELECT id FROM runs WHERE kind = 'full' ORDER BY id DESC LIMIT 20)"));
     if (runId) await quietly(() => ask("UPDATE runs SET status = ?, message = ?, finished_at = ? WHERE id = ?", [status === "failed" ? "failed" : "done", message.slice(0, 500), new Date().toISOString(), runId]));
     // rows this run read, for the month's budget
     await quietly(() => ask(`INSERT INTO settings ("key", value) VALUES (?, ?) ON CONFLICT("key") DO UPDATE SET value = CAST(CAST(value AS INTEGER) + CAST(excluded.value AS INTEGER) AS TEXT)`, [readKey, String(pulled)]));
@@ -541,12 +619,12 @@ export async function refreshAll({ fast = false, sources: picked = [], emails: p
 
 /**
  * The catalogue is read with the owner's keys, only while its sources are read: Gemini for its few
- * AI steps (reading funding news) and the optional job APIs (Adzuna, Jooble) connected for everyone.
+ * AI steps (reading funding news) and the optional job APIs (Adzuna, Jooble, Google for Jobs) connected for everyone.
  */
 function lendKeys(owner: UserRow | undefined): string[] {
   const lent: string[] = [];
   if (!owner) return lent;
-  const KEYS = { gemini_api_key: "GEMINI_API_KEY", adzuna_app_id: "ADZUNA_APP_ID", adzuna_app_key: "ADZUNA_APP_KEY", jooble_api_key: "JOOBLE_API_KEY" } as const;
+  const KEYS = { gemini_api_key: "GEMINI_API_KEY", adzuna_app_id: "ADZUNA_APP_ID", adzuna_app_key: "ADZUNA_APP_KEY", jooble_api_key: "JOOBLE_API_KEY", jsearch_api_key: "COLDDOOR_JSEARCH_API_KEY" } as const;
   for (const [name, env] of Object.entries(KEYS) as [keyof typeof KEYS, string][]) {
     const value = runAs(tenantOf(owner), () => getSecret(name));
     if (value && !process.env[env]) {

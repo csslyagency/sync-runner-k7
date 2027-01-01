@@ -3,6 +3,7 @@ import type { JobListRow } from "@/lib/jobs";
 import { whyAndSkills, workMode } from "@/lib/jobs";
 import { daysAgo, truncate } from "@/lib/text";
 import type { FitView } from "@/lib/relevance/fit-facts";
+import { ApplyLink } from "./ApplyLink";
 import { Badges, FitFacts, Verdict, WhyFit } from "./Fit";
 import { JobActions } from "./JobActions";
 import { SourceCredit } from "./SourceCredit";
@@ -102,9 +103,9 @@ export function JobCard({ j, view, detailed = false }: { j: JobListRow; view?: F
       <div className="mt-4 space-y-2 sm:flex sm:flex-wrap sm:items-center sm:gap-2 sm:space-y-0">
         <div className="grid grid-cols-2 gap-2 sm:contents">
           {apply ? (
-            <a className="btn btn-primary w-full sm:w-auto" href={apply} target="_blank" rel="noreferrer">
+            <ApplyLink job={j.id} url={apply} className="btn btn-primary w-full sm:w-auto">
               Apply <Icon name="external" className="h-3.5 w-3.5" />
-            </a>
+            </ApplyLink>
           ) : (
             <span />
           )}

@@ -178,12 +178,12 @@ function guides(accounts: boolean): Guide[] {
     },
     {
       id: "job-apis",
-      title: "Adzuna and Jooble (more job listings)",
+      title: "Google for Jobs, Jooble and Adzuna (more job listings)",
       icon: "search",
       ownerOnly: accounts,
       what: accounts
-        ? "Two job-search APIs that add many more India roles. With accounts, the owner connects them once and they feed everyone's job catalogue."
-        : "Two job-search APIs that add many more India roles. Each needs a free key of your own.",
+        ? "Three job-search APIs that add more roles, many of them in India. With accounts, the owner connects them once and they feed everyone's job catalogue."
+        : "Three job-search APIs that add more roles, many of them in India. Each needs a free key of your own.",
       facts: ["Free keys", "5 minutes each", "Settings → More job sources"],
       steps: [
         <>
@@ -191,6 +191,9 @@ function guides(accounts: boolean): Guide[] {
         </>,
         <>
           Jooble: request a key at <A href="https://in.jooble.org/api/about">in.jooble.org/api/about</A>; it arrives by email.
+        </>,
+        <>
+          Google for Jobs: subscribe to the free Basic plan of <A href="https://rapidapi.com/letscrape-6bRBa3QguO5/api/jsearch/pricing">JSearch on RapidAPI</A> and copy your X-RapidAPI-Key.
         </>,
         <>Paste them under Settings → More job sources. New listings appear under Jobs after the next refresh.</>,
       ],

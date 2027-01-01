@@ -4,6 +4,9 @@ import { GapsChart, KeepFresh, ShortWhen } from "@/components/HealthRuns";
 import Link from "@/components/Link";
 import { LocalWhen } from "@/components/LocalWhen";
 import { Card, EmptyState, Icon, PageHeader, Section, Stat, type IconName } from "@/components/ui";
+import { telegramStatus } from "@/lib/alerts";
+import { knownUsage, planNow, READ_LIMIT } from "@/lib/db-usage";
+import { BOARD_HOURS } from "@/lib/ingest/names";
 import { healthReport, inWords, type SourceState, type StageReport } from "@/lib/health";
 import { minutes, RUN_WORDS, took, whatItDid } from "@/lib/health-words";
 import { AUTO_MODES } from "@/lib/freelance/auto-modes";
@@ -74,6 +77,12 @@ export async function HealthView({ me }: { me: Tenant | null }) {
   const [main, ...others] = r.stages;
   const free = me.workspace?.kind === "freelance";
   const owner = me.role === "admin";
+  const plan = owner ? planNow() : null;
+  const pace = plan?.projected ? { projected: plan.projected, resets: plan.resets, at: knownUsage()?.at ?? null } : null;
+  const telegram = owner && runAs(me, () => telegramStatus().connected);
+  const lag = r.stages.find((s) => s.stage === "jobs")?.runs.find((x) => x.counts.lagJobs)?.counts;
+  const seen = lag ? { jobs: lag.lagJobs, half: lag.lagHalf / 10, most: lag.lagMost / 10 } : null;
+  const hours = (h: number) => (h < 1 ? "an hour" : h < 48 ? `${Math.round(h)} hours` : `${Math.round(h / 24)} days`);
   const things = free ? "opportunities" : "jobs";
   const troubled = r.sources.filter((s) => s.state === "resting" || s.state === "late");
   const slow = main.day.meant >= 6 && main.day.runs < main.day.meant * 0.6;
@@ -219,6 +228,15 @@ export async function HealthView({ me }: { me: Tenant | null }) {
         )}
       </Section>
 
+      {owner && seen && (
+        <Section title="How soon a new job is seen" description="On companies' own boards, over the last week, from the time they posted it.">
+          <p className="text-sm">
+            Half within <strong>{hours(seen.half)}</strong>, 95% within <strong>{hours(seen.most)}</strong> ({seen.jobs} jobs). Boards that put up something for you in the last week are read every{" "}
+            {BOARD_HOURS.hot} hours, the other ones with work for you every {BOARD_HOURS.warm}, and the rest every {BOARD_HOURS.quiet / 24} to {BOARD_HOURS.empty / 24} days.
+          </p>
+        </Section>
+      )}
+
       {owner && (
         <>
           <Section title="The other scheduled work" description="Only you, the owner, see this and what follows.">
@@ -263,6 +281,13 @@ export async function HealthView({ me }: { me: Tenant | null }) {
 
           <Section title="Free database plan (Turso), this month" description="Shared by every account. Past any limit every database stops until the month resets.">
             {r.plan ? <FreePlan usage={r.plan} /> : <p className="text-sm text-muted">Turso didn&apos;t answer just now.</p>}
+            {pace && (
+              <p className="mt-3 text-sm text-muted">
+                At this pace: {Math.round((pace.projected / READ_LIMIT) * 100)}% of the reads by the end of the month. This is Turso&apos;s own count, last written down <LocalTime iso={pace.at} />; it can be
+                some hours behind. You&apos;re told on Telegram at 50%, 80% and 90%, and when no jobs were looked for in two hours
+                {telegram ? "" : " (connect it on the Job alerts page; until then the Dashboard says it)"}. It starts again <LocalWhen iso={pace.resets} />.
+              </p>
+            )}
           </Section>
 
           <Card className="p-5 sm:p-6">

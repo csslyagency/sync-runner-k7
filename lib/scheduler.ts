@@ -237,8 +237,8 @@ export function recentRuns(stage: string, limit = 30): PipelineRun[] {
 
 // ---------------------------------------------------------------- is anything being found?
 
-/** Three hours without a good look at the sources: said on every page, and once a day on Telegram. */
-export const STALE_AFTER_MS = 3 * 3_600_000;
+/** Two hours without a good look at the sources (and ten minutes, as an hourly run never starts on the second): said on every page, and to the owner on Telegram. */
+export const STALE_AFTER_MS = 2 * 3_600_000 + 10 * 60_000;
 
 type GlobalWithStale = typeof globalThis & { __flStale?: Map<string, { at: number; since: string | null }> };
 

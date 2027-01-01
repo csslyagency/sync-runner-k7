@@ -218,6 +218,14 @@ export class Browser {
     this.tabs.set(t.id, t);
     return t;
   }
+  /** A page opens another one (a link with a tab of its own). */
+  openFrom(opener: number, url: string): Tab {
+    const t: Tab = { ...this.openTab(url), status: "loading" };
+    this.tabs.set(t.id, t);
+    this.fire("created", { ...this.seen(t), openerTabId: opener });
+    this.load(t);
+    return t;
+  }
   closeTab(id: number) {
     this.tabs.delete(id);
     this.fire("removed", id);
@@ -331,6 +339,7 @@ export class Browser {
           }),
         remove: (id: number) => this.did(() => this.closeTab(id)),
         onUpdated: this.add("updated"),
+        onCreated: this.add("created"),
         onRemoved: this.add("removed"),
       },
       scripting: {

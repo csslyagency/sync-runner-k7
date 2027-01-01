@@ -47,6 +47,7 @@ export const SITES = [
   { name: "SEEK", hosts: ["seek.*", "jobstreet.*", "jobsdb.*"], mode: "hand", why: FORBIDS("SEEK") },
   { name: "Upwork", hosts: ["upwork.com"], mode: "hand", why: FORBIDS("Upwork") },
   { name: "Freelancer.com", hosts: ["freelancer.*"], mode: "hand", why: FORBIDS("Freelancer.com") },
+  { name: "Himalayas", hosts: ["himalayas.app"], mode: "hand", why: "Himalayas takes applications only from people signed in there, and its terms don't allow bots or browser plug-ins. Apply there yourself, with your details from here." },
   { name: "Naukri", hosts: ["naukri.com"], mode: "hand", why: CAREFUL("Naukri") },
   { name: "Foundit", hosts: ["foundit.*"], mode: "hand", why: CAREFUL("Foundit") },
   { name: "Monster", hosts: ["monster.*"], mode: "hand", why: CAREFUL("Monster") },

@@ -16,11 +16,13 @@ import { openJobPresses } from "@/lib/extension";
 import { extensionKeyInfo } from "@/lib/extension-keys";
 import { gasStatus } from "@/lib/gas";
 import { planNow, READ_LIMIT } from "@/lib/db-usage";
+import { usageMark } from "@/lib/owner-watch";
 import { dailyAllowance } from "@/lib/mailer";
 import { setupSteps } from "@/lib/onboarding";
 import { chromeStatus } from "@/lib/secrets";
 import { requireUser } from "@/lib/session";
 import { getSettings } from "@/lib/settings";
+import { aiReady } from "@/lib/ai";
 import { claudeConnected } from "@/lib/claude";
 
 export const metadata = { title: "Dashboard" };
@@ -39,6 +41,8 @@ const SOURCE_NAMES: Record<string, string> = {
   smartrecruiters: "SmartRecruiters",
   bamboohr: "BambooHR",
   jazzhr: "JazzHR",
+  talentbrew: "TalentBrew",
+  jsearch: "Google for Jobs",
   careers: "Careers pages",
 };
 
@@ -75,14 +79,42 @@ export default async function DashboardPage() {
   const extensionOn = Boolean(extensionKeyInfo());
 
   const reads = me?.role === "admin" ? planNow() : null;
+  const noAi = !aiReady(); // the autopilot can't write a word without one, whatever it's set to
+  const mark = reads?.level === "fine" ? usageMark() : null;
 
   return (
     <div className="space-y-6">
       {reads && reads.read !== null && reads.level !== "fine" && (
         <p role="status" className="rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-900">
-          <strong className="font-medium">The free database plan is {reads.level === "last" ? "nearly used up" : "going faster than the month"}:</strong> {Math.round((reads.read / READ_LIMIT) * 100)}% of this month&apos;s reading is gone.
-          ColdDoor now looks for new jobs every {reads.every} hours instead of every hour, so it lasts until <LocalTime iso={reads.resets} />.{" "}
+          <strong className="font-medium">
+            {reads.level === "stop" ? "Looking for new jobs is stopped" : reads.level === "last" ? "The free database plan is nearly used up" : reads.today ? "The free database plan: today has used its share" : "The free database plan is going faster than the month"}:
+          </strong>{" "}
+          {Math.round((reads.read / READ_LIMIT) * 100)}% of this month&apos;s reading is gone.{" "}
+          {reads.level === "stop" ? (
+            <>Your pages and planned emails go on.</>
+          ) : (
+            <>
+              Accounts are brought up to date every {reads.every} hours instead of every hour
+              {reads.level === "careful" && reads.today ? ", and at the usual pace again tomorrow" : <>, so it lasts until <LocalWhen iso={reads.resets} /></>}.
+            </>
+          )}{" "}
           <Link href="/admin" className="font-medium underline">
+            Details
+          </Link>
+        </p>
+      )}
+      {noAi && (
+        <p role="status" className="rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-900">
+          <strong className="font-medium">No AI is connected, so no email is written and no resume is tailored.</strong> Jobs are still found and sorted for you. Connect Gemini (free) or Claude to start.{" "}
+          <Link href="/settings#connections" className="font-medium underline">
+            Connect one
+          </Link>
+        </p>
+      )}
+      {mark && (
+        <p role="status" className={`rounded-xl border px-4 py-3 text-sm ${mark.mark >= 80 ? "border-amber-200 bg-amber-50 text-amber-900" : "border-line bg-canvas text-muted"}`}>
+          <strong className="font-medium text-ink">The free database plan:</strong> {mark.text}{" "}
+          <Link href="/health" className="font-medium underline">
             Details
           </Link>
         </p>
@@ -92,9 +124,9 @@ export default async function DashboardPage() {
           <div className="flex flex-wrap items-center gap-2 text-xs font-medium text-white/60">
             <span className="inline-flex items-center gap-1.5 rounded-full border border-white/15 bg-white/[0.06] px-2.5 py-1">
               <span
-                className={`h-1.5 w-1.5 rounded-full ${chrome.autopilot.auto && !chrome.autopilot.paused ? "animate-pulse bg-emerald-400" : chrome.autopilot.paused ? "bg-amber-400" : "bg-sky-300"}`}
+                className={`h-1.5 w-1.5 rounded-full ${noAi ? "bg-amber-400" : chrome.autopilot.auto && !chrome.autopilot.paused ? "animate-pulse bg-emerald-400" : chrome.autopilot.paused ? "bg-amber-400" : "bg-sky-300"}`}
               />
-              {chrome.autopilot.paused ? "Autopilot paused" : chrome.autopilot.auto ? "Autopilot on" : "You review each email"}
+              {noAi ? "Autopilot can't write yet" : chrome.autopilot.paused ? "Autopilot paused" : chrome.autopilot.auto ? "Autopilot on" : "You review each email"}
             </span>
             <span>
               Today: {allowance.used} of {allowance.cap} emails sent{allowance.warming ? " (warming up)" : ""}

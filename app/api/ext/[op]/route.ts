@@ -122,7 +122,7 @@ export async function GET(req: Request, { params }: Ctx) {
       // "Apply every day": the extension asks now and then; it starts the list once a day, from your hour
       const s = getSettings();
       if (!inJobs() || !s.apply_daily) return json({ on: false });
-      const jobs = toApply().map((i) => ({ job: i.id, url: i.apply, title: i.title, company: i.company }));
+      const jobs = toApply().filter((i) => i.fills === "list").map((i) => ({ job: i.id, url: i.apply, title: i.title, company: i.company }));
       return json({ on: true, day: applyToday().day, hour: s.apply_daily_hour, submit: s.auto_submit && who.permissions.includes("submit"), jobs });
     }
     if (op === "resume") {

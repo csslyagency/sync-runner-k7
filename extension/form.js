@@ -160,6 +160,8 @@ export function colddoorPage(mode, payload) {
   function collect() {
     roots = null;
     const out = [];
+    // a helper's frame nobody sees (Breezy puts one with a file box on every job page) holds no form
+    if (self !== top && (innerWidth < 20 || innerHeight < 20)) return out;
     const taken = new Set();
     const controls = all(CONTROLS);
     const inside = (box) => controls.filter((c) => holds(box, c));
@@ -348,6 +350,9 @@ export function colddoorPage(mode, payload) {
       try {
         for (const l of f.el.labels ?? []) add(bare(l.innerText || l.textContent));
       } catch {}
+      // Zoho Recruit: the list for Mr or Ms stands in the "First Name" row, and only its own tag says what it is
+      const own = f.type === "combo" ? near(f.el, "[cx-prop-label]")?.getAttribute("cx-prop-label") : "";
+      if (own) add(bare(own));
       named(f.el);
       if (f.press && f.press !== f.el) named(f.press);
     }
@@ -414,6 +419,8 @@ export function colddoorPage(mode, payload) {
       f.required = titles.some((e) => (e.textContent ?? "").length < 600 && low(starless(e.textContent)) === want && !mine.some((x) => holds(e, x)) && says(e));
     }
     if (/\(optional\)|\boptional\b\s*$/i.test(lines[0] ?? "")) f.required = false;
+    // the star in that row is the first name's, not the list's
+    if (f.plain === "salutation" && lines.length > 1) f.required = f.el.required || f.el.getAttribute("aria-required") === "true";
     f.trap = /leave (this |it )?(field )?(blank|empty)|do not fill|if you are (a )?human/i.test(low(lines.join(" ")));
     return f;
   }
@@ -453,7 +460,7 @@ export function colddoorPage(mode, payload) {
   const AUTOCOMPLETE = { "given-name": "first_name", "family-name": "last_name", name: "full_name", email: "email", tel: "phone", "tel-national": "phone", "tel-country-code": "dial_code", "address-level2": "city", "address-level1": "state", "postal-code": "postal_code", "street-address": "address", "address-line1": "address", "country-name": "country", country: "country" };
   const NAMED = ["first_name", "last_name", "middle_name", "full_name"];
 
-  const titles = (f) => ["select", "combo", "radio"].includes(f.type) && listed(f).filter((o) => /^(mr|mrs|ms|miss|dr|prof|mx)\.?$/i.test(o)).length > 1;
+  const titles = (f) => ["select", "combo", "radio"].includes(f.type) && (/^(salutation|mr\.? ?\/ ?(ms|mrs)\.?)$/.test(f.plain) || listed(f).filter((o) => /^(mr|mrs|ms|miss|dr|prof|mx)\.?$/i.test(o)).length > 1);
   /** The site objects to what's in this field ("Please enter a valid amount"). */
   const objects = (f) => {
     if ([f.el, f.input].some((e) => e?.getAttribute?.("aria-invalid") === "true")) return true;
@@ -1855,7 +1862,7 @@ export function colddoorPage(mode, payload) {
     return out;
   }
 
-  const SUBMIT = /^(submit|submit (my |your |this )?application|send (my |your )?application|apply( now)?|apply for (this )?(job|role|position)|submit (and|&) apply|complete( my)? application|finish( application)?|send|i'?m interested)$/;
+  const SUBMIT = /^(submit|submit (my |your |this )?application|send (my |your )?application|apply( now)?|apply for (this )?(job|role|position)|submit (and|&) apply|complete( my)? application|finish( application)?|send|i'?m interested|(jetzt )?bewerben|(bewerbung )?(absenden|abschicken|senden)|envoyer( ma candidature)?|postuler|(enviar|invia|submeter)( (la |a |mi )?(candidatura|solicitud))?|(sollicitatie )?versturen|solliciteren|wyślij( aplikację)?|skicka( ansökan)?)$/;
   const NOT_SUBMIT = /\b(cancel|back|previous|save|draft|later|clear|reset|upload|attach|add|remove|search|filter|sign ?in|log ?in|next|continue|linkedin|indeed|seek|google|autofill|import)\b/;
   const NEXT = /^(next|continue|save (and|&) continue|next step|proceed|continue application|next page)\b/;
 
@@ -1900,6 +1907,20 @@ export function colddoorPage(mode, payload) {
   }
 
   const SIGN_IN = /\b(sign ?in|log ?in|create (an )?account|password)\b/i;
+  /**
+   * A page to sign in or sign up, which some sites put before the application: it has name and email boxes too,
+   * and nothing of it is ever filled. An application asks for more than an account does, or for a résumé.
+   */
+  function accountPage(fields) {
+    if (fields.some((f) => f.type === "file")) return false;
+    const more = fields.filter((f) => !/^(?:first|last|full|user|your)? ?-?name|e-?mail|phone|mobile|password|captcha|remember|terms|newsletter|privacy|agree/i.test(`${f.label} ${f.kind ?? ""}`)).length;
+    if (more > 1) return false;
+    const where = `${location.pathname} ${document.title} ${all("h1, h2, h3").filter(seen).slice(0, 4).map((h) => norm(h.innerText)).join(" ")}`;
+    const says = /\b(?:sign|log)[- _]?(?:in|up|on)\b|\bregister\b|\bcreate (?:an?|your|a new|a free)? ?(?:\w+ )?account\b|\bwelcome back\b|\bjoin (?:us|now|free)\b/i;
+    const password = all("input[type='password']").some(seen);
+    return password ? says.test(where) || more === 0 : says.test(where) && fields.length <= 1;
+  }
+
   /** The site's own number for the application, when it gives one. */
   const reference = (text) => {
     const m = /\b(?:application|reference|confirmation|tracking|submission|candidate) ?(?:id|number|no\.?|code|reference|#)\s*(?:is|:|#)?\s*#?([A-Z0-9][A-Z0-9-]{3,30})\b/i.exec(text);
@@ -1962,6 +1983,7 @@ export function colddoorPage(mode, payload) {
         if (f.kind === "cover_letter" && ["long", "rich"].includes(f.type) && empty(f)) report.needsKit = true;
       } else if (empty(f) && (f.required || QUESTIONY.test(f.question))) report.askable++;
     }
+    report.account = accountPage(fields);
     const b = buttons(fields);
     report.steps = Boolean(!b.pick && b.next);
     report.submit = Boolean(b.pick); // a last step may hold nothing but this

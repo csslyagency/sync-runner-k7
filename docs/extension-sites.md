@@ -56,6 +56,7 @@ so is a sign-in.
 | SEEK, Jobstreet, JobsDB | hand | For use by people only; read from an excerpt | seek.com.au terms |
 | Upwork | hand | Counts extensions that act for you as bots; read from excerpts | upwork.com legal pages |
 | Freelancer.com | hand | Rules out automated access | freelancer.com/about/terms (5 June 2025) |
+| Himalayas | hand | "Apply now" leads to its own sign-up page, and the terms rule out robots and browser plug-ins | himalayas.app/terms (read 1 Jan 2027) |
 | Naukri, Foundit, Monster | hand | Couldn't be read in full: out of caution | |
 | Wellfound | hand | Says nothing clear, and it's an account site: out of caution | wellfound.com/terms (5 June 2020), /terms/jobs (14 Mar 2019) |
 

@@ -53,7 +53,7 @@ export interface BatchItem {
   company: string;
   url: string;
   /** why it's blocked: the site's terms, or Chrome's permission (that one can be tried again) */
-  reason?: "terms" | "permission" | null;
+  reason?: "terms" | "permission" | "sign-in" | null;
   status: "queued" | "opening" | "filling" | "ready" | "needs" | "blocked" | "failed" | "closed" | "submitting" | "submitted" | "page" | "unsure" | "retry" | "skipped";
   message: string | null;
   missing: Missing[];
@@ -137,7 +137,7 @@ const CHIPS: Record<BatchItem["status"], (i: BatchItem) => [string, "muted" | "g
   failed: () => ["Couldn't fill it", "warn"],
   retry: () => ["Trying once more soon", "muted"],
   skipped: () => ["Skipped", "muted"],
-  blocked: (i) => [i.reason === "terms" ? "Apply yourself" : "Couldn't open it", "warn"],
+  blocked: (i) => [i.reason === "terms" ? "Apply yourself" : i.reason === "sign-in" ? "Sign in there first" : "Couldn't open it", "warn"],
 };
 const TONES = {
   muted: "border-stone-200 bg-stone-100 text-stone-600",

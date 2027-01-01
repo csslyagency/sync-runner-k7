@@ -29,7 +29,7 @@ test("the daily run stops reading boards in time: those with roles first, then t
     const read: typeof readBoard = async (r) => {
       seen.push(`${r.provider}:${r.slug.toLowerCase()}`);
       await new Promise((d) => setTimeout(d, 5));
-      return { status: 200, total: 1, kept: 0, touched: false, companyId: null };
+      return { status: 200, total: 1, kept: 0, recent: 0, touched: false, companyId: null };
     };
     const go = async () => ((seen.length = 0), (lines.length = 0), collectCompanyBoards((l) => void lines.push(l), { forMs: 300, read }));
     const r = await go();

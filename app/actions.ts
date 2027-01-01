@@ -335,6 +335,9 @@ export async function setSeatLimitAction(...args: Parameters<typeof impl.setSeat
   return withUser(() => impl.setSeatLimitAction(...args), { workspace: "any" }); // the account, not a workspace
 }
 
+export async function stopReadsAction(...args: Parameters<typeof impl.stopReadsAction>) {
+  return withUser(() => impl.stopReadsAction(...args), { workspace: "any" }); // every account
+}
 export async function stopForAllAction(...args: Parameters<typeof impl.stopForAllAction>) {
   return withUser(() => impl.stopForAllAction(...args), { workspace: "any" }); // every account
 }

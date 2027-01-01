@@ -33,7 +33,7 @@ const FINGERPRINTED = Object.keys(VOLATILE);
  * nothing else of a row changed, only these are sent, many rows to a statement: a new version of the
  * rules touches every job, and sending each one's whole text again would take minutes a database.
  */
-const WORKED_OUT: Record<string, string[]> = { jobs: ["reading", "reading_v", "reading_of", "rule_score", "rule_reasons", "verdict", "verdict_why", "verdict_code", "fit_parts", "access", "from_country"], companies: ["best_score"], people: [] };
+const WORKED_OUT: Record<string, string[]> = { jobs: ["reading", "reading_v", "reading_of", "rule_score", "rule_reasons", "verdict", "verdict_why", "verdict_code", "fit_parts", "access", "from_country", "kept_sum"], companies: ["best_score"], people: [] };
 
 function fingerprint(table: string, cols: string[], row: Row, without: string[] = []): string {
   const skip = [...(VOLATILE[table] ?? []), ...without];
@@ -142,6 +142,68 @@ export async function pullToWorkCopy(client: Client, work: Conn, log: (s: string
   }
   log(`Pulled ${total} rows from the shared database into the working copy`);
   return total;
+}
+
+/** The catalogue's setting that says which kept copy it equals (lib/kept-copy.ts). */
+export const KEPT_TOKEN = "work_copy";
+const KEPT_FOR = 24 * 3_600_000;
+export interface Kept {
+  token: string;
+  /** when everything was last copied */
+  at: string;
+  schema: string;
+  /** the run that left it. A run of an older version (after a step back) knows of no token, but it's on record as well. */
+  run: number;
+}
+/** What the working copy says of itself, when it was left whole by a run of this version less than a day after a full copy. */
+export function keptCopy(work: Conn, schema: string, t = Date.now()): Kept | null {
+  try {
+    const k = work.prepare("SELECT token, at, schema, run FROM _kept").get() as Kept | undefined;
+    const age = t - Date.parse(k?.at ?? "");
+    return k && k.token && k.schema === schema && age >= 0 && age < KEPT_FOR ? k : null;
+  } catch {
+    return null;
+  }
+}
+/**
+ * A row the run merges away here stays in the shared database (pushFromWorkCopy only hides it). To be the same as
+ * that, the copy has to get it back in the end: so what's deleted from here on is set aside. Before the run's work.
+ */
+export function setAside(work: Conn): void {
+  for (const t of FINGERPRINTED) {
+    const cols = ownColumns(work, t);
+    work.exec(`DROP TRIGGER IF EXISTS _aside_${t}; DROP TABLE IF EXISTS _gone_${t}; CREATE TABLE _gone_${t} AS SELECT * FROM ${t} WHERE 0;
+      CREATE TRIGGER _aside_${t} AFTER DELETE ON ${t} BEGIN INSERT INTO _gone_${t} (${cols.map(q).join(", ")}) VALUES (${cols.map((c) => `OLD.${q(c)}`).join(", ")}); END`);
+  }
+}
+/** After everything was sent: this copy is the shared database as it stands, and says so. False when it isn't quite, and the next run needs everything again. */
+export function keepCopy(work: Conn, kept: Kept): boolean {
+  for (const t of ["companies", "people", "jobs"]) {
+    if (!work.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?").get(`_gone_${t}`)) return forgetKept(work);
+    const cols = ownColumns(work, t);
+    work.exec(`DROP TRIGGER IF EXISTS _aside_${t}`);
+    // as the push left it there: hidden, when it had a score
+    work.exec(`INSERT OR IGNORE INTO ${t} (${cols.map(q).join(", ")}) SELECT ${cols.map((c) => (t === "companies" && c === "best_score" ? "NULL" : q(c))).join(", ")} FROM _gone_${t} WHERE id IN (SELECT id FROM _pulled2 WHERE tbl = '${t}')`);
+    work.exec(`DROP TABLE _gone_${t}`);
+  }
+  for (const t of FINGERPRINTED) if (work.prepare(`SELECT 1 FROM _pulled2 p WHERE p.tbl = ? AND NOT EXISTS (SELECT 1 FROM ${t} x WHERE x.id = p.id) LIMIT 1`).get(t)) return forgetKept(work);
+  const remember = work.prepare("INSERT OR REPLACE INTO _pulled2 (tbl, id, h, own) VALUES (?, ?, ?, ?)");
+  work.transaction(() => {
+    for (const t of FINGERPRINTED) {
+      const cols = ownColumns(work, t);
+      for (const r of work.prepare(`SELECT ${cols.map(q).join(", ")} FROM ${t}`).all() as Row[]) remember.run(t, Number(r.id), fingerprint(t, cols, r), fingerprint(t, cols, r, WORKED_OUT[t]));
+    }
+    work.exec("DELETE FROM _scored; INSERT INTO _scored (id) SELECT id FROM companies WHERE best_score IS NOT NULL");
+    work.exec("CREATE TABLE IF NOT EXISTS _kept (token TEXT NOT NULL, at TEXT NOT NULL, schema TEXT NOT NULL, run INTEGER NOT NULL); DELETE FROM _kept");
+    work.prepare("INSERT INTO _kept (token, at, schema, run) VALUES (?, ?, ?, ?)").run(kept.token, kept.at, kept.schema, kept.run);
+  })();
+  work.pragma("wal_checkpoint(TRUNCATE)");
+  return true;
+}
+/** This copy is being changed, or isn't whole: the next run copies everything. */
+export function forgetKept(work: Conn): false {
+  work.exec("DROP TABLE IF EXISTS _kept");
+  return false;
 }
 
 function upsert(table: string, cols: string[], update: string, row: Row): InStatement {

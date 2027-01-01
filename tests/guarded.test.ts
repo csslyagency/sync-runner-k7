@@ -206,3 +206,27 @@ test("preferences belong to one account, and changing them changes the answer fo
     regular.savePrefs({ ...regular.getPrefs(), also: [], home: "" });
   });
 });
+
+test("the day's list: a site that wants you there in person is marked, at most a quarter of the list, and never in the automatic run", () =>
+  runAs(me, () => {
+    const at = (id: number, url: string) => (db().prepare("UPDATE jobs SET url = ?, apply_url = ? WHERE id = ?").run(url, url, id), id);
+    const open = Array.from({ length: 6 }, (_, i) => at(arrives(), `https://boards.greenhouse.io/madeup${i}/jobs/${1000 + i}`));
+    const press = at(arrives(), "https://ats.rippling.com/made-up/jobs/1");
+    // the newest, so each would come first
+    const hand = Array.from({ length: 6 }, (_, i) => at(arrives(), `https://himalayas.app/companies/made-up-${i}/jobs/engineer`));
+    score.rescoreAll();
+    apply.setApplyPerDay(8);
+    settings.deleteSetting("apply_list");
+    const items = apply.applyToday().items;
+    assert.equal(items.length, 8);
+    const by = (k: string) => items.filter((i) => i.fills === k).map((i) => i.id);
+    assert.equal(by("no").length, 2, "two of eight, though six are as good");
+    assert.ok(by("no").every((id) => hand.includes(id)) && items.filter((i) => i.fills === "no").every((i) => /signed in there/.test(i.yourself ?? "")));
+    assert.ok(by("list").every((id) => open.includes(id)) && by("press").every((id) => id === press));
+    const next = apply.nextOnApplyList([]);
+    assert.ok(next && next.fills !== "no", "the extension's Next job is one it can fill");
+    // with nothing else left, the list is filled up with them
+    assert.equal(apply.addToApplyToday(20), 5);
+    assert.equal(apply.applyToday().items.length, 13);
+    apply.setApplyPerDay(10);
+  }));

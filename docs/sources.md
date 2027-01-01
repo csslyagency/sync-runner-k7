@@ -11,6 +11,7 @@ The rules it follows: official feeds and APIs only, no more often than each asks
 | Platform | Regular Jobs | Contractor and Freelance | Read at most every | Checked |
 |---|---|---|---|---|
 | Company job boards | Read automatically | Read automatically | 1 h | 2026-12-23 |
+| Large companies' job list (Stapply) | Read automatically | – | 1 h | 2027-01-01 |
 | Hacker News | Read automatically | Read automatically | 20 min / 6 h | 2026-12-23 |
 | Himalayas | Read automatically | Read automatically | 1 h | 2026-12-22 |
 | Jobicy | Read automatically | Read automatically | 2 h | 2026-12-22 |
@@ -27,7 +28,7 @@ The rules it follows: official feeds and APIs only, no more often than each asks
 | RemoteJobs.org | – | Read automatically | 3 h | 2026-12-23 |
 | Venture firms' job boards | Read automatically | – | 1 h | 2026-12-23 |
 | Funding news | Read automatically | – | 1 h | 2026-12-23 |
-| Google for Jobs (JSearch) | – | Needs your credentials | 12 h | 2026-12-22 |
+| Google for Jobs (JSearch) | Needs your credentials | Needs your credentials | 12 h | 2026-12-22 |
 | Adzuna | Needs their permission | – | 6 h | 2026-12-23 |
 | Jooble | Needs your credentials | – | 6 h | 2026-12-23 |
 | LinkedIn job-alert emails | Needs your credentials | – | – | 2026-12-23 |
@@ -82,6 +83,19 @@ The rules it follows: official feeds and APIs only, no more often than each asks
 - **Applying:** On the employer's own page. The extension can fill the form in; a CAPTCHA and the decision to send stay with you.
 - **Tested:** Live run of 22 Dec 2026: 47,403 boards known, 38,171 read so far, 1,102 with roles. All 19 hiring systems answered a plain request on 23 Dec.
 - **Read on 23 December 2026:** <https://docs.greenhouse.io/job-board.html>, <https://github.com/lever/postings-api>, <https://developers.ashbyhq.com/docs/public-job-posting-api>, <https://docs.recruitee.com/reference/offers>
+
+### Large companies' job list (Stapply)
+
+- **Regular Jobs** (Read automatically): Roles like yours at large companies, in your country or remote. The list itself is new once a day.
+- **How:** Its free list of open jobs, made anew each day. ColdDoor takes seven hiring systems of large companies from it that it doesn't read itself: Workday, Phenom, Oracle, Eightfold, Darwinbox, TalentBrew and Avature. Nothing is asked of those systems. Wellfound, Personio and SmartRecruiters are in the list too and aren't taken, as their own rules keep programs out.
+- **Access:** None
+- **Cost:** Free. Its paid API isn't used.
+- **Limit:** None stated; looked at once an hour and read only when it has changed
+- **Keeping and showing:** Everything but the postings' own words is CC0 1.0, for job boards too. The words belong to the employers.
+- **Credit:** None asked for these systems; each opening links to the employer's own page
+- **Applying:** On the employer's own page, where many ask for an account first. The extension hasn't been tried on these forms yet.
+- **Tested:** Read in full on 1 January 2027 into a throwaway database: of 2.1 million openings in the seven files, 2,459 at 486 companies were kept for a made-up full-stack developer in India. The live site hasn't read it yet.
+- **Read on 1 January 2027:** <https://www.stapply.ai/terms>, <https://data.stapply.ai>
 
 ### Hacker News
 
@@ -300,11 +314,12 @@ The rules it follows: official feeds and APIs only, no more often than each asks
 
 ### Google for Jobs (JSearch)
 
+- **Regular Jobs** (Needs your credentials): Full-time roles posted on LinkedIn, Naukri, Indeed and companies' own sites.
 - **Client work** (Needs your credentials): Contract and part-time roles posted on LinkedIn, Naukri, Indeed and companies' own sites.
 - **How:** Google for Jobs through the JSearch API on RapidAPI, under that vendor's terms. The permitted way to see roles posted on LinkedIn, Naukri and Indeed.
 - **Access:** Your own free RapidAPI key
 - **Cost:** Free plan, no card. ColdDoor never moves you to a paid one.
-- **Limit:** 200 requests a month; ColdDoor uses at most 6 a day and stops when RapidAPI says the plan is used up
+- **Limit:** 200 requests a month on the free plan. A workspace uses at most 6 a day, Regular Jobs 4, and both stop when RapidAPI says the plan is used up. One key used in both shares its month
 - **Keeping and showing:** Roles of the last three days, linked to where they were posted
 - **Credit:** “Google for Jobs”, and the site it was posted on
 - **Applying:** Where the job was posted
@@ -825,9 +840,9 @@ The rules it follows: official feeds and APIs only, no more often than each asks
 | Recruitee | Documented for reading without a key | <https://docs.recruitee.com/reference/offers> |
 | Gem | A public job-board API; its page needs a browser | <https://api.gem.com/job_board/v0/reference> |
 | Manatal | Has a documented career-page API, and that is what's read. The terms of the career pages themselves rule tools out, so the browser extension leaves their forms to you | <https://developers.manatal.com/reference/getting-started> |
-| Comeet | Its API needs the company's token, so the public careers page is read | <https://developers.comeet.com/reference/careers-api-overview> |
-| JOIN | Its API needs the company's token, so the public careers page is read | <https://docs.join.com/reference> |
-| Breezy HR | Nothing found on reading its public careers pages by program; robots.txt allows the addresses read | – |
+| Comeet | Its API needs the company's token, so the public careers page is read. Where it gives no posting day, the day on the opening's own page counts | <https://developers.comeet.com/reference/careers-api-overview> |
+| JOIN | Its API needs the company's token, so the public careers page is read. The posting day comes from the opening's own page | <https://docs.join.com/reference> |
+| Breezy HR | Nothing found on reading its public careers pages by program; robots.txt allows the addresses read. Its feed renews the day of an old opening, so the day on the opening's own page counts when it's earlier | – |
 | Keka | Nothing found on reading its public careers pages by program; robots.txt allows the addresses read | – |
 | Zoho Recruit | Nothing found on reading its public careers pages by program; robots.txt allows the addresses read | – |
 | Workday | Nothing found on reading its public careers pages by program; robots.txt allows the addresses read | – |
@@ -835,8 +850,8 @@ The rules it follows: official feeds and APIs only, no more often than each asks
 | BambooHR | Nothing found on reading its public careers pages by program; robots.txt allows the addresses read | – |
 | Rippling | Nothing found on reading its public careers pages by program; robots.txt allows the addresses read | – |
 | Jobvite | Nothing found on reading its public careers pages by program; robots.txt allows the addresses read | – |
-| Pinpoint | Nothing found on reading its public careers pages by program; robots.txt allows the addresses read | – |
-| JazzHR | Nothing found on reading its public careers pages by program; robots.txt allows the addresses read | – |
+| Pinpoint | Nothing found on reading its public careers pages by program; robots.txt allows the addresses read. Its feed gives no posting day, so it comes from the opening's own page, where that has one | – |
+| JazzHR | Nothing found on reading its public careers pages by program; robots.txt allows the addresses read. Its feed gives no posting day, so it comes from the opening's own page, where that has one | – |
 | Other companies' own careers pages | Openings marked up for search engines, where the site's robots.txt allows it | – |
 
 Any other site is opened only where its robots.txt allows the address (`lib/robots.ts`), and never when its terms are known to keep programs out (`KEEP_OUT` in `lib/http.ts`).

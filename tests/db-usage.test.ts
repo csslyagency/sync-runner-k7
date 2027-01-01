@@ -35,6 +35,48 @@ test("how fast to go: by Turso's count and the days that are left", () => {
   assert.deepEqual([u.resetsAt(Date.UTC(2026, 11, 30, 12)), u.resetsAt(at(31, 23))], ["2027-01-01T00:00:00.000Z", "2027-02-01T00:00:00.000Z"]);
 });
 
+test("by the day: a heavy day slows that day only, and the month's end is kept", () => {
+  // 207 million gone on the first day (1 January 2027): 243 million are left to spend over thirty days, 8.1 a day
+  const plan = (day: number, hour: number, before: number, today: number, more = {}) =>
+    u.readPlan({ ...used(before + today, at(day, hour)), from: { at: iso(at(day, 0) + 5 * 60_000), read: before * M }, ...more }, 0, at(day, hour));
+  const p = plan(2, 12, 207, 3);
+  assert.deepEqual([p.level, p.every, Math.round(p.today!.share / 1e5) / 10, p.today!.used / M], ["fine", 0, 8.1, 3], "the usual pace, though the month's average says 3 billion");
+  assert.deepEqual([plan(2, 3, 207, 5).level, plan(2, 3, 207, 5).every], ["careful", 3], "too much for three in the morning");
+  assert.deepEqual([plan(2, 20, 207, 9).level, plan(2, 20, 207, 9).every], ["careful", 6], "the day's share is gone");
+  assert.equal(plan(3, 1, 216, 0.3).level, "fine", "and the next day starts afresh, with a little less");
+  assert.ok(plan(3, 1, 216, 0.3).today!.share < 8.1 * M);
+  // every day spent to its share ends the month at 90%
+  let read = 207;
+  for (let d = 2; d <= 31; d++) read += plan(d, 23, read, 0.001).today!.share / M;
+  assert.ok(Math.abs(read - 450) < 1, `${read}`);
+  assert.deepEqual([plan(20, 9, 452, 0.1).level, plan(20, 9, 452, 0.1).every], ["last", 12]);
+  const end = plan(30, 12, 484, 2);
+  assert.deepEqual([end.level, end.every], ["stop", 36], "nothing in the background until the count starts again");
+  assert.match(u.sayPlan(end), /nothing more in the background/);
+  // the pace is today's once there's enough of it, else the days' before
+  assert.equal(Math.round(plan(11, 12, 100, 5).projected! / M), 105 + Math.round((5 / (12 - 5 / 60)) * 24 * 20.5));
+  assert.equal(Math.round(plan(11, 1, 100, 0, { days: [{ day: "2027-01-10", read: 4 * M }, { day: "2027-01-09", read: 8 * M }] }).projected! / M), 100 + Math.round(6 * (20 + 23 / 24)));
+  // a count from yesterday says nothing of today
+  assert.equal(u.readPlan({ ...used(210, at(2, 20)), from: { at: iso(at(2, 1)), read: 207 * M } }, 0, at(3, 2)).today, null);
+});
+
+test("the day's first count is kept, and closes the day before; the owner's switch stops background reads", async () => {
+  const say = (n: number) => async () => ({ rowsRead: n * M, rowsWritten: 5, storageBytes: 1, databases: 9 });
+  const day = Math.ceil(Date.now() / DAY + 400) * DAY;
+  const t = Date.UTC(new Date(day).getUTCFullYear(), new Date(day).getUTCMonth(), 10);
+  await u.noteUsage(t + HOUR, say(20));
+  await u.noteUsage(t + 9 * HOUR, say(26));
+  assert.deepEqual([u.knownUsage(t + 9 * HOUR)!.from!.read, u.planNow(0, t + 9 * HOUR).today!.used], [20 * M, 6 * M]);
+  const next = await u.noteUsage(t + 25 * HOUR, say(29));
+  assert.deepEqual([next!.from!.read, next!.days!.map((d) => d.read)], [29 * M, [9 * M]]);
+  const month = await u.noteUsage(t + 40 * DAY, say(1));
+  assert.deepEqual([month!.from!.read, month!.days], [1 * M, undefined], "a new month starts from nothing");
+  u.stopReads(true);
+  assert.ok(u.readsStopped() && u.planNow(0, t + 40 * DAY).level === "stop");
+  u.stopReads(false);
+  assert.equal(u.planNow(0, t + 40 * DAY).level, "fine");
+});
+
 test("Turso is asked every half hour at most, last month's count says nothing about this one, and no answer harms nobody", async () => {
   let asked = 0;
   const say = (n: number | null) => async () => (asked++, n === null ? null : { rowsRead: n, rowsWritten: 5, storageBytes: 1, databases: 9 });

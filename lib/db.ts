@@ -123,7 +123,7 @@ CREATE INDEX IF NOT EXISTS idx_drafts_status ON drafts(status);
 type Conn = InstanceType<typeof Database>;
 
 // Bump when migrate() gains a step: hosted databases run it once, then skip the checks.
-const SCHEMA_VERSION = "24";
+export const SCHEMA_VERSION = "25";
 type GlobalWithDb = typeof globalThis & {
   __founderlineDb?: Conn;
   __founderlineSyncedAt?: number;
@@ -326,8 +326,10 @@ function migrate(conn: Conn) {
     FROM job_ai a WHERE a.kind = 'sent' AND json_valid(a.content) AND NOT EXISTS (SELECT 1 FROM apply_attempts t WHERE t.job_id = a.job_id)`);
   // what each listing says of itself (its profession, who may take it), read once for everybody, and what
   // came of comparing it with you: fits, to check, or left out, why, and the parts of its fit (lib/relevance)
-  addColumns(conn, "jobs", { reading: "TEXT", reading_v: "INTEGER", reading_of: "INTEGER", verdict: "TEXT", verdict_why: "TEXT", verdict_code: "TEXT", fit_parts: "TEXT", ai_reading: "TEXT", access: "TEXT", from_country: "TEXT" }, cols("jobs"));
+  addColumns(conn, "jobs", { reading: "TEXT", reading_v: "INTEGER", reading_of: "INTEGER", verdict: "TEXT", verdict_why: "TEXT", verdict_code: "TEXT", fit_parts: "TEXT", ai_reading: "TEXT", access: "TEXT", from_country: "TEXT", kept_sum: "TEXT" }, cols("jobs"));
   conn.exec("CREATE INDEX IF NOT EXISTS idx_jobs_verdict ON jobs(closed_at, verdict, verdict_code, rule_score, posted_at, created_at, company_id, title)");
+  // the repeat check again, now that the copy that's most for them is the one that shows (lib/jobs.ts)
+  conn.exec("CREATE INDEX IF NOT EXISTS idx_jobs_same_kind ON jobs(company_id, lower(trim(COALESCE(title, ''))), closed_at, verdict, posted_at, created_at, title)");
   // the Jobs list walks it from the newest job and stops after thirty; its totals only go through the days your age limit leaves
   conn.exec("CREATE INDEX IF NOT EXISTS idx_jobs_newest ON jobs(closed_at, posted_at, verdict, rule_score, company_id, created_at, title)");
   // "was this job written about already" (lib/relevance/results.ts), by the job and not through every email that went out

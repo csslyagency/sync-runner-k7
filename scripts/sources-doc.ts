@@ -6,7 +6,7 @@ import { FACTS, HIRING_SYSTEMS, nameOf, SOURCE_STATUS_LABEL, type FactsId, type 
 /** Writes docs/sources.md from the list the app itself uses: `npm run sources-doc` (tests/sources.test.ts keeps them in step). */
 
 const every = (min?: number) => (!min ? "–" : min < 60 ? `${min} min` : min < 1440 ? `${min / 60} h` : "a day");
-const day = (iso: string) => `${Number(iso.slice(8))} December 2026`;
+const day = (iso: string) => `${Number(iso.slice(8))} ${new Date(iso).toLocaleDateString("en-GB", { month: "long", year: "numeric", timeZone: "UTC" })}`;
 const cell = (s: string) => s.replace(/\|/g, "\\|");
 
 export function sourcesDoc(): string {
