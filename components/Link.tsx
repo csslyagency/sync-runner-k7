@@ -3,17 +3,14 @@
 import NextLink from "next/link";
 import { useRef, useState, type ComponentProps } from "react";
 
-type Props = ComponentProps<typeof NextLink> & {
-  /** fetch it now, in the background (the menu's main pages, one at a time) */
-  warm?: boolean;
-};
+type Props = ComponentProps<typeof NextLink>;
 
 /** Tells the app's frame (AppChrome) that a page is on its way, so it can react at once. */
 export const NAV_EVENT = "colddoor:nav";
 
 type Net = { saveData?: boolean; effectiveType?: string };
 /** Is there internet to spare? (not on data saver or a 2G connection) */
-export const spare = () => {
+const spare = () => {
   const c = (navigator as unknown as { connection?: Net }).connection;
   return !c || (!c.saveData && !/2g/.test(c.effectiveType ?? ""));
 };
@@ -33,21 +30,27 @@ const quick = () => {
  * the Dashboard, which on a slow connection were in the way of the one you tapped. This one waits
  * until the mouse rests on a link, and then fetches just that page. Never on touch: a tap is over
  * before any answer could be here.
+ *
+ * Only while the mouse is there. Every button clears what the browser remembers, and Next then fetches
+ * again each link that still says "load me ahead": links that kept saying so made every press in the
+ * Outbox load seven whole pages again (1 Jan 2027: some 300 page loads in ten minutes, and with them a
+ * third of the month's database reads). For the same reason no page is loaded ahead by itself any more.
  */
-export default function Link({ warm = false, onPointerEnter, onPointerLeave, onNavigate, prefetch, ...props }: Props) {
+export default function Link({ onPointerEnter, onPointerLeave, onNavigate, prefetch, ...props }: Props) {
   const [near, setNear] = useState(false);
   const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   return (
     <NextLink
       {...props}
-      prefetch={prefetch ?? (near || warm ? true : false)}
+      prefetch={prefetch ?? near}
       onPointerEnter={(e) => {
         onPointerEnter?.(e);
-        if (e.pointerType === "mouse" && !near) timer.current = setTimeout(() => spare() && quick() && setNear(true), 70); // not for a pointer just passing by
+        if (e.pointerType === "mouse" && !near) timer.current = setTimeout(() => spare() && quick() && setNear(true), 90); // not for a pointer just passing by
       }}
       onPointerLeave={(e) => {
         onPointerLeave?.(e);
         clearTimeout(timer.current);
+        setNear(false); // what has arrived is kept (next.config.ts, staleTimes); it just isn't asked for again
       }}
       onNavigate={(e) => {
         onNavigate?.(e);

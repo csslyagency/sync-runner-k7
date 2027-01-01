@@ -76,6 +76,14 @@ export function comparedNow(): boolean {
 }
 /** SQL: compared with what you look for, and not left out. What nobody has sorted yet isn't shown as if it were yours. */
 export const wantedSql = (alias = "j"): string => (comparedNow() ? `(${alias}.verdict IS NOT NULL AND COALESCE(${alias}.rule_score, 0) > ${LEFT_OUT})` : "0");
+/**
+ * For "has this company a job that…": its own jobs, by the index that starts with the company. Without the name the engine
+ * Turso runs (SQLite 3.45) takes the index made for counting verdicts, which begins with "still open", and goes through
+ * thousands of other companies' jobs for each company: 65 million rows for one look at the Dashboard (1 January 2027;
+ * tests/plans.test.ts asks it about every such statement).
+ */
+export const ITS_JOBS = "jobs j INDEXED BY idx_jobs_company_open";
+
 /** SQL: it isn't for you, and its reasons say why. */
 export const outSql = (alias = "j"): string => (comparedNow() ? `${alias}.verdict = 'out'` : "0");
 /** SQL: passed every check. */

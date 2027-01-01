@@ -123,7 +123,7 @@ CREATE INDEX IF NOT EXISTS idx_drafts_status ON drafts(status);
 type Conn = InstanceType<typeof Database>;
 
 // Bump when migrate() gains a step: hosted databases run it once, then skip the checks.
-const SCHEMA_VERSION = "23";
+const SCHEMA_VERSION = "24";
 type GlobalWithDb = typeof globalThis & {
   __founderlineDb?: Conn;
   __founderlineSyncedAt?: number;
@@ -328,6 +328,10 @@ function migrate(conn: Conn) {
   // came of comparing it with you: fits, to check, or left out, why, and the parts of its fit (lib/relevance)
   addColumns(conn, "jobs", { reading: "TEXT", reading_v: "INTEGER", reading_of: "INTEGER", verdict: "TEXT", verdict_why: "TEXT", verdict_code: "TEXT", fit_parts: "TEXT", ai_reading: "TEXT", access: "TEXT", from_country: "TEXT" }, cols("jobs"));
   conn.exec("CREATE INDEX IF NOT EXISTS idx_jobs_verdict ON jobs(closed_at, verdict, verdict_code, rule_score, posted_at, created_at, company_id, title)");
+  // the Jobs list walks it from the newest job and stops after thirty; its totals only go through the days your age limit leaves
+  conn.exec("CREATE INDEX IF NOT EXISTS idx_jobs_newest ON jobs(closed_at, posted_at, verdict, rule_score, company_id, created_at, title)");
+  // "was this job written about already" (lib/relevance/results.ts), by the job and not through every email that went out
+  conn.exec("CREATE INDEX IF NOT EXISTS idx_drafts_job ON drafts(job_id)");
   // what the Numbers page counts by, so it never opens a job's text for it
   conn.exec("CREATE INDEX IF NOT EXISTS idx_jobs_counted ON jobs(created_at, source, verdict, verdict_code, access, from_country, rule_score)");
   // companies and lists you watch in the company directory, and the news about them (lib/companies/watch.ts)

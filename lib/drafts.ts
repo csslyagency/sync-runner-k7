@@ -14,7 +14,7 @@ import { buildTailoredPdf, loadResume, resumeAvailable } from "./resume";
 import { firstName } from "./text";
 import { bouncedAddress } from "./delivery";
 import { postAsks } from "./post-asks";
-import { freshJobSql, hiresYouSql, isFreshJob, mayAct, mayActSql, wantedSql, whyNotUnread, askedYearsCols, yearsMaySql, yearsMe, yearsStop } from "./freshness";
+import { askedYearsCols, freshJobSql, hiresYouSql, isFreshJob, ITS_JOBS, mayAct, mayActSql, wantedSql, whyNotUnread, yearsMaySql, yearsMe, yearsStop } from "./freshness";
 import { getPrefs } from "./relevance/regular";
 import { pipelinePrefs, priorityLabel, priorityRank, priorityRankSql } from "./pipeline";
 import { checkEmail, NO_ANSWER, NO_ANSWER_COSTS } from "./email-check";
@@ -353,15 +353,15 @@ export function nextCompanies(count: number, { sendableOnly = false }: { sendabl
                      AND lower(trim(p.email)) NOT IN (SELECT lower(trim(u.to_email)) FROM drafts u WHERE u.to_email IS NOT NULL
                        AND (u.status IN ('draft','approved','scheduled','sending','sent','replied','interview','closed') OR u.provider_ref LIKE 'gas:%')))
          AND (
-           (c.best_score IS NOT NULL AND EXISTS (SELECT 1 FROM jobs j WHERE j.company_id = c.id AND ${freshJobSql("j")}
+           (c.best_score IS NOT NULL AND EXISTS (SELECT 1 FROM ${ITS_JOBS} WHERE j.company_id = c.id AND ${freshJobSql("j")}
               AND ${may} AND (j.rule_score >= ? OR c.ai_score >= ?)))
            -- just raised money: also with nothing recent for you, but not when every role it lists isn't for you
            OR (c.funded_at IS NOT NULL AND julianday(c.funded_at) > julianday('now', '-60 days') AND ${hiresYouSql("c.id")} <> 'no')
          )
        -- latest jobs first: the freshest eligible role's band, then the better match (lib/pipeline.ts)
-       ORDER BY COALESCE((SELECT MIN(${priorityRankSql("j")}) FROM jobs j WHERE j.company_id = c.id AND ${freshJobSql("j")}
+       ORDER BY COALESCE((SELECT MIN(${priorityRankSql("j")}) FROM ${ITS_JOBS} WHERE j.company_id = c.id AND ${freshJobSql("j")}
                             AND ${may} AND (j.rule_score >= ? OR c.ai_score >= ?)), ${UNKNOWN_FUNDED}),
-                COALESCE(c.ai_score, (SELECT MAX(j.rule_score) FROM jobs j WHERE j.company_id = c.id AND ${freshJobSql("j")} AND ${may}), c.best_score, 55) DESC, c.id
+                COALESCE(c.ai_score, (SELECT MAX(j.rule_score) FROM ${ITS_JOBS} WHERE j.company_id = c.id AND ${freshJobSql("j")} AND ${may}), c.best_score, 55) DESC, c.id
        LIMIT ${LOOK_THROUGH}`,
     )
     .all(...(sendableOnly ? trusted : []), s.min_score, s.min_score, s.min_score, s.min_score) as { id: number }[];

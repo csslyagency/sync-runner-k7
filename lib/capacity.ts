@@ -2,7 +2,7 @@ import { dayKey, daySql, zoneName } from "./day";
 import { db } from "./db";
 import { draftSql } from "./draft-sql";
 import { firstDraftsToday } from "./drafts";
-import { freshJobSql, mayActSql, yearsMaySql } from "./freshness";
+import { freshJobSql, ITS_JOBS, mayActSql, yearsMaySql } from "./freshness";
 import { gmailLimitUntil } from "./gmail-limit";
 import { dailyAllowance, sendCeiling } from "./mailer";
 import { dayNotes, today, type DayNotes } from "./send-days";
@@ -88,7 +88,7 @@ function readiness(minScore: number, trusted: string[]): { ready: number; noAddr
   const conn = db();
   const good = `c.status != 'skipped'
     AND NOT EXISTS (SELECT 1 FROM drafts d WHERE d.company_id = c.id AND d.kind = 'first')
-    AND EXISTS (SELECT 1 FROM jobs j WHERE j.company_id = c.id AND ${freshJobSql("j")} AND ${mayActSql("j")} AND ${yearsMaySql("j")} AND (j.rule_score >= ? OR c.ai_score >= ?))`;
+    AND EXISTS (SELECT 1 FROM ${ITS_JOBS} WHERE j.company_id = c.id AND ${freshJobSql("j")} AND ${mayActSql("j")} AND ${yearsMaySql("j")} AND (j.rule_score >= ? OR c.ai_score >= ?))`;
   const has = `EXISTS (SELECT 1 FROM people p WHERE p.company_id = c.id AND p.email IS NOT NULL AND p.email_status IN (${trusted.map(() => "?").join(",")}))`;
   const one = (sql: string, ...args: unknown[]) => Number((conn.prepare(sql).get(...args) as { n: number }).n);
   const ready = one(`SELECT COUNT(*) AS n FROM (SELECT 1 FROM companies c WHERE ${good} AND ${has} LIMIT 500)`, minScore, minScore, ...trusted);

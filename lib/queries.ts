@@ -1,7 +1,7 @@
 import { db, now, parseJson } from "./db";
 import { draftSql, INTERVIEWS } from "./draft-sql";
 import { dueFollowups, pickRecipient } from "./drafts";
-import { comparedNow, wantedSql } from "./freshness";
+import { comparedNow, ITS_JOBS, wantedSql } from "./freshness";
 import { whoLooks } from "./relevance/regular";
 import { officeIn, remoteFor, VISA_HELP } from "./relevance/sql";
 import { attachmentPlan } from "./resume-versions";
@@ -31,7 +31,7 @@ export type MatchFilter = "best" | "new" | "remote" | "home" | "visa" | "email" 
 
 const list = (xs: string[]) => xs.map((x) => `'${x.replace(/'/g, "''")}'`).join(",");
 const open = () => `j.company_id = c.id AND j.closed_at IS NULL AND ${wantedSql("j")}`;
-const HAS_JOB = (cond: string) => `EXISTS (SELECT 1 FROM jobs j WHERE ${open()} AND ${cond})`;
+const HAS_JOB = (cond: string) => `EXISTS (SELECT 1 FROM ${ITS_JOBS} WHERE ${open()} AND ${cond})`;
 const SCORE = "COALESCE(c.ai_score, c.best_score)";
 
 function where(filter: MatchFilter, q: string, minScore: number): { sql: string; args: (string | number)[] } {
@@ -165,13 +165,13 @@ export function matches(filter: MatchFilter = "best", limit = 40, q = "", offset
               tj.id AS j_id, tj.source AS j_source, tj.title AS j_title, tj.location AS j_location, tj.remote AS j_remote, tj.visa AS j_visa,
               tj.salary AS j_salary, tj.experience AS j_experience, tj.url AS j_url, tj.posted_at AS j_posted_at, tj.rule_score AS j_rule_score,
               tj.rule_reasons AS j_rule_reasons, tj.created_at AS j_created_at,
-              (SELECT COUNT(*) FROM jobs j WHERE ${open()}) AS job_count,
+              (SELECT COUNT(*) FROM ${ITS_JOBS} WHERE ${open()}) AS job_count,
               (SELECT json_group_array(json_object('id', p.id, 'company_id', p.company_id, 'full_name', p.full_name, 'title', p.title, 'email', p.email,
                         'email_status', p.email_status, 'is_founder', p.is_founder, 'linkedin_url', p.linkedin_url, 'twitter_url', p.twitter_url))
                  FROM (SELECT * FROM people p2 WHERE p2.company_id = c.id ORDER BY p2.is_founder DESC, p2.id) p) AS people_json,
               (SELECT json_object('id', d.id, 'status', d.status) FROM drafts d WHERE d.company_id = c.id AND d.kind = 'first' ORDER BY d.id DESC LIMIT 1) AS draft_json
        FROM page JOIN companies c ON c.id = page.id
-       LEFT JOIN jobs tj ON tj.id = (SELECT j.id FROM jobs j WHERE ${open()} ORDER BY j.rule_score DESC, j.id LIMIT 1)
+       LEFT JOIN jobs tj ON tj.id = (SELECT j.id FROM ${ITS_JOBS} WHERE ${open()} ORDER BY j.rule_score DESC, j.id LIMIT 1)
        ORDER BY page.sc DESC, page.bs DESC, c.id`,
     )
     .all(...w.args, limit, offset) as MatchRow[];
@@ -184,7 +184,7 @@ export function countMatches(filter: MatchFilter = "all", q = ""): number {
 }
 
 type GlobalWithStats = { __flStats?: { at: number; value: Record<string, number | string | null> } };
-const STATS_TTL_MS = 10 * 60_000;
+const STATS_TTL_MS = 30 * 60_000; // an update that brings something new empties it (lib/refresh.ts)
 
 /** The job and company totals: heavy (they scan every job), so cached for 30 minutes in memory and in the database. */
 function heavyStats(): Record<string, number | string | null> {

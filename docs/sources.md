@@ -827,7 +827,7 @@ The rules it follows: official feeds and APIs only, no more often than each asks
 | Manatal | Has a documented career-page API, and that is what's read. The terms of the career pages themselves rule tools out, so the browser extension leaves their forms to you | <https://developers.manatal.com/reference/getting-started> |
 | Comeet | Its API needs the company's token, so the public careers page is read | <https://developers.comeet.com/reference/careers-api-overview> |
 | JOIN | Its API needs the company's token, so the public careers page is read | <https://docs.join.com/reference> |
-| Breezy HR | Nothing found on reading its public careers pages by program; robots.txt allows the addresses read. Its feed renews the day of an old opening, so the day on the opening's own page counts when it's earlier | – |
+| Breezy HR | Nothing found on reading its public careers pages by program; robots.txt allows the addresses read | – |
 | Keka | Nothing found on reading its public careers pages by program; robots.txt allows the addresses read | – |
 | Zoho Recruit | Nothing found on reading its public careers pages by program; robots.txt allows the addresses read | – |
 | Workday | Nothing found on reading its public careers pages by program; robots.txt allows the addresses read | – |

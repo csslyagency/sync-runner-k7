@@ -1,5 +1,6 @@
 import dns from "node:dns/promises";
 import { db } from "./db";
+import { ITS_JOBS } from "./freshness";
 import { getJson, getText } from "./http";
 import { robotsAllows } from "./robots";
 import { pool, type RunLogger } from "./runner";
@@ -145,7 +146,7 @@ export function enrichmentCandidates(limit: number): CompanyRow[] {
                  OR NOT EXISTS (SELECT 1 FROM people p WHERE p.company_id = c.id AND p.email_status IN ('public','site','verified'))
                )
              -- roles that are for you before ones to check first
-             ORDER BY EXISTS (SELECT 1 FROM jobs j WHERE j.company_id = c.id AND j.closed_at IS NULL AND j.verdict = 'fit') DESC, COALESCE(c.ai_score, c.best_score, 0) DESC LIMIT ?`,
+             ORDER BY EXISTS (SELECT 1 FROM ${ITS_JOBS} WHERE j.company_id = c.id AND j.closed_at IS NULL AND j.verdict = 'fit') DESC, COALESCE(c.ai_score, c.best_score, 0) DESC LIMIT ?`,
     )
     .all(Math.max(0, getSettings().min_score - 10), limit) as CompanyRow[];
 }
