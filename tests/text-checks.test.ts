@@ -245,3 +245,31 @@ describe("the small rules", () => {
     assert.ok(Date.now() - t < 4000, `${Date.now() - t} ms`);
   });
 });
+
+describe("what an AI might add on its own", () => {
+  const profile = "Ada Example. Full stack developer, Pune, 2 years of experience. North Labs, Jan 2025 to Dec 2026: a booking app in React used by 40 clinics; the API answers 12,000 requests a day. React, Node.js.";
+  const post = "Acme builds scheduling tools for hospitals. React and Node.js. Our platform serves 2 million patients across 300 hospitals, with 45 engineers.";
+  const see = (s: string) => textChecks({ subject: "Full stack engineer", body: `Hi Acme team,\n\n${s}\n\nAda` }, { profile, post, missing: [], starts: false });
+  test("a start date, somebody who sent you, their figures as yours, crowds nobody counted, open-source titles", () => {
+    for (const s of [
+      "I can start next Monday.", "I can join on Monday.", "I could begin next February.",
+      "Priya on your team suggested I write.", "Rahul from your engineering team told me about this role.", "Your CTO suggested I get in touch.", "One of your engineers encouraged me to apply.",
+      "My platform serves 2 million patients.", "We built an app used in 300 hospitals.", "I've scaled a system to 2 million patients.",
+      "My side project has hundreds of thousands of users.", "My API has millions of users.", "I'm a core contributor to React.", "I'm an active open-source contributor.",
+    ])
+      assert.ok(see(s).length, s);
+  });
+  test("honest sentences beside them go through", () => {
+    for (const s of [
+      "I can start with a short call next week.", "Would Monday work for a call?", "I'm happy to talk next Monday.", "Your team suggested something interesting in the post.",
+      "Serving 2 million patients across 300 hospitals must make scheduling hard.", "I'd love to help your platform serve its 2 million patients.", "I built a booking app in React, and your platform serves 2 million patients.",
+      "The API I built answers thousands of requests a day.", "You have thousands of users and I like that.", "I'd like to contribute to your product.", "My booking app is used by 40 clinics.",
+    ])
+      assert.deepEqual(see(s), [], s);
+  });
+  test("a year isn't a count: 2025 doesn't make thousands of users true", () => {
+    const k = { profile: "Ada. Developer, 2023 to 2026.", post, missing: [], starts: false };
+    assert.ok(textChecks({ subject: "", body: "My side project has thousands of users." }, k).length);
+    assert.deepEqual(textChecks({ subject: "", body: "My side project has thousands of users." }, { ...k, profile: "Ada. Developer, 2023 to 2026. Notes app, 2,000 users." }), []);
+  });
+});

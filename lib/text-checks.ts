@@ -232,13 +232,35 @@ export function unbackedSkills(body: string, missing: (string | { name: string; 
 const MONTHS = "jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|june?|july?|aug(?:ust)?|sep(?:t(?:ember)?)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?";
 const DAYS = "mon|tues?|wed(?:nes)?|thu(?:rs)?|fri|satur|sun";
 const STARTS = new RegExp(
-  `\\b(?:can|could|able to|ready to|available to|free to) (?:start|join|begin)(?: \\w+){0,3}? (?:immediately|right away|straight away|today|tomorrow|now|asap|within (?:an?|one|two|three|four|\\d+)|in (?:an?|one|two|three|four|\\d+|${MONTHS})|(?:from|on|by|after) (?:the )?(?:next|\\d|${MONTHS}|(?:${DAYS})day)|next (?:week|month)|this (?:week|month))\\b|\\bavailable (?:immediately|right away|from (?:next|${MONTHS}|\\d))|\\bimmediate (?:joiner|start)\\b|\\bnotice period\\b`,
+  `\\b(?:can|could|able to|ready to|available to|free to) (?:start|join|begin)(?: \\w+){0,3}? (?:immediately|right away|straight away|today|tomorrow|now|asap|within (?:an?|one|two|three|four|\\d+)|in (?:an?|one|two|three|four|\\d+|${MONTHS})|(?:from|on|by|after) (?:the )?(?:next|\\d|${MONTHS}|(?:${DAYS})day)|next (?:week|month|${MONTHS}|(?:${DAYS})day)|this (?:week|month|(?:${DAYS})day)|(?:${DAYS})day)\\b|\\bavailable (?:immediately|right away|from (?:next|${MONTHS}|\\d))|\\bimmediate (?:joiner|start)\\b|\\bnotice period\\b`,
   "i",
 );
 /** It says when you could start. */
 export const saysWhen = (body: string): string | null => STARTS.exec(body)?.[0] ?? null;
 
 // ---------------------------------------------------------------- what's said about you
+
+/** The part speaks of them: what it counts may well be theirs. */
+const THEIRS = /\b(?:you|your|yours|you['’](?:re|ve|d|ll)|their|they)\b/i;
+/** Something counted, said to be the writer's own: "my platform serves…", "I've built … for". */
+const MINE = /\b(?:my|our)\s(?:[\w-]+\s){0,3}?(?:platform|app|apps|product|site|website|service|system|tool|api|software|project|code|work|startup|company|team|dashboard|store|shop|library|package)\b|\b(?:I|we)(?:['’]ve| have)?\s(?:\w+ly\s)?(?:built|scaled|served|shipped|handled|ran|run|grew|launched|designed|developed|created|maintained|wrote|processed|supported|managed|led|delivered|made)\b/i;
+/**
+ * A figure of theirs said as yours: "my platform serves 2 million patients", where the post says that
+ * of itself and the profile has no such number. Small numbers are left alone, as everywhere here.
+ */
+export function borrowedFigures(body: string, profile: string, post: string): string[] {
+  const [mine, theirs] = [knownNumbers(profile).all, knownNumbers(post).all];
+  const out: string[] = [];
+  for (const part of clauses(body)) {
+    if (!MINE.test(part) || THEIRS.test(part) || WISH.test(part) || SAID_PLAINLY.test(part)) continue;
+    for (const m of part.matchAll(KNOWN)) {
+      const n = num(m[1].replace(/,+$/, "")) * (TIMES[(m[2] ?? "").toLowerCase()] ?? 1);
+      if (!Number.isFinite(n) || n < 20 || (n >= 1900 && n <= 2100 && !m[2]) || VERSION.test(part.slice(0, m.index)) || mine.has(n) || !theirs.has(n)) continue;
+      out.push(part.slice(m.index).match(/^\S+(?:\s\S+){0,2}/)![0].replace(/[\s.,;:]+$/, ""));
+    }
+  }
+  return [...new Set(out)].slice(0, 5);
+}
 
 const NAME = "((?!I\\b)[A-Z][\\w&.'’-]*(?:\\s(?!I\\b)[A-Z][\\w&.'’-]*){0,3})";
 const TONGUE =
@@ -272,6 +294,18 @@ const named = (says: RegExp, also: (name: string, profile: string) => boolean = 
     const there = known.includes(joined(m[1])) || (first.length > 2 && !NO_NAME.test(first) && known.includes(joined(first)));
     return there || also(m[1], profile) ? null : hit(m);
   };
+};
+
+const MANY: Record<string, number> = { dozens: 24, hundreds: 100, thousands: 1000, "tens of thousands": 10_000, "hundreds of thousands": 100_000, millions: 1e6, "tens of millions": 1e7, "hundreds of millions": 1e8, billions: 1e9 };
+const OF_MANY = new RegExp(`\\b(${Object.keys(MANY).sort((a, b) => b.length - a.length).join("|")}) of (?:\\w+ ){0,3}?(?:users?|customers?|clients?|people|downloads?|visitors?|patients?|students?|companies|businesses|stores?|orders?|requests?|transactions?|stars|subscribers?|members?|developers?|teams?|records?|installs?)\\b`, "i");
+/** "2025" is when, not how many. */
+const A_YEAR = /(?<![\d,.])(?:19|20)\d\d(?![\d,+]|\s?(?:k\b|m\b|users?|customers?|clients?|people|requests?|orders?|downloads?|stars))/gi;
+/** "Thousands of users": true only when the profile says so, or has a number that large. */
+const ofMany: Claim = (part, profile) => {
+  const m = OF_MANY.exec(part);
+  if (!m || THEIRS.test(part)) return null;
+  const size = MANY[m[1].toLowerCase()];
+  return new RegExp(`\\b${m[1]}\\b`, "i").test(profile) || [...knownNumbers(profile.replace(A_YEAR, " ")).all].some((n) => n >= size) ? null : hit(m);
 };
 
 const CLAIMS: Claim[] = [
@@ -319,6 +353,8 @@ const CLAIMS: Claim[] = [
   // what others said of it
   unless(/\baward[- ]winning\b|\bwon (?:an?|the|first|second|third) \w+/, /award|\bwon\b|winner|prize/),
   unless(/\bpatent(?:s|ed)?\b/, /patent/),
+  unless(/\b(?:(?:core|main|lead|top|active|regular|major|key) )?(?:contributor|maintainer|committer) (?:to|of|for|on|at)\b|\b(?:core|open[- ]source) (?:contributor|maintainer|committer)\b/, /contribut|maintain|committer|open[- ]source/),
+  ofMany,
   unless(/\bpublished (?:an? |the |two |three |several |my )?(?:papers?|articles?|books?|research)\b/, /publish|\bpapers?\b|author/),
   unless(/\bfeatured (?:in|on) \w+|\b(?:spoke|spoken|speaker|keynote) at\b/, /featured|\bspoke|speaker|keynote|\btalks?\b/),
 ];
@@ -353,6 +389,9 @@ export function saidOfYou(body: string, profile: string, inForm = false): string
 const KNOWS_THEM = [
   /\b(?:was |been |got |were )?referred (?:to you |here |me )?by\b/i,
   /\b(?:suggested|recommended|told me|mentioned|advised) (?:that )?(?:I |me |to )(?:should |could )?(?:reach out|get in touch|contact|write to|talk to|speak to|apply|connect)\b/i,
+  /\b(?:suggested|recommended|told me|mentioned|advised|said|thought|encouraged me|asked me) (?:that )?(?:I |me |to )(?:should |could |might |to )?(?:write|email|message|ping|send|drop you|introduce myself)\b/i,
+  /\b[A-Z][\p{L}'’-]+,? (?:who (?:is|works) )?(?:on|from|in|at) your (?:\w+ )?(?:team|company|side|office)\b[^.!?\n]{0,40}\b(?:suggested|recommended|told|mentioned|advised|said|thought|encouraged|pointed|sent|passed|shared|gave)\b/u,
+  /\b(?:one of your|your) (?:colleagues?|engineers?|developers?|recruiters?|teammates?|cto|ceo|co-?founder)\b[^.!?\n]{0,30}\b(?:suggested|recommended|told me|mentioned|advised|encouraged|pointed me|sent me|passed)\b/i,
   /\b(?:our|a) mutual (?:friend|contact|connection|acquaintance)\b/i,
   /\b(?:when|since|as|after) we (?:met|spoke|talked|chatted|discussed|worked together)\b/i,
   /\bit was (?:so |really |very )?(?:great|good|nice|lovely|a pleasure) (?:to )?(?:meet|speak|talk|chat)/i,
@@ -423,6 +462,8 @@ export function textChecks(t: { subject: string; body: string }, k: Backing): st
   for (const l of strangeLinks(all, k.profile, k.post)) out.push(l.post ? `It has a link from the post: ${l.link}. Keep it only if it belongs there.` : `It has a link that's in neither your profile nor the post: ${l.link}`);
   const years = borrowedYears(all, k.profile, `${k.post}\n${k.question ?? ""}`);
   if (years.length) out.push(`It says ${years.map((y) => `“${y}”`).join(", ")} of you: that's what they ask for, and your profile doesn't say that many.`);
+  const theirs = borrowedFigures(t.body, k.profile, k.post);
+  if (theirs.length) out.push(`It says ${theirs.map((f) => `“${f}”`).join(", ")} as if it were yours: that's in their post, and your profile doesn't say it.`);
   const skills = unbackedSkills(all, k.missing);
   const you = saidOfYou(t.body, k.profile, k.question !== undefined).filter((x) => !skills.includes(x));
   if (you.length) out.push(`It says ${you.map((x) => `“${x}”`).join(", ")} about you, and your profile doesn't.`);
