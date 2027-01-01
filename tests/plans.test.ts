@@ -12,12 +12,13 @@ import { DAY, iso, throwawayAccounts } from "./helpers";
 const dir = throwawayAccounts();
 const me: Tenant = { userId: 4, email: "a@example.test", name: "A", role: "admin", dbUrl: `file:${dir}/a.db`, secretMaterial: "a" };
 interface Step { id: number; parent: number; detail: string }
-const TABLES = "jobs|j|j2|tj|b|companies|c|people|p|p2|pp|drafts|d|u|job_marks|m|m2";
+const TABLES = "jobs|j|j2|o|tj|b|companies|c|people|p|p2|pp|drafts|d|u|job_marks|m|m2";
 
 test("no statement goes through every job, company, person or email again for each row of something else", async () => {
   const [{ runAs }, { db }, store, { rescoreAll }, q, { dashboardData }, drafts, { sendingCapacity }, { domainCandidates }, { enrichmentCandidates }, { applyToday }, jobs, { learnJobs }] = await Promise.all([
     import("../lib/tenant"), import("../lib/db"), import("../lib/ingest/store"), import("../lib/score"), import("../lib/queries"), import("../lib/dashboard"), import("../lib/drafts"), import("../lib/capacity"), import("../lib/domains"), import("../lib/contacts"), import("../lib/apply-list"), import("../lib/jobs"), import("../lib/relevance/results"),
   ]);
+  const [mailer, alerts, watch, { runAutopilot }] = await Promise.all([import("../lib/mailer"), import("../lib/alerts"), import("../lib/companies/watch"), import("../lib/autopilot")]);
   const wrong: string[] = [];
   const asked = new Set<string>();
   await runAs(me, async () => {
@@ -55,6 +56,17 @@ test("no statement goes through every job, company, person or email again for ea
       enrichmentCandidates(10);
       applyToday();
       learnJobs();
+      // …and what the hourly autopilot asks, with an email that waits about a company and no role
+      c.prepare("INSERT INTO drafts (company_id, kind, status, subject, body, to_email, approved_by, created_at, updated_at) VALUES (1, 'first', 'approved', 'Hello', 'Hi', 'pat@co0.example.test', 'auto', ?, ?)").run(iso(Date.now()), iso(Date.now()));
+      await mailer.recallPlanned();
+      await mailer.scheduleApproved(() => {}).catch(() => "");
+      q.settleScheduled();
+      mailer.dailyAllowance();
+      mailer.loadSlots();
+      alerts.recentAlerts();
+      await alerts.runJobAlerts().catch(() => null);
+      watch.companyNews();
+      await runAutopilot(() => {}).catch(() => "");
       const list = { tab: "all", q: "", where: "", mode: "", exp: null, days: null, added: null, min: 0, source: "", sort: "new", page: 1 };
       for (const more of [{}, { sort: "match" }, { sort: "added" }, { tab: "saved" }, { tab: "applied" }, { only: "out" }, { only: "check", sort: "match" }, { days: 1 }, { q: "co" }, { where: "home", home: ["IN"] }]) jobs.listJobs({ ...list, ...more } as never);
       jobs.jobTabCounts();
